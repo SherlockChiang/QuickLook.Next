@@ -13,6 +13,7 @@ param(
 $ErrorActionPreference = "Stop"
 . (Join-Path $PSScriptRoot "checked-invocation.ps1")
 $root = Split-Path $PSScriptRoot -Parent
+& (Join-Path $PSScriptRoot "use-pinned-dotnet.ps1") -RepositoryRoot $root
 $version = if ($VersionPrefix) { $VersionPrefix } else { (Get-Content -LiteralPath (Join-Path $root "VERSION") -Raw).Trim() }
 if ($ExpectedVersion -and $ExpectedVersion.TrimStart("v") -ne $version) {
     throw "ExpectedVersion and VersionPrefix resolve to different releases."
@@ -45,7 +46,7 @@ cargo fmt --all --manifest-path (Join-Path $root "native\Cargo.toml") -- --check
 if ($LASTEXITCODE -ne 0) { throw "Rust formatting check failed." }
 
 Write-Host "== restoring locked dependencies ==" -ForegroundColor Cyan
-dotnet restore (Join-Path $root "QuickLook.Next.slnx") --locked-mode
+dotnet restore (Join-Path $root "QuickLook.Next.slnx") --locked-mode -p:NuGetAudit=true "-warnAsError:NU1900,NU1905"
 if ($LASTEXITCODE -ne 0) { throw "Dependency restore failed." }
 
 Write-Host "== checking .NET formatting ==" -ForegroundColor Cyan

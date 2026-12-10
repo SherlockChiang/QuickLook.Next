@@ -1062,15 +1062,12 @@ https://builds.dotnet.microsoft.com/dotnet/Sdk/10.0.302/dotnet-sdk-10.0.302-win-
 7d170ed75fa9af34c00646621d92011dbd71943952e2787cd15df9be78e6452b55dadef34d7eff77b802e6af4959e071a55855ac649afeac70901c3a2a258716
 ```
 
-In a repository-root PowerShell session, select that installation for the
-current process and its children only:
+The release and NuGet audit scripts select that installation automatically when
+it exists. For direct `dotnet` commands, select it in the repository-root
+PowerShell session for the current process and its children:
 
 ```powershell
-$ErrorActionPreference = 'Stop'
-$localSdk = (Resolve-Path -LiteralPath './artifacts/tools/dotnet-10.0.302').Path
-$env:DOTNET_ROOT = $localSdk
-$env:DOTNET_ROOT_X64 = $localSdk
-$env:PATH = $localSdk + [IO.Path]::PathSeparator + $env:PATH
+./tools/use-pinned-dotnet.ps1 -RepositoryRoot .
 dotnet --version
 ```
 
