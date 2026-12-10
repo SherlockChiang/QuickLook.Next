@@ -2190,16 +2190,7 @@ fn decode_svg_bgra_bytes_timed_internal(
     if !svg_markup_budget_ok(data, cancel_cb) {
         return None;
     }
-    let mut options = resvg::usvg::Options::default();
-    options.image_href_resolver.resolve_data = Box::new(|_, _, _| None);
-    options.image_href_resolver.resolve_string = Box::new(|_, _| None);
-    options.fontdb = SVG_FONT_DATABASE
-        .get_or_init(|| {
-            let mut database = resvg::usvg::fontdb::Database::new();
-            database.load_system_fonts();
-            Arc::new(database)
-        })
-        .clone();
+    let options = svg_options(&SVG_FONT_DATABASE, cancel_cb);
     let tree = resvg::usvg::Tree::from_data(data, &options).ok()?;
     let original = tree.size();
     let original_width = original.width().ceil() as u32;
@@ -2268,6 +2259,33 @@ fn decode_svg_bgra_bytes_timed_internal(
         ),
         waveform,
     ))
+}
+
+fn svg_options(
+    font_cache: &OnceLock<Arc<resvg::usvg::fontdb::Database>>,
+    cancel_cb: Option<CancelCallback>,
+) -> resvg::usvg::Options<'_> {
+    let mut options = resvg::usvg::Options::default();
+    options.image_href_resolver.resolve_data = Box::new(|_, _, _| None);
+    options.image_href_resolver.resolve_string = Box::new(|_, _| None);
+    let select_font = resvg::usvg::FontResolver::default_font_selector();
+    options.font_resolver.select_font = Box::new(move |font, database| {
+        if cancel_requested(cancel_cb) {
+            return None;
+        }
+        // The parser invokes this only for text, so geometry-only previews need no font I/O.
+        if database.is_empty() {
+            *database = font_cache
+                .get_or_init(|| {
+                    let mut database = resvg::usvg::fontdb::Database::new();
+                    database.load_system_fonts();
+                    Arc::new(database)
+                })
+                .clone();
+        }
+        select_font(font, database)
+    });
+    options
 }
 
 fn svg_markup_budget_ok(data: &[u8], cancel_cb: Option<CancelCallback>) -> bool {
@@ -3253,6 +3271,20 @@ mod tests {
         assert_eq!(decoded.2, 4);
         assert_eq!(decoded.3, 4);
         assert_eq!(decoded.7.len(), 2 * 2 * 4);
+    }
+
+    #[test]
+    fn native_svg_loads_system_fonts_only_when_converting_text() {
+        let font_cache = OnceLock::new();
+        let options = super::svg_options(&font_cache, None);
+        let geometry = br#"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rect width="40" height="20" /></svg>"#;
+        let text = br#"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><text x="1" y="15">A</text></svg>"#;
+        let tree = resvg::usvg::Tree::from_data(geometry, &options).unwrap();
+        assert_eq!(tree.root().children().len(), 1);
+        assert!(font_cache.get().is_none());
+
+        let _tree = resvg::usvg::Tree::from_data(text, &options).unwrap();
+        assert!(font_cache.get().is_some());
     }
 
     #[test]
