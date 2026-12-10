@@ -181,8 +181,10 @@ foreground window.
 
 On 2026-12-10, the user confirmed that Space in Explorer opened the preview on
 the secondary display and that the open preview followed the same Explorer
-window when dragged across displays. Visual HDR/SDR behavior and focus during
-the drag remain pending separate interactive acceptance.
+window when dragged across displays. The user then reported that the remaining
+interactive checks also passed: HDR/SDR display after the move, Explorer
+keeping focus during the drag, and content fit across displays with different
+DPI. No automated test covers display tracking yet.
 
 ## October external review: host lookup and FFI contracts
 
