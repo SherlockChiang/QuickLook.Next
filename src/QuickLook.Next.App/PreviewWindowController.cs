@@ -56,6 +56,12 @@ internal sealed class PreviewWindowController
             $"window apply level={_windowLevelProvider()}; ok={applied}; lastError={Marshal.GetLastWin32Error()}");
     }
 
+    public void RaiseForExplorerMove(nint explorerWindow)
+    {
+        if (explorerWindow != 0 && GetForegroundWindow() == explorerWindow)
+            Raise(activate: false);
+    }
+
     public void Activate()
     {
         nint hwnd = _hwndProvider();

@@ -864,8 +864,18 @@ pub extern "C" fn ql_get_selection() {
 }
 
 fn do_selection_and_emit(tag: &str) {
+    // SAFETY: The HWND is borrowed. Preserve the same foreground window used for the COM lookup.
+    let foreground = unsafe { GetForegroundWindow() };
     // SAFETY: Only the initialized COM worker and the fresh selection STA call this function.
-    match unsafe { get_explorer_selection() } {
+    match unsafe { get_explorer_selection(foreground) } {
+        Ok(paths) if !paths.is_empty() && matches!(tag, "OPEN" | "SWITCH") => {
+            // Angle-bracket fields are ignored by App versions that only understand paths.
+            emit(&format!(
+                "{tag}\t<hwnd={}>\t{}",
+                foreground.0 as usize,
+                paths.join("\t")
+            ))
+        }
         Ok(paths) if !paths.is_empty() => emit(&format!("{tag}\t{}", paths.join("\t"))),
         Ok(_) => emit(&format!("{tag}\t<no selection / not in Explorer>")),
         Err(e) => emit(&format!("{tag}_ERR\t{e:?}")),
@@ -875,9 +885,7 @@ fn do_selection_and_emit(tag: &str) {
 /// Enumerate shell windows; return the foreground Explorer window's selection only.
 /// If the foreground window is not an Explorer window, returns empty (no preview) — so pressing
 /// space in another app doesn't trigger a preview from a lingering Explorer selection.
-unsafe fn get_explorer_selection() -> Result<Vec<String>> {
-    // SAFETY: This query takes no pointer arguments and returns a borrowed HWND.
-    let foreground = unsafe { GetForegroundWindow() };
+unsafe fn get_explorer_selection(foreground: HWND) -> Result<Vec<String>> {
     // SAFETY: The caller runs in an initialized STA; the cache is thread-local.
     let mut shell_windows = unsafe { cached_shell_windows() }?;
     // SAFETY: The COM interface remains owned and is called on its originating STA.

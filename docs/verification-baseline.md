@@ -163,6 +163,27 @@ restored that shape without changing the guard. The complete architecture guard
 with `-SkipDist` then passed, and so did `git diff --check`. Rust code is
 unchanged, so the Rust gates were not rerun.
 
+### Explorer display placement
+
+The native selection intent includes the Explorer window used for the selection.
+A new preview opens on that display, with the Windows primary display as the
+fallback for a missing source. While a preview is open, it moves when the source
+Explorer window changes displays. Fullscreen preview and the close-on-focus-loss
+setting retain their existing behavior.
+
+Manual testing found that the first build placed the preview offscreen on the
+left-hand display. On this machine both Windows App SDK and Win32 reported the
+left work area at desktop X = -3072. Adding the display origin again produced
+X = -4808 for a 400-pixel test window. Placement now uses the Win32 work area in
+desktop coordinates. A hidden test window using the production placement and
+resize methods reached both monitors at 192 and 96 DPI while preserving the
+foreground window.
+
+On 2026-12-10, the user confirmed that Space in Explorer opened the preview on
+the secondary display and that the open preview followed the same Explorer
+window when dragged across displays. Visual HDR/SDR behavior and focus during
+the drag remain pending separate interactive acceptance.
+
 ## October external review: host lookup and FFI contracts
 
 ### Hero image FFI behavior

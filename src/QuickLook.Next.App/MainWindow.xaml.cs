@@ -48,6 +48,7 @@ public sealed partial class MainWindow : Window
     private readonly NativeThumbnailScheduler _thumbnailScheduler;
     private readonly FolderListingCache _folderListingCache;
     private readonly PreviewWindowController _windowController;
+    private readonly PreviewDisplayTracker _previewDisplayTracker;
     private readonly TitleBarInsetController _titleBarInsetController;
     private TextPreviewPresenter? _textPresenter;
     private TablePreviewPresenter? _tablePresenter;
@@ -297,6 +298,8 @@ public sealed partial class MainWindow : Window
             () => _settingsWindow is null
                 ? PreviewWindowPolicy.ParseLevel(AppSettings.Current.PreviewWindowLevel)
                 : PreviewWindowLevel.Standard);
+        _previewDisplayTracker = new PreviewDisplayTracker(
+            DispatcherQueue, GetAppWindow, () => _isFullscreen, OnPreviewDisplayChanged);
         _textPresenter = new TextPreviewPresenter(
             TextPreviewBlock,
             TextScrollViewer,
@@ -451,6 +454,7 @@ public sealed partial class MainWindow : Window
         };
         Closed += (_, _) =>
         {
+            _previewDisplayTracker.Stop();
             _hdrDisplayRerenderCts?.Cancel();
             _hdrDisplayRerenderCts?.Dispose();
             _hdrDisplayRerenderCts = null;
@@ -821,6 +825,7 @@ public sealed partial class MainWindow : Window
             PreviewNavigationSource source = intent.Intent == PreviewIntent.Open
                 ? PreviewNavigationSource.ExplorerOpen
                 : PreviewNavigationSource.ExplorerSwitch;
+            _previewDisplayTracker.Track(intent.SourceWindowHandle, usePrimaryFallback: !isExplorerSwitch);
             await PreviewPathAsync(path, source, receivedAt: receivedAt);
         }
     }
@@ -1652,6 +1657,13 @@ public sealed partial class MainWindow : Window
         {
             DiagLog.Write("App", "HDR display tracking refresh failed: " + ex.Message);
         }
+    }
+
+    private void OnPreviewDisplayChanged(nint explorerWindow)
+    {
+        RefreshHdrDisplayCapability();
+        if (_previewVisible && !_previewTemporarilyHidden)
+            _windowController.RaiseForExplorerMove(explorerWindow);
     }
 
     private void OnHdrDisplayCapabilityChanged(DisplayColorCapability capability)
@@ -3265,7 +3277,10 @@ public sealed partial class MainWindow : Window
         => !string.IsNullOrWhiteSpace(path) && ImageExtensions.Contains(Path.GetExtension(path));
 
     private (double Width, double Height) GetMaxContentSize(double preferredMaxWidth, double preferredMaxHeight)
-        => PreviewWindowSizer.GetMaxContentSize(GetWindowId(), preferredMaxWidth, preferredMaxHeight, RasterizationScale);
+        => PreviewWindowSizer.GetMaxContentSize(GetWindowId(), preferredMaxWidth, preferredMaxHeight, WindowDpiScale);
+
+    private double WindowDpiScale
+        => PreviewWindowSizer.GetWindowScale(WinRT.Interop.WindowNative.GetWindowHandle(this), RasterizationScale);
 
     private double RasterizationScale
     {
@@ -3292,7 +3307,7 @@ public sealed partial class MainWindow : Window
             contentHeight,
             maxWidth,
             maxHeight,
-            RasterizationScale);
+            WindowDpiScale);
         DiagLog.Write("App", $"window resize content={contentWidth:0}x{contentHeight:0}; target={size.Width}x{size.Height}; visible={_previewVisible}; pending={_previewRevealPending}; raise={raiseWindow}");
         TemporarilyHideWindowForTransitionResize();
         AppWindow appWindow = GetAppWindow();
@@ -4442,7 +4457,7 @@ public sealed partial class MainWindow : Window
         var appWindow = GetAppWindow();
         if (!_previewVisible && resizeToDefault)
             ResizeWindowForContent(560, 340, MaxTextWindowWidth, MaxTextWindowHeight, raiseWindow: false);
-        if (openingFromHidden)
+        else if (openingFromHidden)
             CenterPreviewWindowInCurrentDisplay(appWindow);
         bool fallbackShown = false;
         try { appWindow.Show(false); }
@@ -4500,6 +4515,7 @@ public sealed partial class MainWindow : Window
     private void HidePreviewWindow()
     {
         using var trace = DiagLog.TraceScope("App", $"window hide visible={_previewVisible}; request={_previewSession.CurrentRequestId}", 100);
+        _previewDisplayTracker.Stop();
         CancelSwitchDebounce();
         _keyboardCloseQueued = false;
         _previewRevealPending = false;
@@ -4652,6 +4668,7 @@ public sealed partial class MainWindow : Window
 
     private void ExitApp()
     {
+        _previewDisplayTracker.Stop();
         RemoveTrayIcon();
         _settingsWindow?.Close();
         _previewKeyboardHook?.Dispose();

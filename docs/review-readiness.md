@@ -513,8 +513,9 @@ The shared bounded-reader helpers now live in `preview/bounded.rs`. Its
 - Complete the evidence-first delivery baseline, then measure the input-to-first-paint path and
   mixed-format close/reopen resource recovery. Existing focused host leak tests are not a full
   packaged App performance baseline.
-- Explorer selection COM queries still execute on the Rust hook message pump. Separate ownership,
-  bound queued work, and preserve close/generation priority before treating input latency as solved.
+- Explorer selection COM queries run on a dedicated Rust STA worker with a bounded request queue
+  and generation checks for close and switch events. Include its queue and selection latency in
+  the packaged App performance baseline.
 - Archive, Office, package, database, and media parser families are already separated. Further
   extraction should target the remaining decode/animation/Win32 ownership or App lifecycle
   boundaries when it improves testability, not just reduce root-file line counts. Consolidate

@@ -204,6 +204,20 @@ public sealed class CoreBoundaryTests : IDisposable
         Assert.Null(intent.PrimaryPath);
     }
 
+    [Theory]
+    [InlineData("OPEN\t<hwnd=12345>\tC:\\one.png\tC:\\two.png", PreviewIntent.Open, 12345)]
+    [InlineData("SWITCH\t<hwnd=67890>\tC:\\one.png\tC:\\two.png", PreviewIntent.Switch, 67890)]
+    [InlineData("OPEN\tC:\\one.png\tC:\\two.png", PreviewIntent.Open, 0)]
+    [InlineData("SWITCH\t<hwnd=invalid>\tC:\\one.png\tC:\\two.png", PreviewIntent.Switch, 0)]
+    public void Native_preview_intent_keeps_source_window_separate_from_selection(
+        string line, PreviewIntent expected, int sourceWindow)
+    {
+        NativeIntent intent = Assert.IsType<NativeIntent>(NativeIntent.TryParse(line));
+        Assert.Equal(expected, intent.Intent);
+        Assert.Equal((nint)sourceWindow, intent.SourceWindowHandle);
+        Assert.Equal([@"C:\one.png", @"C:\two.png"], intent.Paths);
+    }
+
     [Fact]
     public void Native_capabilities_reject_missing_features()
     {
