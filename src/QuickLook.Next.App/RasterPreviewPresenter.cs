@@ -24,7 +24,8 @@ internal sealed class RasterPreviewPresenter
     private uint _surfaceWidth;
     private uint _surfaceHeight;
     private int _sourceWidth;
-    private int _sourceHeight;    private double _zoom = 1.0;
+    private int _sourceHeight;
+    private double _zoom = 1.0;
     private double _panX;
     private double _panY;
     private bool _isPanning;
@@ -43,13 +44,15 @@ internal sealed class RasterPreviewPresenter
 
     /// <summary>Raised after a user zoom; the owner may request a larger decode.</summary>
     public event Action? ZoomChanged;
+
     public RasterPreviewResult Render(PreviewReady ready, (double Width, double Height) maxContent)
     {
         ResetView();
         _sourceWidth = ready.SourceWidth;
         _sourceHeight = ready.SourceHeight;
 
-        double w = ready.PreferredWidth;        double h = ready.PreferredHeight;
+        double w = ready.PreferredWidth;
+        double h = ready.PreferredHeight;
         double width;
         double height;
         if (w > 0 && h > 0)

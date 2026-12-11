@@ -1804,7 +1804,8 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private void OnImageRefreshFailed(PreviewImageRefreshError error)    {
+    private void OnImageRefreshFailed(PreviewImageRefreshError error)
+    {
         DiagLog.Write("App", $"image display refresh failed; request={error.RequestId}; generation={error.ImageGeneration}");
         ReleaseImageRefresh(error.RequestId, error.ImageGeneration);
     }
