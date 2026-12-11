@@ -134,9 +134,13 @@ const _: unsafe extern "C" fn(*const u8, usize, *mut u8, usize) -> i32 = crate::
 #[rustfmt::skip]
 const _: unsafe extern "C" fn(isize, u64, *const u8, usize, *mut u8, usize, *mut usize) -> i32 = crate::ffi::handle_preview::ql_probe_file_handle;
 #[rustfmt::skip]
+const _: unsafe extern "C" fn(isize, isize, isize, *const u8, usize) -> i32 = crate::ql_select_shell_item;
+#[rustfmt::skip]
 const _: unsafe extern "C" fn(Option<unsafe extern "C" fn(*const u16) -> ()>) -> () = crate::ql_set_callback;
 #[rustfmt::skip]
 const _: extern "C" fn(i32) -> () = crate::ql_set_preview_visible;
+#[rustfmt::skip]
+const _: unsafe extern "C" fn(isize, isize, isize, *const u8, usize, i32, *const u8, usize, *mut u8, usize) -> i32 = crate::ql_shell_neighbor;
 #[rustfmt::skip]
 const _: extern "C" fn() -> i32 = crate::ql_start;
 #[rustfmt::skip]

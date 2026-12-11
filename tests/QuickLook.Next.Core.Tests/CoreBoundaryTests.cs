@@ -215,7 +215,18 @@ public sealed class CoreBoundaryTests : IDisposable
         NativeIntent intent = Assert.IsType<NativeIntent>(NativeIntent.TryParse(line));
         Assert.Equal(expected, intent.Intent);
         Assert.Equal((nint)sourceWindow, intent.SourceWindowHandle);
+        Assert.Equal(nint.Zero, intent.SourceViewHandle);
         Assert.Equal([@"C:\one.png", @"C:\two.png"], intent.Paths);
+    }
+
+    [Fact]
+    public void Native_preview_intent_carries_the_view_separately_from_its_frame()
+    {
+        NativeIntent intent = Assert.IsType<NativeIntent>(
+            NativeIntent.TryParse("OPEN\t<hwnd=123>\t<view=456>\tC:\\one.png"));
+        Assert.Equal((nint)123, intent.SourceWindowHandle);
+        Assert.Equal((nint)456, intent.SourceViewHandle);
+        Assert.Equal(@"C:\one.png", intent.PrimaryPath);
     }
 
     [Fact]

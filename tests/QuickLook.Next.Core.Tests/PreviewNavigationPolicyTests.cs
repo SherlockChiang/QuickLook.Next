@@ -32,8 +32,10 @@ public sealed class PreviewNavigationPolicyTests
 
     [Theory]
     [InlineData((int)PreviewNavigationKey.Left, (int)PreviewNavigationAction.PreviousImage)]
+    [InlineData((int)PreviewNavigationKey.Up, (int)PreviewNavigationAction.PreviousImage)]
     [InlineData((int)PreviewNavigationKey.Right, (int)PreviewNavigationAction.NextImage)]
-    public void Image_horizontal_keys_move_between_siblings(
+    [InlineData((int)PreviewNavigationKey.Down, (int)PreviewNavigationAction.NextImage)]
+    public void Image_arrow_keys_move_between_siblings(
         int keyValue,
         int expectedValue)
         => Assert.Equal(
@@ -43,6 +45,21 @@ public sealed class PreviewNavigationPolicyTests
                 imageVisible: true,
                 modifierDown: false,
                 (PreviewNavigationKey)keyValue));
+
+    [Theory]
+    [InlineData((int)PreviewNavigationKey.Left, (int)PreviewNavigationAction.PreviousFile)]
+    [InlineData((int)PreviewNavigationKey.Up, (int)PreviewNavigationAction.PreviousFile)]
+    [InlineData((int)PreviewNavigationKey.Right, (int)PreviewNavigationAction.NextFile)]
+    [InlineData((int)PreviewNavigationKey.Down, (int)PreviewNavigationAction.NextFile)]
+    public void Unhandled_arrows_can_navigate_other_file_previews(int keyValue, int expectedValue)
+        => Assert.Equal(
+            (PreviewNavigationAction)expectedValue,
+            PreviewNavigationPolicy.Resolve(
+                pdfVisible: false,
+                imageVisible: false,
+                modifierDown: false,
+                (PreviewNavigationKey)keyValue,
+                fileNavigationAvailable: true));
 
     [Fact]
     public void Pdf_navigation_has_priority_when_transient_image_state_is_still_present()
@@ -78,4 +95,33 @@ public sealed class PreviewNavigationPolicyTests
                 imageVisible: false,
                 modifierDown: false,
                 PreviewNavigationKey.Right));
+
+    [Fact]
+    public void Shell_neighbor_result_maps_native_status_and_rejects_malformed_output()
+    {
+        byte[] output = new byte[64];
+        byte[] path = System.Text.Encoding.UTF8.GetBytes(@"C:\图片\02.png");
+        path.CopyTo(output, 0);
+
+        Assert.Equal(
+            new ShellNeighborResult(ShellNeighborStatus.Found, @"C:\图片\02.png"),
+            ShellNeighborResult.FromNative(path.Length, output));
+        Assert.Equal(ShellNeighborStatus.None, ShellNeighborResult.FromNative(0, output).Status);
+        Assert.Equal(ShellNeighborResult.Unavailable, ShellNeighborResult.FromNative(-1, output));
+        Assert.Equal(ShellNeighborResult.Unavailable, ShellNeighborResult.FromNative(output.Length + 1, output));
+
+        byte[] relative = System.Text.Encoding.UTF8.GetBytes("02.png");
+        Assert.Equal(ShellNeighborResult.Unavailable, ShellNeighborResult.FromNative(relative.Length, relative));
+    }
+
+    [Fact]
+    public void Sibling_navigation_wraps_and_requires_the_active_path()
+    {
+        string[] paths = [@"C:\Pictures\01.png", @"C:\Pictures\02.png"];
+        Assert.Equal(paths[1], ImageFilmstripPlanner.GetRelativePath(paths, paths[0], -1));
+        Assert.Equal(paths[1], ImageFilmstripPlanner.GetRelativePath(paths, paths[0], 1));
+        Assert.Equal(paths[0], ImageFilmstripPlanner.GetRelativePath(paths, paths[1], 1));
+        Assert.Null(ImageFilmstripPlanner.GetRelativePath(paths, @"C:\Other\01.png", 1));
+        Assert.Null(ImageFilmstripPlanner.GetRelativePath([paths[0]], paths[0], 1));
+    }
 }

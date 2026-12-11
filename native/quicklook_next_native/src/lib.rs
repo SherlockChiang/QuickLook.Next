@@ -132,11 +132,43 @@ enum SelectionRequest {
         tag: &'static str,
         cancel_generation: u64,
     },
+    ApplySelection,
+    Neighbor(NeighborRequest),
     Stop,
+}
+
+struct SelectionUpdate {
+    frame: isize,
+    view: isize,
+    preview: isize,
+    cancel_generation: u64,
+    path: String,
+}
+
+struct NeighborRequest {
+    frame: isize,
+    view: isize,
+    preview: isize,
+    cancel_generation: u64,
+    path: String,
+    step: i32,
+    extensions: Vec<String>,
+    deadline: Instant,
+    reply: mpsc::SyncSender<ShellNeighbor>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum ShellNeighbor {
+    Found(String),
+    /// The view order was resolved and holds no other matching item.
+    None,
+    /// The Shell view could not answer; the caller uses its own ordering.
+    Unavailable,
 }
 
 struct SelectionWorker {
     sender: mpsc::SyncSender<SelectionRequest>,
+    pending_selection: Arc<Mutex<Option<SelectionUpdate>>>,
     thread: std::thread::JoinHandle<()>,
 }
 
@@ -232,6 +264,13 @@ const MAX_FFI_MAGIC_BYTES: usize = 4096;
 // Highlight text is already bounded by the managed MaxHighlightedChars gate (256K UTF-16 chars).
 const MAX_HIGHLIGHT_TEXT_BYTES: usize = 1024 * 1024;
 const MAX_LOGICAL_NAME_BYTES: usize = 4 * 255;
+const MAX_SHELL_SELECTION_PATH_BYTES: usize = 4 * 32_767;
+const MAX_SHELL_NEIGHBOR_FILTER_BYTES: usize = 1024;
+const MAX_SHELL_NEIGHBOR_EXTENSION_BYTES: usize = 16;
+const MAX_SHELL_NEIGHBOR_ITEMS: i32 = 20_000;
+const SHELL_NEIGHBOR_TIMEOUT: Duration = Duration::from_millis(600);
+/// `ql_shell_neighbor` result when the Shell view cannot answer.
+const SHELL_NEIGHBOR_UNAVAILABLE: i32 = -1;
 const MAX_OFFICE_IMAGE_REF_BYTES: usize = 2048;
 const MAX_NATIVE_IMAGE_DECODE_PIXELS: u64 = 48_000_000;
 const MAX_NATIVE_IMAGE_DECODE_PEAK_BYTES: u64 = 896 * 1024 * 1024;
@@ -493,6 +532,8 @@ fn start_selection_worker() {
         return;
     }
     let (sender, receiver) = mpsc::sync_channel(1);
+    let pending_selection = Arc::new(Mutex::new(None));
+    let worker_selection = Arc::clone(&pending_selection);
     // All Shell interfaces stay on this fresh worker's COM apartment; requests
     // and callbacks carry owned data, and COM teardown occurs on the same thread.
     let thread = std::thread::spawn(move || {
@@ -516,12 +557,31 @@ fn start_selection_worker() {
                 {
                     do_selection_and_emit(tag)
                 }
-                SelectionRequest::Read { .. } => {}
+                SelectionRequest::Neighbor(request) => {
+                    // SAFETY: The lookup runs on the initialized Shell STA. All HWNDs are borrowed.
+                    let neighbor = unsafe { find_shell_neighbor(&request) }
+                        .unwrap_or(ShellNeighbor::Unavailable);
+                    // A caller that timed out has dropped its receiver; the answer is discarded.
+                    let _ = request.reply.try_send(neighbor);
+                }
+                SelectionRequest::Read { .. } | SelectionRequest::ApplySelection => {}
                 SelectionRequest::Stop => break,
+            }
+            let selection = worker_selection
+                .lock()
+                .ok()
+                .and_then(|mut slot| slot.take());
+            if let Some(selection) = selection {
+                // SAFETY: The update runs on the initialized Shell STA. All HWNDs are borrowed.
+                let _ = unsafe { apply_shell_selection(selection) };
             }
         }
     });
-    *slot = Some(SelectionWorker { sender, thread });
+    *slot = Some(SelectionWorker {
+        sender,
+        pending_selection,
+        thread,
+    });
 }
 
 fn stop_selection_worker() {
@@ -582,7 +642,7 @@ unsafe extern "system" fn keyboard_proc(code: i32, wparam: WPARAM, lparam: LPARA
         // SAFETY: These queries run on the hook thread and use only Win32 handles and local buffers.
         let bare_key = !unsafe { modifier_key_down() };
         // SAFETY: The queried HWND is used only for synchronous window-class lookup.
-        let explorer_foreground = unsafe { foreground_is_explorer_window() };
+        let explorer_foreground = unsafe { foreground_is_shell_view() };
         // SAFETY: Focus queries write to bounded local GUITHREADINFO/class-name buffers.
         let text_input_active = explorer_foreground && unsafe { foreground_text_input_active() };
 
@@ -672,14 +732,14 @@ unsafe extern "system" fn keyboard_proc(code: i32, wparam: WPARAM, lparam: LPARA
     unsafe { CallNextHookEx(None, code, wparam, lparam) }
 }
 
-unsafe fn foreground_is_explorer_window() -> bool {
+unsafe fn foreground_is_shell_view() -> bool {
     // SAFETY: GetForegroundWindow takes no pointers and transfers no HWND ownership.
     let foreground = unsafe { GetForegroundWindow() };
     if foreground.0.is_null() {
         return false;
     }
-    // SAFETY: The HWND is only passed back to Win32 for synchronous class-name lookup.
-    unsafe { root_window_is_explorer(foreground) }
+    // SAFETY: The HWND is only passed back to Win32 for synchronous Shell-window checks.
+    unsafe { shell_view_kind(foreground) }.is_some()
 }
 
 unsafe fn modifier_key_down() -> bool {
@@ -793,7 +853,7 @@ unsafe extern "system" fn mouse_proc(code: i32, wparam: WPARAM, lparam: LPARAM) 
         && PREVIEW_VISIBLE.load(Ordering::SeqCst)
         && wparam.0 as u32 == WM_LBUTTONUP
         // SAFETY: HC_ACTION/WM_LBUTTONUP supplies a live MSLLHOOKSTRUCT for this callback.
-        && unsafe { mouse_up_target_is_explorer(lparam) }
+        && unsafe { mouse_up_target_is_shell_view(lparam) }
     {
         let tid = HOOK_TID.load(Ordering::SeqCst);
         let generation = PREVIEW_VISIBILITY_GENERATION.load(Ordering::SeqCst);
@@ -811,7 +871,7 @@ unsafe extern "system" fn mouse_proc(code: i32, wparam: WPARAM, lparam: LPARAM) 
     unsafe { CallNextHookEx(None, code, wparam, lparam) }
 }
 
-unsafe fn mouse_up_target_is_explorer(lparam: LPARAM) -> bool {
+unsafe fn mouse_up_target_is_shell_view(lparam: LPARAM) -> bool {
     if lparam.0 == 0 {
         return false;
     }
@@ -824,23 +884,58 @@ unsafe fn mouse_up_target_is_explorer(lparam: LPARAM) -> bool {
     }
     // SAFETY: Win32 validates this borrowed HWND; no pointer payload is passed.
     let root = unsafe { GetAncestor(hwnd, GA_ROOT) };
-    // SAFETY: The root HWND is used only for synchronous class-name lookup.
-    unsafe { root_window_is_explorer(root) }
+    // SAFETY: The root HWND is used only for synchronous Shell-window checks.
+    unsafe { shell_view_kind(root) }.is_some()
 }
 
-unsafe fn root_window_is_explorer(root: HWND) -> bool {
+enum ShellViewKind {
+    Explorer,
+    Desktop,
+}
+
+unsafe fn shell_view_kind(root: HWND) -> Option<ShellViewKind> {
     if root.0.is_null() {
-        return false;
+        return None;
     }
 
     let mut class_name = [0u16; 128];
     // SAFETY: The bounded local array is writable and not retained by Win32.
     let len = unsafe { GetClassNameW(root, &mut class_name) };
     if len <= 0 {
-        return false;
+        return None;
     }
     let name = String::from_utf16_lossy(&class_name[..len as usize]);
-    is_explorer_window_class_name(&name)
+    if is_explorer_window_class_name(&name) {
+        return Some(ShellViewKind::Explorer);
+    }
+    if !matches!(name.as_str(), "Progman" | "WorkerW") {
+        return None;
+    }
+
+    // SAFETY: These are synchronous checks of borrowed HWNDs and local PID storage.
+    let shell = unsafe { GetShellWindow() };
+    if root == shell {
+        return Some(ShellViewKind::Desktop);
+    }
+    if shell.0.is_null() || name != "WorkerW" {
+        return None;
+    }
+    let mut shell_pid = 0;
+    let mut root_pid = 0;
+    // SAFETY: Both PID pointers refer to initialized, writable locals.
+    unsafe {
+        GetWindowThreadProcessId(shell, Some(&mut shell_pid));
+        GetWindowThreadProcessId(root, Some(&mut root_pid));
+    }
+    if shell_pid != 0
+        && shell_pid == root_pid
+        // SAFETY: The finder only reads the Shell-owned root and a static NUL-terminated class name.
+        && unsafe { FindWindowExW(Some(root), None, w!("SHELLDLL_DefView"), PCWSTR::null()) }
+            .is_ok()
+    {
+        return Some(ShellViewKind::Desktop);
+    }
+    None
 }
 
 /// Read the current Explorer selection on a fresh STA thread (avoids apartment conflicts with the
@@ -863,31 +958,247 @@ pub extern "C" fn ql_get_selection() {
     });
 }
 
+/// Queue the latest selection update for the preview's original Shell view.
+///
+/// # Safety
+/// `path` must be readable for `path_len` bytes for the duration of this call.
+#[no_mangle]
+pub unsafe extern "C" fn ql_select_shell_item(
+    frame: isize,
+    view: isize,
+    preview: isize,
+    path: *const u8,
+    path_len: usize,
+) -> i32 {
+    ffi_boundary(|| {
+        if frame == 0 || view == 0 || preview == 0 || !PREVIEW_VISIBLE.load(Ordering::SeqCst) {
+            return 0;
+        }
+        // SAFETY: The caller keeps the bounded input readable; the worker receives an owned copy.
+        let Some(path) = (unsafe {
+            ffi::common::owned_utf8_arg(path, path_len, MAX_SHELL_SELECTION_PATH_BYTES)
+        }) else {
+            return 0;
+        };
+        let Ok(worker) = SELECTION_WORKER.lock() else {
+            return 0;
+        };
+        let Some(worker) = worker.as_ref() else {
+            return 0;
+        };
+        let Ok(mut pending) = worker.pending_selection.lock() else {
+            return 0;
+        };
+        *pending = Some(SelectionUpdate {
+            frame,
+            view,
+            preview,
+            cancel_generation: SELECTION_CANCEL_GENERATION.load(Ordering::SeqCst),
+            path,
+        });
+        drop(pending);
+        // An already queued message also drains the latest update after processing.
+        match worker.sender.try_send(SelectionRequest::ApplySelection) {
+            Ok(()) | Err(mpsc::TrySendError::Full(_)) => 1,
+            Err(mpsc::TrySendError::Disconnected(_)) => 0,
+        }
+    })
+}
+
+/// Find, select and return the next item after `path` in the source Shell view's display order.
+///
+/// Returns the UTF-8 byte count written to `out_buf`, `0` when the view holds no other matching
+/// item, or a negative value when the view cannot answer and the caller should use its own order.
+/// `extensions` is an optional `;`-separated list such as `.png;.jpg`; when present, only files
+/// with those extensions match. The call blocks for at most `SHELL_NEIGHBOR_TIMEOUT`.
+///
+/// # Safety
+/// `path` must be readable for `path_len` bytes, `extensions` for `extensions_len` bytes (or be
+/// null with zero length), and `out_buf` writable for `out_cap` bytes for the duration of this
+/// call. The output must not overlap either input.
+#[no_mangle]
+pub unsafe extern "C" fn ql_shell_neighbor(
+    frame: isize,
+    view: isize,
+    preview: isize,
+    path: *const u8,
+    path_len: usize,
+    delta: i32,
+    extensions: *const u8,
+    extensions_len: usize,
+    out_buf: *mut u8,
+    out_cap: usize,
+) -> i32 {
+    ffi_boundary(|| {
+        if frame == 0
+            || view == 0
+            || preview == 0
+            || delta == 0
+            || out_buf.is_null()
+            || !PREVIEW_VISIBLE.load(Ordering::SeqCst)
+        {
+            return SHELL_NEIGHBOR_UNAVAILABLE;
+        }
+        // SAFETY: The caller keeps the bounded inputs readable; the worker receives owned copies.
+        let (path, filter) = unsafe {
+            (
+                ffi::common::owned_utf8_arg(path, path_len, MAX_SHELL_SELECTION_PATH_BYTES),
+                ffi::common::optional_utf8_arg(
+                    extensions,
+                    extensions_len,
+                    MAX_SHELL_NEIGHBOR_FILTER_BYTES,
+                ),
+            )
+        };
+        let (Some(path), Some(extensions)) = (path, filter.and_then(parse_extension_filter)) else {
+            return SHELL_NEIGHBOR_UNAVAILABLE;
+        };
+        let sender = match SELECTION_WORKER.lock() {
+            Ok(worker) => match worker.as_ref() {
+                Some(worker) => worker.sender.clone(),
+                None => return SHELL_NEIGHBOR_UNAVAILABLE,
+            },
+            Err(_) => return SHELL_NEIGHBOR_UNAVAILABLE,
+        };
+        let deadline = Instant::now() + SHELL_NEIGHBOR_TIMEOUT;
+        let (reply, answer) = mpsc::sync_channel(1);
+        let mut request = SelectionRequest::Neighbor(NeighborRequest {
+            frame,
+            view,
+            preview,
+            cancel_generation: SELECTION_CANCEL_GENERATION.load(Ordering::SeqCst),
+            path,
+            step: delta.signum(),
+            extensions,
+            deadline,
+            reply,
+        });
+        // The worker queue holds one request; wait briefly behind an in-flight selection read.
+        loop {
+            match sender.try_send(request) {
+                Ok(()) => break,
+                Err(mpsc::TrySendError::Full(returned)) if Instant::now() < deadline => {
+                    request = returned;
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+                Err(_) => return SHELL_NEIGHBOR_UNAVAILABLE,
+            }
+        }
+        let wait = deadline.saturating_duration_since(Instant::now());
+        let path = match answer.recv_timeout(wait) {
+            Ok(ShellNeighbor::Found(path)) => path,
+            Ok(ShellNeighbor::None) => return 0,
+            Ok(ShellNeighbor::Unavailable) | Err(_) => return SHELL_NEIGHBOR_UNAVAILABLE,
+        };
+        // SAFETY: The caller guarantees a writable output buffer disjoint from the inputs.
+        let written = unsafe { ffi::common::write_bytes_out(path.as_bytes(), out_buf, out_cap) };
+        if written > 0 {
+            written
+        } else {
+            SHELL_NEIGHBOR_UNAVAILABLE
+        }
+    })
+}
+
+/// Parse `.ext;.ext` into lowercase extensions. An empty filter accepts every item.
+fn parse_extension_filter(filter: &str) -> Option<Vec<String>> {
+    filter
+        .split(';')
+        .filter(|extension| !extension.is_empty())
+        .map(|extension| {
+            (extension.len() > 1
+                && extension.len() <= MAX_SHELL_NEIGHBOR_EXTENSION_BYTES
+                && extension.starts_with('.')
+                && extension[1..]
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric()))
+            .then(|| extension.to_ascii_lowercase())
+        })
+        .collect()
+}
+
+fn neighbor_matches_filter(path: &str, extensions: &[String]) -> bool {
+    if extensions.is_empty() {
+        return true;
+    }
+    let path = Path::new(path);
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| {
+            extensions
+                .iter()
+                .any(|accepted| accepted[1..].eq_ignore_ascii_case(extension))
+        })
+        && !path.is_dir()
+}
+
+/// Indices visited from `start` in display order, wrapping once around the view.
+fn neighbor_indices(start: i32, step: i32, count: i32) -> impl Iterator<Item = i32> {
+    (1..count.max(1)).map(move |offset| (start + step * offset).rem_euclid(count))
+}
+
 fn do_selection_and_emit(tag: &str) {
     // SAFETY: The HWND is borrowed. Preserve the same foreground window used for the COM lookup.
     let foreground = unsafe { GetForegroundWindow() };
     // SAFETY: Only the initialized COM worker and the fresh selection STA call this function.
-    match unsafe { get_explorer_selection(foreground) } {
-        Ok(paths) if !paths.is_empty() && matches!(tag, "OPEN" | "SWITCH") => {
+    match unsafe { get_shell_selection(foreground) } {
+        Ok((view, paths)) if !paths.is_empty() && matches!(tag, "OPEN" | "SWITCH") => {
             // Angle-bracket fields are ignored by App versions that only understand paths.
             emit(&format!(
-                "{tag}\t<hwnd={}>\t{}",
+                "{tag}\t<hwnd={}>\t<view={}>\t{}",
                 foreground.0 as usize,
+                view.0 as usize,
                 paths.join("\t")
             ))
         }
-        Ok(paths) if !paths.is_empty() => emit(&format!("{tag}\t{}", paths.join("\t"))),
-        Ok(_) => emit(&format!("{tag}\t<no selection / not in Explorer>")),
+        Ok((_, paths)) if !paths.is_empty() => emit(&format!("{tag}\t{}", paths.join("\t"))),
+        Ok(_) => emit(&format!(
+            "{tag}\t<no filesystem selection in the foreground Shell view>"
+        )),
         Err(e) => emit(&format!("{tag}_ERR\t{e:?}")),
     }
 }
 
-/// Enumerate shell windows; return the foreground Explorer window's selection only.
-/// If the foreground window is not an Explorer window, returns empty (no preview) — so pressing
-/// space in another app doesn't trigger a preview from a lingering Explorer selection.
-unsafe fn get_explorer_selection(foreground: HWND) -> Result<Vec<String>> {
+/// Only the foreground desktop or active Explorer tab may supply the selected item.
+unsafe fn get_shell_selection(foreground: HWND) -> Result<(HWND, Vec<String>)> {
+    // SAFETY: The view lookup and read run on the same initialized Shell STA.
+    let Some((view, hwnd)) = (unsafe { find_shell_view(foreground) })? else {
+        return Ok((HWND::default(), Vec::new()));
+    };
+    // SAFETY: The owned view stays alive on this STA.
+    unsafe { read_view_selection(&view) }.map(|paths| (hwnd, paths))
+}
+
+unsafe fn find_shell_view(foreground: HWND) -> Result<Option<(IShellView, HWND)>> {
+    // SAFETY: The foreground HWND is borrowed and checked without retaining it.
+    let Some(kind) = (unsafe { shell_view_kind(foreground) }) else {
+        return Ok(None);
+    };
     // SAFETY: The caller runs in an initialized STA; the cache is thread-local.
     let mut shell_windows = unsafe { cached_shell_windows() }?;
+    if matches!(kind, ShellViewKind::Desktop) {
+        let location = VARIANT::from(CSIDL_DESKTOP as i32);
+        let reserved = VARIANT::default();
+        let mut desktop_hwnd = 0;
+        // SAFETY: The variants and output handle remain valid for the synchronous COM call.
+        let desktop = unsafe {
+            shell_windows.FindWindowSW(
+                &location,
+                &reserved,
+                SWC_DESKTOP,
+                &mut desktop_hwnd,
+                SWFO_NEEDDISPATCH,
+            )
+        }?;
+        let provider: IServiceProvider = desktop.cast()?;
+        // SAFETY: The Desktop provider and returned view are owned on this STA.
+        let view = unsafe { query_shell_view(&provider) }?;
+        // SAFETY: The Desktop view remains alive on this STA and returns a borrowed HWND.
+        let hwnd = unsafe { view.GetWindow() }?;
+        return Ok(Some((view, hwnd)));
+    }
+    // SAFETY: This query reads child HWNDs of the foreground Explorer frame synchronously.
+    let active_tab = unsafe { visible_explorer_tab(foreground) };
     // SAFETY: The COM interface remains owned and is called on its originating STA.
     let count = match unsafe { shell_windows.Count() } {
         Ok(count) => count,
@@ -913,24 +1224,261 @@ unsafe fn get_explorer_selection(foreground: HWND) -> Result<Vec<String>> {
         };
         // SAFETY: wb owns a valid interface on this STA; HWND is returned by value.
         let hwnd = HWND(unsafe { wb.HWND() }.unwrap_or(SHANDLE_PTR(0)).0 as *mut _);
-        if hwnd == foreground {
-            // SAFETY: wb is a live Explorer interface on this initialized STA.
-            let paths = unsafe { read_window_selection(&wb) }.unwrap_or_default();
-            return Ok(paths);
+        if hwnd != foreground {
+            continue;
+        }
+        let Ok(provider) = wb.cast::<IServiceProvider>() else {
+            continue;
+        };
+        // SAFETY: The provider stays alive on this STA and the returned view is owned.
+        let Ok(view) = (unsafe { query_shell_view(&provider) }) else {
+            continue;
+        };
+        // SAFETY: The view remains alive on this STA and returns a borrowed HWND.
+        let Ok(view_window) = (unsafe { view.GetWindow() }) else {
+            continue;
+        };
+        // Explorer registers multiple COM entries with the same frame HWND. Require the
+        // visible view in the active tab; a hidden tab may retain a different selection.
+        // SAFETY: HWNDs are used only for synchronous Win32 visibility and ancestry checks.
+        if unsafe {
+            IsWindowVisible(view_window).as_bool()
+                && GetAncestor(view_window, GA_ROOT) == foreground
+                && active_tab
+                    .is_none_or(|tab| view_window == tab || IsChild(tab, view_window).as_bool())
+        } {
+            return Ok(Some((view, view_window)));
         }
     }
-    Ok(Vec::new())
+    Ok(None)
 }
 
-unsafe fn read_window_selection(wb: &IWebBrowser2) -> Result<Vec<String>> {
-    let sp: IServiceProvider = wb.cast()?;
+fn selection_update_is_current(update: &SelectionUpdate) -> bool {
+    shell_request_is_current(update.cancel_generation, update.preview)
+}
+
+/// Preview-driven Shell changes apply only while that preview is visible and owns the foreground.
+fn shell_request_is_current(cancel_generation: u64, preview: isize) -> bool {
+    PREVIEW_VISIBLE.load(Ordering::SeqCst)
+        && cancel_generation == SELECTION_CANCEL_GENERATION.load(Ordering::SeqCst)
+        // SAFETY: Reads the foreground HWND by value; the handle is not retained.
+        && unsafe { GetForegroundWindow().0 as isize == preview }
+}
+
+const SHELL_NEIGHBOR_SELECT_FLAGS: i32 = SVSI_SELECT.0
+    | SVSI_DESELECTOTHERS.0
+    | SVSI_FOCUSED.0
+    | SVSI_ENSUREVISIBLE.0
+    | SVSI_NOTAKEFOCUS.0;
+
+unsafe fn find_shell_neighbor(request: &NeighborRequest) -> Result<ShellNeighbor> {
+    let still_current = || {
+        Instant::now() < request.deadline
+            && shell_request_is_current(request.cancel_generation, request.preview)
+    };
+    if !still_current() {
+        return Ok(ShellNeighbor::Unavailable);
+    }
+    let frame = HWND(request.frame as *mut _);
+    // SAFETY: The borrowed frame is revalidated on the Shell STA before a view is used.
+    let Some((view, hwnd)) = (unsafe { find_shell_view(frame) })? else {
+        return Ok(ShellNeighbor::Unavailable);
+    };
+    if hwnd.0 as isize != request.view {
+        return Ok(ShellNeighbor::Unavailable);
+    }
+    let folder_view: IFolderView = view.cast()?;
+    // SAFETY: The view owns this Shell folder and both interfaces stay on the STA.
+    let folder: IShellFolder = unsafe { folder_view.GetFolder() }?;
+    // SAFETY: The folder view is owned on this STA.
+    let count = unsafe { folder_view.ItemCount(SVGIO_ALLVIEW) }?;
+    if !(1..=MAX_SHELL_NEIGHBOR_ITEMS).contains(&count) {
+        return Ok(ShellNeighbor::Unavailable);
+    }
+
+    // Item indices follow the view's sort and grouping order. Start from the focused item when it
+    // is the previewed file; otherwise (a multi-selection or stale focus) focus that file first.
+    let focused_current = || {
+        // SAFETY: The folder view and folder remain alive on this STA.
+        unsafe { folder_view.GetFocusedItem() }
+            .ok()
+            .filter(|&index| {
+                (0..count).contains(&index)
+                // SAFETY: The index was bounds-checked against the same view's item count.
+                && unsafe { shell_item_path(&folder_view, &folder, index) }
+                    .is_some_and(|path| path.eq_ignore_ascii_case(&request.path))
+            })
+    };
+    let mut start = focused_current();
+    if start.is_none() {
+        // SAFETY: The Shell folder remains alive on its originating STA.
+        if let Some(child) = unsafe { resolve_shell_child(&folder, &request.path) }? {
+            if !still_current() {
+                return Ok(ShellNeighbor::Unavailable);
+            }
+            // SAFETY: The PIDL stays live and refers to an item of the verified view folder.
+            unsafe { view.SelectItem(child.0, SHELL_NEIGHBOR_SELECT_FLAGS as u32) }?;
+            start = focused_current();
+        }
+    }
+    let Some(start) = start else {
+        return Ok(ShellNeighbor::Unavailable);
+    };
+
+    for index in neighbor_indices(start, request.step, count) {
+        if !still_current() {
+            return Ok(ShellNeighbor::Unavailable);
+        }
+        // SAFETY: neighbor_indices yields indices within the view's item count.
+        let Some(path) = (unsafe { shell_item_path(&folder_view, &folder, index) }) else {
+            continue;
+        };
+        if !neighbor_matches_filter(&path, &request.extensions) {
+            continue;
+        }
+        // SAFETY: The index is within the verified view; selection does not take focus.
+        unsafe { folder_view.SelectItem(index, SHELL_NEIGHBOR_SELECT_FLAGS as u32) }?;
+        return Ok(ShellNeighbor::Found(path));
+    }
+    Ok(ShellNeighbor::None)
+}
+
+/// Filesystem path of the view item at `index`, or `None` for virtual items.
+unsafe fn shell_item_path(
+    folder_view: &IFolderView,
+    folder: &IShellFolder,
+    index: i32,
+) -> Option<String> {
+    // SAFETY: Item returns an owned child PIDL, released by the guard.
+    let child = PidlGuard(unsafe { folder_view.Item(index) }.ok()?);
+    if child.0.is_null() {
+        return None;
+    }
+    // SAFETY: The child PIDL came from this view's folder and stays live for the call.
+    let item: IShellItem = unsafe { SHCreateItemWithParent(None, folder, child.0) }.ok()?;
+    // SAFETY: The returned CoTaskMem string is owned and released by the guard.
+    let path = PwstrGuard(unsafe { item.GetDisplayName(SIGDN_FILESYSPATH) }.ok()?);
+    // SAFETY: The Shell-provided, NUL-terminated string stays live through the copy.
+    unsafe { path.0.to_string() }.ok()
+}
+
+unsafe fn apply_shell_selection(update: SelectionUpdate) -> Result<()> {
+    if !selection_update_is_current(&update) {
+        return Ok(());
+    }
+    let frame = HWND(update.frame as *mut _);
+    // SAFETY: The borrowed frame is revalidated on the Shell STA before a view is used.
+    let Some((view, hwnd)) = (unsafe { find_shell_view(frame) })? else {
+        return Ok(());
+    };
+    if hwnd.0 as isize != update.view {
+        return Ok(());
+    }
+
+    let folder_view: IFolderView = view.cast()?;
+    // SAFETY: The view owns this Shell folder and both interfaces stay on the STA.
+    let folder: IShellFolder = unsafe { folder_view.GetFolder() }?;
+    // SAFETY: The Shell folder remains alive on its originating STA.
+    let Some(child) = (unsafe { resolve_shell_child(&folder, &update.path) })? else {
+        return Ok(());
+    };
+    if selection_update_is_current(&update)
+        // SAFETY: The view HWND is borrowed and used only for this synchronous visibility check.
+        && unsafe { IsWindowVisible(hwnd).as_bool() }
+    {
+        let flags = SVSI_SELECT.0
+            | SVSI_DESELECTOTHERS.0
+            | SVSI_FOCUSED.0
+            | SVSI_ENSUREVISIBLE.0
+            | SVSI_NOTAKEFOCUS.0;
+        // SAFETY: The PIDL stays live and refers to an item of the verified view folder.
+        unsafe { view.SelectItem(child.0, flags as u32) }?;
+    }
+    Ok(())
+}
+
+unsafe fn resolve_shell_child(folder: &IShellFolder, target: &str) -> Result<Option<PidlGuard>> {
+    let path = Path::new(target);
+    let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+        return Ok(None);
+    };
+    if !path.is_absolute() || name.contains('\0') {
+        return Ok(None);
+    }
+    let name: Vec<u16> = name.encode_utf16().chain([0]).collect();
+    let mut child = PidlGuard(std::ptr::null_mut());
+    // SAFETY: The name is terminated, child is a writable local, and the acquired PIDL is owned.
+    unsafe {
+        folder.ParseDisplayName(
+            HWND::default(),
+            None::<&IBindCtx>,
+            PCWSTR(name.as_ptr()),
+            None,
+            &mut child.0,
+            std::ptr::null_mut(),
+        )
+    }?;
+    if child.0.is_null() {
+        return Ok(None);
+    }
+    // SAFETY: The child PIDL was acquired from this folder and stays live for the call.
+    let item: IShellItem = unsafe { SHCreateItemWithParent(None, folder, child.0) }?;
+    // SAFETY: The item is owned on the current STA and the returned path is released by the guard.
+    let item_path = PwstrGuard(unsafe { item.GetDisplayName(SIGDN_FILESYSPATH) }?);
+    // SAFETY: The Shell-provided, NUL-terminated string stays live through the copy.
+    let item_path = unsafe { item_path.0.to_string() }
+        .map_err(|_| Error::from_hresult(HRESULT(0x80070057u32 as i32)))?;
+    // A tab may change folders without changing its frame. Match the resolved filesystem path.
+    Ok(item_path.eq_ignore_ascii_case(target).then_some(child))
+}
+
+struct PidlGuard(*mut windows::Win32::UI::Shell::Common::ITEMIDLIST);
+
+impl Drop for PidlGuard {
+    fn drop(&mut self) {
+        // SAFETY: ParseDisplayName allocates this owned PIDL with the task allocator.
+        unsafe { CoTaskMemFree(Some(self.0.cast())) };
+    }
+}
+
+unsafe fn visible_explorer_tab(frame: HWND) -> Option<HWND> {
+    let mut previous = None;
+    // SAFETY: Win32 validates the borrowed handles and the class name is static and terminated.
+    while let Ok(tab) = unsafe {
+        FindWindowExW(
+            Some(frame),
+            previous,
+            w!("ShellTabWindowClass"),
+            PCWSTR::null(),
+        )
+    } {
+        // SAFETY: Tab is a borrowed HWND; the visibility query retains nothing.
+        if unsafe { IsWindowVisible(tab) }.as_bool() {
+            return Some(tab);
+        }
+        previous = Some(tab);
+    }
+    None
+}
+
+unsafe fn query_shell_view(sp: &IServiceProvider) -> Result<IShellView> {
     // SAFETY: sp is owned on the current STA and QueryService uses the typed Shell interface IID.
     let browser: IShellBrowser = unsafe { sp.QueryService(&SID_STopLevelBrowser) }?;
     // SAFETY: browser remains alive on the same STA and returns an owned view interface.
-    let view: IShellView = unsafe { browser.QueryActiveShellView() }?;
+    unsafe { browser.QueryActiveShellView() }
+}
+
+unsafe fn read_view_selection(view: &IShellView) -> Result<Vec<String>> {
     let folder_view: IFolderView = view.cast()?;
     // SAFETY: folder_view is an owned interface on this STA; the selection flag is valid.
-    let items: IShellItemArray = unsafe { folder_view.Items(SVGIO_SELECTION) }?;
+    let items: IShellItemArray = match unsafe { folder_view.Items(SVGIO_SELECTION) } {
+        Ok(items) => items,
+        // Desktop can report an empty selection as ERROR_NOT_FOUND instead of an empty array.
+        Err(error) if error.code() == HRESULT::from_win32(ERROR_NOT_FOUND.0) => {
+            return Ok(Vec::new());
+        }
+        Err(error) => return Err(error),
+    };
     // SAFETY: items remains owned and local to this STA.
     let n = unsafe { items.GetCount() }?;
     if n == 0 {
@@ -3004,6 +3552,153 @@ mod tests {
         assert!(!accepts_selection_request(3, 4, "OPEN", false));
         assert!(accepts_selection_request(4, 4, "SWITCH", true));
         assert!(!accepts_selection_request(4, 4, "SWITCH", false));
+    }
+
+    #[test]
+    #[ignore = "requires an interactive Windows Explorer desktop"]
+    fn desktop_selection_can_query_the_real_shell_view() -> Result<()> {
+        let apartment = win32::com::StaApartment::initialize()?;
+        let _cache_scope = ShellWindowsCacheScope {
+            _apartment: &apartment,
+        };
+        // SAFETY: Both calls only inspect the borrowed HWND of the active desktop shell.
+        let desktop = unsafe { GetShellWindow() };
+        assert!(matches!(
+            // SAFETY: The HWND is read synchronously and is not retained.
+            unsafe { shell_view_kind(desktop) },
+            Some(ShellViewKind::Desktop)
+        ));
+        // SAFETY: COM interfaces are acquired and used on the initialized STA.
+        let _selection = unsafe { get_shell_selection(desktop) }?;
+        Ok(())
+    }
+
+    #[test]
+    fn shell_neighbor_filter_parses_bounded_extensions() {
+        assert_eq!(parse_extension_filter(""), Some(Vec::new()));
+        assert_eq!(
+            parse_extension_filter(".PNG;.jpg;"),
+            Some(vec![".png".to_owned(), ".jpg".to_owned()])
+        );
+        for invalid in ["png", ".", ".p/g", ".averyveryverylongext", ".png;..\\x"] {
+            assert_eq!(parse_extension_filter(invalid), None, "{invalid}");
+        }
+    }
+
+    #[test]
+    fn shell_neighbor_filter_matches_extensions_and_skips_folders() {
+        let images = [".png".to_owned(), ".jpg".to_owned()];
+        assert!(neighbor_matches_filter(r"C:\missing\a.PNG", &images));
+        assert!(!neighbor_matches_filter(r"C:\missing\a.txt", &images));
+        assert!(!neighbor_matches_filter(r"C:\missing\noext", &images));
+        assert!(neighbor_matches_filter(r"C:\missing\folder", &[]));
+        let dir = std::env::temp_dir().join(format!("ql-neighbor-{}.png", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(!neighbor_matches_filter(dir.to_str().unwrap(), &images));
+        std::fs::remove_dir(&dir).unwrap();
+    }
+
+    #[test]
+    fn shell_neighbor_indices_wrap_once_in_both_directions() {
+        assert_eq!(neighbor_indices(1, 1, 4).collect::<Vec<_>>(), [2, 3, 0]);
+        assert_eq!(neighbor_indices(1, -1, 4).collect::<Vec<_>>(), [0, 3, 2]);
+        assert_eq!(neighbor_indices(0, 1, 1).count(), 0);
+        assert_eq!(neighbor_indices(0, 1, 0).count(), 0);
+    }
+
+    #[test]
+    fn shell_neighbor_rejects_unusable_requests_without_waiting() {
+        let path = br"C:\a.png";
+        let mut out = [0u8; 64];
+        // SAFETY: Inputs and output are live local buffers with matching lengths.
+        let mut call = |frame, delta, filter: &[u8]| unsafe {
+            ql_shell_neighbor(
+                frame,
+                2,
+                3,
+                path.as_ptr(),
+                path.len(),
+                delta,
+                filter.as_ptr(),
+                filter.len(),
+                out.as_mut_ptr(),
+                out.len(),
+            )
+        };
+        let started = Instant::now();
+        assert!(call(0, 1, b"") < 0);
+        assert!(call(1, 0, b"") < 0);
+        // A hidden preview never touches the Shell, whatever the filter.
+        assert!(call(1, 1, b".png") < 0);
+        assert!(started.elapsed() < SHELL_NEIGHBOR_TIMEOUT);
+    }
+
+    #[test]
+    #[ignore = "requires open Explorer windows"]
+    fn explorer_item_indexes_follow_view_order() -> Result<()> {
+        let apartment = win32::com::StaApartment::initialize()?;
+        let _cache_scope = ShellWindowsCacheScope {
+            _apartment: &apartment,
+        };
+        // SAFETY: Probe-only COM calls on the initialized STA.
+        unsafe {
+            let shell_windows = cached_shell_windows()?;
+            for i in 0..shell_windows.Count()? {
+                let Ok(disp) = shell_windows.Item(&VARIANT::from(i)) else {
+                    continue;
+                };
+                let Ok(provider) = disp.cast::<IServiceProvider>() else {
+                    continue;
+                };
+                let Ok(view) = query_shell_view(&provider) else {
+                    continue;
+                };
+                let folder_view: IFolderView = view.cast()?;
+                let folder: IShellFolder = folder_view.GetFolder()?;
+                let n = folder_view.ItemCount(SVGIO_ALLVIEW)?;
+                let ordered: IShellItemArray =
+                    folder_view.Items(_SVGIO(SVGIO_ALLVIEW.0 | SVGIO_FLAG_VIEWORDER.0))?;
+                // find_shell_neighbor walks Item(index); it must match the visible order.
+                for idx in 0..n.min(300) {
+                    let pidl = PidlGuard(folder_view.Item(idx)?);
+                    let by_index: IShellItem = SHCreateItemWithParent(None, &folder, pidl.0)?;
+                    let a = PwstrGuard(by_index.GetDisplayName(SIGDN_PARENTRELATIVEPARSING)?);
+                    let b = PwstrGuard(
+                        ordered
+                            .GetItemAt(idx as u32)?
+                            .GetDisplayName(SIGDN_PARENTRELATIVEPARSING)?,
+                    );
+                    assert_eq!(
+                        a.0.to_string().ok(),
+                        b.0.to_string().ok(),
+                        "view {i} index {idx}"
+                    );
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn shell_child_resolution_rejects_same_name_in_another_folder() -> Result<()> {
+        let _apartment = win32::com::StaApartment::initialize()?;
+        let folder_path = env!("CARGO_MANIFEST_DIR");
+        let folder_name: Vec<u16> = folder_path.encode_utf16().chain([0]).collect();
+        // SAFETY: The folder path is NUL terminated and the Shell item stays on this STA.
+        let item: IShellItem = unsafe {
+            SHCreateItemFromParsingName(PCWSTR(folder_name.as_ptr()), None::<&IBindCtx>)
+        }?;
+        // SAFETY: The existing folder item and static handler ID stay alive for the binding.
+        let folder: IShellFolder =
+            unsafe { item.BindToHandler(None::<&IBindCtx>, &BHID_SFObject) }?;
+        let target = Path::new(folder_path).join("Cargo.toml");
+        let other = Path::new(folder_path).join("other").join("Cargo.toml");
+        // SAFETY: Both lookups use the same owned Shell folder and run on its originating STA.
+        unsafe {
+            assert!(resolve_shell_child(&folder, target.to_str().unwrap())?.is_some());
+            assert!(resolve_shell_child(&folder, other.to_str().unwrap())?.is_none());
+        }
+        Ok(())
     }
 
     #[test]

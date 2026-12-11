@@ -53,6 +53,7 @@ public sealed record NativeIntent(PreviewIntent Intent, IReadOnlyList<string> Pa
 {
     public string? PrimaryPath => Paths.Count > 0 ? Paths[0] : null;
     public nint SourceWindowHandle { get; init; }
+    public nint SourceViewHandle { get; init; }
 
     /// <summary>
     /// Parse the tab-delimited line the native callback emits, e.g. "OPEN\tC:\a.png\tC:\b.png".
@@ -75,18 +76,25 @@ public sealed record NativeIntent(PreviewIntent Intent, IReadOnlyList<string> Pa
             _ => null,
         };
         if (intent is null) return null;
-        nint sourceWindow = 0;
-        const string windowPrefix = "<hwnd=";
-        if (intent is PreviewIntent.Open or PreviewIntent.Switch
-            && parts.Length > 1
-            && parts[1].StartsWith(windowPrefix, StringComparison.Ordinal)
-            && parts[1].EndsWith('>')
-            && nuint.TryParse(parts[1].AsSpan(windowPrefix.Length, parts[1].Length - windowPrefix.Length - 1),
-                NumberStyles.None, CultureInfo.InvariantCulture, out nuint handle))
-        {
-            sourceWindow = unchecked((nint)handle);
-        }
         var paths = parts.Skip(1).Where(p => p.Length > 0 && !p.StartsWith('<')).ToArray();
-        return new NativeIntent(intent.Value, paths) { SourceWindowHandle = sourceWindow };
+        var result = new NativeIntent(intent.Value, paths);
+        if (intent is PreviewIntent.Open or PreviewIntent.Switch)
+        {
+            result = result with
+            {
+                SourceWindowHandle = ReadHandle(parts, 1, "<hwnd="),
+                SourceViewHandle = ReadHandle(parts, 2, "<view="),
+            };
+        }
+        return result;
     }
+
+    private static nint ReadHandle(string[] parts, int index, string prefix)
+        => index < parts.Length
+            && parts[index].StartsWith(prefix, StringComparison.Ordinal)
+            && parts[index].EndsWith('>')
+            && nuint.TryParse(parts[index].AsSpan(prefix.Length, parts[index].Length - prefix.Length - 1),
+                NumberStyles.None, CultureInfo.InvariantCulture, out nuint handle)
+            ? unchecked((nint)handle)
+            : 0;
 }

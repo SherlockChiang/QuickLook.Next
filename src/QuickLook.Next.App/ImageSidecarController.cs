@@ -172,17 +172,7 @@ internal sealed class ImageSidecarController
     }
 
     public string? GetRelativePath(string currentPath, int delta)
-    {
-        if (_siblingPaths.Length == 0 || string.IsNullOrWhiteSpace(currentPath))
-            return null;
-
-        int index = Array.FindIndex(_siblingPaths, p => string.Equals(p, currentPath, StringComparison.OrdinalIgnoreCase));
-        if (index < 0)
-            return null;
-
-        int next = (index + delta + _siblingPaths.Length) % _siblingPaths.Length;
-        return _siblingPaths[next];
-    }
+        => ImageFilmstripPlanner.GetRelativePath(_siblingPaths, currentPath, delta);
 
     public string? NextPathAfterDelete(string currentPath)
     {

@@ -72,6 +72,9 @@ public sealed partial class MainWindow : Window
     private ShellBrokerSupervisor? _shellBroker;
     private readonly Dictionary<string, PreviewHostOwner> _requestHosts = new(StringComparer.Ordinal);
     private PreviewKeyboardHook? _previewKeyboardHook;
+    private int? _siblingLookupGeneration;
+    private nint _previewShellFrame;
+    private nint _previewShellView;
     private UiThreadWatchdog? _uiWatchdog;
     private readonly PreviewSession _previewSession = new();
     private readonly CancellationTokenSource _lifetimeCts = new();
@@ -121,6 +124,7 @@ public sealed partial class MainWindow : Window
         ".png", ".jpg", ".jpeg", ".jpe", ".gif", ".bmp", ".dib", ".tif", ".tiff", ".webp", ".ico",
         ".heic", ".heif", ".avif", ".jxl", ".svg",
     };
+    private static readonly string ImageExtensionFilter = string.Join(';', ImageExtensions);
     private static readonly IReadOnlyDictionary<int, string> ExposureProgramResourceKeys = new Dictionary<int, string>
     {
         [0] = "ImageMetadataValueNotDefined",
@@ -397,6 +401,7 @@ public sealed partial class MainWindow : Window
             ShouldHandleSpaceAsPreviewClose,
             ClosePreviewFromKeyboard,
             TryHandlePreviewWindowEscape,
+            key => TryHandlePreviewNavigation(key, modifierDown: false),
             OnWindowMouseWheel);
         PreviewRoot.SizeChanged += OnRootSizeChanged;
         AnimatedImagePreviewRoot.SizeChanged += OnAnimatedImageRootSizeChanged;
@@ -825,6 +830,8 @@ public sealed partial class MainWindow : Window
             PreviewNavigationSource source = intent.Intent == PreviewIntent.Open
                 ? PreviewNavigationSource.ExplorerOpen
                 : PreviewNavigationSource.ExplorerSwitch;
+            _previewShellFrame = intent.SourceWindowHandle;
+            _previewShellView = intent.SourceViewHandle;
             _previewDisplayTracker.Track(intent.SourceWindowHandle, usePrimaryFallback: !isExplorerSwitch);
             await PreviewPathAsync(path, source, receivedAt: receivedAt);
         }
@@ -3550,23 +3557,83 @@ public sealed partial class MainWindow : Window
         }
 
         if (e.ClickedItem is ImageFilmstripItem item)
-            await PreviewImagePathAsync(item.Path);
+            await PreviewSiblingPathAsync(item.Path, imagesOnly: true);
     }
 
-    private async Task NavigateImageSiblingAsync(int delta)
+    private Task NavigateImageSiblingAsync(int delta) => NavigateSiblingAsync(delta, imagesOnly: true);
+
+    private async Task NavigateSiblingAsync(int delta, bool imagesOnly)
     {
         string? currentPath = _previewSession.ActivePath;
-        if (string.IsNullOrWhiteSpace(currentPath))
+        if (string.IsNullOrWhiteSpace(currentPath) || _currentArchiveEntryHandoff is not null)
             return;
 
-        string? nextPath = _imageSidecarController?.GetRelativePath(currentPath, delta);
-        if (string.IsNullOrWhiteSpace(nextPath))
+        int generation = _previewSession.Generation;
+        if (_siblingLookupGeneration == generation)
             return;
+        _siblingLookupGeneration = generation;
+        CancellationToken token = CurrentPreviewToken;
+        nint shellFrame = _previewShellFrame;
+        nint shellView = _previewShellView;
+        nint previewWindow = WinRT.Interop.WindowNative.GetWindowHandle(this);
+        try
+        {
+            // A preview opened from Explorer or the desktop follows that view's sort and grouping,
+            // so preview arrows and Explorer arrows agree. The native lookup also selects the item.
+            if (shellFrame != 0 && shellView != 0)
+            {
+                ShellNeighborResult shell = await Task.Run(() => _native.FindShellNeighbor(
+                    shellFrame, shellView, previewWindow, currentPath, delta,
+                    imagesOnly ? ImageExtensionFilter : ""), token);
+                if (!IsSiblingNavigationCurrent(generation, token, currentPath)
+                    || shell.Status == ShellNeighborStatus.None)
+                {
+                    return;
+                }
+                if (shell is { Status: ShellNeighborStatus.Found, Path: { } shellPath })
+                {
+                    await PreviewSiblingPathAsync(shellPath, imagesOnly, syncShellSelection: false);
+                    return;
+                }
+            }
 
-        await PreviewImagePathAsync(nextPath);
+            // Without a Shell view, fall back to the filmstrip or the name-sorted folder listing.
+            string? nextPath = imagesOnly ? _imageSidecarController?.GetRelativePath(currentPath, delta) : null;
+            string? folder = Path.GetDirectoryName(currentPath);
+            if (nextPath is null && !string.IsNullOrEmpty(folder))
+            {
+                nextPath = await Task.Run(() =>
+                {
+                    var listing = _folderListingCache.Get(folder);
+                    if (listing is null)
+                        return null;
+                    string[] siblings = ImageFilmstripPlanner.BuildSiblingPaths(
+                        listing, imagesOnly ? IsImagePath : static _ => true, listing.Items.Length);
+                    return ImageFilmstripPlanner.GetRelativePath(siblings, currentPath, delta);
+                }, token);
+            }
+            if (nextPath is not null && IsSiblingNavigationCurrent(generation, token, currentPath))
+                await PreviewSiblingPathAsync(nextPath, imagesOnly);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+        }
+        catch (Exception ex)
+        {
+            DiagLog.Write("App", "preview sibling navigation failed: " + ex.Message);
+        }
+        finally
+        {
+            if (_siblingLookupGeneration == generation)
+                _siblingLookupGeneration = null;
+        }
     }
 
-    private async Task PreviewImagePathAsync(string path)
+    private bool IsSiblingNavigationCurrent(int generation, CancellationToken token, string originPath)
+        => IsPreviewGenerationCurrent(generation, token)
+            && string.Equals(_previewSession.ActivePath, originPath, StringComparison.OrdinalIgnoreCase);
+
+    private async Task PreviewSiblingPathAsync(string path, bool imagesOnly, bool syncShellSelection = true)
     {
         if (string.IsNullOrWhiteSpace(path)
             || _previewSession.IsCurrentPath(path))
@@ -3574,7 +3641,13 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        _imageSidecarController?.SelectCurrent(path);
+        if (imagesOnly)
+            _imageSidecarController?.SelectCurrent(path);
+        if (syncShellSelection)
+        {
+            _native.SyncShellSelection(_previewShellFrame, _previewShellView,
+                WinRT.Interop.WindowNative.GetWindowHandle(this), path);
+        }
         await PreviewWindowPathAsync(path);
     }
 
@@ -3704,23 +3777,13 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        bool imagePreviewVisible =
-            (_rasterPresenter?.HasSurface == true && PreviewRoot.Visibility == Visibility.Visible)
-            || (_animatedImagePresenter?.HasImage == true && AnimatedImagePreviewRoot.Visibility == Visibility.Visible);
-
-        PreviewNavigationAction navigationAction = PreviewNavigationPolicy.Resolve(
-            pdfVisible: pdfPreviewVisible,
-            imagePreviewVisible,
-            modifierDown,
-            ToPreviewNavigationKey(e.Key));
-        if (navigationAction is PreviewNavigationAction.PreviousPdfPage or PreviewNavigationAction.NextPdfPage
-            && TryExecutePreviewNavigation(navigationAction))
+        if (TryHandlePreviewNavigation(e.Key, modifierDown))
         {
             e.Handled = true;
             return;
         }
 
-        if (!imagePreviewVisible)
+        if (!IsImagePreviewVisible())
             return;
 
         if (e.Key == Windows.System.VirtualKey.Home
@@ -3757,14 +3820,27 @@ public sealed partial class MainWindow : Window
             else
                 _rasterPresenter?.PanBy(x, y);
             e.Handled = true;
-            return;
         }
+    }
 
-        if (navigationAction is PreviewNavigationAction.PreviousImage or PreviewNavigationAction.NextImage
-            && TryExecutePreviewNavigation(navigationAction))
-        {
-            e.Handled = true;
-        }
+    private bool IsImagePreviewVisible()
+        => (_rasterPresenter?.HasSurface == true && PreviewRoot.Visibility == Visibility.Visible)
+            || (_animatedImagePresenter?.HasImage == true && AnimatedImagePreviewRoot.Visibility == Visibility.Visible);
+
+    private bool TryHandlePreviewNavigation(Windows.System.VirtualKey key, bool modifierDown)
+    {
+        PreviewNavigationKey navigationKey = ToPreviewNavigationKey(key);
+        if (navigationKey == PreviewNavigationKey.Other || !IsPreviewActiveForClose() || _isModalDialogOpen)
+            return false;
+        if (TextSearchBar.Visibility == Visibility.Visible || PdfSearchBar.Visibility == Visibility.Visible)
+            return false;
+
+        return TryExecutePreviewNavigation(PreviewNavigationPolicy.Resolve(
+            PdfScrollViewer.Visibility == Visibility.Visible,
+            IsImagePreviewVisible(),
+            modifierDown,
+            navigationKey,
+            fileNavigationAvailable: _previewSession.ActivePath is not null && _currentArchiveEntryHandoff is null));
     }
 
     private bool TryExecutePreviewNavigation(PreviewNavigationAction action)
@@ -3780,6 +3856,12 @@ public sealed partial class MainWindow : Window
                 return true;
             case PreviewNavigationAction.NextImage:
                 _ = NavigateImageSiblingAsync(1);
+                return true;
+            case PreviewNavigationAction.PreviousFile:
+                _ = NavigateSiblingAsync(-1, imagesOnly: false);
+                return true;
+            case PreviewNavigationAction.NextFile:
+                _ = NavigateSiblingAsync(1, imagesOnly: false);
                 return true;
             default:
                 return false;
@@ -4525,13 +4607,16 @@ public sealed partial class MainWindow : Window
         ErrorPanel.Visibility = Visibility.Collapsed;
         PreviewContentHost.Opacity = 1;
         PreviewContentHost.IsHitTestVisible = true;
+        _native.SetPreviewVisible(false);
+        _windowController.RestoreShellFocusIfOwned(_previewShellFrame);
+        _previewShellFrame = 0;
+        _previewShellView = 0;
         try { GetAppWindow().Hide(); }
         catch { _windowController.Hide(); }
         ExitFullscreen();
         _windowController.ReleaseTopmost();
         _previewVisible = false;
         SetBackgroundEfficiency(enabled: true);
-        _native.SetPreviewVisible(false);
     }
 
     private void SetBackgroundEfficiency(bool enabled)

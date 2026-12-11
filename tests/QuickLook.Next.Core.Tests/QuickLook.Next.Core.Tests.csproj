@@ -40,6 +40,10 @@
              Link="AppModel\DuplicateOpenCloseGuard.cs" />
     <Compile Include="..\..\src\QuickLook.Next.App\PreviewNavigationPolicy.cs"
              Link="AppModel\PreviewNavigationPolicy.cs" />
+    <Compile Include="..\..\src\QuickLook.Next.App\ImageFilmstripPlanner.cs"
+             Link="AppModel\ImageFilmstripPlanner.cs" />
+    <Compile Include="..\..\src\QuickLook.Next.App\ShellNeighborResult.cs"
+             Link="AppModel\ShellNeighborResult.cs" />
     <Compile Include="..\..\src\QuickLook.Next.App\PreviewWindowPolicy.cs"
              Link="AppModel\PreviewWindowPolicy.cs" />
     <Compile Include="..\..\src\QuickLook.Next.App\PdfTextController.cs"

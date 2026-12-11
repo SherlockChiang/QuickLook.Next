@@ -29,7 +29,7 @@ so new keys can be added against the same contract instead of reverse-engineerin
 | Input | Explorer owns keyboard focus | Preview window owns keyboard focus |
 | --- | --- | --- |
 | Space | Hook toggles the preview: close when visible, open otherwise (`WM_QL_PREVIEW` / `WM_QL_CLOSE`) | `ClosePreviewFromKeyboard` unless the focused element uses Space |
-| Arrow keys | Delayed selection switch: generation-checked 80 ms timer re-reads the Explorer selection (`WM_QL_SWITCH_DELAYED`) | PDF Left/Up and Right/Down move by whole pages; image Left/Right moves between neighboring files; other previews retain their local list/scroll behavior |
+| Arrow keys | Delayed selection switch: generation-checked 80 ms timer re-reads the active Explorer tab or desktop selection (`WM_QL_SWITCH_DELAYED`) | PDF Left/Up and Right/Down move by whole pages; all four arrows navigate neighboring images in image previews and neighboring files in other previews when the focused control leaves the key unhandled |
 | Page Up / Page Down | — | PDF previous/next page |
 | Mouse click on an Explorer item | Delayed selection switch (`mouse_proc`) | Ownership transfer to the preview window |
 | Esc | Close a visible preview (`WM_QL_CLOSE`) unless an Explorer text input has focus | WinUI controls/search bars dismiss themselves first; the root event or HWND-only focus fallback calls `TryHandlePreviewWindowEscape` |
@@ -41,10 +41,10 @@ so new keys can be added against the same contract instead of reverse-engineerin
 
 ## Guardrails
 
-- Hook-driven keys require no modifiers, suppress text inputs
+- Hook-driven keys require no modifiers, suppress Shell text inputs
   (`foreground_text_input_active` class check for Edit/RichEdit on the foreground window's
   focus), and — except F5/F11 — additionally require Explorer to be the foreground
-  window. The hook never emits Esc close outside Explorer: Win32 class names do not identify
+  window or the desktop Shell view. The hook never emits Esc close outside those views: Win32 class names do not identify
   text input focus inside XAML. Preview-window Esc is owned by the App: XAML routes control
   dismissal, while `PreviewKeyboardHook` handles HWND-only focus after image transitions. A
   handled HWND Esc is consumed (including repeats) so it cannot dismiss both search and preview.
@@ -57,10 +57,21 @@ so new keys can be added against the same contract instead of reverse-engineerin
 - Duplicate close intents (hook and window key handling can both fire for one physical key)
   are deduplicated by `_keyboardCloseQueued` and the duplicate open/close reveal guard in
   `MainWindow`.
-- PDF page keys are also observed from the nested `ScrollViewer` after its class handling so
-  page navigation remains available when the document surface owns element focus. Image repeats
-  resolve from `PreviewSession.ActivePath`, allowing each new key repeat to supersede an in-flight
-  sibling preview instead of reopening the same file.
+- PDF page keys are also observed from the nested `ScrollViewer` after its class handling. The
+  window subclass routes bare navigation keys when the top-level HWND owns focus. Repeats
+  resolve from `PreviewSession.ActivePath`; one lookup per preview generation is in flight.
+- Preview-owned sibling navigation follows the source Shell view's display order (its sort,
+  grouping and folders) when the preview came from Explorer or the desktop, so preview arrows
+  and Explorer arrows agree. `ql_shell_neighbor` walks `IFolderView::Item` indices on the Shell
+  STA, which match `SVGIO_FLAG_VIEWORDER` (checked by an ignored live test), and selects the
+  result in that view. Image previews skip non-image items. The lookup is bounded to 20,000
+  view items and 600 ms; when the view cannot answer, navigation falls back to the loaded
+  filmstrip or the bounded name-sorted folder listing, so the first arrow can work before the
+  filmstrip appears.
+- Other preview-owned selection changes, such as filmstrip clicks, also select and focus the
+  file within the original Shell view. Shell selection changes apply only while the preview
+  owns foreground focus and the same Shell view is still active. Closing a foreground preview
+  returns focus to its source window if it is still visible.
 
 ## Code pointers
 
