@@ -70,6 +70,7 @@ QuickLook Next 是快速、原生的 Windows 文件预览工具。WinUI 3 界面
 | 文件夹 | 有安全数量限制的目录列表和按优先级加载的缩略图 |
 
 部分格式依赖 Windows 可选解码器。Office 预览不会运行 Microsoft Office、宏、公式重算、嵌入脚本或浏览器引擎，因此复杂文档的版式可能与 Office 本身不同。
+旧版二进制 Office 文件（`.doc`、`.xls`、`.ppt`）只显示文件信息。另存为 `.docx`、`.xlsx` 或 `.pptx` 后即可预览内容。
 
 ## 云端文件
 

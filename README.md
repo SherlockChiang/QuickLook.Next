@@ -72,6 +72,7 @@ Space keeps its normal behavior when focus is inside a text field, button, list 
 | Folders | Bounded directory listings with safe, prioritized thumbnail loading |
 
 Some formats depend on optional Windows codecs. Office previews do not run Microsoft Office, macros, formula recalculation, embedded scripts, or a browser engine, so exact layout fidelity varies with document complexity.
+Legacy binary Office files (`.doc`, `.xls`, and `.ppt`) show file information. For a content preview, save them as `.docx`, `.xlsx`, or `.pptx`.
 
 ## Cloud Files
 
