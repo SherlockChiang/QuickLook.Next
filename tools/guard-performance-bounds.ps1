@@ -161,7 +161,13 @@ Require-Pattern $nativeLibrary 'MAX_ANIMATED_FRAME_BYTES:\s*usize\s*=\s*64\s*\*\
 Require-Pattern $nativeLibrary 'PngDecoder::new[\s\S]*is_apng\(\)[\s\S]*\.apng\(\)' `
     "APNG playback must use the bounded native animation pipeline."
 Require-Pattern $nativeLibrary 'MAX_IMAGE_RASTER_DIMENSION:\s*u32\s*=\s*2048' `
-    "Static HANDLE image rasters must remain capped at 2048 pixels."
+    "Static HANDLE image rasters must keep a 2048 default box and 2048x2048 pixel budget."
+Require-Pattern $nativeLibrary 'MAX_IMAGE_RASTER_EDGE:\s*u32\s*=\s*8192;\s*const MAX_IMAGE_RASTER_PIXELS:\s*u64\s*=\s*MAX_IMAGE_RASTER_DIMENSION as u64 \* MAX_IMAGE_RASTER_DIMENSION as u64;' `
+    "Static rasters may use one edge up to 8192 only within the 2048x2048 pixel budget."
+Require-Pattern $nativeLibrary 'fn raster_scale_within_budget\([\s\S]*MAX_IMAGE_RASTER_PIXELS as f64 / pixels[\s\S]*raster_dimensions_within_budget\(rounded\.0, rounded\.1\)[\s\S]*fn raster_dimensions_within_budget\([\s\S]*<= MAX_IMAGE_RASTER_PIXELS' `
+    "Static raster sizing must shrink to and validate the pixel budget after rounding."
+Require-Pattern (Join-Path $Root 'src\QuickLook.Next.Core\PreviewRasterBudget.cs') 'MaxEdge = 8192;[\s\S]*MaxPixels = \(long\)DefaultBoxEdge \* DefaultBoxEdge;' `
+    "Managed static raster bounds must mirror the native edge and pixel budget."
 Require-Pattern $nativeLibrary 'MAX_NATIVE_IMAGE_DECODE_PEAK_BYTES:\s*u64\s*=\s*896\s*\*\s*1024\s*\*\s*1024' `
     "Static native image decode must retain its 896 MiB peak decoded-byte budget."
 Require-Pattern $nativeLibrary 'fn checked_native_image_decode_peak_bytes\([\s\S]*source_pixels\.checked_mul\(decoded_bytes_per_pixel\)[\s\S]*Some\(5 \| 7\) => 3[\s\S]*resize_native_bytes[\s\S]*target_rgba_bytes[\s\S]*checked_add\(target_rgba_bytes\)[\s\S]*DynamicImage::from_decoder\(decoder\)' `

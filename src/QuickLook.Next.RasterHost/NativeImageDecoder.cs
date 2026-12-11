@@ -34,12 +34,11 @@ internal static class NativeImageDecoder
     private const int WaveformChannelCount = 3;
     private const int WaveformDensityBytes =
         ImageWaveformBuilder.ScopeWidth * ImageWaveformBuilder.ScopeHeight * WaveformChannelCount;
-    private const int MaxPreviewRasterDimension = 2048;
     private const int MaxSystemFailureNativeFallbackDimension = 1600;
-    private const int MaxDecodedImageBytes = HeaderBytes + (MaxPreviewRasterDimension * MaxPreviewRasterDimension * 4);
+    private const int MaxDecodedImageBytes = HeaderBytes + PreviewRasterBudget.MaxBgraBytes;
     private const int MaxDecodedImageWithWaveformBytes =
         WaveformHeaderBytes
-        + (MaxPreviewRasterDimension * MaxPreviewRasterDimension * 4)
+        + PreviewRasterBudget.MaxBgraBytes
         + WaveformDensityBytes;
     private const long MaxInputImageBytes = 256L * 1024 * 1024;
     private const long MaxNativeFallbackAfterSystemFailureBytes = 16L * 1024 * 1024;
@@ -507,8 +506,9 @@ internal static class NativeImageDecoder
         uint decodeMsRaw = BinaryPrimitives.ReadUInt32LittleEndian(buffer.AsSpan(16, 4));
         uint resizeMsRaw = BinaryPrimitives.ReadUInt32LittleEndian(buffer.AsSpan(20, 4));
         uint convertMsRaw = BinaryPrimitives.ReadUInt32LittleEndian(buffer.AsSpan(24, 4));
-        if (widthRaw is 0 or > MaxPreviewRasterDimension
-            || heightRaw is 0 or > MaxPreviewRasterDimension
+        if (widthRaw is 0 or > PreviewRasterBudget.MaxEdge
+            || heightRaw is 0 or > PreviewRasterBudget.MaxEdge
+            || !PreviewRasterBudget.IsValid((int)widthRaw, (int)heightRaw)
             || originalWidthRaw is 0 or > int.MaxValue
             || originalHeightRaw is 0 or > int.MaxValue
             || decodeMsRaw > int.MaxValue

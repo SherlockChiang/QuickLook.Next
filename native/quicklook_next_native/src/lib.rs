@@ -1523,7 +1523,12 @@ impl Drop for PwstrGuard {
 // Output layout: [w:u32 LE][h:u32 LE][orig_w:u32 LE][orig_h:u32 LE]
 // [decode_ms:u32 LE][resize_ms:u32 LE][convert_ms:u32 LE][premultiplied BGRA bytes].
 
+/// Default target box side, and the side of the square static-raster pixel budget.
 const MAX_IMAGE_RASTER_DIMENSION: u32 = 2048;
+/// Long or wide images may use a longer edge, still within the same pixel and byte budget.
+const MAX_IMAGE_RASTER_EDGE: u32 = 8192;
+const MAX_IMAGE_RASTER_PIXELS: u64 =
+    MAX_IMAGE_RASTER_DIMENSION as u64 * MAX_IMAGE_RASTER_DIMENSION as u64;
 const IMAGE_PACKET_HEADER_BYTES: usize = 28;
 const IMAGE_WAVEFORM_WIDTH: u32 = 192;
 const IMAGE_WAVEFORM_HEIGHT: u32 = 96;
@@ -2269,17 +2274,48 @@ fn native_image_target_dimensions(
     } else {
         MAX_IMAGE_RASTER_DIMENSION
     };
-    let target_width = target_width.clamp(1, MAX_IMAGE_RASTER_DIMENSION);
-    let target_height = target_height.clamp(1, MAX_IMAGE_RASTER_DIMENSION);
-    let scale = if width > target_width || height > target_height {
-        (target_width as f64 / width as f64).min(target_height as f64 / height as f64)
-    } else {
-        1.0
-    };
+    let (_, width, height) =
+        raster_scale_within_budget(width as f64, height as f64, target_width, target_height);
+    (width, height)
+}
+
+/// Fit a source into the target box without enlarging it, then shrink further if needed to stay
+/// within the static raster pixel budget. Returns the scale and the output dimensions.
+fn raster_scale_within_budget(
+    width: f64,
+    height: f64,
+    target_width: u32,
+    target_height: u32,
+) -> (f64, u32, u32) {
+    let target_width = target_width.clamp(1, MAX_IMAGE_RASTER_EDGE);
+    let target_height = target_height.clamp(1, MAX_IMAGE_RASTER_EDGE);
+    let mut scale = (target_width as f64 / width)
+        .min(target_height as f64 / height)
+        .min(1.0);
+    let pixels = width * height * scale * scale;
+    if pixels > MAX_IMAGE_RASTER_PIXELS as f64 {
+        scale *= (MAX_IMAGE_RASTER_PIXELS as f64 / pixels).sqrt();
+    }
+    let rounded = (
+        ((width * scale).round() as u32).max(1),
+        ((height * scale).round() as u32).max(1),
+    );
+    if raster_dimensions_within_budget(rounded.0, rounded.1) {
+        return (scale, rounded.0, rounded.1);
+    }
+    // Rounding up both edges can cross the budget; flooring keeps the product inside it.
     (
-        ((width as f64 * scale).round() as u32).max(1),
-        ((height as f64 * scale).round() as u32).max(1),
+        scale,
+        ((width * scale).floor() as u32).max(1),
+        ((height * scale).floor() as u32).max(1),
     )
+}
+
+/// Static rasters may have one long edge, but never exceed the square pixel budget.
+fn raster_dimensions_within_budget(width: u32, height: u32) -> bool {
+    (1..=MAX_IMAGE_RASTER_EDGE).contains(&width)
+        && (1..=MAX_IMAGE_RASTER_EDGE).contains(&height)
+        && u64::from(width) * u64::from(height) <= MAX_IMAGE_RASTER_PIXELS
 }
 
 #[derive(Clone, Copy)]
@@ -2766,13 +2802,12 @@ fn decode_svg_bgra_bytes_timed_internal(
     } else {
         MAX_IMAGE_RASTER_DIMENSION
     };
-    let target_width = target_width.clamp(1, MAX_IMAGE_RASTER_DIMENSION);
-    let target_height = target_height.clamp(1, MAX_IMAGE_RASTER_DIMENSION);
-    let scale = (target_width as f64 / original.width() as f64)
-        .min(target_height as f64 / original.height() as f64)
-        .min(1.0);
-    let width = ((original.width() as f64 * scale).round() as u32).max(1);
-    let height = ((original.height() as f64 * scale).round() as u32).max(1);
+    let (scale, width, height) = raster_scale_within_budget(
+        original.width() as f64,
+        original.height() as f64,
+        target_width,
+        target_height,
+    );
 
     let resize_start = Instant::now();
     let mut pixmap = resvg::tiny_skia::Pixmap::new(width, height)?;
@@ -3771,6 +3806,63 @@ mod tests {
         assert!(!should_skip_native_image_decode(8_000, 6_000));
         assert!(should_skip_native_image_decode(8_001, 6_000));
         assert!(should_skip_native_image_decode(0, 6_000));
+    }
+
+    #[test]
+    fn static_raster_target_keeps_fit_boxes_and_lets_long_images_use_the_pixel_budget() {
+        // Window-sized boxes and the default box keep their previous fit-inside results.
+        assert_eq!(
+            native_image_target_dimensions(6000, 4000, 1074, 738),
+            (1074, 716)
+        );
+        assert_eq!(
+            native_image_target_dimensions(4000, 3000, 0, 0),
+            (2048, 1536)
+        );
+        assert_eq!(native_image_target_dimensions(800, 600, 0, 0), (800, 600));
+        // A tall screenshot fits a large box up to the long-edge cap.
+        assert_eq!(
+            native_image_target_dimensions(
+                1080,
+                20_000,
+                MAX_IMAGE_RASTER_EDGE,
+                MAX_IMAGE_RASTER_EDGE
+            ),
+            (442, 8192)
+        );
+        // Rounding both edges up would cross the pixel budget; the result is floored instead.
+        assert_eq!(
+            native_image_target_dimensions(
+                1080,
+                6000,
+                MAX_IMAGE_RASTER_EDGE,
+                MAX_IMAGE_RASTER_EDGE
+            ),
+            (868, 4827)
+        );
+        for (width, height) in [
+            (1, 100_000),
+            (100_000, 1),
+            (9000, 9000),
+            (2049, 2049),
+            (50_000, 3),
+        ] {
+            let (w, h) =
+                native_image_target_dimensions(width, height, MAX_IMAGE_RASTER_EDGE, u32::MAX);
+            assert!(
+                raster_dimensions_within_budget(w, h),
+                "{width}x{height} -> {w}x{h}"
+            );
+        }
+    }
+
+    #[test]
+    fn static_raster_dimensions_allow_one_long_edge_within_the_square_budget() {
+        assert!(raster_dimensions_within_budget(2048, 2048));
+        assert!(raster_dimensions_within_budget(512, 8192));
+        assert!(!raster_dimensions_within_budget(513, 8192));
+        assert!(!raster_dimensions_within_budget(1, 8193));
+        assert!(!raster_dimensions_within_budget(0, 1));
     }
 
     #[test]

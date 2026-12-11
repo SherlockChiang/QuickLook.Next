@@ -109,6 +109,7 @@ public sealed partial class MainWindow : Window
     private readonly HdrDisplayCapabilityTracker _hdrDisplayCapability = new();
     private bool _hdrDisplayTrackingAttached;
     private CancellationTokenSource? _hdrDisplayRerenderCts;
+    private CancellationTokenSource? _imageDecodeUpgradeCts;
     private readonly ImageDisplayRefreshState _imageDisplayRefresh = new();
 
     private static readonly string[] ByteSizeFormatResourceKeys =
@@ -331,6 +332,7 @@ public sealed partial class MainWindow : Window
             () => (IsHighContrast, _uiSettings.GetColorValue(UIColorType.Background), _uiSettings.GetColorValue(UIColorType.Foreground)),
             LoadOfficeLayoutImageAsync);
         _rasterPresenter = new RasterPreviewPresenter(PreviewRoot, RasterFallbackImage, ImageZoomText);
+        _rasterPresenter.ZoomChanged += ScheduleImageDecodeUpgrade;
         _imageWaveformPresenter = new ImageWaveformPresenter(ImageWaveformPanel, ImageWaveformImage);
         _animatedImagePresenter = new AnimatedImagePreviewPresenter(
             AnimatedImagePreviewRoot,
@@ -1745,8 +1747,64 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private void OnImageRefreshFailed(PreviewImageRefreshError error)
+    // The first surface is decoded for the window. Zooming past its pixels re-renders the same
+    // retained image object into a larger box, within the static raster budget, once per request.
+    private void ScheduleImageDecodeUpgrade()
     {
+        if (!_previewVisible
+            || _previewRevealPending
+            || _supervisor?.ImageRefreshSupported != true
+            || _rasterPresenter?.LargerDecodeTarget(WindowDpiScale) is null
+            || !string.Equals(_currentProbe?.Kind, "image", StringComparison.OrdinalIgnoreCase)
+            || _previewSession.CurrentRequestId is not { } requestId)
+        {
+            return;
+        }
+
+        _imageDecodeUpgradeCts?.Cancel();
+        var cts = CancellationTokenSource.CreateLinkedTokenSource(CurrentPreviewToken, _lifetimeCts.Token);
+        _imageDecodeUpgradeCts = cts;
+        _ = UpgradeImageDecodeAsync(requestId, cts);
+    }
+
+    private async Task UpgradeImageDecodeAsync(string requestId, CancellationTokenSource cts)
+    {
+        try
+        {
+            // Let wheel and key repeats settle so one decode follows a zoom gesture.
+            await Task.Delay(150, cts.Token);
+            if (!_previewSession.IsCurrentRequest(requestId)
+                || !_previewVisible || _previewRevealPending
+                || PreviewRoot.Visibility != Visibility.Visible
+                || _supervisor is not { } supervisor
+                || _rasterPresenter?.LargerDecodeTarget(WindowDpiScale) is not { } target)
+            {
+                return;
+            }
+
+            PreviewImageRefresh? refresh = _imageDisplayRefresh.RequestLargerDecode(
+                requestId, target.Width, target.Height);
+            if (refresh is null)
+                return;
+            DiagLog.Write("App", $"image decode upgrade requested; request={requestId}; target={target.Width}x{target.Height}; generation={refresh.ImageGeneration}");
+            await supervisor.RefreshImageAsync(refresh, cts.Token);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex)
+        {
+            DiagLog.Write("App", "image decode upgrade failed: " + ex.Message);
+        }
+        finally
+        {
+            if (ReferenceEquals(_imageDecodeUpgradeCts, cts))
+                _imageDecodeUpgradeCts = null;
+            cts.Dispose();
+        }
+    }
+
+    private void OnImageRefreshFailed(PreviewImageRefreshError error)    {
         DiagLog.Write("App", $"image display refresh failed; request={error.RequestId}; generation={error.ImageGeneration}");
         ReleaseImageRefresh(error.RequestId, error.ImageGeneration);
     }

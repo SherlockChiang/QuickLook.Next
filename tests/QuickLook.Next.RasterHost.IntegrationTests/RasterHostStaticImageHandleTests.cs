@@ -525,6 +525,120 @@ public sealed class RasterHostStaticImageHandleTests
     }
 
     [Fact]
+    public async Task Zoom_refresh_decodes_a_long_image_past_the_window_box_within_the_pixel_budget()
+    {
+        const int SourceWidth = 200;
+        const int SourceHeight = 9000;
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        string pipeName = $"quicklook_next_raster_long_test_{Environment.ProcessId}_{RandomNumberGenerator.GetHexString(16)}";
+        string token = RandomNumberGenerator.GetHexString(32);
+        await using var pipe = new NamedPipeServerStream(
+            pipeName,
+            PipeDirection.InOut,
+            1,
+            PipeTransmissionMode.Byte,
+            PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+        string hostPath = Path.Combine(AppContext.BaseDirectory, "RasterHost", "QuickLook.Next.RasterHost.exe");
+        using Process host = Process.Start(new ProcessStartInfo(hostPath)
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            ArgumentList = { "--pipe", pipeName, "--session-token", token },
+        }) ?? throw new InvalidOperationException("RasterHost did not start");
+        string physicalPath = Path.Combine(Path.GetTempPath(), $"quicklook-next-long-{Guid.NewGuid():N}.bmp");
+        bool hostExited = false;
+
+        try
+        {
+            await File.WriteAllBytesAsync(physicalPath, CreateGradientBmp(SourceWidth, SourceHeight), timeout.Token);
+            await pipe.WaitForConnectionAsync(timeout.Token);
+            using var channel = new PipeChannel(pipe);
+            await channel.SendAsync(new Hello(Environment.ProcessId, token), timeout.Token);
+            Assert.IsType<HostReady>(await channel.ReceiveAsync(timeout.Token));
+
+            string requestId = RandomNumberGenerator.GetHexString(32).ToLowerInvariant();
+            var pinned = WindowsHandleTransfer.OpenPinnedReadOnlyFile(physicalPath);
+            long hostHandle = WindowsHandleTransfer.DuplicateFileToProcess(pinned.Handle, host.SafeHandle);
+            var probe = new FileProbe(physicalPath, ".bmp", [(byte)'B', (byte)'M'])
+            {
+                Kind = "image",
+                Size = pinned.Length,
+            };
+            // A window-sized box turns the tall image into a thin strip.
+            await channel.SendAsync(new PreviewOpenHandle(requestId, hostHandle, pinned.Length, physicalPath, probe)
+            {
+                TargetWidth = 640,
+                TargetHeight = 480,
+            }, timeout.Token);
+            pinned.Handle.Dispose();
+
+            PreviewSurface? initial = null;
+            PreviewReady? ready = null;
+            while (initial is null || ready is null)
+            {
+                ControlMessage message = await channel.ReceiveAsync(timeout.Token)
+                    ?? throw RasterHostProcessTestHelper.HostClosed(host, "RasterHost closed before the long image preview");
+                if (message is PreviewError error)
+                    throw new Xunit.Sdk.XunitException(error.Message);
+                if (message is PreviewSurface surface)
+                {
+                    initial = surface;
+                    await channel.SendAsync(new PreviewSurfaceRelease(surface.TransferId), timeout.Token);
+                }
+                ready = message as PreviewReady ?? ready;
+            }
+            Assert.Equal((SourceWidth, SourceHeight), (ready.SourceWidth, ready.SourceHeight));
+            Assert.True(initial.Height <= 480 && initial.Width < 20, $"{initial.Width}x{initial.Height}");
+
+            (int expectedWidth, int expectedHeight) = PreviewRasterBudget.Fit(
+                SourceWidth, SourceHeight, PreviewRasterBudget.MaxEdge, PreviewRasterBudget.MaxEdge);
+            await channel.SendAsync(new PreviewImageRefresh(requestId, 1, HdrDisplayEnabled: false)
+            {
+                TargetWidth = (uint)expectedWidth,
+                TargetHeight = (uint)expectedHeight,
+            }, timeout.Token);
+
+            PreviewSurface? refreshed = null;
+            while (refreshed is null)
+            {
+                ControlMessage message = await channel.ReceiveAsync(timeout.Token)
+                    ?? throw RasterHostProcessTestHelper.HostClosed(host, "RasterHost closed before the zoom refresh");
+                if (message is PreviewImageRefreshError)
+                    throw new Xunit.Sdk.XunitException("zoom refresh was rejected");
+                if (message is PreviewSurface surface)
+                {
+                    await channel.SendAsync(new PreviewSurfaceRelease(surface.TransferId), timeout.Token);
+                    if (surface.ImageGeneration == 1)
+                        refreshed = surface;
+                }
+            }
+
+            // The long edge passes the old 2048 cap while the pixel budget still holds. The host fits
+            // the source into the requested box, so rounding can trim a pixel or two.
+            Assert.InRange(refreshed.Width, (uint)expectedWidth - 2, (uint)expectedWidth);
+            Assert.InRange(refreshed.Height, (uint)expectedHeight - 2, (uint)expectedHeight);
+            Assert.True(refreshed.Height > 2048);
+            Assert.True(PreviewRasterBudget.IsValid((int)refreshed.Width, (int)refreshed.Height));
+
+            await channel.SendAsync(new PreviewImageRefreshClose(requestId, 1), timeout.Token);
+            await channel.SendAsync(new PreviewClose(requestId), timeout.Token);
+            await WaitUntilAsync(() => TryOverwriteFile(physicalPath), timeout.Token);
+        }
+        finally
+        {
+            try
+            {
+                hostExited = await RasterHostProcessTestHelper.CompleteAsync(pipe, host);
+            }
+            finally
+            {
+                try { File.Delete(physicalPath); } catch { }
+            }
+        }
+        RasterHostProcessTestHelper.AssertCleanExit(host, hostExited);
+    }
+
+    [Fact]
     public async Task Image_metadata_child_keeps_an_independent_handle_lease_after_parent_close()
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
@@ -1117,6 +1231,31 @@ public sealed class RasterHostStaticImageHandleTests
         BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(38), 3780);
         BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(42), 3780);
         bytes[56] = 0xFF;
+        return bytes;
+    }
+
+    /// <summary>24-bit bottom-up BMP with a vertical gradient; width must keep rows 4-byte aligned.</summary>
+    private static byte[] CreateGradientBmp(int width, int height)
+    {
+        int rowBytes = width * 3;
+        Assert.Equal(0, rowBytes % 4);
+        const int pixelOffset = 54;
+        byte[] bytes = new byte[pixelOffset + rowBytes * height];
+        bytes[0] = (byte)'B';
+        bytes[1] = (byte)'M';
+        BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(2), bytes.Length);
+        BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(10), pixelOffset);
+        BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(14), 40);
+        BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(18), width);
+        BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(22), height);
+        BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(26), 1);
+        BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(28), 24);
+        BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(34), rowBytes * height);
+        for (int y = 0; y < height; y++)
+        {
+            byte shade = (byte)(y * 255 / height);
+            bytes.AsSpan(pixelOffset + y * rowBytes, rowBytes).Fill(shade);
+        }
         return bytes;
     }
 

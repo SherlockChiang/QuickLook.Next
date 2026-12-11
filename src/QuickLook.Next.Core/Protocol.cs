@@ -135,7 +135,15 @@ public sealed record PreviewSurface(
 }
 
 /// <summary>Re-render a retained image HANDLE without reopening its logical path.</summary>
-public sealed record PreviewImageRefresh(string RequestId, long ImageGeneration, bool HdrDisplayEnabled) : ControlMessage;
+public sealed record PreviewImageRefresh(string RequestId, long ImageGeneration, bool HdrDisplayEnabled) : ControlMessage
+{
+    /// <summary>
+    /// Optional larger decode box for zoomed views, within <see cref="PreviewRasterBudget"/>.
+    /// Zero keeps the box of the original open; older peers omit both fields.
+    /// </summary>
+    public uint TargetWidth { get; init; }
+    public uint TargetHeight { get; init; }
+}
 
 /// <summary>Cancel/release one refresh after its surface is discarded or replaced.</summary>
 public sealed record PreviewImageRefreshClose(string RequestId, long ImageGeneration) : ControlMessage;
@@ -182,6 +190,9 @@ public sealed record PreviewSurfaceRelease(string TransferId) : ControlMessage;
 public sealed record PreviewReady(
     string RequestId, string Kind, string Title, double PreferredWidth, double PreferredHeight) : ControlMessage
 {
+    /// <summary>Source pixel size of a decoded image; zero when unknown or not an image.</summary>
+    public int SourceWidth { get; init; }
+    public int SourceHeight { get; init; }
     public int PageCount { get; init; }
     public double PageWidth { get; init; }
     public double PageHeight { get; init; }

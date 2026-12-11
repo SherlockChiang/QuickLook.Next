@@ -225,6 +225,7 @@ while (true)
                         || !IsImage(refreshParent.Probe)
                         || refreshParent.PrepareAnimation
                         || refresh.ImageGeneration <= imageRefreshGeneration
+                        || !IsValidTargetSize(refresh.TargetWidth, refresh.TargetHeight)
                         || !retainedRasterSources.TryGetValue(refresh.RequestId, out var refreshSource)
                         || !refreshSource.TryAcquire(RetainedRasterOperations.StaticImage, out var refreshLease)
                         || refreshLease is null)
@@ -655,7 +656,7 @@ void StartImageRefresh(RasterOpen parent, PreviewImageRefresh refresh, RetainedR
         {
             using (lease)
                 await HandleImageOpenAsync(
-                    parent with { HdrDisplayEnabled = refresh.HdrDisplayEnabled },
+                    RefreshOpen(parent, refresh),
                     lease, cts.Token, refresh.ImageGeneration);
         }
         catch (OperationCanceledException) when (cts.IsCancellationRequested) { }
@@ -806,7 +807,11 @@ async Task<bool> HandleImageOpenAsync(
             "image",
             title,
             image.Width,
-            image.Height));
+            image.Height)
+        {
+            SourceWidth = image.OriginalWidth,
+            SourceHeight = image.OriginalHeight,
+        });
     }
     finally
     {
@@ -1455,7 +1460,11 @@ async Task HandleOpenAsync(RasterOpen open, CancellationToken cancellationToken)
                     string title = image.Width == image.OriginalWidth && image.Height == image.OriginalHeight
                         ? Path.GetFileName(open.Probe.Path)
                         : $"{Path.GetFileName(open.Probe.Path)} — {image.OriginalWidth}x{image.OriginalHeight} scaled to {image.Width}x{image.Height}";
-                    await channel.SendAsync(new PreviewReady(open.RequestId, "image", title, image.Width, image.Height));
+                    await channel.SendAsync(new PreviewReady(open.RequestId, "image", title, image.Width, image.Height)
+                    {
+                        SourceWidth = image.OriginalWidth,
+                        SourceHeight = image.OriginalHeight,
+                    });
                 }
                 finally
                 {
@@ -1788,6 +1797,17 @@ static bool IsValidTargetSize(uint width, uint height)
     => width <= MaxSurfaceDimension
        && height <= MaxSurfaceDimension
        && (width == 0 || height == 0 || (ulong)width * height <= MaxSurfacePixels);
+
+// A zoom refresh may ask for a larger decode box; zero keeps the original open's box.
+static RasterOpen RefreshOpen(RasterOpen parent, PreviewImageRefresh refresh)
+    => refresh.TargetWidth > 0 && refresh.TargetHeight > 0
+        ? parent with
+        {
+            HdrDisplayEnabled = refresh.HdrDisplayEnabled,
+            TargetWidth = refresh.TargetWidth,
+            TargetHeight = refresh.TargetHeight,
+        }
+        : parent with { HdrDisplayEnabled = refresh.HdrDisplayEnabled };
 
 static bool IsValidAnimationTargetSize(uint width, uint height)
     => IsValidTargetSize(width, height);

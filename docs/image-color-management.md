@@ -41,6 +41,15 @@ fallback in the same decoded packet. Display moves and advanced-color changes
 send a generation-tagged refresh against the retained file HANDLE, so stale
 surfaces are rejected and zoom/pan state is preserved.
 
+The same refresh also sharpens zoomed images. The first surface is decoded for
+the window box. Once a zoom stretches that surface beyond 1.1 physical pixels per
+surface pixel, and the reported source has at least 5% more pixels along one edge,
+the App asks once per open for a larger decode box (`TargetWidth`/`TargetHeight`).
+Later HDR refreshes keep that box. Static rasters stay within a 2048×2048 pixel
+budget; one edge may reach 8192 pixels, so long screenshots keep usable width.
+The zoom range reaches four DIPs per source pixel, and percentages refer to
+source pixels when RasterHost reports `SourceWidth`/`SourceHeight`.
+
 HLG metadata is recognized and preserved, but HLG output remains fail-closed to
 SDR until the required OOTF/mastering-luminance mapping is implemented. No
 physical HDR panel or visual golden result is claimed by the current automated
