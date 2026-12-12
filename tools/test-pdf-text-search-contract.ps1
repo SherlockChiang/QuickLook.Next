@@ -82,14 +82,18 @@ if ($mainWindow.Length -gt 0) {
             "PDF copy must use only extracted text for the presenter's current page."),
         @('ResetPdfSearchUi\(\)[\s\S]{0,520}?_pdfTextController\.Clear\(\)[\s\S]{0,140}?ApplyPdfSearchState',
             "PDF reset must cancel extraction and release the retained source through PdfTextController.Clear."),
-        @('rasterSource\s*=\s*pinnedPreviewHandle;[\s\S]{0,520}?pdfTextSourceHandle\s*=\s*WindowsHandleTransfer\.ReopenReadOnlyFile\(\s*rasterSource,\s*pinnedPreviewLength\)[\s\S]{0,420}?BeginPinnedRasterOpen\(',
-            "The exact PDF sidecar HANDLE must be reopened before RasterHost takes ownership of the pinned source."),
-        @('PreviewReady\s*\{\s*Kind:\s*"pdf"\s*\}[\s\S]{0,180}?pdfTextSourceHandle\s+is\s+not\s+null[\s\S]{0,180}?_pdfTextController\.SetSource\(pdfTextSourceHandle,\s*pinnedPreviewLength,\s*path\)',
+        @('if \(raster && ready\.Kind == "pdf"\)\s*input\.TransferPdfTextSource\(_pdfTextController\)',
             "Only a successful PDF preview may transfer the retained sidecar HANDLE to the text controller.")
     )
     foreach ($requirement in $requirements) {
         Require-Pattern $mainWindow $requirement[0] $requirement[1]
     }
+
+    $inputText = Read-RequiredFile "src/QuickLook.Next.App/PreviewInputPreparer.cs"
+    $opener = Read-RequiredFile "src/QuickLook.Next.App/PreviewHostOpener.cs"
+    Require-Pattern $inputText 'RetainPdfTextSource\(\)\s*\{\s*if \(!Probe\.Kind\.Equals\("pdf"[\s\S]{0,120}Length > NativeAbi\.MaxPdfTextInputBytes[\s\S]{0,180}source = _handle[\s\S]{0,200}_pdfText = WindowsHandleTransfer\.ReopenReadOnlyFile\(source, Length\)' "The PDF sidecar must reopen the exact size-limited pinned source."
+    Require-Pattern $opener 'input\.RetainPdfTextSource\(\);\s*var pinned = BeginPinnedRasterOpen\(\s*raster, input\.Path, input\.Probe, input\.TakeSource\(\)' "The PDF sidecar must be reopened before RasterHost takes ownership."
+    Require-Pattern $inputText 'controller\.SetSource\(_pdfText, Length, Path\);\s*_pdfText = null;' "Transfer sidecar ownership once."
 
     $showPdfMatch = [regex]::Match(
         $mainWindow,

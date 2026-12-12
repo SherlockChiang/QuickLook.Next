@@ -241,7 +241,7 @@ $apiRules = @(
         Name = "File.OpenRead"
         Pattern = '(?<![A-Za-z0-9_])(?:System\.IO\.)?File\.OpenRead'
         Allowed = @(
-            "src/QuickLook.Next.App/MainWindow.xaml.cs",
+            "src/QuickLook.Next.App/PreviewInputPreparer.cs",
             "src/QuickLook.Next.RasterHost/NativeImageDecoder.cs",
             "src/QuickLook.Next.RasterHost/SystemImageDecoder.cs",
             "plugins/QuickLook.Next.Plugin.Text/TextProvider.cs",
@@ -2550,59 +2550,67 @@ if (Test-Path $parserHostProgram) {
 $mainWindowPath = Join-Path $Root "src/QuickLook.Next.App/MainWindow.xaml.cs"
 if (Test-Path $mainWindowPath) {
     $mainWindowText = Get-Content -LiteralPath $mainWindowPath -Raw
+    $inputText = Get-Content -LiteralPath (Join-Path $Root "src/QuickLook.Next.App/PreviewInputPreparer.cs") -Raw
+    $hostOpenerText = Get-Content -LiteralPath (Join-Path $Root "src/QuickLook.Next.App/PreviewHostOpener.cs") -Raw
+    $coordinatorText = Get-Content -LiteralPath (Join-Path $Root "src/QuickLook.Next.App/PreviewCoordinator.cs") -Raw
+    $openingText = $mainWindowText + $inputText + $hostOpenerText + $coordinatorText
     $preparePreviewProbe = [regex]::Match(
-        $mainWindowText,
-        'private\s+\(\s*FileProbe\s+Probe,[\s\S]*?\)\s+PreparePreviewProbe\([\s\S]*?(?=\r?\n\s*private static FileProbe BuildProbe\()').Value
+        $inputText,
+        'public\s+PreparedPreviewInput\s+Prepare\([\s\S]*?(?=\r?\n\s*private static FileProbe BuildProbe\()').Value
     if ([string]::IsNullOrWhiteSpace($preparePreviewProbe) -or
         $preparePreviewProbe -notmatch 'if\s*\(metadataOnly\)[\s\S]*FallbackFileProbe\.CreateMetadataOnlyProbe\(path\)[\s\S]*"cloud-metadata"' -or
-        $preparePreviewProbe -notmatch 'if\s*\(Directory\.Exists\(path\)\)[\s\S]*_native\.ProbeFile\(path\)[\s\S]*"path-directory"' -or
-        $preparePreviewProbe -notmatch 'if\s*\(!_native\.SupportsHandleProbe\)[\s\S]*_native\.ProbeFile\(path\)[\s\S]*"path-compatibility"' -or
+        $preparePreviewProbe -notmatch 'if\s*\(Directory\.Exists\(path\)\)[\s\S]*native\.ProbeFile\(path\)[\s\S]*"path-directory"' -or
+        $preparePreviewProbe -notmatch 'if\s*\(!native\.SupportsHandleProbe\)[\s\S]*native\.ProbeFile\(path\)[\s\S]*"path-compatibility"' -or
         $preparePreviewProbe -notmatch 'WindowsHandleTransfer\.OpenPinnedReadOnlyFile\(path\)' -or
-        $preparePreviewProbe -notmatch 'reason=pin-failed[\s\S]*_native\.ProbeFile\(path\)[\s\S]*"path-compatibility"' -or
-        $preparePreviewProbe -notmatch '_native\.ProbeFileHandle\(\s*pinned\.Handle,\s*pinned\.Length,\s*path\)' -or
+        $preparePreviewProbe -notmatch 'reason=pin-failed[\s\S]*native\.ProbeFile\(path\)[\s\S]*"path-compatibility"' -or
+        $preparePreviewProbe -notmatch 'native\.ProbeFileHandle\(\s*pinned\.Handle,\s*pinned\.Length,\s*path\)' -or
         $preparePreviewProbe -notmatch 'probe\.Size\s*!=\s*pinned\.Length' -or
-        $preparePreviewProbe -notmatch 'return\s*\(probe,\s*pinned\.Handle,\s*pinned\.Length,\s*"pinned-handle"\)' -or
+        $preparePreviewProbe -notmatch 'return\s+new PreparedPreviewInput\(path,\s*probe,\s*pinned\.Handle,\s*pinned\.Length,\s*"pinned-handle"\)' -or
         $preparePreviewProbe -notmatch 'catch\s*\{\s*pinned\.Handle\.Dispose\(\);\s*throw;') {
         Add-Failure "Ordinary local files must pin once, use HANDLE probing as authority, and reserve path probing for explicit cloud, directory, capability, or pin-failure fallbacks"
     }
-    if (([regex]::Matches($mainWindowText, '_native\.ProbeFileHandle\(')).Count -ne 1 -or
-        ([regex]::Matches($mainWindowText, 'WindowsHandleTransfer\.OpenPinnedReadOnlyFile\(path\)')).Count -ne 1 -or
-        $mainWindowText -notmatch 'preparedProbe\s*=\s*await Task\.Run\([\s\S]{0,180}PreparePreviewProbe\(path,\s*mayRequireHydration\)[\s\S]{0,220}pinnedPreviewHandle\s*=\s*preparedProbe\.Handle' -or
-        $mainWindowText -notmatch 'finally\s*\{\s*pdfTextSourceHandle\?\.Dispose\(\);\s*pinnedPreviewHandle\?\.Dispose\(\);') {
+    if (([regex]::Matches($openingText, '\.ProbeFileHandle\(')).Count -ne 1 -or
+        ([regex]::Matches($openingText, 'WindowsHandleTransfer\.OpenPinnedReadOnlyFile\(path\)')).Count -ne 1 -or
+        $mainWindowText -notmatch '_previewCoordinator\.OpenAsync\(this, path, source,' -or
+        $coordinatorText -notmatch 'using var input = await Task\.Run\(\(\) => inputs\.Prepare\(path, mayRequireHydration\), session\.Token\);\s*if \(!Session\.IsCurrent\(session\)\) return;' -or
+        $inputText -notmatch 'TakeSource\(\)\s*=> Interlocked\.Exchange\(ref _handle, null\)' -or
+        $inputText -notmatch 'void Dispose\(\)\s*\{\s*_pdfText\?\.Dispose\(\);\s*_pdfText = null;\s*Interlocked\.Exchange\(ref _handle, null\)\?\.Dispose\(\);') {
         Add-Failure "App preview routing must consume one authoritative early HANDLE probe and release any source not transferred to a host"
     }
-    if ($mainWindowText -notmatch 'parserSource\s*=\s*pinnedPreviewHandle;\s*pinnedPreviewHandle\s*=\s*null;[\s\S]{0,180}BeginPinnedParserOpen\(\s*path,\s*probe,\s*parserSource,\s*pinnedPreviewLength\)' -or
-        $mainWindowText -notmatch 'rasterSource\s*=\s*pinnedPreviewHandle;\s*pinnedPreviewHandle\s*=\s*null;[\s\S]{0,1200}BeginPinnedRasterOpen\(\s*path,\s*probe,\s*rasterSource,\s*pinnedPreviewLength,') {
+    if ($coordinatorText -notmatch 'target\.BeginHost\(input, decision\)' -or
+        $mainWindowText -notmatch 'PreviewHostOpener\.BeginParser\(_parserSupervisor!, input, timeout\)' -or
+        $mainWindowText -notmatch 'PreviewHostOpener\.BeginRaster\(\s*raster, input, timeout, target\.Width, target\.Height, decision\.PrepareAnimation\)' -or
+        $hostOpenerText -notmatch 'BeginPinnedParserOpen\(parser, input\.Path, input\.Probe, input\.TakeSource\(\), input\.Length\)' -or
+        $hostOpenerText -notmatch 'BeginPinnedRasterOpen\(\s*raster, input\.Path, input\.Probe, input\.TakeSource\(\), input\.Length,') {
         Add-Failure "ParserHost and RasterHost must receive the same pinned identity used by the authoritative HANDLE probe"
     }
-    if ($mainWindowText -notmatch 'else if\s*\(pinnedPreviewHandle\s+is\s+not\s+null\)[\s\S]{0,500}BeginPinnedParserOpen' -or
-        $mainWindowText -notmatch 'else\s*\{\s*\(parserRequestId,\s*parserCompletion\)\s*=\s*_parserSupervisor!\.BeginOpen\(path,\s*probe\);' -or
-        $mainWindowText -notmatch 'else if\s*\(pinnedPreviewHandle\s+is\s+null\)\s*\{\s*\(requestId,\s*completion\)\s*=\s*_supervisor!\.BeginOpen\(') {
+    if ($hostOpenerText -notmatch 'input\.IsPinned\s*\? BeginPinnedParserOpen\([^\r\n]*\)\s*: parser\.BeginOpen\(input\.Path, input\.Probe,' -or
+        $hostOpenerText -notmatch 'if \(input\.IsPinned\)\s*\{[^}]*BeginPinnedRasterOpen[^}]*return new\([^}]*\}\s*var \(id, completion\) = raster\.BeginOpen\(\s*input\.Path, input\.Probe,') {
         Add-Failure "Local path-based host opens must remain an explicit compatibility fallback only when no pinned source exists"
     }
     $routePlannerText = Get-Content -LiteralPath (Join-Path $Root "src/QuickLook.Next.Core/PreviewRoutePlanner.cs") -Raw
-    if ($mainWindowText -notmatch 'FileProbe probe = preparedProbe\.Probe;[\s\S]{0,950}decision = PreviewRoutePlanner\.PlanForProbe\(probe, mayRequireHydration, PrefersReducedMotion\)' -or
-        $mainWindowText -notmatch 'PreviewRoute route = decision\.Route;[\s\S]*bool prepareAnimation = decision\.PrepareAnimation;' -or
+    if ($coordinatorText -notmatch 'FileProbe probe = input\.Probe;[\s\S]{0,500}decision = PreviewRoutePlanner\.PlanForProbe\(probe, mayRequireHydration, target\.ReducedMotion\);\s*await DispatchAsync\(target, session, input, decision, timing\)' -or
+        $coordinatorText -notmatch 'PreviewRoute route = decision\.Route;[\s\S]*if \(decision\.PrepareAnimation\)' -or
         $routePlannerText -notmatch 'PlanForProbe\(FileProbe probe,[\s\S]{0,500}probe\.IsAnimated is not false[\s\S]{0,250}Plan\(probe\.Kind, mayRequireHydration, forceRaster: staticOnly \|\| prepareAnimation\)' -or
         $routePlannerText -match 'File\.OpenRead\(|TryReadAnimated(Size|PngSize|WebPSize)') {
         Add-Failure "Local animation routing must be finalized from the authoritative early HANDLE probe"
     }
     $pinnedParserOpen = [regex]::Match(
-        $mainWindowText,
-        'private\s+\(string RequestId,\s*Task<ControlMessage> Completion\)\s+BeginPinnedParserOpen\([\s\S]*?(?=\r?\n\s*private static bool IsSqliteMainDatabase\()').Value
+        $hostOpenerText,
+        'private static\s+\(string RequestId,\s*Task<ControlMessage> Completion\)\s+BeginPinnedParserOpen\([\s\S]*?(?=\r?\n\s*private static bool IsSqliteMainDatabase\()').Value
     if ($pinnedParserOpen -notmatch 'SafeFileHandle\s+pinnedHandle,\s*long\s+pinnedLength' -or
-        $pinnedParserOpen -match '_native\.ProbeFile(?:Handle)?\(|OpenPinnedReadOnlyFile\(path\)' -or
+        $pinnedParserOpen -match '\.ProbeFile(?:Handle)?\(|OpenPinnedReadOnlyFile\(path\)' -or
         $pinnedParserOpen -notmatch 'if\s*\(IsSqliteMainDatabase\(path,\s*verifiedProbe\)\)\s*\{\s*wal\s*=\s*WindowsHandleTransfer\.TryOpenPinnedReadOnlyFile\(\s*path\s*\+\s*"-wal"\s*\);\s*shm\s*=\s*WindowsHandleTransfer\.TryOpenPinnedReadOnlyFile\(\s*path\s*\+\s*"-shm"\s*\);\s*\}' -or
-        $pinnedParserOpen -notmatch 'return _parserSupervisor!\.BeginOpenSqliteHandles\(' -or
+        $pinnedParserOpen -notmatch 'return parser\.BeginOpenSqliteHandles\(' -or
         $pinnedParserOpen -notmatch 'finally[\s\S]*pinnedHandle\.Dispose\(\)') {
         Add-Failure "Only the App may derive pinned -wal/-shm companions and send the dedicated SQLite snapshot"
     }
     $pinnedRasterOpen = [regex]::Match(
-        $mainWindowText,
-        'private\s+\(string RequestId,\s*Task<ControlMessage> Completion\)\s+BeginPinnedRasterOpen\([\s\S]*?(?=\r?\n\s*private string ResolveAppIconPath\()').Value
+        $hostOpenerText,
+        'private static\s+\(string RequestId,\s*Task<ControlMessage> Completion\)\s+BeginPinnedRasterOpen\([\s\S]*?\z').Value
     if ($pinnedRasterOpen -notmatch 'SafeFileHandle\s+pinnedHandle,\s*long\s+pinnedLength' -or
-        $pinnedRasterOpen -match '_native\.ProbeFile(?:Handle)?\(|OpenPinnedReadOnlyFile\(path\)' -or
-        $pinnedRasterOpen -notmatch 'return _supervisor!\.BeginPinnedOpen\(\s*path,\s*verifiedProbe,\s*pinnedHandle,' -or
+        $pinnedRasterOpen -match '\.ProbeFile(?:Handle)?\(|OpenPinnedReadOnlyFile\(path\)' -or
+        $pinnedRasterOpen -notmatch 'return raster\.BeginPinnedOpen\(\s*path,\s*verifiedProbe,\s*pinnedHandle,' -or
         $pinnedRasterOpen -notmatch 'finally[\s\S]*pinnedHandle\.Dispose\(\)') {
         Add-Failure "RasterHost must consume the already-probed pinned source without reopening or reprobeing its path"
     }
@@ -2926,10 +2934,11 @@ if (-not (Test-Path -LiteralPath $shellProtocolPath)) {
 $mainWindowShellPath = Join-Path $Root "src/QuickLook.Next.App/MainWindow.xaml.cs"
 if (Test-Path $mainWindowShellPath) {
     $mainWindowShellText = Get-Content -LiteralPath $mainWindowShellPath -Raw
-    if ($mainWindowShellText -notmatch 'result\s+is\s+PreviewError[\s\S]*mayRequireHydration[\s\S]*probe\.Kind\.Equals\("image"[\s\S]*ShellBrokerSupervisor[\s\S]*GetThumbnailAsync') {
+    if ($coordinatorText -notmatch 'result is PreviewError error\)\s*\{\s*if \(!parser && MayRequireHydration && !input\.IsPinned\s*&& probe\.Kind\.Equals\("image"[\s\S]{0,140}target\.TryCloudThumbnailAsync\(session, request\.RequestId\)' -or
+        $mainWindowShellText -notmatch 'IPreviewOpenTarget\.TryCloudThumbnailAsync[\s\S]{0,400}ShellBrokerSupervisor[\s\S]{0,400}GetThumbnailAsync[\s\S]{0,180}_previewSession\.IsCurrentRequest\(requestId\)') {
         Add-Failure "ShellBroker fallback must be limited to explicit cloud/legacy path image failures"
     }
-    if ($mainWindowShellText -notmatch 'CloudFileAvailability\.RequiresHydration[\s\S]*ConfirmCloudHydrationAsync' -or
+    if ($mainWindowShellText -notmatch 'availability != CloudFileAvailability\.Local\)\s*\{\s*if \(!await ConfirmCloudHydrationAsync' -or
         $mainWindowShellText -notmatch '_modalDialogGate\.WaitAsync\(cancellationToken\)' -or
         $mainWindowShellText -notmatch 'ContentDialog[\s\S]*CloudDownloadConsentTitle[\s\S]*DownloadForPreview' -or
         $mainWindowShellText -notmatch 'cancellationToken\.Register\([\s\S]*dialog\.Hide' -or

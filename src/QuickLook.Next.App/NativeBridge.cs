@@ -13,7 +13,7 @@ namespace QuickLook.Next.App;
 /// hook and reads the Explorer selection, then calls back with high-level intent lines, which we decode
 /// into <see cref="NativeIntent"/>. (Validated in Spike 3.)
 /// </summary>
-internal sealed class NativeBridge : IDisposable, IShellNavigation
+internal sealed class NativeBridge : IDisposable, IShellNavigation, IPreviewFileProbe
 {
     private const string Dll = "quicklook_next_native";
 

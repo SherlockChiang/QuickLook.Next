@@ -26,7 +26,7 @@ using QuickLook.Next.Core;
 
 namespace QuickLook.Next.App;
 
-public sealed partial class MainWindow : Window
+public sealed partial class MainWindow : Window, IPreviewOpenTarget
 {
     private const double MaxImageWindowWidth = 1320;
     private const double MaxImageWindowHeight = 900;
@@ -42,6 +42,7 @@ public sealed partial class MainWindow : Window
 
     private readonly NativeBridge _native = new();
     private readonly PreviewContentLoader _contentLoader;
+    private readonly PreviewInputPreparer _inputs;
     private readonly NativeThumbnailScheduler _thumbnailScheduler;
     private readonly FolderListingCache _folderListingCache;
     private readonly PreviewWindowController _windowController;
@@ -72,8 +73,8 @@ public sealed partial class MainWindow : Window
     private UiThreadWatchdog? _uiWatchdog;
     private readonly PreviewSession _previewSession;
     private readonly CancellationTokenSource _lifetimeCts = new();
-    private FileProbe? _currentProbe;
-    private bool _currentPreviewWasCloudPlaceholder;
+    private FileProbe? _currentProbe => _previewCoordinator.CurrentProbe;
+    private bool _currentPreviewWasCloudPlaceholder => _previewCoordinator.MayRequireHydration;
     private readonly PreviewPanelController _panelController;
     private bool _isStarted;
     private bool _previewVisible;
@@ -89,7 +90,7 @@ public sealed partial class MainWindow : Window
     private readonly SemaphoreSlim _modalDialogGate = new(1, 1);
     private readonly DuplicateOpenCloseGuard _duplicateOpenCloseGuard = new(DuplicateOpenCloseGuardMs);
     private long _loadingShellShowStarted;
-    private PreviewLifecycleTiming? _previewTiming;
+    private PreviewLifecycleTiming? _previewTiming => _previewCoordinator.Timing;
     private ScrollViewer? _imageFilmstripScrollViewer;
     private bool _imageFilmstripDragging;
     private bool _imageFilmstripSuppressClick;
@@ -118,6 +119,7 @@ public sealed partial class MainWindow : Window
     {
         _previewSession = _previewCoordinator.Session;
         _contentLoader = new PreviewContentLoader(_native);
+        _inputs = new PreviewInputPreparer(_native);
         InitializeComponent();
         _pdfTextController = new PdfTextController(LoadPdfTextDocumentAsync);
         TextSearchBox.PlaceholderText = UiStrings.TextSearchPlaceholder;
@@ -540,16 +542,9 @@ public sealed partial class MainWindow : Window
 
     private async Task ClosePreviewImmediatelyAsync()
     {
-        _previewTiming?.Cancel("closed");
         CancelPreviewFrameCallbacks();
         _duplicateOpenCloseGuard.Clear();
-        string? requestId = _previewSession.CurrentRequestId;
-        _previewSession.BeginClose();
-        ResetPreview();
-        _previewSession.Clear();
-        _previewSession.CancelOperation();
-        HidePreviewWindow();
-        await _previewCoordinator.CloseCurrentAsync(requestId);
+        await _previewCoordinator.ClosePreviewAsync(ResetPreview, HidePreviewWindow);
     }
 
     private RasterHostSupervisor EnsureRasterSupervisor()
@@ -663,370 +658,177 @@ public sealed partial class MainWindow : Window
     private Task PreviewWindowPathAsync(string path, ArchiveEntryHandoff? archiveHandoff = null)
         => PreviewPathAsync(path, PreviewNavigationSource.WindowNavigation, archiveHandoff);
 
-    private async Task PreviewPathAsync(
+    private Task PreviewPathAsync(
         string path,
         PreviewNavigationSource source,
         ArchiveEntryHandoff? archiveHandoff = null,
         long receivedAt = 0)
+        => _previewCoordinator.OpenAsync(this, path, source, archiveHandoff, receivedAt);
+
+    bool IPreviewOpenTarget.ReducedMotion => PrefersReducedMotion;
+    PreviewInputPreparer IPreviewOpenTarget.Inputs => _inputs;
+
+    void IPreviewOpenTarget.ShowLoading(string path)
     {
-        PreviewSessionSnapshot session = _previewSession.Begin(path, source);
-        int generation = session.Generation;
-        CancellationToken previewToken = session.Token;
-        _previewTiming?.Cancel("superseded");
-        _previewTiming = new PreviewLifecycleTiming(generation, source, path, receivedAt);
-        using var previewTrace = DiagLog.TraceScope("App", $"preview path source={source} gen={generation} path={path}", 250);
         BeginPreviewTransition();
         ResetPreview();
-        bool archiveHandoffTransferred = false;
-        _currentProbe = null;
-        _currentPreviewWasCloudPlaceholder = false;
         Title = System.IO.Path.GetFileName(path);
         PreviewTitleText.Text = Title;
-        StatusText.Text = UiStrings.Format(UiStrings.OpeningFileFormat, System.IO.Path.GetFileName(path));
+        StatusText.Text = UiStrings.Format(UiStrings.OpeningFileFormat, Title);
         ShowPreviewLoadingShell();
-        Microsoft.Win32.SafeHandles.SafeFileHandle? pinnedPreviewHandle = null;
-        Microsoft.Win32.SafeHandles.SafeFileHandle? pdfTextSourceHandle = null;
-        long pinnedPreviewLength = 0;
+    }
+
+    async Task<CloudFileAvailability?> IPreviewOpenTarget.EnsureAvailableAsync(
+        PreviewSessionSnapshot session, CloudFileAvailability availability)
+    {
+        var (generation, previewToken, path, _) = session;
+        if (availability != CloudFileAvailability.Local)
+        {
+            if (!await ConfirmCloudHydrationAsync(path, previewToken))
+            {
+                if (!IsPreviewGenerationCurrent(generation, previewToken)) return null;
+                FileProbe declinedProbe = FallbackFileProbe.CreateMetadataOnlyProbe(path);
+                ShowCloudMetadataPreview(
+                    $"cloud-declined-{generation}",
+                    path,
+                    declinedProbe,
+                    UiStrings.CloudDownloadDeclined);
+                return null;
+            }
+            if (!IsPreviewGenerationCurrent(generation, previewToken)) return null;
+            ShowCloudProgress(path);
+            RevealPreviewWindow(activate: false, finalContent: false);
+            DiagLog.Write("App", $"cloud placeholder detected gen={generation}; path={path}");
+            CloudHydrationResult hydration = await HydrateCloudFileAsync(
+                path, generation, previewToken);
+            if (!IsPreviewGenerationCurrent(generation, previewToken)) return null;
+            if (hydration != CloudHydrationResult.Completed)
+            {
+                FileProbe deferredProbe = FallbackFileProbe.CreateMetadataOnlyProbe(path);
+                ShowCloudMetadataPreview(
+                    $"cloud-deferred-{generation}",
+                    path,
+                    deferredProbe,
+                    hydration == CloudHydrationResult.LimitExceeded
+                        ? UiStrings.Format(
+                            UiStrings.CloudDownloadTooLargeFormat,
+                            FormatBytes(CloudHydrationPolicy.MaxDownloadBytes))
+                        : UiStrings.CloudDownloadDeferred);
+                return null;
+            }
+            availability = CloudFileAvailability.Local;
+            DiagLog.Write("App", $"cloud hydration completed gen={generation}; path={path}");
+        }
+        return availability;
+    }
+
+    async Task<PreviewReady?> IPreviewOpenTarget.LoadContentAsync(
+        PreviewSessionSnapshot session, FileProbe probe, PreviewRoute route)
+    {
+        if (route == PreviewRoute.NativeThenRaster)
+            return await _contentLoader.LoadNativeAsync(session, probe);
+        if (route == PreviewRoute.Media)
+            return await _contentLoader.LoadMediaAsync(session, probe);
+
+        bool media = PreviewRoutePlanner.IsMedia(probe.Kind);
+        bool unknown = probe.Kind.Equals("unknown", StringComparison.OrdinalIgnoreCase);
+        bool needsDownload = _previewCoordinator.Availability == CloudFileAvailability.RequiresHydration;
+        string status = media
+            ? needsDownload ? UiStrings.CloudMediaDeferred : UiStrings.CloudMediaAvailabilityUnknownDeferred
+            : unknown && needsDownload ? UiStrings.CloudUnknownDeferred : UiStrings.CloudAvailabilityUnknownDeferred;
+        string reason = media ? "media" : unknown ? "unknown" : "deferred";
+        return CreateCloudMetadataPreview($"cloud-{reason}-{session.Generation}", session.Path, probe, status);
+    }
+
+    Task IPreviewOpenTarget.EnsureHostAsync(PreviewRoute route, CancellationToken token)
+        => route == PreviewRoute.ParserHost
+            ? EnsureParserHostStartedAsync(token)
+            : EnsureRasterHostStartedAsync(token);
+
+    PreviewHostOpen IPreviewOpenTarget.BeginHost(PreparedPreviewInput input, PreviewRouteDecision decision)
+    {
+        TimeSpan? timeout = _currentPreviewWasCloudPlaceholder ? CloudPreviewTimeout : null;
+        if (decision.Route == PreviewRoute.ParserHost)
+            return PreviewHostOpener.BeginParser(_parserSupervisor!, input, timeout);
+
+        var raster = _supervisor!;
+        raster.HdrDisplayEnabled = _hdrDisplayCapability.Capability == DisplayColorCapability.HighDynamicRange;
+        var target = GetRasterDecodeTargetSize();
+        var request = PreviewHostOpener.BeginRaster(
+            raster, input, timeout, target.Width, target.Height, decision.PrepareAnimation);
+        if (input.Probe.Kind.Equals("image", StringComparison.OrdinalIgnoreCase) && !decision.PrepareAnimation)
+            _imageRefresh.Begin(request.RequestId, raster.HdrDisplayEnabled);
+        return request;
+    }
+
+    async Task<bool> IPreviewOpenTarget.TryCloudThumbnailAsync(PreviewSessionSnapshot session, string requestId)
+    {
+        var (generation, previewToken, path, _) = session;
         try
         {
-            Task closeTask = _previewCoordinator.CloseCurrentAsync();
-            Task<CloudFileAvailability> availabilityTask = Task.Run(
-                () => CloudFileStatus.GetAvailability(path),
-                previewToken);
-            await Task.WhenAll(closeTask, availabilityTask);
-            MarkPreviewPhase(generation, "availability-complete", $"availability={availabilityTask.Result}");
-            if (!IsPreviewGenerationCurrent(generation, previewToken)) return;
-            if (archiveHandoff is not null)
+            _shellBroker ??= new ShellBrokerSupervisor(ResolveShellBrokerExePath());
+            await _shellBroker.EnsureStartedAsync(previewToken);
+            if (!_previewSession.IsCurrent(session) || !_previewSession.IsCurrentRequest(requestId)) return false;
+            NativeRasterImage? shellRaster = await _shellBroker.GetThumbnailAsync(path, 512, previewToken);
+            if (!_previewSession.IsCurrent(session) || !_previewSession.IsCurrentRequest(requestId)) return false;
+            if (shellRaster is not null)
             {
-                _previewCoordinator.AdoptArchiveEntry(archiveHandoff);
-                archiveHandoffTransferred = true;
-            }
-            CloudFileAvailability availability = await availabilityTask;
-            if (!IsPreviewGenerationCurrent(generation, previewToken)) return;
-            if (availability != CloudFileAvailability.Local)
-            {
-                if (!await ConfirmCloudHydrationAsync(path, previewToken))
+                var shellReady = new PreviewReady(
+                    requestId,
+                    "thumbnail",
+                    System.IO.Path.GetFileName(path),
+                    shellRaster.Width,
+                    shellRaster.Height);
+                StatusText.Text = ShowRasterPreview(shellReady);
+                if (!_rasterPresenter!.AttachBitmap(shellRaster))
+                    throw new InvalidDataException("ShellBroker returned an invalid raster packet.");
+                if (!Path.GetExtension(path).Equals(".gif", StringComparison.OrdinalIgnoreCase))
                 {
-                    if (!IsPreviewGenerationCurrent(generation, previewToken)) return;
-                    FileProbe declinedProbe = FallbackFileProbe.CreateMetadataOnlyProbe(path);
-                    ShowCloudMetadataPreview(
-                        $"cloud-declined-{generation}",
-                        path,
-                        declinedProbe,
-                        UiStrings.CloudDownloadDeclined);
-                    return;
-                }
-                if (!IsPreviewGenerationCurrent(generation, previewToken)) return;
-                ShowCloudProgress(path);
-                RevealPreviewWindow(activate: false, finalContent: false);
-                DiagLog.Write("App", $"cloud placeholder detected gen={generation}; path={path}");
-                CloudHydrationResult hydration = await HydrateCloudFileAsync(
-                    path, generation, previewToken);
-                if (!IsPreviewGenerationCurrent(generation, previewToken)) return;
-                if (hydration != CloudHydrationResult.Completed)
-                {
-                    FileProbe deferredProbe = FallbackFileProbe.CreateMetadataOnlyProbe(path);
-                    ShowCloudMetadataPreview(
-                        $"cloud-deferred-{generation}",
-                        path,
-                        deferredProbe,
-                        hydration == CloudHydrationResult.LimitExceeded
-                            ? UiStrings.Format(
-                                UiStrings.CloudDownloadTooLargeFormat,
-                                FormatBytes(CloudHydrationPolicy.MaxDownloadBytes))
-                            : UiStrings.CloudDownloadDeferred);
-                    return;
-                }
-                availability = CloudFileAvailability.Local;
-                DiagLog.Write("App", $"cloud hydration completed gen={generation}; path={path}");
-            }
-            bool mayRequireHydration = availability != CloudFileAvailability.Local;
-            _currentPreviewWasCloudPlaceholder = mayRequireHydration;
-            DiagLog.Write("App", $"preview probe begin gen={generation}");
-            var preparedProbe = await Task.Run(
-                () => PreparePreviewProbe(path, mayRequireHydration),
-                previewToken);
-            FileProbe probe = preparedProbe.Probe;
-            pinnedPreviewHandle = preparedProbe.Handle;
-            pinnedPreviewLength = preparedProbe.Length;
-            DiagLog.Write(
-                "App",
-                $"preview probe end gen={generation}; authority={preparedProbe.Authority}; kind={probe.Kind}; ext={probe.Extension}; size={probe.Size}");
-            MarkPreviewPhase(generation, "probe-complete", $"kind={probe.Kind}; ext={probe.Extension}; size={probe.Size}");
-            if (!IsPreviewGenerationCurrent(generation, previewToken)) return;
-            _currentProbe = probe;
-            var decision = PreviewRoutePlanner.PlanForProbe(probe, mayRequireHydration, PrefersReducedMotion);
-            PreviewRoute route = decision.Route;
-            if (route == PreviewRoute.CloudMetadata)
-            {
-                bool media = PreviewRoutePlanner.IsMedia(probe.Kind);
-                bool unknown = probe.Kind.Equals("unknown", StringComparison.OrdinalIgnoreCase);
-                bool needsDownload = availability == CloudFileAvailability.RequiresHydration;
-                string status = media
-                    ? needsDownload ? UiStrings.CloudMediaDeferred : UiStrings.CloudMediaAvailabilityUnknownDeferred
-                    : unknown && needsDownload ? UiStrings.CloudUnknownDeferred : UiStrings.CloudAvailabilityUnknownDeferred;
-                string reason = media ? "media" : unknown ? "unknown" : "deferred";
-                ShowCloudMetadataPreview($"cloud-{reason}-{generation}", path, probe, status);
-                return;
-            }
-
-            if (route == PreviewRoute.Media)
-            {
-                MarkPreviewPhase(generation, "route-selected", "route=media");
-                PreviewReady mediaReady = await _contentLoader.LoadMediaAsync(session, probe);
-                if (!IsPreviewGenerationCurrent(generation, previewToken)) return;
-                _previewSession.CommitPath(path);
-                StatusText.Text = ShowMediaPreview(mediaReady);
-                RevealPreviewWindow(ShouldActivateWindow(mediaReady));
-                return;
-            }
-
-            bool prepareAnimation = decision.PrepareAnimation;
-            if (prepareAnimation)
-                MarkPreviewPhase(generation, "route-selected", "route=animation; mode=native-frames");
-
-            PreviewReady? nativeReady = null;
-            if (route == PreviewRoute.ParserHost)
-            {
-                MarkPreviewPhase(generation, "route-selected", "route=parser-host");
-                await EnsureParserHostStartedAsync(previewToken);
-                if (!IsPreviewGenerationCurrent(generation, previewToken)) return;
-                string parserRequestId;
-                Task<ControlMessage> parserCompletion;
-                if (mayRequireHydration)
-                {
-                    (parserRequestId, parserCompletion) = _parserSupervisor!.BeginOpen(
-                        path,
-                        probe,
-                        CloudPreviewTimeout,
-                        recycleHostOnCancel: true);
-                }
-                else if (pinnedPreviewHandle is not null)
-                {
-                    Microsoft.Win32.SafeHandles.SafeFileHandle parserSource = pinnedPreviewHandle;
-                    pinnedPreviewHandle = null;
-                    (parserRequestId, parserCompletion) = BeginPinnedParserOpen(
-                        path,
-                        probe,
-                        parserSource,
-                        pinnedPreviewLength);
+                    ImageWaveform waveform = await Task.Run(
+                        () => ImageWaveformBuilder.Create(shellRaster.Bgra, shellRaster.Width, shellRaster.Height),
+                        previewToken);
+                    if (!IsPreviewGenerationCurrent(generation, previewToken)
+                        || !_previewSession.IsCurrentRequest(requestId))
+                        return true;
+                    _imageWaveformPresenter!.Show(waveform);
                 }
                 else
                 {
-                    (parserRequestId, parserCompletion) =
-                        _parserSupervisor!.BeginOpen(path, probe);
+                    _imageWaveformPresenter!.Clear();
                 }
-                _previewCoordinator.RegisterParser(parserRequestId, _parserSupervisor!.CloseAsync);
-                _previewSession.CommitPath(path);
-                ControlMessage parserResult = await parserCompletion.WaitAsync(previewToken);
-                if (!IsPreviewGenerationCurrent(generation, previewToken) || !_previewSession.IsCurrentRequest(parserRequestId)) return;
-                if (parserResult is PreviewError parserError)
-                {
-                    TryShowErrorPreview(session, PreviewFailure.FromHost(parserError));
-                    return;
-                }
-                nativeReady = parserResult as PreviewReady
-                    ?? throw new InvalidDataException("Unexpected parser preview response.");
+                RevealPreviewWindow(ShouldActivateWindow(shellReady));
+                return true;
             }
-            else if (route == PreviewRoute.NativeThenRaster)
-            {
-                MarkPreviewPhase(generation, "route-selected", "route=native");
-                nativeReady = await _contentLoader.LoadNativeAsync(session, probe);
-            }
-            DiagLog.Write("App", $"preview native ready end gen={generation}; hasReady={nativeReady is not null}");
-            if (!IsPreviewGenerationCurrent(generation, previewToken)) return;
-            if (nativeReady is not null)
-            {
-                _previewSession.CommitPath(path);
-                StatusText.Text = nativeReady switch
-                {
-                    PreviewReady r when r.OfficeLayout is not null => ShowOfficeLayoutPreview(r),
-                    PreviewReady r when r.Table is not null => ShowTablePreview(r),
-                    PreviewReady r when r.Listing is not null => ShowListingPreview(r),
-                    PreviewReady r when r.Markdown is not null => ShowTextPreview(r),
-                    PreviewReady r when r.TextContent is not null => ShowTextPreview(r),
-                    _ => UiStrings.BuildPreviewStatus(nativeReady.Kind, nativeReady.Title),
-                };
-                RevealPreviewWindow(ShouldActivateWindow(nativeReady));
-                return;
-            }
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception ex) { DiagLog.Write("App", "ShellBroker fallback failed: " + ex); }
+        return false;
+    }
 
-            await EnsureRasterHostStartedAsync(previewToken);
-            _supervisor!.HdrDisplayEnabled =
-                _hdrDisplayCapability.Capability == DisplayColorCapability.HighDynamicRange;
-            MarkPreviewPhase(generation, "route-selected", "route=raster-host");
-            if (!IsPreviewGenerationCurrent(generation, previewToken)) return;
-            var targetSize = GetRasterDecodeTargetSize();
-            string requestId;
-            Task<ControlMessage> completion;
-            if (mayRequireHydration)
-            {
-                (requestId, completion) = _supervisor!.BeginOpen(
-                    path,
-                    probe,
-                    targetSize.Width,
-                    targetSize.Height,
-                    CloudPreviewTimeout,
-                    recycleHostOnCancel: true,
-                    prepareAnimation: prepareAnimation);
-            }
-            else if (pinnedPreviewHandle is null)
-            {
-                (requestId, completion) = _supervisor!.BeginOpen(
-                    path,
-                    probe,
-                    targetSize.Width,
-                    targetSize.Height,
-                    prepareAnimation: prepareAnimation);
-            }
-            else
-            {
-                Microsoft.Win32.SafeHandles.SafeFileHandle rasterSource = pinnedPreviewHandle;
-                pinnedPreviewHandle = null;
-                if (probe.Kind.Equals("pdf", StringComparison.OrdinalIgnoreCase)
-                    && pinnedPreviewLength <= NativeAbi.MaxPdfTextInputBytes)
-                {
-                    try
-                    {
-                        pdfTextSourceHandle = WindowsHandleTransfer.ReopenReadOnlyFile(
-                            rasterSource,
-                            pinnedPreviewLength);
-                    }
-                    catch (Exception ex) when (ex is IOException or InvalidOperationException or System.ComponentModel.Win32Exception)
-                    {
-                        DiagLog.Write("App", "optional PDF text source unavailable: " + ex.Message);
-                    }
-                }
-                var pinnedRequest = BeginPinnedRasterOpen(
-                    path,
-                    probe,
-                    rasterSource,
-                    pinnedPreviewLength,
-                    targetSize.Width,
-                    targetSize.Height,
-                    prepareAnimation);
-                requestId = pinnedRequest.RequestId;
-                completion = pinnedRequest.Completion;
-            }
-            _previewCoordinator.RegisterRaster(requestId, _supervisor.CloseAsync);
-            _previewSession.CommitPath(path);
-            if (probe.Kind.Equals("image", StringComparison.OrdinalIgnoreCase) && !prepareAnimation)
-                _imageRefresh.Begin(requestId, _supervisor.HdrDisplayEnabled);
-            DiagLog.Write("App", $"preview host open sent gen={generation}; request={requestId}");
-            ControlMessage result = await completion.WaitAsync(previewToken);
-            DiagLog.Write("App", $"preview host result gen={generation}; request={requestId}; type={result.GetType().Name}");
-            if (!IsPreviewGenerationCurrent(generation, previewToken) || !_previewSession.IsCurrentRequest(requestId))
-                return;
-            if (result is PreviewError
-                && mayRequireHydration
-                && probe.Kind.Equals("image", StringComparison.OrdinalIgnoreCase))
-            {
-                try
-                {
-                    _shellBroker ??= new ShellBrokerSupervisor(ResolveShellBrokerExePath());
-                    await _shellBroker.EnsureStartedAsync(previewToken);
-                    NativeRasterImage? shellRaster = await _shellBroker.GetThumbnailAsync(path, 512, previewToken);
-                    if (shellRaster is not null)
-                    {
-                        var shellReady = new PreviewReady(
-                            requestId,
-                            "thumbnail",
-                            System.IO.Path.GetFileName(path),
-                            shellRaster.Width,
-                            shellRaster.Height);
-                        StatusText.Text = ShowRasterPreview(shellReady);
-                        if (!_rasterPresenter!.AttachBitmap(shellRaster))
-                            throw new InvalidDataException("ShellBroker returned an invalid raster packet.");
-                        if (!Path.GetExtension(path).Equals(".gif", StringComparison.OrdinalIgnoreCase))
-                        {
-                            ImageWaveform waveform = await Task.Run(
-                                () => ImageWaveformBuilder.Create(shellRaster.Bgra, shellRaster.Width, shellRaster.Height),
-                                previewToken);
-                            if (!IsPreviewGenerationCurrent(generation, previewToken)
-                                || !_previewSession.IsCurrentRequest(requestId))
-                                return;
-                            _imageWaveformPresenter!.Show(waveform);
-                        }
-                        else
-                        {
-                            _imageWaveformPresenter!.Clear();
-                        }
-                        RevealPreviewWindow(ShouldActivateWindow(shellReady));
-                        return;
-                    }
-                }
-                catch (OperationCanceledException) { throw; }
-                catch (Exception ex) { DiagLog.Write("App", "ShellBroker fallback failed: " + ex); }
-            }
-            if (result is PreviewError previewError)
-            {
-                TryShowErrorPreview(session, PreviewFailure.FromHost(previewError));
-                return;
-            }
-            if (result is PreviewReady { Kind: "pdf" } && pdfTextSourceHandle is not null)
-            {
-                _pdfTextController.SetSource(pdfTextSourceHandle, pinnedPreviewLength, path);
-                pdfTextSourceHandle = null;
-            }
-            StatusText.Text = result switch
-            {
-                PreviewReady r when r.Kind == "pdf" => ShowPdfDocument(requestId, r),
-                PreviewReady r when r.OfficeLayout is not null => ShowOfficeLayoutPreview(r),
-                PreviewReady r when r.Table is not null => ShowTablePreview(r),
-                PreviewReady r when r.Listing is not null => ShowListingPreview(r),
-                PreviewReady r when r.Markdown is not null => ShowTextPreview(r),
-                PreviewReady r when r.TextContent is not null => ShowTextPreview(r),
-                PreviewReady r when r.MediaPath is not null => ShowMediaPreview(r),
-                PreviewReady r => ShowRasterPreview(r),
-                _ => "?",
-            };
-            RevealPreviewWindow(result is PreviewReady ready && ShouldActivateWindow(ready));
-            if (result is PreviewReady
-                && prepareAnimation)
-            {
-                _ = TryUpgradeRasterToNativeAnimationAsync(
-                    path,
-                    generation,
-                    previewToken,
-                    requestId);
-            }
-        }
-        catch (TimeoutException ex)
+    void IPreviewOpenTarget.ShowFailure(PreviewSessionSnapshot session, PreviewFailure failure)
+        => TryShowErrorPreview(session, failure);
+
+    void IPreviewOpenTarget.Present(
+        PreviewSessionSnapshot session, PreparedPreviewInput input, PreviewReady ready, PreviewRouteDecision decision)
+    {
+        bool raster = decision.Route == PreviewRoute.RasterHost;
+        if (raster && ready.Kind == "pdf")
+            input.TransferPdfTextSource(_pdfTextController);
+
+        StatusText.Text = ready switch
         {
-            DiagLog.Write("App", "preview timed out: " + ex.Message);
-            TryShowErrorPreview(session, new PreviewFailure(PreviewFailureKind.TimedOut, true));
-            CompletePreviewTiming(generation, "timed-out");
-        }
-        catch (Exception ex) when (ex is IOException or ObjectDisposedException or InvalidOperationException)
-        {
-            DiagLog.Write("App", "preview service failed: " + ex);
-            if (IsPreviewGenerationCurrent(generation, previewToken))
-            {
-                TryShowErrorPreview(session, new PreviewFailure(PreviewFailureKind.Service, true));
-                CompletePreviewTiming(generation, "failed");
-            }
-        }
-        catch (OperationCanceledException)
-        {
-            DiagLog.Write("App", $"preview canceled: path={path}");
-            CompletePreviewTiming(generation, "canceled");
-        }
-        catch (Exception ex)
-        {
-            DiagLog.Write("App", "preview failed: " + ex);
-            TryShowErrorPreview(session, new PreviewFailure(PreviewFailureKind.Content, false));
-            CompletePreviewTiming(generation, "failed");
-        }
-        finally
-        {
-            pdfTextSourceHandle?.Dispose();
-            pinnedPreviewHandle?.Dispose();
-            if (archiveHandoff is not null && !archiveHandoffTransferred)
-            {
-                if (_parserSupervisor is not null) await _parserSupervisor.ReleaseArchiveEntryAsync(archiveHandoff);
-                else archiveHandoff.Dispose();
-            }
-        }
+            { Kind: "pdf" } when raster => ShowPdfDocument(ready.RequestId, ready),
+            { OfficeLayout: not null } => ShowOfficeLayoutPreview(ready),
+            { Table: not null } => ShowTablePreview(ready),
+            { Listing: not null } => ShowListingPreview(ready),
+            { Markdown: not null } or { TextContent: not null } when decision.Route != PreviewRoute.Media => ShowTextPreview(ready),
+            { MediaPath: not null } => ShowMediaPreview(ready),
+            _ when raster => ShowRasterPreview(ready),
+            _ => UiStrings.BuildPreviewStatus(ready.Kind, ready.Title),
+        };
+        RevealPreviewWindow(decision.Route != PreviewRoute.CloudMetadata && ShouldActivateWindow(ready));
+        if (decision.PrepareAnimation)
+            _ = TryUpgradeRasterToNativeAnimationAsync(session.Path, session.Generation, session.Token, ready.RequestId);
     }
 
     private CancellationToken CurrentPreviewToken => _previewSession.Token;
@@ -1489,9 +1291,17 @@ public sealed partial class MainWindow : Window
 
     private void ShowCloudMetadataPreview(string requestId, string path, FileProbe probe, string status)
     {
+        var ready = CreateCloudMetadataPreview(requestId, path, probe, status);
+        _previewSession.CommitPath(path);
+        StatusText.Text = ShowTextPreview(ready);
+        RevealPreviewWindow(activate: false);
+    }
+
+    private static PreviewReady CreateCloudMetadataPreview(string requestId, string path, FileProbe probe, string status)
+    {
         string fileName = System.IO.Path.GetFileName(path);
         string modified = ModifiedText(path, probe);
-        var ready = new PreviewReady(requestId, probe.Kind, fileName, 680, 420)
+        return new PreviewReady(requestId, probe.Kind, fileName, 680, 420)
         {
             TextContent = UiStrings.Format(
                 UiStrings.CloudMetadataPreviewFormat,
@@ -1503,9 +1313,6 @@ public sealed partial class MainWindow : Window
             TextFormat = "plain",
             TextLanguage = "text",
         };
-        _previewSession.CommitPath(path);
-        StatusText.Text = ShowTextPreview(ready);
-        RevealPreviewWindow(activate: false);
     }
 
     private async Task<bool> ConfirmCloudHydrationAsync(
@@ -1568,13 +1375,13 @@ public sealed partial class MainWindow : Window
         {
             return await Task.Run(async () =>
             {
-                StorageFile file = await StorageFile.GetFileFromPathAsync(path).AsTask(timeout.Token);
-                BasicProperties properties = await file.GetBasicPropertiesAsync().AsTask(timeout.Token);
+                StorageFile cloudFile = await StorageFile.GetFileFromPathAsync(path).AsTask(timeout.Token);
+                BasicProperties properties = await cloudFile.GetBasicPropertiesAsync().AsTask(timeout.Token);
                 long declaredLength = properties.Size > long.MaxValue ? -1 : (long)properties.Size;
                 if (!CloudHydrationPolicy.IsDeclaredLengthAllowed(declaredLength))
                     return CloudHydrationResult.LimitExceeded;
                 using IRandomAccessStreamWithContentType randomAccess =
-                    await file.OpenReadAsync().AsTask(timeout.Token);
+                    await cloudFile.OpenReadAsync().AsTask(timeout.Token);
                 using Stream stream = randomAccess.AsStreamForRead(bufferSize: 1);
                 byte[] buffer = new byte[64 * 1024];
                 long downloaded = 0;
@@ -3997,118 +3804,6 @@ public sealed partial class MainWindow : Window
         catch (Exception ex) { DiagLog.Write("App", "graceful exit failed: " + ex); }
     }
 
-    private (
-        FileProbe Probe,
-        Microsoft.Win32.SafeHandles.SafeFileHandle? Handle,
-        long Length,
-        string Authority) PreparePreviewProbe(
-            string path,
-            bool metadataOnly)
-    {
-        if (metadataOnly)
-        {
-            return (
-                FallbackFileProbe.CreateMetadataOnlyProbe(path),
-                null,
-                0,
-                "cloud-metadata");
-        }
-
-        if (Directory.Exists(path))
-        {
-            return (
-                _native.ProbeFile(path) ?? BuildProbe(path),
-                null,
-                0,
-                "path-directory");
-        }
-
-        if (!_native.SupportsHandleProbe)
-        {
-            DiagLog.Write(
-                "App",
-                $"preview probe compatibility fallback: reason=missing-handle-capability; path={path}");
-            return (
-                _native.ProbeFile(path) ?? BuildProbe(path),
-                null,
-                0,
-                "path-compatibility");
-        }
-
-        (Microsoft.Win32.SafeHandles.SafeFileHandle Handle, long Length) pinned;
-        try
-        {
-            pinned = WindowsHandleTransfer.OpenPinnedReadOnlyFile(path);
-        }
-        catch (Exception ex) when (
-            ex is System.ComponentModel.Win32Exception
-                or IOException
-                or UnauthorizedAccessException
-                or InvalidDataException
-                or NotSupportedException
-                or ArgumentException)
-        {
-            DiagLog.Write(
-                "App",
-                $"preview probe compatibility fallback: reason=pin-failed; type={ex.GetType().Name}; path={path}");
-            return (
-                _native.ProbeFile(path) ?? BuildProbe(path),
-                null,
-                0,
-                "path-compatibility");
-        }
-
-        try
-        {
-            FileProbe probe = _native.ProbeFileHandle(
-                    pinned.Handle,
-                    pinned.Length,
-                    path)
-                ?? throw new InvalidDataException("Native HANDLE probe returned no result.");
-            if (probe.Size != pinned.Length)
-                throw new InvalidDataException("Native HANDLE probe length did not match its pinned source.");
-            return (probe, pinned.Handle, pinned.Length, "pinned-handle");
-        }
-        catch
-        {
-            pinned.Handle.Dispose();
-            throw;
-        }
-    }
-
-    private static FileProbe BuildProbe(string path)
-    {
-        if (Directory.Exists(path))
-        {
-            long modified = 0;
-            try { modified = new DateTimeOffset(new DirectoryInfo(path).LastWriteTimeUtc).ToUnixTimeSeconds(); } catch { }
-            return new FileProbe(path, "", [])
-            {
-                Kind = "folder",
-                ModifiedUnix = modified,
-            };
-        }
-
-        byte[] magic = new byte[64];
-        try
-        {
-            using var fs = System.IO.File.OpenRead(path);
-            int n = fs.Read(magic, 0, magic.Length);
-            if (n < magic.Length) Array.Resize(ref magic, n);
-        }
-        catch { /* probe is best-effort in the scaffold; the real probe comes from native */ }
-        long size = 0;
-        try { size = new FileInfo(path).Length; } catch { }
-        string extension = System.IO.Path.GetExtension(path);
-        return new FileProbe(path, extension, magic)
-        {
-            Kind = extension.Equals(".svg", StringComparison.OrdinalIgnoreCase)
-                ? "image"
-                : FallbackFileProbe.IsText(path, magic, isEmptyFile: size == 0 && System.IO.File.Exists(path)) ? "text" : "unknown",
-            Size = size,
-        };
-    }
-
     private static string ResolveHostExePath()
         => HostExecutablePath.Resolve(PreviewHostKind.Raster, AppContext.BaseDirectory);
 
@@ -4117,90 +3812,6 @@ public sealed partial class MainWindow : Window
 
     private static string ResolveShellBrokerExePath()
         => HostExecutablePath.Resolve(PreviewHostKind.ShellBroker, AppContext.BaseDirectory);
-
-    private static bool IsParserHostPreview(FileProbe probe)
-        => PreviewFormatPolicy.UsesParserHost(probe.Kind);
-
-    private (string RequestId, Task<ControlMessage> Completion) BeginPinnedParserOpen(
-        string path,
-        FileProbe verifiedProbe,
-        Microsoft.Win32.SafeHandles.SafeFileHandle pinnedHandle,
-        long pinnedLength)
-    {
-        (Microsoft.Win32.SafeHandles.SafeFileHandle Handle, long Length)? wal = null;
-        (Microsoft.Win32.SafeHandles.SafeFileHandle Handle, long Length)? shm = null;
-        try
-        {
-            if (verifiedProbe.Size != pinnedLength
-                || !IsParserHostPreview(verifiedProbe))
-            {
-                throw new InvalidDataException("Pinned ParserHost input did not match its authoritative probe.");
-            }
-            if (verifiedProbe.Kind.Equals("database", StringComparison.OrdinalIgnoreCase))
-            {
-                if (IsSqliteMainDatabase(path, verifiedProbe))
-                {
-                    wal = WindowsHandleTransfer.TryOpenPinnedReadOnlyFile(path + "-wal");
-                    shm = WindowsHandleTransfer.TryOpenPinnedReadOnlyFile(path + "-shm");
-                }
-                return _parserSupervisor!.BeginOpenSqliteHandles(
-                    path,
-                    verifiedProbe,
-                    pinnedHandle,
-                    pinnedLength,
-                    wal?.Handle,
-                    wal?.Length ?? 0,
-                    shm?.Handle,
-                    shm?.Length ?? 0);
-            }
-            return _parserSupervisor!.BeginOpenHandle(
-                path,
-                verifiedProbe,
-                pinnedHandle,
-                pinnedLength);
-        }
-        finally
-        {
-            shm?.Handle.Dispose();
-            wal?.Handle.Dispose();
-            pinnedHandle.Dispose();
-        }
-    }
-
-    private static bool IsSqliteMainDatabase(string path, FileProbe probe)
-        => !path.EndsWith("-wal", StringComparison.OrdinalIgnoreCase)
-            && !path.EndsWith("-shm", StringComparison.OrdinalIgnoreCase)
-            && probe.MagicPrefix is { } magic
-            && magic.AsSpan().StartsWith("SQLite format 3\0"u8);
-
-    private (string RequestId, Task<ControlMessage> Completion) BeginPinnedRasterOpen(
-        string path,
-        FileProbe verifiedProbe,
-        Microsoft.Win32.SafeHandles.SafeFileHandle pinnedHandle,
-        long pinnedLength,
-        uint targetWidth,
-        uint targetHeight,
-        bool prepareAnimation)
-    {
-        try
-        {
-            if (verifiedProbe.Size != pinnedLength)
-            {
-                throw new InvalidDataException("Pinned RasterHost input did not match its authoritative probe.");
-            }
-            return _supervisor!.BeginPinnedOpen(
-                path,
-                verifiedProbe,
-                pinnedHandle,
-                targetWidth,
-                targetHeight,
-                prepareAnimation);
-        }
-        finally
-        {
-            pinnedHandle.Dispose();
-        }
-    }
 
     private string ResolveAppIconPath()
         => System.IO.Path.Combine(AppContext.BaseDirectory, "Assets", "QuickLookNext.ico");

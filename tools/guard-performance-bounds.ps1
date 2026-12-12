@@ -546,7 +546,7 @@ Require-Pattern $appSettings 'SchemaVersion\s*<\s*4[\s\S]*PreviewWindowPolicy\.S
 $nativeBridge = Join-Path $Root "src/QuickLook.Next.App/NativeBridge.cs"
 Require-Pattern $nativeBridge 'CallInfoPreview[\s\S]*while\s*\(cap\s*<=\s*MaxNativePreviewJsonBytes\)[\s\S]*needed\s*=\s*-n' `
     "Native database summaries must honor the required output size instead of falling back to file icons."
-Require-Pattern $mainWindow 'route == PreviewRoute\.NativeThenRaster[\s\S]{0,300}nativeReady = await _contentLoader\.LoadNativeAsync\(session, probe\)' `
+Require-Pattern $mainWindow 'route == PreviewRoute\.NativeThenRaster[\s\S]{0,300}return await _contentLoader\.LoadNativeAsync\(session, probe\)' `
     "Native previews must use the content loader for the authoritative probe."
 Require-Pattern (Join-Path $Root "src/QuickLook.Next.App/PreviewContentLoader.cs") 'nativeReady is null\s*&&\s*probe\.Kind\.Equals\("database"[\s\S]*DatabasePreviewUnavailable' `
     "Database parser failures must remain text previews instead of becoming Shell thumbnails."
@@ -958,7 +958,9 @@ if ([string]::IsNullOrWhiteSpace($showPdfDocument) -or
     $showPdfDocument -match 'PdfText|EnsurePdfSearchLoaded|ExtractPdfText|ParserHost') {
     $failures.Add("PDF first render must not eagerly extract searchable text.")
 }
-Require-Pattern $mainWindow 'rasterSource\s*=\s*pinnedPreviewHandle;[\s\S]{0,520}?pdfTextSourceHandle\s*=\s*WindowsHandleTransfer\.ReopenReadOnlyFile\(\s*rasterSource,\s*pinnedPreviewLength\)[\s\S]{0,420}?BeginPinnedRasterOpen\(' `
+Require-Pattern (Join-Path $Root "src/QuickLook.Next.App/PreviewInputPreparer.cs") 'RetainPdfTextSource\(\)\s*\{\s*if \(!Probe\.Kind\.Equals\("pdf"[\s\S]{0,120}Length > NativeAbi\.MaxPdfTextInputBytes[\s\S]{0,180}source = _handle[\s\S]{0,200}_pdfText = WindowsHandleTransfer\.ReopenReadOnlyFile\(source, Length\)' `
+    "PDF text must use a size-limited, independent handle to the exact pinned input."
+Require-Pattern (Join-Path $Root "src/QuickLook.Next.App/PreviewHostOpener.cs") 'input\.RetainPdfTextSource\(\);\s*var pinned = BeginPinnedRasterOpen\(\s*raster, input\.Path, input\.Probe, input\.TakeSource\(\)' `
     "PDF text extraction must retain an exact sidecar HANDLE before RasterHost takes source ownership."
 
 if ($failures.Count -gt 0) {

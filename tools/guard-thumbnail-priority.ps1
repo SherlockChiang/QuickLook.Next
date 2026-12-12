@@ -124,7 +124,7 @@ if ($protocolText -notmatch 'MaxEdge = 96' -or
     $builderText -match '\bFile\.|\bDirectory\.|TryDecode') {
     Add-Failure 'Current-image thumbnails must sample bounded existing pixels without opening or decoding another file.'
 }
-if ($rasterText -notmatch '(?s)surfacePublishGate.Release\(\);.*ImageThumbnailBuilder.Create.*activeRequestId.*SendAsync\(thumbnail, cancellationToken\)' -or
+if ($rasterText -notmatch '(?s)surfacePublishGate.Release\(\);.*ImageThumbnailBuilder.Create.*sessions\.IsCurrent\(parent\).*SendAsync\(thumbnail, cancellationToken\)' -or
     $mainWindowText -notmatch 'void OnImageThumbnailReceived[\s\S]{0,240}?IsCurrentRequest\(message.RequestId\)[\s\S]{0,180}?HasValidPixels\(\)') {
     Add-Failure 'Thumbnail sidecars must follow surface publication and retain cancellation/current-request validation.'
 }

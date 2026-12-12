@@ -39,21 +39,16 @@ catch (Exception ex) { DiagLog.Write("RasterHost", "pipe connect FAILED: " + ex)
 using var channelLifetime = channel;
 using var producer = new CompositionProducer();
 var idleTrimmer = new IdleTrimmer(producer);
-var openCts = new Dictionary<string, CancellationTokenSource>();
-var openCtsLock = new object();
+var sessions = new RasterSessionManager();
 var terminalWorkers = new ConcurrentDictionary<long, Task>();
 long nextTerminalWorkerId = 0;
 var surfacePublishGate = new SemaphoreSlim(1, 1);
 var metadataRequests = new ConcurrentDictionary<string, ImageMetadataRequestState>();
-var rasterSessions = new ConcurrentDictionary<string, RasterPreviewSession>();
-TimeSpan imageDecodeTimeout = TimeSpan.FromMilliseconds(2500);
-TimeSpan systemImageDecodeTimeout = TimeSpan.FromSeconds(2);
 TimeSpan imageMetadataTimeout = TimeSpan.FromMilliseconds(1500);
 bool authenticated = false;
-string? activeRequestId = null;
-RasterOpen? activeOpen = null;
-var animations = new AnimationScheduler(message => channel.SendAsync(message), () => activeRequestId, TrackTerminalWorker);
-var pdfPages = new PdfPageScheduler(channel, producer, surfacePublishGate, () => activeRequestId);
+var animations = new AnimationScheduler(message => channel.SendAsync(message), () => sessions.ActiveRequestId, TrackTerminalWorker);
+var images = new ImageDecodePipeline(animations);
+var pdfPages = new PdfPageScheduler(channel, producer, surfacePublishGate, () => sessions.ActiveRequestId);
 const uint MaxSurfaceDimension = 8192;
 const ulong MaxSurfacePixels = 32UL * 1024 * 1024;
 
@@ -175,8 +170,8 @@ while (true)
             case PreviewAnimationFramesOpen animation when IsValidRequestId(animation.RequestId)
                                                               && IsValidRequestId(animation.PreviewRequestId)
                                                               && IsValidAnimationTargetSize(animation.TargetWidth, animation.TargetHeight)
-                                                              && activeOpen is { } parent
-                                                              && string.Equals(animation.PreviewRequestId, activeRequestId, StringComparison.Ordinal)
+                                                              && sessions.ActiveOpen is { } parent
+                                                              && string.Equals(animation.PreviewRequestId, sessions.ActiveRequestId, StringComparison.Ordinal)
                                                               && string.Equals(parent.RequestId, animation.PreviewRequestId, StringComparison.Ordinal):
                 PreparedGifDecodeState? preparedGifDecode =
                     await animations.TakePreparedAsync(animation);
@@ -184,7 +179,7 @@ while (true)
                 {
                     animations.StartPrepared(animation, preparedGifDecode);
                 }
-                else if (rasterSessions.TryGetValue(animation.PreviewRequestId, out var retainedSource))
+                else if (sessions.SourceFor(animation.PreviewRequestId) is { } retainedSource)
                 {
                     if (retainedSource.TryAcquire(
                             RetainedRasterOperations.Animation,
@@ -212,13 +207,13 @@ while (true)
                 await surfacePublishGate.WaitAsync();
                 try
                 {
-                    if (activeOpen is not { } refreshParent
-                        || refresh.RequestId != activeRequestId
+                    if (sessions.ActiveOpen is not { } refreshParent
+                        || refresh.RequestId != sessions.ActiveRequestId
                         || refreshParent.RequestId != refresh.RequestId
                         || !IsImage(refreshParent.Probe)
                         || refreshParent.PrepareAnimation
                         || !IsValidTargetSize(refresh.TargetWidth, refresh.TargetHeight)
-                        || !rasterSessions.TryGetValue(refresh.RequestId, out var refreshSource)
+                        || sessions.SourceFor(refresh.RequestId) is not { } refreshSource
                         || refreshSource.TryBeginRefresh(refresh.ImageGeneration) is not { } refreshLease)
                     {
                         await channel.SendAsync(new PreviewImageRefreshError(refresh.RequestId, refresh.ImageGeneration));
@@ -233,7 +228,7 @@ while (true)
                 break;
 
             case PreviewImageRefreshClose refreshClose when IsValidRequestId(refreshClose.RequestId) && refreshClose.ImageGeneration > 0:
-                if (rasterSessions.TryGetValue(refreshClose.RequestId, out var session))
+                if (sessions.SourceFor(refreshClose.RequestId) is { } session)
                     session.CancelRefresh(refreshClose.ImageGeneration);
                 TrackTerminalWorker(Task.Delay(250).ContinueWith(
                     _ => producer.ReleasePage(refreshClose.RequestId, -1, refreshClose.ImageGeneration),
@@ -243,7 +238,7 @@ while (true)
             case PreviewImageMetadataOpen metadata
                 when IsValidRequestId(metadata.RequestId)
                      && IsValidRequestId(metadata.PreviewRequestId):
-                if (!rasterSessions.TryGetValue(metadata.PreviewRequestId, out var metadataParent)
+                if (sessions.SourceFor(metadata.PreviewRequestId) is not { } metadataParent
                     || !metadataParent.TryAcquire(
                         RetainedRasterOperations.Metadata,
                         out RetainedRasterSourceLease? metadataLease)
@@ -268,7 +263,7 @@ while (true)
                 break;
 
             case PreviewResize resize:
-                if (!string.Equals(resize.RequestId, activeRequestId, StringComparison.Ordinal)
+                if (!string.Equals(resize.RequestId, sessions.ActiveRequestId, StringComparison.Ordinal)
                     || resize.Width == 0 || resize.Height == 0
                     || resize.Width > MaxSurfaceDimension || resize.Height > MaxSurfaceDimension
                     || (ulong)resize.Width * resize.Height > MaxSurfacePixels
@@ -303,29 +298,21 @@ while (true)
                 break;
 
             case PreviewClose close when IsValidRequestId(close.RequestId):
-                bool isActiveRequest = string.Equals(close.RequestId, activeRequestId, StringComparison.Ordinal);
-                CancelOpen(close.RequestId);
-                await pdfPages.CloseDocumentAsync(close.RequestId);
-                if (isActiveRequest)
+                await surfacePublishGate.WaitAsync();
+                try
                 {
-                    await surfacePublishGate.WaitAsync();
-                    try
+                    if (sessions.Close(close.RequestId))
                     {
-                        if (string.Equals(close.RequestId, activeRequestId, StringComparison.Ordinal))
-                        {
-                            activeRequestId = null;
-                            activeOpen = null;
-                            idleTrimmer.SetPreviewActive(false);
-                            animations.CloseParent(close.RequestId);
-                            producer.Retire(); // defer GPU surface release until the next open (avoids compositor AV)
-                        }
-                    }
-                    finally
-                    {
-                        surfacePublishGate.Release();
+                        idleTrimmer.SetPreviewActive(false);
+                        animations.CloseParent(close.RequestId);
+                        producer.Retire(); // defer GPU release until the next open
                     }
                 }
-                CloseRasterSession(close.RequestId);
+                finally
+                {
+                    surfacePublishGate.Release();
+                }
+                await pdfPages.CloseDocumentAsync(close.RequestId);
                 break;
 
             default:
@@ -341,18 +328,8 @@ int terminalExitCode = 0;
 try
 {
     await idleTrimmer.DisposeAsync();
-    CancellationTokenSource[] remainingOpenCts;
-    lock (openCtsLock)
-    {
-        remainingOpenCts = openCts.Values.ToArray();
-        openCts.Clear();
-    }
-    foreach (var cts in remainingOpenCts)
-    {
-        try { cts.Cancel(); } catch { }
-    }
-    foreach (var session in rasterSessions.Values)
-        session.CancelRefresh();
+    if (sessions.ActiveRequestId is { } currentId)
+        sessions.Close(currentId);
     pdfPages.CancelWaiters();
     animations.CancelAll();
     ImageMetadataRequestState[] remainingMetadataRequests = metadataRequests.Values.ToArray();
@@ -364,8 +341,6 @@ try
     await DrainTerminalWorkersAsync();
     await DrainMetadataWorkersAsync(remainingMetadataRequests);
     await pdfPages.DisposeSessionsAsync();
-    foreach (string requestId in rasterSessions.Keys)
-        CloseRasterSession(requestId);
 }
 catch (Exception ex)
 {
@@ -461,24 +436,14 @@ void StartOpen(RasterOpen open, SafeFileHandle? sourceHandle = null, long source
     // A new open means the App has completed the previous Close -> Open transition, so surfaces
     // retired by that previous preview are no longer needed by its compositor visual.
     producer.ReleaseRetired();
-    string? previousRequestId = activeRequestId;
-    if (previousRequestId is not null && !string.Equals(previousRequestId, open.RequestId, StringComparison.Ordinal))
+    string? previousRequestId = sessions.ActiveRequestId;
+    CancellationToken token = sessions.Begin(open, needsAdoption: sourceHandle is not null);
+    if (previousRequestId is not null)
     {
         animations.CloseParent(previousRequestId);
-        CloseRasterSession(previousRequestId);
+        TrackTerminalWorker(pdfPages.CloseDocumentAsync(previousRequestId));
     }
-    activeRequestId = open.RequestId;
-    activeOpen = sourceHandle is null ? open : null;
     idleTrimmer.SetPreviewActive(true);
-    string[] existing;
-    lock (openCtsLock)
-        existing = openCts.Keys.ToArray();
-    foreach (string requestId in existing)
-        CancelOpen(requestId);
-
-    var cts = new CancellationTokenSource();
-    lock (openCtsLock)
-        openCts[open.RequestId] = cts;
     Task worker = Task.Run(async () =>
     {
         try
@@ -489,17 +454,16 @@ void StartOpen(RasterOpen open, SafeFileHandle? sourceHandle = null, long source
                 {
                     if (IsPdf(open.Probe))
                     {
-                        cts.Token.ThrowIfCancellationRequested();
-                        if (!string.Equals(open.RequestId, activeRequestId, StringComparison.Ordinal))
+                        token.ThrowIfCancellationRequested();
+                        if (!sessions.TryActivate(open))
                             return;
-                        activeOpen = open;
                         await pdfPages.OpenAsync(
                             open,
                             () => PdfPreviewSession.OpenHandleAsync(
                                 sourceHandle,
                                 sourceLength,
                                 Path.GetFileName(open.Path)),
-                            cts.Token);
+                            token);
                         return;
                     }
                     if (NativeImageDecoder.UsesHandleInput(open.Path, open.Probe))
@@ -515,26 +479,22 @@ void StartOpen(RasterOpen open, SafeFileHandle? sourceHandle = null, long source
                                 : RetainedRasterOperations.StaticImage
                                     | RetainedRasterOperations.Metadata);
                         sourceHandle = null;
-                        if (!rasterSessions.TryAdd(open.RequestId, retainedSource))
+                        if (!sessions.TryActivate(open, retainedSource))
                         {
                             retainedSource.Dispose();
-                            await channel.SendAsync(new PreviewError(open.RequestId, "Could not retain raster input."));
                             return;
                         }
-                        cts.Token.ThrowIfCancellationRequested();
-                        if (!string.Equals(open.RequestId, activeRequestId, StringComparison.Ordinal))
-                            return;
-                        activeOpen = open;
+                        token.ThrowIfCancellationRequested();
                         if (!retainedSource.TryAcquire(
                                 RetainedRasterOperations.StaticImage,
                                 out RetainedRasterSourceLease? lease)
                             || lease is null)
                         {
-                            CloseRasterSession(open.RequestId);
-                            await surfacePublishGate.WaitAsync(cts.Token);
+                            sessions.ReleaseSource(open);
+                            await surfacePublishGate.WaitAsync(token);
                             try
                             {
-                                if (string.Equals(open.RequestId, activeRequestId, StringComparison.Ordinal))
+                                if (sessions.IsCurrent(open))
                                     await channel.SendAsync(new PreviewError(open.RequestId, "Could not lease raster input."));
                             }
                             finally
@@ -544,8 +504,8 @@ void StartOpen(RasterOpen open, SafeFileHandle? sourceHandle = null, long source
                             return;
                         }
                         using (lease)
-                            if (!await HandleImageOpenAsync(open, lease, cts.Token))
-                                CloseRasterSession(open.RequestId);
+                            if (!await HandleImageOpenAsync(open, lease, token))
+                                sessions.ReleaseSource(open);
                         return;
                     }
                     await channel.SendAsync(new PreviewError(
@@ -558,7 +518,13 @@ void StartOpen(RasterOpen open, SafeFileHandle? sourceHandle = null, long source
                     sourceHandle?.Dispose();
                 }
             }
-            await HandleOpenAsync(open, cts.Token);
+            token.ThrowIfCancellationRequested();
+            if (IsPdf(open.Probe))
+                await pdfPages.OpenAsync(open, () => PdfPreviewSession.OpenAsync(open.Path), token);
+            else if (IsImage(open.Probe))
+                await HandleImageOpenAsync(open, null, token);
+            else
+                await channel.SendAsync(new PreviewError(open.RequestId, "No raster provider handled the file."));
         }
         catch (OperationCanceledException)
         {
@@ -566,30 +532,27 @@ void StartOpen(RasterOpen open, SafeFileHandle? sourceHandle = null, long source
         }
         catch (Exception ex)
         {
-            animations.DiscardPrepared(open.RequestId);
-            CloseRasterSession(open.RequestId);
             DiagLog.Write("RasterHost", "open task ERROR: " + ex);
+            await surfacePublishGate.WaitAsync();
             try
             {
+                if (!sessions.IsCurrent(open))
+                    return;
+                animations.DiscardPrepared(open.RequestId);
+                sessions.ReleaseSource(open);
                 await channel.SendAsync(IsImage(open.Probe)
                     ? CreateImagePreviewError(open.RequestId, open.Probe.Extension)
                     : PreviewError.InternalFailure(open.RequestId, "open", open.Probe?.Extension));
             }
             catch { }
+            finally
+            {
+                surfacePublishGate.Release();
+            }
         }
         finally
         {
-            if (!string.Equals(open.RequestId, activeRequestId, StringComparison.Ordinal))
-            {
-                animations.DiscardPrepared(open.RequestId);
-                CloseRasterSession(open.RequestId);
-            }
-            lock (openCtsLock)
-            {
-                if (openCts.TryGetValue(open.RequestId, out var current) && ReferenceEquals(current, cts))
-                    openCts.Remove(open.RequestId);
-            }
-            cts.Dispose();
+            sessions.FinishOpen(open);
         }
     });
     TrackTerminalWorker(worker);
@@ -603,104 +566,61 @@ void StartImageRefresh(RasterOpen parent, PreviewImageRefresh refresh, RasterPre
         {
             try
             {
-                await HandleImageOpenAsync(
-                    RefreshOpen(parent, refresh),
-                    lease.Source, lease.Token, refresh.ImageGeneration);
+                await HandleImageOpenAsync(parent, lease.Source, lease.Token, refresh);
             }
             catch (OperationCanceledException) when (lease.Token.IsCancellationRequested) { }
             catch (Exception ex)
             {
                 DiagLog.Write("RasterHost", "image refresh failed: " + ex.Message);
-                await channel.SendAsync(new PreviewImageRefreshError(refresh.RequestId, refresh.ImageGeneration));
+                await surfacePublishGate.WaitAsync();
+                try
+                {
+                    if (sessions.IsCurrent(parent) && !lease.Token.IsCancellationRequested)
+                        await channel.SendAsync(new PreviewImageRefreshError(refresh.RequestId, refresh.ImageGeneration));
+                }
+                finally
+                {
+                    surfacePublishGate.Release();
+                }
             }
         }
     }));
 }
 
 async Task<bool> HandleImageOpenAsync(
-    RasterOpen open,
-    RetainedRasterSourceLease source,
+    RasterOpen parent,
+    RetainedRasterSourceLease? source,
     CancellationToken cancellationToken,
-    long imageGeneration = 0)
+    PreviewImageRefresh? refresh = null)
 {
-    NativeDecodedImage? image = null;
+    RasterOpen open = refresh is null ? parent : RefreshOpen(parent, refresh);
+    long imageGeneration = refresh?.ImageGeneration ?? 0;
     bool hdrAllowed = open.HdrDisplayEnabled && producer.HdrScRgbSurfaceSupported;
-    bool nativeHandleDecodeAttempted = false;
-    if (ShouldPrepareGifAnimation(open))
-    {
-        // Queue the exact-object first frame before the longer animation decode. The two decoders
-        // have independent gates, so the first surface is not delayed by the full frame packet.
-        Task<NativeDecodedImage?> firstFrameTask = NativeImageDecoder.TryDecodeHandleAsync(
-            source.Handle,
-            source.Length,
-            source.LogicalName,
-            imageDecodeTimeout,
-            cancellationToken,
-            open.TargetWidth,
-            open.TargetHeight);
-        nativeHandleDecodeAttempted = true;
-        animations.PrepareHandle(open, source);
-        image = await firstFrameTask;
-    }
-    if (PreferSystemImageDecoder(source.LogicalName))
-    {
-        image = await DecodeSystemImageHandleWithTimeoutAsync(
-            source,
-            systemImageDecodeTimeout,
-            cancellationToken,
-            open.TargetWidth,
-            open.TargetHeight,
-            hdrAllowed);
-    }
-    if (image is null
-        && !nativeHandleDecodeAttempted
-        && !NativeImageDecoder.RequiresSystemDecoderHandle(
-            source.Handle, source.Length, source.LogicalName)
-        && !NativeImageDecoder.SkipNativeHandleFallbackAfterSystemFailure(
-            source.Length, source.LogicalName))
-    {
-        image = await NativeImageDecoder.TryDecodeHandleAsync(
-            source.Handle,
-            source.Length,
-            source.LogicalName,
-            imageDecodeTimeout,
-            cancellationToken,
-            open.TargetWidth,
-            open.TargetHeight);
-    }
-    if (image is null && !PreferSystemImageDecoder(source.LogicalName))
-    {
-        image = await DecodeSystemImageHandleWithTimeoutAsync(
-            source,
-            systemImageDecodeTimeout,
-            cancellationToken,
-            open.TargetWidth,
-            open.TargetHeight,
-            hdrAllowed);
-    }
-    cancellationToken.ThrowIfCancellationRequested();
-    if (image is null)
-    {
-        if (imageGeneration > 0)
-            await channel.SendAsync(new PreviewImageRefreshError(open.RequestId, imageGeneration));
-        else
-        {
-            animations.DiscardPrepared(open.RequestId);
-            await channel.SendAsync(CreateImagePreviewError(open.RequestId, open.Probe.Extension));
-        }
-        return false;
-    }
-
-    DiagLog.Write(
-        "RasterHost",
-        ImageDecodeDiagnostics.Format(image, open.TargetWidth, open.TargetHeight, handleInput: true));
+    NativeDecodedImage? image = source is not null
+        ? await images.DecodeHandleAsync(open, source, hdrAllowed, cancellationToken)
+        : await images.DecodePathAsync(open, hdrAllowed, cancellationToken);
 
     await surfacePublishGate.WaitAsync(cancellationToken);
     try
     {
         cancellationToken.ThrowIfCancellationRequested();
-        if (!string.Equals(open.RequestId, activeRequestId, StringComparison.Ordinal))
+        if (!sessions.IsCurrent(parent))
             return false;
+        if (image is null)
+        {
+            if (imageGeneration > 0)
+                await channel.SendAsync(new PreviewImageRefreshError(open.RequestId, imageGeneration));
+            else
+            {
+                animations.DiscardPrepared(open.RequestId);
+                await channel.SendAsync(CreateImagePreviewError(open.RequestId, open.Probe.Extension));
+            }
+            return false;
+        }
+
+        DiagLog.Write(
+            "RasterHost",
+            ImageDecodeDiagnostics.Format(image, open.TargetWidth, open.TargetHeight, handleInput: source is not null));
         bool isHdr = false;
         string hdrFallbackReason = GetHdrFallbackReason(open, image, hdrAllowed);
         SurfaceTransfer imageHandle;
@@ -762,7 +682,7 @@ async Task<bool> HandleImageOpenAsync(
         surfacePublishGate.Release();
     }
 
-    PreviewImageThumbnail? thumbnail = Path.GetExtension(open.Path).Equals(".gif", StringComparison.OrdinalIgnoreCase)
+    PreviewImageThumbnail? thumbnail = source is null || Path.GetExtension(open.Path).Equals(".gif", StringComparison.OrdinalIgnoreCase)
         ? null
         : ImageThumbnailBuilder.Create(open.RequestId, image, cancellationToken);
     if (thumbnail is not null)
@@ -771,7 +691,7 @@ async Task<bool> HandleImageOpenAsync(
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (!string.Equals(open.RequestId, activeRequestId, StringComparison.Ordinal))
+            if (!sessions.IsCurrent(parent))
                 return false;
             await channel.SendAsync(thumbnail, cancellationToken);
         }
@@ -781,7 +701,7 @@ async Task<bool> HandleImageOpenAsync(
         }
     }
 
-    return await PublishImageWaveformAsync(open, image, cancellationToken);
+    return await PublishImageWaveformAsync(parent, image, cancellationToken);
 }
 
 static string GetHdrFallbackReason(
@@ -849,7 +769,7 @@ async Task<bool> PublishImageWaveformAsync(
     try
     {
         cancellationToken.ThrowIfCancellationRequested();
-        if (!string.Equals(open.RequestId, activeRequestId, StringComparison.Ordinal))
+        if (!sessions.IsCurrent(open))
             return false;
         await channel.SendAsync(new PreviewImageWaveform(open.RequestId, waveform));
         return true;
@@ -857,34 +777,6 @@ async Task<bool> PublishImageWaveformAsync(
     finally
     {
         surfacePublishGate.Release();
-    }
-}
-
-static async Task<NativeDecodedImage?> DecodeSystemImageHandleWithTimeoutAsync(
-    RetainedRasterSourceLease source,
-    TimeSpan timeout,
-    CancellationToken cancellationToken,
-    uint targetWidth,
-    uint targetHeight,
-    bool enableHdr = false)
-{
-    using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-    timeoutCts.CancelAfter(timeout);
-    try
-    {
-        return await SystemImageDecoder.TryDecodeHandleAsync(
-            source.Handle,
-            source.Length,
-            source.LogicalName,
-            timeoutCts.Token,
-            targetWidth,
-            targetHeight,
-            enableHdr);
-    }
-    catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && timeoutCts.IsCancellationRequested)
-    {
-        DiagLog.Write("RasterHost", $"system HANDLE image decode timed out; timeout={timeout.TotalMilliseconds:0}ms");
-        return null;
     }
 }
 
@@ -1007,237 +899,6 @@ async Task CloseImageMetadataAsync(string requestId)
     }
 }
 
-void CancelOpen(string requestId)
-{
-    CancellationTokenSource? cts;
-    lock (openCtsLock)
-    {
-        if (!openCts.Remove(requestId, out cts))
-            return;
-    }
-
-    try { cts.Cancel(); } catch { }
-}
-
-async Task HandleOpenAsync(RasterOpen open, CancellationToken cancellationToken)
-{
-    DiagLog.Write("RasterHost", $"open path={open.Path} ext={open.Probe.Extension} kind={open.Probe.Kind} size={open.Probe.Size}");
-    try
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-        if (IsPdf(open.Probe))
-        {
-            await pdfPages.OpenAsync(open, () => PdfPreviewSession.OpenAsync(open.Path), cancellationToken);
-            return;
-        }
-
-        if (IsImage(open.Probe))
-        {
-            Task<NativeDecodedImage?> imageTask = DecodeImageAsync(
-                open.Path,
-                imageDecodeTimeout,
-                systemImageDecodeTimeout,
-                cancellationToken,
-                open.TargetWidth,
-                open.TargetHeight,
-                open.HdrDisplayEnabled && producer.HdrScRgbSurfaceSupported);
-            if (ShouldPrepareGifAnimation(open))
-                animations.PreparePath(open);
-
-            NativeDecodedImage? image = await imageTask;
-            cancellationToken.ThrowIfCancellationRequested();
-            if (image is not null)
-            {
-                DiagLog.Write(
-                    "RasterHost",
-                    ImageDecodeDiagnostics.Format(image, open.TargetWidth, open.TargetHeight, handleInput: false));
-                var uploadWatch = Stopwatch.StartNew();
-                await surfacePublishGate.WaitAsync(cancellationToken);
-                try
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    if (!string.Equals(open.RequestId, activeRequestId, StringComparison.Ordinal))
-                        return;
-                    bool hdrAllowed = open.HdrDisplayEnabled && producer.HdrScRgbSurfaceSupported;
-                    bool isHdr = false;
-                    string hdrFallbackReason = GetHdrFallbackReason(open, image, hdrAllowed);
-                    SurfaceTransfer imageHandle;
-                    if (hdrAllowed && image.Rgba16Float is { } rgba16Float)
-                    {
-                        try
-                        {
-                            imageHandle = producer.CreatePresentedHdrSurface(rgba16Float, image.Width, image.Height);
-                            isHdr = true;
-                        }
-                        catch (Exception ex)
-                        {
-                            hdrFallbackReason = $"surface-upload-failed:{ex.GetType().Name}";
-                            DiagLog.Write("RasterHost", $"HDR surface upload failed; falling back to SDR: {ex.GetType().Name}");
-                            imageHandle = producer.CreatePresentedSurface(image.Bgra, image.Width, image.Height);
-                        }
-                    }
-                    else
-                    {
-                        imageHandle = producer.CreatePresentedSurface(image.Bgra, image.Width, image.Height);
-                    }
-                    LogHdrDecision(open, image, producer.HdrScRgbSurfaceSupported, isHdr, hdrFallbackReason, imageGeneration: 0);
-                    uploadWatch.Stop();
-                    DiagLog.Write("RasterHost", $"image surface upload/create {uploadWatch.ElapsedMilliseconds}ms; bytes={image.Bgra.Length}");
-                    await channel.SendAsync(new PreviewSurface(
-                        open.RequestId,
-                        imageHandle.HostHandle,
-                        (uint)image.Width,
-                        (uint)image.Height,
-                        96.0,
-                        isHdr ? PreviewSurfaceFormats.HdrScRgbFp16 : PreviewSurfaceFormats.SdrBgra8)
-                    {
-                        TransferId = imageHandle.TransferId,
-                        IsHdr = isHdr,
-                    });
-                    string title = image.Width == image.OriginalWidth && image.Height == image.OriginalHeight
-                        ? Path.GetFileName(open.Probe.Path)
-                        : $"{Path.GetFileName(open.Probe.Path)} — {image.OriginalWidth}x{image.OriginalHeight} scaled to {image.Width}x{image.Height}";
-                    await channel.SendAsync(new PreviewReady(open.RequestId, "image", title, image.Width, image.Height)
-                    {
-                        SourceWidth = image.OriginalWidth,
-                        SourceHeight = image.OriginalHeight,
-                    });
-                }
-                finally
-                {
-                    surfacePublishGate.Release();
-                }
-                await PublishImageWaveformAsync(open, image, cancellationToken);
-                return;
-            }
-
-            DiagLog.Write("RasterHost", "path image decode returned no raster");
-            animations.DiscardPrepared(open.RequestId);
-        }
-
-        if (IsImage(open.Probe))
-        {
-            await channel.SendAsync(CreateImagePreviewError(open.RequestId, open.Probe.Extension));
-            return;
-        }
-
-        await channel.SendAsync(new PreviewError(open.RequestId, "No raster provider handled the file."));
-    }
-    catch (OperationCanceledException)
-    {
-        throw;
-    }
-    catch (Exception ex)
-    {
-        DiagLog.Write("RasterHost", "open ERROR: " + ex);
-        await channel.SendAsync(IsImage(open.Probe)
-            ? CreateImagePreviewError(open.RequestId, open.Probe.Extension)
-            : PreviewError.InternalFailure(open.RequestId, "open", open.Probe?.Extension));
-    }
-}
-
-static async Task<NativeDecodedImage?> DecodeImageAsync(
-    string path,
-    TimeSpan timeout,
-    TimeSpan systemTimeout,
-    CancellationToken cancellationToken,
-    uint targetWidth,
-    uint targetHeight,
-    bool enableHdr = false)
-{
-    bool systemDecodeAttempted = PreferSystemImageDecoder(path);
-    if (systemDecodeAttempted)
-    {
-        using var systemTrace = DiagLog.TraceScope("RasterHost", $"system image decode path={path}", 250);
-        var systemImage = await DecodeSystemImageWithTimeoutAsync(
-            path,
-            systemTimeout,
-            cancellationToken,
-            targetWidth,
-            targetHeight,
-            enableHdr);
-        if (systemImage is not null)
-            return systemImage;
-    }
-
-    NativeDecodedImage? nativeImage;
-    using (DiagLog.TraceScope("RasterHost", $"native image decode target={targetWidth}x{targetHeight} path={path}", 250))
-        nativeImage = await NativeImageDecoder.TryDecodeAsync(
-            path,
-            timeout,
-            cancellationToken,
-            targetWidth,
-            targetHeight,
-            systemDecodeAttempted,
-            enableHdr);
-    if (nativeImage is not null)
-        return nativeImage;
-
-    return systemDecodeAttempted
-        ? null
-        : await DecodeSystemFallbackAsync(
-            path,
-            systemTimeout,
-            cancellationToken,
-            targetWidth,
-            targetHeight,
-            enableHdr);
-}
-
-static async Task<NativeDecodedImage?> DecodeSystemFallbackAsync(
-    string path,
-    TimeSpan timeout,
-    CancellationToken cancellationToken,
-    uint targetWidth,
-    uint targetHeight,
-    bool enableHdr = false)
-{
-    using var trace = DiagLog.TraceScope("RasterHost", $"system image fallback decode path={path}", 250);
-    return await DecodeSystemImageWithTimeoutAsync(
-        path,
-        timeout,
-        cancellationToken,
-        targetWidth,
-        targetHeight,
-        enableHdr);
-}
-
-static async Task<NativeDecodedImage?> DecodeSystemImageWithTimeoutAsync(
-    string path,
-    TimeSpan timeout,
-    CancellationToken cancellationToken,
-    uint targetWidth,
-    uint targetHeight,
-    bool enableHdr = false)
-{
-    try
-    {
-        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeoutCts.CancelAfter(timeout);
-        try
-        {
-            return await SystemImageDecoder.TryDecodeAsync(
-                path,
-                timeoutCts.Token,
-                targetWidth,
-                targetHeight,
-                enableHdr);
-        }
-        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && timeoutCts.IsCancellationRequested)
-        {
-            DiagLog.Write("RasterHost", $"system image decode timed out path={path}; timeout={timeout.TotalMilliseconds:0}ms");
-            return null;
-        }
-    }
-    catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
-}
-
-static bool PreferSystemImageDecoder(string path)
-{
-    string ext = Path.GetExtension(path).ToLowerInvariant();
-    return ext is ".png" or ".bmp" or ".webp" or ".jpg" or ".jpeg" or ".jpe" or ".tif" or ".tiff" or ".heic" or ".heif" or ".avif" or ".jxl";
-}
-
 static bool IsPdf(QuickLook.Next.Contracts.FileProbe probe)
     => probe.Kind.Equals("pdf", StringComparison.OrdinalIgnoreCase)
        || probe.Extension.Equals(".pdf", StringComparison.OrdinalIgnoreCase)
@@ -1293,18 +954,6 @@ static RasterOpen RefreshOpen(RasterOpen parent, PreviewImageRefresh refresh)
 static bool IsValidAnimationTargetSize(uint width, uint height)
     => IsValidTargetSize(width, height);
 
-static bool ShouldPrepareGifAnimation(RasterOpen open)
-    => open.PrepareAnimation
-       && open.Probe.Kind.Equals("image", StringComparison.OrdinalIgnoreCase)
-       && Path.GetExtension(open.Path).Equals(".gif", StringComparison.OrdinalIgnoreCase)
-       && open.Probe.IsAnimated is not false;
-
-void CloseRasterSession(string requestId)
-{
-    if (rasterSessions.TryRemove(requestId, out var session))
-        session.Dispose();
-}
-
 static async Task SmokeSystemImageCorpusAsync(string corpusDir, bool requireSystemCodecs)
 {
     string[] files = ["jpeg-cmyk.jpg", "jpeg-wide-gamut-icc.jpg", "avif-still.avif", "heic-still.heic", "jxl-still.jxl"];
@@ -1354,15 +1003,6 @@ static string? GetArg(string[] a, string key)
         if (a[i] == key) return a[i + 1];
     return null;
 }
-
-internal sealed record RasterOpen(
-    string RequestId,
-    string Path,
-    QuickLook.Next.Contracts.FileProbe Probe,
-    uint TargetWidth,
-    uint TargetHeight,
-    bool PrepareAnimation,
-    bool HdrDisplayEnabled = false);
 
 internal sealed class ImageMetadataRequestState(
     string requestId,

@@ -32,6 +32,8 @@
              Link="AppModel\PreviewCoordinator.cs" />
     <Compile Include="..\..\src\QuickLook.Next.App\PreviewFailure.cs"
              Link="AppModel\PreviewFailure.cs" />
+    <Compile Include="..\..\src\QuickLook.Next.App\PreviewInputPreparer.cs"
+             Link="AppModel\PreviewInputPreparer.cs" />
     <Compile Include="..\..\src\QuickLook.Next.App\PreviewSession.cs"
              Link="AppModel\PreviewSession.cs" />
     <Compile Include="..\..\src\QuickLook.Next.App\ImageRefreshController.cs"
