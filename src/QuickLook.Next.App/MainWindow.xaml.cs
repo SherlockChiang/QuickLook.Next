@@ -70,17 +70,14 @@ public sealed partial class MainWindow : Window
     private RasterHostSupervisor? _supervisor;
     private ParserHostSupervisor? _parserSupervisor;
     private ShellBrokerSupervisor? _shellBroker;
-    private readonly Dictionary<string, PreviewHostOwner> _requestHosts = new(StringComparer.Ordinal);
+    private readonly PreviewCoordinator _previewCoordinator = new();
     private PreviewKeyboardHook? _previewKeyboardHook;
-    private int? _siblingLookupGeneration;
-    private nint _previewShellFrame;
-    private nint _previewShellView;
+    private readonly ShellNavigationController _shellNavigation;
     private UiThreadWatchdog? _uiWatchdog;
-    private readonly PreviewSession _previewSession = new();
+    private readonly PreviewSession _previewSession;
     private readonly CancellationTokenSource _lifetimeCts = new();
     private FileProbe? _currentProbe;
     private bool _currentPreviewWasCloudPlaceholder;
-    private ArchiveEntryHandoff? _currentArchiveEntryHandoff;
     private readonly PreviewPanelController _panelController;
     private bool _isStarted;
     private bool _previewVisible;
@@ -108,9 +105,7 @@ public sealed partial class MainWindow : Window
     private readonly AccessibilitySettings _accessibilitySettings = new();
     private readonly HdrDisplayCapabilityTracker _hdrDisplayCapability = new();
     private bool _hdrDisplayTrackingAttached;
-    private CancellationTokenSource? _hdrDisplayRerenderCts;
-    private CancellationTokenSource? _imageDecodeUpgradeCts;
-    private readonly ImageDisplayRefreshState _imageDisplayRefresh = new();
+    private readonly ImageRefreshController _imageRefresh;
 
     private static readonly string[] ByteSizeFormatResourceKeys =
     [
@@ -120,12 +115,6 @@ public sealed partial class MainWindow : Window
         "ByteSizeGigabytesFormat",
         "ByteSizeTerabytesFormat",
     ];
-    private static readonly HashSet<string> ImageExtensions = new(StringComparer.OrdinalIgnoreCase)
-    {
-        ".png", ".jpg", ".jpeg", ".jpe", ".gif", ".bmp", ".dib", ".tif", ".tiff", ".webp", ".ico",
-        ".heic", ".heif", ".avif", ".jxl", ".svg",
-    };
-    private static readonly string ImageExtensionFilter = string.Join(';', ImageExtensions);
     private static readonly IReadOnlyDictionary<int, string> ExposureProgramResourceKeys = new Dictionary<int, string>
     {
         [0] = "ImageMetadataValueNotDefined",
@@ -230,7 +219,6 @@ public sealed partial class MainWindow : Window
             ["sRGB"] = "ImageMetadataValueSrgb",
         };
     private enum PreviewInfoRailTab { Info, Exif, More }
-    private enum PreviewHostOwner { Raster, Parser }
     private enum PreviewFailureKind { Content, TimedOut, Service, Surface }
     private readonly record struct PreviewFailure(PreviewFailureKind Kind, bool CanRetry)
     {
@@ -248,6 +236,7 @@ public sealed partial class MainWindow : Window
 
     public MainWindow()
     {
+        _previewSession = _previewCoordinator.Session;
         InitializeComponent();
         _pdfTextController = new PdfTextController(LoadPdfTextDocumentAsync);
         TextSearchBox.PlaceholderText = UiStrings.TextSearchPlaceholder;
@@ -332,7 +321,12 @@ public sealed partial class MainWindow : Window
             () => (IsHighContrast, _uiSettings.GetColorValue(UIColorType.Background), _uiSettings.GetColorValue(UIColorType.Foreground)),
             LoadOfficeLayoutImageAsync);
         _rasterPresenter = new RasterPreviewPresenter(PreviewRoot, RasterFallbackImage, ImageZoomText);
-        _rasterPresenter.ZoomChanged += ScheduleImageDecodeUpgrade;
+        _imageRefresh = new ImageRefreshController(
+            _previewSession, _lifetimeCts.Token, () => _supervisor,
+            () => _previewVisible && !_previewRevealPending && PreviewRoot.Visibility == Visibility.Visible
+                && _rasterPresenter.HasSurface && string.Equals(_currentProbe?.Kind, "image", StringComparison.OrdinalIgnoreCase),
+            () => _rasterPresenter.LargerDecodeTarget(WindowDpiScale));
+        _rasterPresenter.ZoomChanged += () => _ = _imageRefresh.ScheduleZoomAsync();
         _imageWaveformPresenter = new ImageWaveformPresenter(ImageWaveformPanel, ImageWaveformImage);
         _animatedImagePresenter = new AnimatedImagePreviewPresenter(
             AnimatedImagePreviewRoot,
@@ -346,10 +340,14 @@ public sealed partial class MainWindow : Window
             ImageFilmstrip,
             DispatcherQueue,
             _folderListingCache.Get,
-            IsImagePath,
+            ShellNavigationController.IsImagePath,
             IsImageFilmstripLoadCurrent,
             (path, size, token) => _thumbnailScheduler.LoadAsync(path, size, NativeThumbnailPriority.Background, cacheOnly: true, token),
             CreateBitmapSource);
+        _shellNavigation = new ShellNavigationController(
+            _previewCoordinator, _native, _folderListingCache.Get, _imageSidecarController,
+            () => WinRT.Interop.WindowNative.GetWindowHandle(this),
+            path => PreviewWindowPathAsync(path));
         _exifPresenter = new ExifPreviewPresenter(
             ExifDetailsList,
             ExifScrollViewer,
@@ -462,9 +460,7 @@ public sealed partial class MainWindow : Window
         Closed += (_, _) =>
         {
             _previewDisplayTracker.Stop();
-            _hdrDisplayRerenderCts?.Cancel();
-            _hdrDisplayRerenderCts?.Dispose();
-            _hdrDisplayRerenderCts = null;
+            _imageRefresh.Clear();
             _hdrDisplayCapability.Dispose();
             _lifetimeCts.Cancel();
             _uiWatchdog?.Dispose();
@@ -503,13 +499,7 @@ public sealed partial class MainWindow : Window
 
         try
         {
-            _supervisor = new RasterHostSupervisor(ResolveHostExePath(), DispatcherQueue);
-            _supervisor.SetBackgroundEfficiency(_backgroundEfficiencyEnabled ?? true);
-            _supervisor.SurfaceReceived += OnSurfaceReceived;
-            _supervisor.PageErrorReceived += OnPdfPageErrorReceived;
-            _supervisor.ImageWaveformReceived += OnImageWaveformReceived;
-            _supervisor.ImageThumbnailReceived += OnImageThumbnailReceived;
-            _supervisor.ImageRefreshFailed += OnImageRefreshFailed;
+            EnsureRasterSupervisor();
             _native.Start(OnNativeIntent);
             AppStartupTiming.Mark("native-hook-ready");
             StatusText.Text = UiStrings.Ready;
@@ -662,63 +652,6 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    /// <summary>
-    /// Close the in-flight preview. Clears the session request id <i>before</i> awaiting the send
-    /// (atomic on the UI dispatcher — no yield in between), so any late surface for it is dropped by the
-    /// guard, and a second concurrent caller sees null and skips (de-dupes the close).
-    /// </summary>
-    private async Task CloseCurrentAsync(string? requestId = null)
-    {
-        ArchiveEntryHandoff? archiveHandoff = Interlocked.Exchange(ref _currentArchiveEntryHandoff, null);
-        var id = requestId ?? _previewSession.CurrentRequestId;
-        if (id is null)
-        {
-            if (archiveHandoff is not null)
-            {
-                if (_parserSupervisor is not null) await _parserSupervisor.ReleaseArchiveEntryAsync(archiveHandoff);
-                else archiveHandoff.Dispose();
-            }
-            return;
-        }
-        if (requestId is null || string.Equals(_previewSession.CurrentRequestId, id, StringComparison.Ordinal))
-            _previewSession.SetRequestId(null);
-        if (!_requestHosts.Remove(id, out PreviewHostOwner owner))
-        {
-            DiagLog.Write("App", $"close skip: request has no host owner; request={id}");
-            if (archiveHandoff is not null)
-            {
-                if (_parserSupervisor is not null) await _parserSupervisor.ReleaseArchiveEntryAsync(archiveHandoff);
-                else archiveHandoff.Dispose();
-            }
-            return;
-        }
-
-        try
-        {
-            using var trace = DiagLog.TraceScope("App", $"close request={id}", 100);
-            Task close = owner == PreviewHostOwner.Parser
-                ? _parserSupervisor?.CloseAsync(id) ?? Task.CompletedTask
-                : _supervisor?.CloseAsync(id) ?? Task.CompletedTask;
-            await close.WaitAsync(TimeSpan.FromSeconds(1));
-        }
-        catch (TimeoutException)
-        {
-            DiagLog.Write("App", $"close timed out; request={id}");
-        }
-        catch (Exception ex) when (ex is IOException or ObjectDisposedException or InvalidOperationException)
-        {
-            DiagLog.Write("App", $"close ignored after host disconnect; request={id}; {ex.GetType().Name}: {ex.Message}");
-        }
-        finally
-        {
-            if (archiveHandoff is not null)
-            {
-                if (_parserSupervisor is not null) await _parserSupervisor.ReleaseArchiveEntryAsync(archiveHandoff);
-                else archiveHandoff.Dispose();
-            }
-        }
-    }
-
     private async Task ClosePreviewImmediatelyAsync()
     {
         _previewTiming?.Cancel("closed");
@@ -730,10 +663,10 @@ public sealed partial class MainWindow : Window
         _previewSession.Clear();
         _previewSession.CancelOperation();
         HidePreviewWindow();
-        await CloseCurrentAsync(requestId);
+        await _previewCoordinator.CloseCurrentAsync(requestId);
     }
 
-    private async Task EnsureRasterHostStartedAsync(CancellationToken cancellationToken = default)
+    private RasterHostSupervisor EnsureRasterSupervisor()
     {
         if (_supervisor is null)
         {
@@ -743,11 +676,14 @@ public sealed partial class MainWindow : Window
             _supervisor.PageErrorReceived += OnPdfPageErrorReceived;
             _supervisor.ImageWaveformReceived += OnImageWaveformReceived;
             _supervisor.ImageThumbnailReceived += OnImageThumbnailReceived;
-            _supervisor.ImageRefreshFailed += OnImageRefreshFailed;
+            _supervisor.ImageRefreshFailed += _imageRefresh.OnFailed;
         }
 
-        await _supervisor.EnsureStartedAsync(cancellationToken);
+        return _supervisor;
     }
+
+    private Task EnsureRasterHostStartedAsync(CancellationToken cancellationToken = default)
+        => EnsureRasterSupervisor().EnsureStartedAsync(cancellationToken);
 
     private async Task EnsureParserHostStartedAsync(CancellationToken cancellationToken = default)
     {
@@ -832,8 +768,7 @@ public sealed partial class MainWindow : Window
             PreviewNavigationSource source = intent.Intent == PreviewIntent.Open
                 ? PreviewNavigationSource.ExplorerOpen
                 : PreviewNavigationSource.ExplorerSwitch;
-            _previewShellFrame = intent.SourceWindowHandle;
-            _previewShellView = intent.SourceViewHandle;
+            _shellNavigation.SetSource(intent.SourceWindowHandle, intent.SourceViewHandle);
             _previewDisplayTracker.Track(intent.SourceWindowHandle, usePrimaryFallback: !isExplorerSwitch);
             await PreviewPathAsync(path, source, receivedAt: receivedAt);
         }
@@ -868,15 +803,18 @@ public sealed partial class MainWindow : Window
         long pinnedPreviewLength = 0;
         try
         {
-            Task closeTask = CloseCurrentAsync();
+            Task closeTask = _previewCoordinator.CloseCurrentAsync();
             Task<CloudFileAvailability> availabilityTask = Task.Run(
                 () => CloudFileStatus.GetAvailability(path),
                 previewToken);
             await Task.WhenAll(closeTask, availabilityTask);
             MarkPreviewPhase(generation, "availability-complete", $"availability={availabilityTask.Result}");
             if (!IsPreviewGenerationCurrent(generation, previewToken)) return;
-            _currentArchiveEntryHandoff = archiveHandoff;
-            archiveHandoffTransferred = archiveHandoff is not null;
+            if (archiveHandoff is not null)
+            {
+                _previewCoordinator.AdoptArchiveEntry(archiveHandoff);
+                archiveHandoffTransferred = true;
+            }
             CloudFileAvailability availability = await availabilityTask;
             if (!IsPreviewGenerationCurrent(generation, previewToken)) return;
             if (availability != CloudFileAvailability.Local)
@@ -891,7 +829,6 @@ public sealed partial class MainWindow : Window
                         declinedProbe,
                         UiStrings.CloudDownloadDeclined);
                     _previewSession.CommitPath(path);
-                    _previewSession.SetRequestId(null);
                     StatusText.Text = ShowTextPreview(declined);
                     RevealPreviewWindow(activate: false);
                     return;
@@ -916,7 +853,6 @@ public sealed partial class MainWindow : Window
                                 FormatBytes(CloudHydrationPolicy.MaxDownloadBytes))
                             : UiStrings.CloudDownloadDeferred);
                     _previewSession.CommitPath(path);
-                    _previewSession.SetRequestId(null);
                     StatusText.Text = ShowTextPreview(deferred);
                     RevealPreviewWindow(activate: false);
                     return;
@@ -956,7 +892,6 @@ public sealed partial class MainWindow : Window
                         ? UiStrings.CloudUnknownDeferred
                         : UiStrings.CloudAvailabilityUnknownDeferred);
                 _previewSession.CommitPath(path);
-                _previewSession.SetRequestId(null);
                 StatusText.Text = ShowTextPreview(unknownCloudReady);
                 RevealPreviewWindow(activate: false);
                 return;
@@ -971,7 +906,6 @@ public sealed partial class MainWindow : Window
                     probe,
                     UiStrings.CloudAvailabilityUnknownDeferred);
                 _previewSession.CommitPath(path);
-                _previewSession.SetRequestId(null);
                 StatusText.Text = ShowTextPreview(deferred);
                 RevealPreviewWindow(activate: false);
                 return;
@@ -991,7 +925,6 @@ public sealed partial class MainWindow : Window
                         ? UiStrings.CloudMediaDeferred
                         : UiStrings.CloudMediaAvailabilityUnknownDeferred);
                     _previewSession.CommitPath(path);
-                    _previewSession.SetRequestId(null);
                     StatusText.Text = ShowTextPreview(cloudMediaReady);
                     RevealPreviewWindow(activate: false);
                     return;
@@ -1012,7 +945,6 @@ public sealed partial class MainWindow : Window
                     TextLanguage = mediaInfo?.TextLanguage,
                 };
                 _previewSession.CommitPath(path);
-                _previewSession.SetRequestId(null);
                 StatusText.Text = ShowMediaPreview(mediaReady);
                 RevealPreviewWindow(ShouldActivateWindow(mediaReady));
                 return;
@@ -1062,8 +994,7 @@ public sealed partial class MainWindow : Window
                     (parserRequestId, parserCompletion) =
                         _parserSupervisor!.BeginOpen(path, probe);
                 }
-                _requestHosts[parserRequestId] = PreviewHostOwner.Parser;
-                _previewSession.SetRequestId(parserRequestId);
+                _previewCoordinator.RegisterParser(parserRequestId, _parserSupervisor!.CloseAsync);
                 _previewSession.CommitPath(path);
                 ControlMessage parserResult = await parserCompletion.WaitAsync(previewToken);
                 if (!IsPreviewGenerationCurrent(generation, previewToken) || !_previewSession.IsCurrentRequest(parserRequestId)) return;
@@ -1072,7 +1003,8 @@ public sealed partial class MainWindow : Window
                     TryShowHostError(session, parserError);
                     return;
                 }
-                nativeReady = parserResult as PreviewReady;
+                nativeReady = parserResult as PreviewReady
+                    ?? throw new InvalidDataException("Unexpected parser preview response.");
             }
             else if (route == PreviewRoute.NativeThenRaster)
             {
@@ -1102,9 +1034,6 @@ public sealed partial class MainWindow : Window
             if (nativeReady is not null)
             {
                 _previewSession.CommitPath(path);
-                // ParserHost previews retain their request id until navigation/close can cancel that host.
-                if (!_requestHosts.ContainsKey(_previewSession.CurrentRequestId ?? ""))
-                    _previewSession.SetRequestId(null);
                 StatusText.Text = nativeReady switch
                 {
                     PreviewReady r when r.OfficeLayout is not null => ShowOfficeLayoutPreview(r),
@@ -1176,11 +1105,10 @@ public sealed partial class MainWindow : Window
                 requestId = pinnedRequest.RequestId;
                 completion = pinnedRequest.Completion;
             }
-            _requestHosts[requestId] = PreviewHostOwner.Raster;
-            _previewSession.SetRequestId(requestId);
+            _previewCoordinator.RegisterRaster(requestId, _supervisor.CloseAsync);
             _previewSession.CommitPath(path);
             if (probe.Kind.Equals("image", StringComparison.OrdinalIgnoreCase) && !prepareAnimation)
-                _imageDisplayRefresh.Begin(requestId, _supervisor.HdrDisplayEnabled);
+                _imageRefresh.Begin(requestId, _supervisor.HdrDisplayEnabled);
             DiagLog.Write("App", $"preview host open sent gen={generation}; request={requestId}");
             ControlMessage result = await completion.WaitAsync(previewToken);
             DiagLog.Write("App", $"preview host result gen={generation}; request={requestId}; type={result.GetType().Name}");
@@ -1336,19 +1264,25 @@ public sealed partial class MainWindow : Window
                 frames.Width,
                 frames.Height);
             _previewSession.SetRequestId(null);
-            // ShowNativeAnimatedImagePreview consumes the mapping on every path: the
-            // presenter keeps it when rendering succeeds and disposes it before adoption.
-            framesOwnershipTransferred = true;
-            long initialElapsedMilliseconds = Math.Max(
-                0,
-                (long)Stopwatch.GetElapsedTime(handoffStarted).TotalMilliseconds);
-            StatusText.Text = ShowNativeAnimatedImagePreview(
-                ready,
-                path,
-                frames,
-                scheduleSidecars: false,
-                initialElapsedMilliseconds: initialElapsedMilliseconds);
-            await CloseCurrentAsync(rasterRequestId);
+            try
+            {
+                // ShowNativeAnimatedImagePreview consumes the mapping on every path: the
+                // presenter keeps it when rendering succeeds and disposes it before adoption.
+                framesOwnershipTransferred = true;
+                long initialElapsedMilliseconds = Math.Max(
+                    0,
+                    (long)Stopwatch.GetElapsedTime(handoffStarted).TotalMilliseconds);
+                StatusText.Text = ShowNativeAnimatedImagePreview(
+                    ready,
+                    path,
+                    frames,
+                    scheduleSidecars: false,
+                    initialElapsedMilliseconds: initialElapsedMilliseconds);
+            }
+            finally
+            {
+                await _previewCoordinator.CloseCurrentAsync(rasterRequestId);
+            }
         }
         catch (OperationCanceledException)
         {
@@ -1685,135 +1619,13 @@ public sealed partial class MainWindow : Window
                 _supervisor.HdrDisplayEnabled = enabled;
             DiagLog.Write("App", $"display advanced-color capability={capability}; hdrEnabled={enabled}");
             if (changed)
-                ScheduleHdrDisplayRerender();
+                _ = _imageRefresh.ScheduleDisplayAsync();
         }
 
         if (DispatcherQueue.HasThreadAccess)
             ApplyCapabilityChange();
         else
             DispatcherQueue.TryEnqueue(ApplyCapabilityChange);
-    }
-
-    private void ScheduleHdrDisplayRerender()
-    {
-        if (!_previewVisible
-            || _previewRevealPending
-            || PreviewRoot.Visibility != Visibility.Visible
-            || _supervisor?.ImageRefreshSupported != true
-            || _rasterPresenter?.HasSurface != true
-            || !string.Equals(_currentProbe?.Kind, "image", StringComparison.OrdinalIgnoreCase)
-            || _previewSession.CurrentRequestId is not { } requestId)
-        {
-            return;
-        }
-
-        _hdrDisplayRerenderCts?.Cancel();
-        var cts = CancellationTokenSource.CreateLinkedTokenSource(CurrentPreviewToken, _lifetimeCts.Token);
-        _hdrDisplayRerenderCts = cts;
-        _ = RerenderCurrentImageForHdrAsync(requestId, cts);
-    }
-
-    private async Task RerenderCurrentImageForHdrAsync(
-        string requestId,
-        CancellationTokenSource cts)
-    {
-        try
-        {
-            await Task.Delay(100, cts.Token);
-            if (!_previewSession.IsCurrentRequest(requestId)
-                || !_previewVisible || _previewRevealPending
-                || PreviewRoot.Visibility != Visibility.Visible
-                || _supervisor is not { } supervisor)
-            {
-                return;
-            }
-
-            PreviewImageRefresh? refresh = _imageDisplayRefresh.Request(requestId, supervisor.HdrDisplayEnabled);
-            if (refresh is not null)
-                await supervisor.RefreshImageAsync(refresh, cts.Token);
-        }
-        catch (OperationCanceledException)
-        {
-        }
-        catch (Exception ex)
-        {
-            DiagLog.Write("App", "HDR display re-render failed: " + ex.Message);
-        }
-        finally
-        {
-            if (ReferenceEquals(_hdrDisplayRerenderCts, cts))
-                _hdrDisplayRerenderCts = null;
-            cts.Dispose();
-        }
-    }
-
-    // The first surface is decoded for the window. Zooming past its pixels re-renders the same
-    // retained image object into a larger box, within the static raster budget, once per request.
-    private void ScheduleImageDecodeUpgrade()
-    {
-        if (!_previewVisible
-            || _previewRevealPending
-            || _supervisor?.ImageRefreshSupported != true
-            || _rasterPresenter?.LargerDecodeTarget(WindowDpiScale) is null
-            || !string.Equals(_currentProbe?.Kind, "image", StringComparison.OrdinalIgnoreCase)
-            || _previewSession.CurrentRequestId is not { } requestId)
-        {
-            return;
-        }
-
-        _imageDecodeUpgradeCts?.Cancel();
-        var cts = CancellationTokenSource.CreateLinkedTokenSource(CurrentPreviewToken, _lifetimeCts.Token);
-        _imageDecodeUpgradeCts = cts;
-        _ = UpgradeImageDecodeAsync(requestId, cts);
-    }
-
-    private async Task UpgradeImageDecodeAsync(string requestId, CancellationTokenSource cts)
-    {
-        try
-        {
-            // Let wheel and key repeats settle so one decode follows a zoom gesture.
-            await Task.Delay(150, cts.Token);
-            if (!_previewSession.IsCurrentRequest(requestId)
-                || !_previewVisible || _previewRevealPending
-                || PreviewRoot.Visibility != Visibility.Visible
-                || _supervisor is not { } supervisor
-                || _rasterPresenter?.LargerDecodeTarget(WindowDpiScale) is not { } target)
-            {
-                return;
-            }
-
-            PreviewImageRefresh? refresh = _imageDisplayRefresh.RequestLargerDecode(
-                requestId, target.Width, target.Height);
-            if (refresh is null)
-                return;
-            DiagLog.Write("App", $"image decode upgrade requested; request={requestId}; target={target.Width}x{target.Height}; generation={refresh.ImageGeneration}");
-            await supervisor.RefreshImageAsync(refresh, cts.Token);
-        }
-        catch (OperationCanceledException)
-        {
-        }
-        catch (Exception ex)
-        {
-            DiagLog.Write("App", "image decode upgrade failed: " + ex.Message);
-        }
-        finally
-        {
-            if (ReferenceEquals(_imageDecodeUpgradeCts, cts))
-                _imageDecodeUpgradeCts = null;
-            cts.Dispose();
-        }
-    }
-
-    private void OnImageRefreshFailed(PreviewImageRefreshError error)
-    {
-        DiagLog.Write("App", $"image display refresh failed; request={error.RequestId}; generation={error.ImageGeneration}");
-        ReleaseImageRefresh(error.RequestId, error.ImageGeneration);
-    }
-
-    private void ReleaseImageRefresh(string requestId, long generation)
-    {
-        if (generation > 0 && _supervisor is { } supervisor)
-            _ = supervisor.CloseImageRefreshAsync(new PreviewImageRefreshClose(requestId, generation));
     }
 
     private static string BuildPreviewMetaLine(PreviewReady ready, string? path, FileProbe? probe)
@@ -2279,7 +2091,7 @@ public sealed partial class MainWindow : Window
             // from a handle whose swapchain the host may already be retiring.
             if (!_previewSession.IsCurrentRequest(surface.RequestId)) return;
             if (surface.ImageGeneration != 0
-                && !_imageDisplayRefresh.CanAccept(surface, _supervisor?.HdrDisplayEnabled == true))
+                && !_imageRefresh.CanAccept(surface))
                 return;
 
             if (surface.PageIndex >= 0)
@@ -2319,8 +2131,7 @@ public sealed partial class MainWindow : Window
             if (surface.ImageGeneration > 0)
             {
                 refreshAccepted = true;
-                if (_imageDisplayRefresh.Commit(surface) is { } previous)
-                    ReleaseImageRefresh(previous.RequestId, previous.ImageGeneration);
+                _imageRefresh.Commit(surface);
             }
             attachWatch.Stop();
             DiagLog.Write("App", $"image surface attach {attachWatch.ElapsedMilliseconds}ms; size={surface.Width}x{surface.Height}; format={surface.Format}; hdr={surface.IsHdr}; generation={surface.ImageGeneration}");
@@ -2330,7 +2141,7 @@ public sealed partial class MainWindow : Window
                 _imageWaveformPresenter?.Show(IsCurrentGifPreview() ? null : surface.Waveform);
             layoutWatch.Stop();
             DiagLog.Write("App", $"image presenter apply {layoutWatch.ElapsedMilliseconds}ms; size={surface.Width}x{surface.Height}");
-            ScheduleHdrDisplayRerender();
+            _ = _imageRefresh.ScheduleDisplayAsync();
         }
         catch (Exception ex)
         {
@@ -2341,7 +2152,7 @@ public sealed partial class MainWindow : Window
             if (!handleConsumed)
                 CompositionInterop.CloseSharedHandle((nint)surface.SharedHandle);
             if (!refreshAccepted)
-                ReleaseImageRefresh(surface.RequestId, surface.ImageGeneration);
+                _imageRefresh.Release(surface.RequestId, surface.ImageGeneration);
         }
     }
 
@@ -2394,8 +2205,7 @@ public sealed partial class MainWindow : Window
             return;
 
         DiagLog.Write("App", "surface preview failed: " + message);
-        _previewSession.SetRequestId(null);
-        _ = CloseCurrentAsync(requestId);
+        _ = _previewCoordinator.CloseCurrentAsync(requestId);
         TryShowErrorPreview(
             session,
             new PreviewFailure(PreviewFailureKind.Surface, false),
@@ -2477,7 +2287,7 @@ public sealed partial class MainWindow : Window
             if (_previewSession.IsCurrentRequest(ready.RequestId))
             {
                 _rasterPresenter.UpdateLayout();
-                ScheduleHdrDisplayRerender();
+                _ = _imageRefresh.ScheduleDisplayAsync();
             }
         });
         ScheduleImageSidecarLoads(ready);
@@ -2676,14 +2486,9 @@ public sealed partial class MainWindow : Window
 
         string? path = row.NativePath;
         ArchiveEntryHandoff? archiveHandoff = null;
-        string? currentParserPreviewRequestId = null;
-        if (!_currentPreviewWasCloudPlaceholder
-            && _previewSession.CurrentRequestId is { } currentRequestId
-            && _requestHosts.TryGetValue(currentRequestId, out PreviewHostOwner owner)
-            && owner == PreviewHostOwner.Parser)
-        {
-            currentParserPreviewRequestId = currentRequestId;
-        }
+        string? currentParserPreviewRequestId = _currentPreviewWasCloudPlaceholder
+            ? null
+            : _previewCoordinator.ParserRequestId;
         // Direct HANDLE archive listings deliberately omit RootPath. Anchored package and legacy/cloud
         // listings retain a real path and must continue through the compatibility extraction branch.
         bool isParentBoundArchiveListing =
@@ -2777,8 +2582,7 @@ public sealed partial class MainWindow : Window
 
     private void ResetPreview()
     {
-        _hdrDisplayRerenderCts?.Cancel();
-        _imageDisplayRefresh.Clear();
+        _imageRefresh.Clear();
         DiagLog.Write("App", $"preview reset; visible={_previewVisible}; request={_previewSession.CurrentRequestId}");
         ResetCloudProgressUi();
         ResetTextSearchUi();
@@ -3023,7 +2827,7 @@ public sealed partial class MainWindow : Window
     private void StartImageSidecarLoads(PreviewReady ready)
     {
         string? path = _previewSession.CurrentPath;
-        if (string.IsNullOrWhiteSpace(path) || !IsImagePath(path))
+        if (string.IsNullOrWhiteSpace(path) || !ShellNavigationController.IsImagePath(path))
         {
             ClearImageSidecars();
             return;
@@ -3339,9 +3143,6 @@ public sealed partial class MainWindow : Window
         return null;
     }
 
-    private static bool IsImagePath(string? path)
-        => !string.IsNullOrWhiteSpace(path) && ImageExtensions.Contains(Path.GetExtension(path));
-
     private (double Width, double Height) GetMaxContentSize(double preferredMaxWidth, double preferredMaxHeight)
         => PreviewWindowSizer.GetMaxContentSize(GetWindowId(), preferredMaxWidth, preferredMaxHeight, WindowDpiScale);
 
@@ -3602,10 +3403,10 @@ public sealed partial class MainWindow : Window
     }
 
     private async void OnPreviousImageClick(object sender, RoutedEventArgs e)
-        => await NavigateImageSiblingAsync(-1);
+        => await _shellNavigation.NavigateAsync(-1, imagesOnly: true);
 
     private async void OnNextImageClick(object sender, RoutedEventArgs e)
-        => await NavigateImageSiblingAsync(1);
+        => await _shellNavigation.NavigateAsync(1, imagesOnly: true);
 
     private async void OnImageFilmstripItemClick(object sender, ItemClickEventArgs e)
     {
@@ -3616,98 +3417,7 @@ public sealed partial class MainWindow : Window
         }
 
         if (e.ClickedItem is ImageFilmstripItem item)
-            await PreviewSiblingPathAsync(item.Path, imagesOnly: true);
-    }
-
-    private Task NavigateImageSiblingAsync(int delta) => NavigateSiblingAsync(delta, imagesOnly: true);
-
-    private async Task NavigateSiblingAsync(int delta, bool imagesOnly)
-    {
-        string? currentPath = _previewSession.ActivePath;
-        if (string.IsNullOrWhiteSpace(currentPath) || _currentArchiveEntryHandoff is not null)
-            return;
-
-        int generation = _previewSession.Generation;
-        if (_siblingLookupGeneration == generation)
-            return;
-        _siblingLookupGeneration = generation;
-        CancellationToken token = CurrentPreviewToken;
-        nint shellFrame = _previewShellFrame;
-        nint shellView = _previewShellView;
-        nint previewWindow = WinRT.Interop.WindowNative.GetWindowHandle(this);
-        try
-        {
-            // A preview opened from Explorer or the desktop follows that view's sort and grouping,
-            // so preview arrows and Explorer arrows agree. The native lookup also selects the item.
-            if (shellFrame != 0 && shellView != 0)
-            {
-                ShellNeighborResult shell = await Task.Run(() => _native.FindShellNeighbor(
-                    shellFrame, shellView, previewWindow, currentPath, delta,
-                    imagesOnly ? ImageExtensionFilter : ""), token);
-                if (!IsSiblingNavigationCurrent(generation, token, currentPath)
-                    || shell.Status == ShellNeighborStatus.None)
-                {
-                    return;
-                }
-                if (shell is { Status: ShellNeighborStatus.Found, Path: { } shellPath })
-                {
-                    await PreviewSiblingPathAsync(shellPath, imagesOnly, syncShellSelection: false);
-                    return;
-                }
-            }
-
-            // Without a Shell view, fall back to the filmstrip or the name-sorted folder listing.
-            string? nextPath = imagesOnly ? _imageSidecarController?.GetRelativePath(currentPath, delta) : null;
-            string? folder = Path.GetDirectoryName(currentPath);
-            if (nextPath is null && !string.IsNullOrEmpty(folder))
-            {
-                nextPath = await Task.Run(() =>
-                {
-                    var listing = _folderListingCache.Get(folder);
-                    if (listing is null)
-                        return null;
-                    string[] siblings = ImageFilmstripPlanner.BuildSiblingPaths(
-                        listing, imagesOnly ? IsImagePath : static _ => true, listing.Items.Length);
-                    return ImageFilmstripPlanner.GetRelativePath(siblings, currentPath, delta);
-                }, token);
-            }
-            if (nextPath is not null && IsSiblingNavigationCurrent(generation, token, currentPath))
-                await PreviewSiblingPathAsync(nextPath, imagesOnly);
-        }
-        catch (OperationCanceledException) when (token.IsCancellationRequested)
-        {
-        }
-        catch (Exception ex)
-        {
-            DiagLog.Write("App", "preview sibling navigation failed: " + ex.Message);
-        }
-        finally
-        {
-            if (_siblingLookupGeneration == generation)
-                _siblingLookupGeneration = null;
-        }
-    }
-
-    private bool IsSiblingNavigationCurrent(int generation, CancellationToken token, string originPath)
-        => IsPreviewGenerationCurrent(generation, token)
-            && string.Equals(_previewSession.ActivePath, originPath, StringComparison.OrdinalIgnoreCase);
-
-    private async Task PreviewSiblingPathAsync(string path, bool imagesOnly, bool syncShellSelection = true)
-    {
-        if (string.IsNullOrWhiteSpace(path)
-            || _previewSession.IsCurrentPath(path))
-        {
-            return;
-        }
-
-        if (imagesOnly)
-            _imageSidecarController?.SelectCurrent(path);
-        if (syncShellSelection)
-        {
-            _native.SyncShellSelection(_previewShellFrame, _previewShellView,
-                WinRT.Interop.WindowNative.GetWindowHandle(this), path);
-        }
-        await PreviewWindowPathAsync(path);
+            await _shellNavigation.SelectImageAsync(item.Path);
     }
 
     private void OnPreviewInfoTabClick(object sender, RoutedEventArgs e)
@@ -3899,7 +3609,7 @@ public sealed partial class MainWindow : Window
             IsImagePreviewVisible(),
             modifierDown,
             navigationKey,
-            fileNavigationAvailable: _previewSession.ActivePath is not null && _currentArchiveEntryHandoff is null));
+            fileNavigationAvailable: _shellNavigation.CanNavigate));
     }
 
     private bool TryExecutePreviewNavigation(PreviewNavigationAction action)
@@ -3911,16 +3621,16 @@ public sealed partial class MainWindow : Window
             case PreviewNavigationAction.NextPdfPage:
                 return _pdfPresenter?.GoToNextPage() == true;
             case PreviewNavigationAction.PreviousImage:
-                _ = NavigateImageSiblingAsync(-1);
+                _ = _shellNavigation.NavigateAsync(-1, imagesOnly: true);
                 return true;
             case PreviewNavigationAction.NextImage:
-                _ = NavigateImageSiblingAsync(1);
+                _ = _shellNavigation.NavigateAsync(1, imagesOnly: true);
                 return true;
             case PreviewNavigationAction.PreviousFile:
-                _ = NavigateSiblingAsync(-1, imagesOnly: false);
+                _ = _shellNavigation.NavigateAsync(-1, imagesOnly: false);
                 return true;
             case PreviewNavigationAction.NextFile:
-                _ = NavigateSiblingAsync(1, imagesOnly: false);
+                _ = _shellNavigation.NavigateAsync(1, imagesOnly: false);
                 return true;
             default:
                 return false;
@@ -4400,7 +4110,7 @@ public sealed partial class MainWindow : Window
     private void RefreshCurrentImageFilmstrip()
     {
         string? path = _previewSession.CurrentPath;
-        if (string.IsNullOrWhiteSpace(path) || !IsImagePath(path) || !System.IO.File.Exists(path))
+        if (string.IsNullOrWhiteSpace(path) || !ShellNavigationController.IsImagePath(path) || !System.IO.File.Exists(path))
             return;
 
         int generation = _previewSession.Generation;
@@ -4667,9 +4377,7 @@ public sealed partial class MainWindow : Window
         PreviewContentHost.Opacity = 1;
         PreviewContentHost.IsHitTestVisible = true;
         _native.SetPreviewVisible(false);
-        _windowController.RestoreShellFocusIfOwned(_previewShellFrame);
-        _previewShellFrame = 0;
-        _previewShellView = 0;
+        _windowController.RestoreShellFocusIfOwned(_shellNavigation.TakeSourceFrame());
         try { GetAppWindow().Hide(); }
         catch { _windowController.Hide(); }
         ExitFullscreen();

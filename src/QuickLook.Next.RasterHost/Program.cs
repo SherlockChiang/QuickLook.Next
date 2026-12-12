@@ -52,9 +52,7 @@ var preparedGifDecodes = new ConcurrentDictionary<string, PreparedGifDecodeState
 var animationParents = new ConcurrentDictionary<string, string>();
 var animationHandoffGates = new ConcurrentDictionary<string, SemaphoreSlim>();
 var metadataRequests = new ConcurrentDictionary<string, ImageMetadataRequestState>();
-var retainedRasterSources = new ConcurrentDictionary<string, RetainedRasterSource>();
-var imageRefreshCts = new ConcurrentDictionary<(string RequestId, long Generation), CancellationTokenSource>();
-long imageRefreshGeneration = 0;
+var rasterSessions = new ConcurrentDictionary<string, RasterPreviewSession>();
 TimeSpan imageDecodeTimeout = TimeSpan.FromMilliseconds(2500);
 TimeSpan systemImageDecodeTimeout = TimeSpan.FromSeconds(2);
 TimeSpan imageMetadataTimeout = TimeSpan.FromMilliseconds(1500);
@@ -191,7 +189,7 @@ while (true)
                 {
                     StartPreparedAnimationHandoff(animation, preparedGifDecode);
                 }
-                else if (retainedRasterSources.TryGetValue(animation.PreviewRequestId, out var retainedSource))
+                else if (rasterSessions.TryGetValue(animation.PreviewRequestId, out var retainedSource))
                 {
                     if (retainedSource.TryAcquire(
                             RetainedRasterOperations.Animation,
@@ -224,17 +222,13 @@ while (true)
                         || refreshParent.RequestId != refresh.RequestId
                         || !IsImage(refreshParent.Probe)
                         || refreshParent.PrepareAnimation
-                        || refresh.ImageGeneration <= imageRefreshGeneration
                         || !IsValidTargetSize(refresh.TargetWidth, refresh.TargetHeight)
-                        || !retainedRasterSources.TryGetValue(refresh.RequestId, out var refreshSource)
-                        || !refreshSource.TryAcquire(RetainedRasterOperations.StaticImage, out var refreshLease)
-                        || refreshLease is null)
+                        || !rasterSessions.TryGetValue(refresh.RequestId, out var refreshSource)
+                        || refreshSource.TryBeginRefresh(refresh.ImageGeneration) is not { } refreshLease)
                     {
                         await channel.SendAsync(new PreviewImageRefreshError(refresh.RequestId, refresh.ImageGeneration));
                         break;
                     }
-                    imageRefreshGeneration = refresh.ImageGeneration;
-                    CancelImageRefreshes(refresh.RequestId);
                     StartImageRefresh(refreshParent, refresh, refreshLease);
                 }
                 finally
@@ -244,10 +238,8 @@ while (true)
                 break;
 
             case PreviewImageRefreshClose refreshClose when IsValidRequestId(refreshClose.RequestId) && refreshClose.ImageGeneration > 0:
-                if (imageRefreshCts.TryGetValue((refreshClose.RequestId, refreshClose.ImageGeneration), out var refreshCts))
-                {
-                    try { refreshCts.Cancel(); } catch (ObjectDisposedException) { }
-                }
+                if (rasterSessions.TryGetValue(refreshClose.RequestId, out var session))
+                    session.CancelRefresh(refreshClose.ImageGeneration);
                 TrackTerminalWorker(Task.Delay(250).ContinueWith(
                     _ => producer.ReleasePage(refreshClose.RequestId, -1, refreshClose.ImageGeneration),
                     TaskContinuationOptions.OnlyOnRanToCompletion));
@@ -256,7 +248,7 @@ while (true)
             case PreviewImageMetadataOpen metadata
                 when IsValidRequestId(metadata.RequestId)
                      && IsValidRequestId(metadata.PreviewRequestId):
-                if (!retainedRasterSources.TryGetValue(metadata.PreviewRequestId, out var metadataParent)
+                if (!rasterSessions.TryGetValue(metadata.PreviewRequestId, out var metadataParent)
                     || !metadataParent.TryAcquire(
                         RetainedRasterOperations.Metadata,
                         out RetainedRasterSourceLease? metadataLease)
@@ -349,7 +341,7 @@ while (true)
                         surfacePublishGate.Release();
                     }
                 }
-                DeleteRetainedRasterSource(close.RequestId);
+                CloseRasterSession(close.RequestId);
                 break;
 
             default:
@@ -375,10 +367,8 @@ try
     {
         try { cts.Cancel(); } catch { }
     }
-    foreach (var cts in imageRefreshCts.Values)
-    {
-        try { cts.Cancel(); } catch (ObjectDisposedException) { }
-    }
+    foreach (var session in rasterSessions.Values)
+        session.CancelRefresh();
     CancellationTokenSource[] remainingPageCts = pdfPageRenderCts.Values.ToArray();
     foreach (var cts in remainingPageCts)
     {
@@ -399,8 +389,8 @@ try
     foreach (PdfPreviewSession session in pdfSessions.Values)
         await DisposePdfSessionAsync(session, "pipe-disconnect");
     pdfSessions.Clear();
-    foreach (string requestId in retainedRasterSources.Keys)
-        DeleteRetainedRasterSource(requestId);
+    foreach (string requestId in rasterSessions.Keys)
+        CloseRasterSession(requestId);
     foreach (var packet in animationPackets.Values)
         packet.Dispose();
 }
@@ -503,10 +493,9 @@ void StartOpen(RasterOpen open, SafeFileHandle? sourceHandle = null, long source
     {
         CancelAnimationsForParent(previousRequestId);
         DeletePreparedGifDecode(previousRequestId);
-        DeleteRetainedRasterSource(previousRequestId);
+        CloseRasterSession(previousRequestId);
     }
     activeRequestId = open.RequestId;
-    imageRefreshGeneration = 0;
     activeOpen = sourceHandle is null ? open : null;
     idleTrimmer.SetPreviewActive(true);
     string[] existing;
@@ -543,7 +532,7 @@ void StartOpen(RasterOpen open, SafeFileHandle? sourceHandle = null, long source
                     }
                     if (NativeImageDecoder.UsesHandleInput(open.Path, open.Probe))
                     {
-                        var retainedSource = new RetainedRasterSource(
+                        var retainedSource = new RasterPreviewSession(
                             sourceHandle,
                             sourceLength,
                             Path.GetFileName(open.Path),
@@ -553,13 +542,13 @@ void StartOpen(RasterOpen open, SafeFileHandle? sourceHandle = null, long source
                                     | RetainedRasterOperations.Metadata
                                 : RetainedRasterOperations.StaticImage
                                     | RetainedRasterOperations.Metadata);
-                        if (!retainedRasterSources.TryAdd(open.RequestId, retainedSource))
+                        sourceHandle = null;
+                        if (!rasterSessions.TryAdd(open.RequestId, retainedSource))
                         {
                             retainedSource.Dispose();
                             await channel.SendAsync(new PreviewError(open.RequestId, "Could not retain raster input."));
                             return;
                         }
-                        sourceHandle = null;
                         cts.Token.ThrowIfCancellationRequested();
                         if (!string.Equals(open.RequestId, activeRequestId, StringComparison.Ordinal))
                             return;
@@ -569,7 +558,7 @@ void StartOpen(RasterOpen open, SafeFileHandle? sourceHandle = null, long source
                                 out RetainedRasterSourceLease? lease)
                             || lease is null)
                         {
-                            DeleteRetainedRasterSource(open.RequestId);
+                            CloseRasterSession(open.RequestId);
                             await surfacePublishGate.WaitAsync(cts.Token);
                             try
                             {
@@ -584,7 +573,7 @@ void StartOpen(RasterOpen open, SafeFileHandle? sourceHandle = null, long source
                         }
                         using (lease)
                             if (!await HandleImageOpenAsync(open, lease, cts.Token))
-                                DeleteRetainedRasterSource(open.RequestId);
+                                CloseRasterSession(open.RequestId);
                         return;
                     }
                     await channel.SendAsync(new PreviewError(
@@ -606,7 +595,7 @@ void StartOpen(RasterOpen open, SafeFileHandle? sourceHandle = null, long source
         catch (Exception ex)
         {
             DeletePreparedGifDecode(open.RequestId);
-            DeleteRetainedRasterSource(open.RequestId);
+            CloseRasterSession(open.RequestId);
             DiagLog.Write("RasterHost", "open task ERROR: " + ex);
             try
             {
@@ -621,7 +610,7 @@ void StartOpen(RasterOpen open, SafeFileHandle? sourceHandle = null, long source
             if (!string.Equals(open.RequestId, activeRequestId, StringComparison.Ordinal))
             {
                 DeletePreparedGifDecode(open.RequestId);
-                DeleteRetainedRasterSource(open.RequestId);
+                CloseRasterSession(open.RequestId);
             }
             lock (openCtsLock)
             {
@@ -634,41 +623,24 @@ void StartOpen(RasterOpen open, SafeFileHandle? sourceHandle = null, long source
     TrackTerminalWorker(worker);
 }
 
-void CancelImageRefreshes(string requestId)
+void StartImageRefresh(RasterOpen parent, PreviewImageRefresh refresh, RasterPreviewSession.Refresh lease)
 {
-    foreach (var entry in imageRefreshCts)
-    {
-        if (entry.Key.RequestId == requestId)
-        {
-            try { entry.Value.Cancel(); } catch (ObjectDisposedException) { }
-        }
-    }
-}
-
-void StartImageRefresh(RasterOpen parent, PreviewImageRefresh refresh, RetainedRasterSourceLease lease)
-{
-    var key = (refresh.RequestId, refresh.ImageGeneration);
-    var cts = new CancellationTokenSource();
-    imageRefreshCts[key] = cts;
     TrackTerminalWorker(Task.Run(async () =>
     {
-        try
+        using (lease)
         {
-            using (lease)
+            try
+            {
                 await HandleImageOpenAsync(
                     RefreshOpen(parent, refresh),
-                    lease, cts.Token, refresh.ImageGeneration);
-        }
-        catch (OperationCanceledException) when (cts.IsCancellationRequested) { }
-        catch (Exception ex)
-        {
-            DiagLog.Write("RasterHost", "image refresh failed: " + ex.Message);
-            await channel.SendAsync(new PreviewImageRefreshError(refresh.RequestId, refresh.ImageGeneration));
-        }
-        finally
-        {
-            imageRefreshCts.TryRemove(key, out _);
-            cts.Dispose();
+                    lease.Source, lease.Token, refresh.ImageGeneration);
+            }
+            catch (OperationCanceledException) when (lease.Token.IsCancellationRequested) { }
+            catch (Exception ex)
+            {
+                DiagLog.Write("RasterHost", "image refresh failed: " + ex.Message);
+                await channel.SendAsync(new PreviewImageRefreshError(refresh.RequestId, refresh.ImageGeneration));
+            }
         }
     }));
 }
@@ -1824,11 +1796,10 @@ void DeletePreparedGifDecode(string requestId)
         TrackTerminalWorker(state.CancelAndDisposeAsync());
 }
 
-void DeleteRetainedRasterSource(string requestId)
+void CloseRasterSession(string requestId)
 {
-    CancelImageRefreshes(requestId);
-    if (retainedRasterSources.TryRemove(requestId, out var source))
-        source.Dispose();
+    if (rasterSessions.TryRemove(requestId, out var session))
+        session.Dispose();
 }
 
 static async Task SmokeSystemImageCorpusAsync(string corpusDir, bool requireSystemCodecs)

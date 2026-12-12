@@ -2767,7 +2767,8 @@ if (Test-Path $rasterHostRoot) {
         $rasterHostText -notmatch 'SupportsGeneralHandleAnimation' -or
         $rasterHostText -notmatch 'probe\.IsAnimated\s+is\s+false' -or
         $rasterHostText -notmatch 'TryAcquire\(\s*RetainedRasterOperations\.Animation' -or
-        $rasterHostText -notmatch 'RetainedRasterSource' -or
+        $rasterHostText -notmatch 'new\s+RasterPreviewSession\(\s*sourceHandle,\s*sourceLength,' -or
+        $rasterHostText -notmatch 'RetainedRasterSourceLease' -or
         $rasterHostText -notmatch 'TryAcquire\(\s*RetainedRasterOperations\.StaticImage') {
         Add-Failure "RasterHost local images must use retained leases with HANDLE-backed system/native decoders"
     }

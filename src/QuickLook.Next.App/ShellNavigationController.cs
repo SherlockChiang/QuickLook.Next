@@ -1,0 +1,144 @@
+using System.IO;
+using QuickLook.Next.Contracts;
+using QuickLook.Next.Core;
+
+namespace QuickLook.Next.App;
+
+internal interface IShellNavigation
+{
+    ShellNeighborResult FindShellNeighbor(
+        nint frame, nint view, nint preview, string path, int delta, string extensionFilter);
+    void SyncShellSelection(nint frame, nint view, nint preview, string path);
+}
+
+internal interface IFilmstripNavigation
+{
+    string? GetRelativePath(string currentPath, int delta);
+    void SelectCurrent(string path);
+}
+
+internal sealed class ShellNavigationController(
+    PreviewCoordinator coordinator,
+    IShellNavigation native,
+    Func<string, PreviewListing?> getListing,
+    IFilmstripNavigation filmstrip,
+    Func<nint> getWindowHandle,
+    Func<string, Task> previewPath)
+{
+    private readonly PreviewSession _session = coordinator.Session;
+    private int? _lookupGeneration;
+    private nint _frame;
+    private nint _view;
+
+    private static readonly HashSet<string> ImageExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".png", ".jpg", ".jpeg", ".jpe", ".gif", ".bmp", ".dib", ".tif", ".tiff", ".webp", ".ico",
+        ".heic", ".heif", ".avif", ".jxl", ".svg",
+    };
+    private static readonly string ImageExtensionFilter = string.Join(';', ImageExtensions);
+
+    public static bool IsImagePath(string? path)
+        => !string.IsNullOrWhiteSpace(path) && ImageExtensions.Contains(Path.GetExtension(path));
+
+    public bool CanNavigate => !string.IsNullOrWhiteSpace(_session.ActivePath) && !coordinator.HasArchiveEntry;
+
+    public void SetSource(nint frame, nint view) => (_frame, _view) = (frame, view);
+
+    public nint TakeSourceFrame()
+    {
+        nint frame = _frame;
+        SetSource(0, 0);
+        return frame;
+    }
+
+    public async Task NavigateAsync(int delta, bool imagesOnly)
+    {
+        if (!CanNavigate || _session.ActivePath is not { } currentPath)
+            return;
+
+        int generation = _session.Generation;
+        if (_lookupGeneration == generation)
+            return;
+        _lookupGeneration = generation;
+        CancellationToken token = _session.Token;
+        nint shellFrame = _frame;
+        nint shellView = _view;
+        try
+        {
+            // A preview opened from Explorer or the desktop follows that view's sort and grouping,
+            // so preview arrows and Explorer arrows agree. The native lookup also selects the item.
+            if (shellFrame != 0 && shellView != 0)
+            {
+                nint previewWindow = getWindowHandle();
+                ShellNeighborResult shell = await Task.Run(() => native.FindShellNeighbor(
+                    shellFrame, shellView, previewWindow, currentPath, delta,
+                    imagesOnly ? ImageExtensionFilter : ""), token);
+                if (!IsSiblingNavigationCurrent(generation, token, currentPath)
+                    || shell.Status == ShellNeighborStatus.None)
+                {
+                    return;
+                }
+                if (shell is { Status: ShellNeighborStatus.Found, Path: { } shellPath })
+                {
+                    await PreviewSiblingPathAsync(shellPath, imagesOnly, syncShellSelection: false);
+                    return;
+                }
+            }
+
+            // Without a Shell view, fall back to the filmstrip or the name-sorted folder listing.
+            string? nextPath = imagesOnly ? filmstrip.GetRelativePath(currentPath, delta) : null;
+            string? folder = Path.GetDirectoryName(currentPath);
+            if (nextPath is null && !string.IsNullOrEmpty(folder))
+            {
+                nextPath = await Task.Run(() =>
+                {
+                    var listing = getListing(folder);
+                    if (listing is null)
+                        return null;
+                    string[] siblings = ImageFilmstripPlanner.BuildSiblingPaths(
+                        listing, imagesOnly ? IsImagePath : static _ => true, listing.Items.Length);
+                    return ImageFilmstripPlanner.GetRelativePath(siblings, currentPath, delta);
+                }, token);
+            }
+            if (nextPath is not null && IsSiblingNavigationCurrent(generation, token, currentPath))
+                await PreviewSiblingPathAsync(nextPath, imagesOnly);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+        }
+        catch (Exception ex)
+        {
+            DiagLog.Write("App", "preview sibling navigation failed: " + ex.Message);
+        }
+        finally
+        {
+            if (_lookupGeneration == generation)
+                _lookupGeneration = null;
+        }
+    }
+
+    private bool IsSiblingNavigationCurrent(int generation, CancellationToken token, string originPath)
+        => _session.IsCurrent(generation, token)
+            && string.Equals(_session.ActivePath, originPath, StringComparison.OrdinalIgnoreCase);
+
+    public Task SelectImageAsync(string path)
+        => CanNavigate ? PreviewSiblingPathAsync(path, imagesOnly: true) : Task.CompletedTask;
+
+    private async Task PreviewSiblingPathAsync(string path, bool imagesOnly, bool syncShellSelection = true)
+    {
+        if (string.IsNullOrWhiteSpace(path)
+            || _session.IsCurrentPath(path))
+        {
+            return;
+        }
+
+        if (imagesOnly)
+            filmstrip.SelectCurrent(path);
+        if (syncShellSelection)
+        {
+            native.SyncShellSelection(_frame, _view,
+                getWindowHandle(), path);
+        }
+        await previewPath(path);
+    }
+}

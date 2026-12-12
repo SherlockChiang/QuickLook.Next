@@ -1,0 +1,89 @@
+using Xunit;
+
+namespace QuickLook.Next.App;
+
+public sealed class ShellNavigationControllerTests
+{
+    [Theory]
+    [InlineData((int)ShellNeighborStatus.Found, "shell.png", false)]
+    [InlineData((int)ShellNeighborStatus.None, null, false)]
+    [InlineData((int)ShellNeighborStatus.Unavailable, "fallback.png", true)]
+    public async Task OnlyUnavailableShellLookupUsesFilmstripFallback(int status, string? expected, bool sync)
+    {
+        var source = new Source(() => new((ShellNeighborStatus)status, "shell.png"));
+        var coordinator = new PreviewCoordinator();
+        coordinator.Session.CommitPath("origin.png");
+        var navigation = CreateNavigation(coordinator, source);
+        await navigation.NavigateAsync(1, imagesOnly: true);
+        Assert.Equal(expected, source.Previewed);
+        Assert.Equal(expected, source.Selected);
+        Assert.Equal(sync ? expected : null, source.Synced);
+        Assert.Equal((nint)10, navigation.TakeSourceFrame());
+        Assert.Equal((nint)0, navigation.TakeSourceFrame());
+    }
+
+    [Fact]
+    public async Task NavigationDuringLookupDropsLateShellResult()
+    {
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var resume = new ManualResetEventSlim();
+        var source = new Source(() =>
+        {
+            started.SetResult();
+            resume.Wait(TimeSpan.FromSeconds(10));
+            return new(ShellNeighborStatus.Found, "late.png");
+        });
+        var coordinator = new PreviewCoordinator();
+        coordinator.Session.Begin("origin.png", PreviewNavigationSource.ExplorerOpen);
+        var navigation = CreateNavigation(coordinator, source);
+        Task lookup = navigation.NavigateAsync(1, imagesOnly: true);
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        coordinator.Session.Begin("new.png", PreviewNavigationSource.ExplorerSwitch);
+        resume.Set();
+        await lookup;
+        Assert.Null(source.Previewed);
+        Assert.Null(source.Selected);
+        Assert.Null(source.Synced);
+        coordinator.Session.CancelOperation();
+    }
+
+    [Fact]
+    public async Task ArchiveEntryBlocksArrowAndFilmstripNavigation()
+    {
+        var source = new Source(() => ShellNeighborResult.Unavailable);
+        var coordinator = new PreviewCoordinator();
+        coordinator.Session.CommitPath("extracted.png");
+        coordinator.AdoptArchiveEntry(new MemoryStream());
+        var navigation = CreateNavigation(coordinator, source);
+        Assert.False(navigation.CanNavigate);
+        await navigation.NavigateAsync(1, imagesOnly: true);
+        await navigation.SelectImageAsync("fallback.png");
+        Assert.Null(source.Previewed);
+        Assert.Null(source.Synced);
+        await coordinator.CloseCurrentAsync();
+    }
+
+    private static ShellNavigationController CreateNavigation(PreviewCoordinator coordinator, Source source)
+    {
+        var navigation = new ShellNavigationController(coordinator, source, _ => null, source, () => 30, path =>
+        {
+            source.Previewed = path;
+            return Task.CompletedTask;
+        });
+        navigation.SetSource(10, 20);
+        return navigation;
+    }
+
+    private sealed class Source(Func<ShellNeighborResult> lookup) : IShellNavigation, IFilmstripNavigation
+    {
+        public string? Previewed { get; set; }
+        public string? Selected { get; private set; }
+        public string? Synced { get; private set; }
+
+        public ShellNeighborResult FindShellNeighbor(
+            nint frame, nint view, nint preview, string path, int delta, string extensionFilter) => lookup();
+        public void SyncShellSelection(nint frame, nint view, nint preview, string path) => Synced = path;
+        public string? GetRelativePath(string currentPath, int delta) => "fallback.png";
+        public void SelectCurrent(string path) => Selected = path;
+    }
+}

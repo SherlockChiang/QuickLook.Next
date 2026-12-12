@@ -14,7 +14,7 @@ namespace QuickLook.Next.App;
 /// performs the Hello/HostReady handshake, dispatches messages, and restarts the host on crash
 /// (App-as-supervisor, validated in Spike 1). Preview opens are tracked with a watchdog (Core).
 /// </summary>
-internal sealed class RasterHostSupervisor
+internal sealed class RasterHostSupervisor : IImageRefreshHost
 {
     private static readonly TimeSpan PreviewTimeout = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan AnimationDecodeTimeout = TimeSpan.FromSeconds(20);

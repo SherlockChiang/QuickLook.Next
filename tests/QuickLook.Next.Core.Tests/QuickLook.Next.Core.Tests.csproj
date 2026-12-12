@@ -28,8 +28,12 @@
              Link="AppModel\DispatcherHeartbeat.cs" />
     <Compile Include="..\..\src\QuickLook.Next.App\UpdateChecker.cs"
              Link="AppModel\UpdateChecker.cs" />
+    <Compile Include="..\..\src\QuickLook.Next.App\PreviewCoordinator.cs"
+             Link="AppModel\PreviewCoordinator.cs" />
     <Compile Include="..\..\src\QuickLook.Next.App\PreviewSession.cs"
              Link="AppModel\PreviewSession.cs" />
+    <Compile Include="..\..\src\QuickLook.Next.App\ImageRefreshController.cs"
+             Link="AppModel\ImageRefreshController.cs" />
     <Compile Include="..\..\src\QuickLook.Next.App\ImageDisplayRefreshState.cs"
              Link="AppModel\ImageDisplayRefreshState.cs" />
     <Compile Include="..\..\src\QuickLook.Next.App\PreviewLifecycleTiming.cs"
@@ -42,6 +46,8 @@
              Link="AppModel\PreviewNavigationPolicy.cs" />
     <Compile Include="..\..\src\QuickLook.Next.App\ImageFilmstripPlanner.cs"
              Link="AppModel\ImageFilmstripPlanner.cs" />
+    <Compile Include="..\..\src\QuickLook.Next.App\ShellNavigationController.cs"
+             Link="AppModel\ShellNavigationController.cs" />
     <Compile Include="..\..\src\QuickLook.Next.App\ShellNeighborResult.cs"
              Link="AppModel\ShellNeighborResult.cs" />
     <Compile Include="..\..\src\QuickLook.Next.App\RasterZoomPolicy.cs"

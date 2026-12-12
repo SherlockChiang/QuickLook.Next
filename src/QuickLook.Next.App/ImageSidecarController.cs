@@ -8,7 +8,7 @@ using QuickLook.Next.Core;
 
 namespace QuickLook.Next.App;
 
-internal sealed class ImageSidecarController
+internal sealed class ImageSidecarController : IFilmstripNavigation
 {
     private const int MaxImageThumbnailCacheItems = 256;
     private const int MaxImageFilmstripItems = 600;
