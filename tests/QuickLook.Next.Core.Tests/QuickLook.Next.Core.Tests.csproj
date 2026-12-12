@@ -30,6 +30,8 @@
              Link="AppModel\UpdateChecker.cs" />
     <Compile Include="..\..\src\QuickLook.Next.App\PreviewCoordinator.cs"
              Link="AppModel\PreviewCoordinator.cs" />
+    <Compile Include="..\..\src\QuickLook.Next.App\PreviewFailure.cs"
+             Link="AppModel\PreviewFailure.cs" />
     <Compile Include="..\..\src\QuickLook.Next.App\PreviewSession.cs"
              Link="AppModel\PreviewSession.cs" />
     <Compile Include="..\..\src\QuickLook.Next.App\ImageRefreshController.cs"

@@ -1,5 +1,4 @@
 using Microsoft.UI.Xaml.Controls;
-using QuickLook.Next.Contracts;
 using QuickLook.Next.Core;
 
 namespace QuickLook.Next.App;
@@ -62,9 +61,6 @@ internal sealed class MediaPreviewPresenter
         if (!string.IsNullOrWhiteSpace(_currentPath))
             MediaFailed?.Invoke(_currentPath);
     }
-
-    public static bool IsMediaProbe(FileProbe probe)
-        => PreviewRoutePlanner.IsMedia(probe.Kind);
 }
 
 internal readonly record struct MediaPreviewResult(string Status, double Width, double Height);

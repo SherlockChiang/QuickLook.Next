@@ -2580,9 +2580,11 @@ if (Test-Path $mainWindowPath) {
         $mainWindowText -notmatch 'else if\s*\(pinnedPreviewHandle\s+is\s+null\)\s*\{\s*\(requestId,\s*completion\)\s*=\s*_supervisor!\.BeginOpen\(') {
         Add-Failure "Local path-based host opens must remain an explicit compatibility fallback only when no pinned source exists"
     }
-    if ($mainWindowText -notmatch 'PreviewRoute\s+route\s*=\s*PreviewRoutePlanner\.Plan\(\s*probe\.Kind' -or
-        $mainWindowText -notmatch 'AnimatedImagePreviewPresenter\.CreateRenderPlan\(probe\)' -or
-        $mainWindowText -notmatch 'route\s*=\s*PreviewRoutePlanner\.Plan\(probe\.Kind') {
+    $routePlannerText = Get-Content -LiteralPath (Join-Path $Root "src/QuickLook.Next.Core/PreviewRoutePlanner.cs") -Raw
+    if ($mainWindowText -notmatch 'FileProbe probe = preparedProbe\.Probe;[\s\S]{0,950}decision = PreviewRoutePlanner\.PlanForProbe\(probe, mayRequireHydration, PrefersReducedMotion\)' -or
+        $mainWindowText -notmatch 'PreviewRoute route = decision\.Route;[\s\S]*bool prepareAnimation = decision\.PrepareAnimation;' -or
+        $routePlannerText -notmatch 'PlanForProbe\(FileProbe probe,[\s\S]{0,500}probe\.IsAnimated is not false[\s\S]{0,250}Plan\(probe\.Kind, mayRequireHydration, forceRaster: staticOnly \|\| prepareAnimation\)' -or
+        $routePlannerText -match 'File\.OpenRead\(|TryReadAnimated(Size|PngSize|WebPSize)') {
         Add-Failure "Local animation routing must be finalized from the authoritative early HANDLE probe"
     }
     $pinnedParserOpen = [regex]::Match(
@@ -2665,7 +2667,6 @@ if (Test-Path $animatedPresenterPath) {
     $animatedPresenterText = Get-Content -LiteralPath $animatedPresenterPath -Raw
     if ($animatedPresenterText -match 'File\.OpenRead\(' -or
         $animatedPresenterText -match 'TryReadAnimated(Size|PngSize|WebPSize)' -or
-        $animatedPresenterText -notmatch 'CreateRenderPlan\(FileProbe\s+probe\)[\s\S]{0,500}probe\.IsAnimated' -or
         $animatedPresenterText -notmatch 'frames\.TryWriteFrame\(index,\s*stream\)' -or
         $animatedPresenterText -match 'DispatcherTimer' -or
         $animatedPresenterText -notmatch '_nativePlaybackOffsetMilliseconds\s*=\s*Math\.Max\(0,\s*initialElapsedMilliseconds\)[\s\S]*Stopwatch\.StartNew\(\)[\s\S]*GetFrameIndex\(GetPlaybackElapsedMilliseconds\(\)\)' -or

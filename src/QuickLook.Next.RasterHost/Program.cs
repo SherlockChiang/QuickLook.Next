@@ -39,18 +39,11 @@ catch (Exception ex) { DiagLog.Write("RasterHost", "pipe connect FAILED: " + ex)
 using var channelLifetime = channel;
 using var producer = new CompositionProducer();
 var idleTrimmer = new IdleTrimmer(producer);
-var pdfSessions = new ConcurrentDictionary<string, PdfPreviewSession>();
-var pdfPageRenderCts = new ConcurrentDictionary<(string RequestId, int PageIndex, long PageGeneration), CancellationTokenSource>();
 var openCts = new Dictionary<string, CancellationTokenSource>();
 var openCtsLock = new object();
 var terminalWorkers = new ConcurrentDictionary<long, Task>();
 long nextTerminalWorkerId = 0;
 var surfacePublishGate = new SemaphoreSlim(1, 1);
-var animationCts = new ConcurrentDictionary<string, CancellationTokenSource>();
-var animationPackets = new ConcurrentDictionary<string, NativeAnimationPacket>();
-var preparedGifDecodes = new ConcurrentDictionary<string, PreparedGifDecodeState>();
-var animationParents = new ConcurrentDictionary<string, string>();
-var animationHandoffGates = new ConcurrentDictionary<string, SemaphoreSlim>();
 var metadataRequests = new ConcurrentDictionary<string, ImageMetadataRequestState>();
 var rasterSessions = new ConcurrentDictionary<string, RasterPreviewSession>();
 TimeSpan imageDecodeTimeout = TimeSpan.FromMilliseconds(2500);
@@ -59,6 +52,8 @@ TimeSpan imageMetadataTimeout = TimeSpan.FromMilliseconds(1500);
 bool authenticated = false;
 string? activeRequestId = null;
 RasterOpen? activeOpen = null;
+var animations = new AnimationScheduler(message => channel.SendAsync(message), () => activeRequestId, TrackTerminalWorker);
+var pdfPages = new PdfPageScheduler(channel, producer, surfacePublishGate, () => activeRequestId);
 const uint MaxSurfaceDimension = 8192;
 const ulong MaxSurfacePixels = 32UL * 1024 * 1024;
 
@@ -184,10 +179,10 @@ while (true)
                                                               && string.Equals(animation.PreviewRequestId, activeRequestId, StringComparison.Ordinal)
                                                               && string.Equals(parent.RequestId, animation.PreviewRequestId, StringComparison.Ordinal):
                 PreparedGifDecodeState? preparedGifDecode =
-                    await TryTakePreparedGifDecodeAsync(animation);
+                    await animations.TakePreparedAsync(animation);
                 if (preparedGifDecode is not null)
                 {
-                    StartPreparedAnimationHandoff(animation, preparedGifDecode);
+                    animations.StartPrepared(animation, preparedGifDecode);
                 }
                 else if (rasterSessions.TryGetValue(animation.PreviewRequestId, out var retainedSource))
                 {
@@ -195,7 +190,7 @@ while (true)
                             RetainedRasterOperations.Animation,
                             out RetainedRasterSourceLease? animationLease)
                         && animationLease is not null)
-                        StartAnimationDecode(animation, null, animationLease);
+                        animations.StartDecode(animation, null, animationLease);
                     else
                         await channel.SendAsync(new PreviewError(animation.RequestId, "Animation source is no longer available."));
                 }
@@ -205,12 +200,12 @@ while (true)
                 }
                 else
                 {
-                    StartAnimationDecode(animation, parent.Path, null);
+                    animations.StartDecode(animation, parent.Path, null);
                 }
                 break;
 
             case PreviewAnimationFramesClose animationClose when IsValidRequestId(animationClose.RequestId):
-                await CloseAnimationAsync(animationClose.RequestId);
+                await animations.CloseAsync(animationClose.RequestId);
                 break;
 
             case PreviewImageRefresh refresh when IsValidRequestId(refresh.RequestId) && refresh.ImageGeneration > 0:
@@ -295,15 +290,13 @@ while (true)
                                        && page.PageGeneration > 0
                                        && double.IsFinite(page.Scale)
                                        && page.Scale > 0:
-                PdfPageRenderCancellation.CancelSuperseded(
-                    pdfPageRenderCts, page.RequestId, page.PageIndex, page.PageGeneration);
-                TrackTerminalWorker(HandlePageOpenAsync(page));
+                TrackTerminalWorker(pdfPages.RenderAsync(page));
                 break;
 
             case PreviewPageClose pageClose when IsValidRequestId(pageClose.RequestId)
                                              && pageClose.PageIndex >= 0
                                              && pageClose.PageGeneration > 0:
-                CancelPageRender(pageClose.RequestId, pageClose.PageIndex, pageClose.PageGeneration);
+                pdfPages.CancelPage(pageClose.RequestId, pageClose.PageIndex, pageClose.PageGeneration);
                 TrackTerminalWorker(Task.Delay(250).ContinueWith(
                     _ => producer.ReleasePage(pageClose.RequestId, pageClose.PageIndex, pageClose.PageGeneration),
                     TaskContinuationOptions.OnlyOnRanToCompletion));
@@ -312,15 +305,7 @@ while (true)
             case PreviewClose close when IsValidRequestId(close.RequestId):
                 bool isActiveRequest = string.Equals(close.RequestId, activeRequestId, StringComparison.Ordinal);
                 CancelOpen(close.RequestId);
-                if (pdfSessions.TryRemove(close.RequestId, out var pdf))
-                    await DisposePdfSessionAsync(pdf, close.RequestId);
-                foreach (var key in pdfPageRenderCts.Keys.Where(k => k.RequestId == close.RequestId).ToArray())
-                {
-                    if (pdfPageRenderCts.TryRemove(key, out var cts))
-                    {
-                        try { cts.Cancel(); } catch (ObjectDisposedException) { }
-                    }
-                }
+                await pdfPages.CloseDocumentAsync(close.RequestId);
                 if (isActiveRequest)
                 {
                     await surfacePublishGate.WaitAsync();
@@ -331,8 +316,7 @@ while (true)
                             activeRequestId = null;
                             activeOpen = null;
                             idleTrimmer.SetPreviewActive(false);
-                            CancelAnimationsForParent(close.RequestId);
-                            DeletePreparedGifDecode(close.RequestId);
+                            animations.CloseParent(close.RequestId);
                             producer.Retire(); // defer GPU surface release until the next open (avoids compositor AV)
                         }
                     }
@@ -369,15 +353,8 @@ try
     }
     foreach (var session in rasterSessions.Values)
         session.CancelRefresh();
-    CancellationTokenSource[] remainingPageCts = pdfPageRenderCts.Values.ToArray();
-    foreach (var cts in remainingPageCts)
-    {
-        try { cts.Cancel(); } catch { }
-    }
-    foreach (string requestId in animationCts.Keys)
-        await CloseAnimationAsync(requestId);
-    foreach (string requestId in preparedGifDecodes.Keys)
-        DeletePreparedGifDecode(requestId);
+    pdfPages.CancelWaiters();
+    animations.CancelAll();
     ImageMetadataRequestState[] remainingMetadataRequests = metadataRequests.Values.ToArray();
     foreach (ImageMetadataRequestState request in remainingMetadataRequests)
     {
@@ -386,13 +363,9 @@ try
     }
     await DrainTerminalWorkersAsync();
     await DrainMetadataWorkersAsync(remainingMetadataRequests);
-    foreach (PdfPreviewSession session in pdfSessions.Values)
-        await DisposePdfSessionAsync(session, "pipe-disconnect");
-    pdfSessions.Clear();
+    await pdfPages.DisposeSessionsAsync();
     foreach (string requestId in rasterSessions.Keys)
         CloseRasterSession(requestId);
-    foreach (var packet in animationPackets.Values)
-        packet.Dispose();
 }
 catch (Exception ex)
 {
@@ -491,8 +464,7 @@ void StartOpen(RasterOpen open, SafeFileHandle? sourceHandle = null, long source
     string? previousRequestId = activeRequestId;
     if (previousRequestId is not null && !string.Equals(previousRequestId, open.RequestId, StringComparison.Ordinal))
     {
-        CancelAnimationsForParent(previousRequestId);
-        DeletePreparedGifDecode(previousRequestId);
+        animations.CloseParent(previousRequestId);
         CloseRasterSession(previousRequestId);
     }
     activeRequestId = open.RequestId;
@@ -521,7 +493,7 @@ void StartOpen(RasterOpen open, SafeFileHandle? sourceHandle = null, long source
                         if (!string.Equals(open.RequestId, activeRequestId, StringComparison.Ordinal))
                             return;
                         activeOpen = open;
-                        await OpenPdfSessionAsync(
+                        await pdfPages.OpenAsync(
                             open,
                             () => PdfPreviewSession.OpenHandleAsync(
                                 sourceHandle,
@@ -594,7 +566,7 @@ void StartOpen(RasterOpen open, SafeFileHandle? sourceHandle = null, long source
         }
         catch (Exception ex)
         {
-            DeletePreparedGifDecode(open.RequestId);
+            animations.DiscardPrepared(open.RequestId);
             CloseRasterSession(open.RequestId);
             DiagLog.Write("RasterHost", "open task ERROR: " + ex);
             try
@@ -609,7 +581,7 @@ void StartOpen(RasterOpen open, SafeFileHandle? sourceHandle = null, long source
         {
             if (!string.Equals(open.RequestId, activeRequestId, StringComparison.Ordinal))
             {
-                DeletePreparedGifDecode(open.RequestId);
+                animations.DiscardPrepared(open.RequestId);
                 CloseRasterSession(open.RequestId);
             }
             lock (openCtsLock)
@@ -667,7 +639,7 @@ async Task<bool> HandleImageOpenAsync(
             open.TargetWidth,
             open.TargetHeight);
         nativeHandleDecodeAttempted = true;
-        StartPreparedGifHandleDecode(open, source);
+        animations.PrepareHandle(open, source);
         image = await firstFrameTask;
     }
     if (PreferSystemImageDecoder(source.LogicalName))
@@ -713,7 +685,7 @@ async Task<bool> HandleImageOpenAsync(
             await channel.SendAsync(new PreviewImageRefreshError(open.RequestId, imageGeneration));
         else
         {
-            DeletePreparedGifDecode(open.RequestId);
+            animations.DiscardPrepared(open.RequestId);
             await channel.SendAsync(CreateImagePreviewError(open.RequestId, open.Probe.Extension));
         }
         return false;
@@ -1035,304 +1007,6 @@ async Task CloseImageMetadataAsync(string requestId)
     }
 }
 
-void StartPreparedGifHandleDecode(RasterOpen open, RetainedRasterSourceLease source)
-{
-    PreparedGifDecodeState? state = null;
-    try
-    {
-        state = PreparedGifDecodeState.StartHandle(
-            source.Handle,
-            source.Length,
-            source.LogicalName,
-            open.TargetWidth,
-            open.TargetHeight);
-        if (preparedGifDecodes.TryAdd(open.RequestId, state))
-            return;
-    }
-    catch (Exception ex) when (ex is IOException
-        or ObjectDisposedException
-        or UnauthorizedAccessException
-        or System.ComponentModel.Win32Exception)
-    {
-        DiagLog.Write(
-            "RasterHost",
-            $"could not start concurrent GIF HANDLE decode request={open.RequestId}: {ex.Message}");
-    }
-    if (state is not null)
-        TrackTerminalWorker(state.CancelAndDisposeAsync());
-}
-
-void StartPreparedGifPathDecode(RasterOpen open)
-{
-    var state = PreparedGifDecodeState.StartPath(
-        open.Path,
-        open.TargetWidth,
-        open.TargetHeight);
-    if (!preparedGifDecodes.TryAdd(open.RequestId, state))
-        TrackTerminalWorker(state.CancelAndDisposeAsync());
-}
-
-async Task<PreparedGifDecodeState?> TryTakePreparedGifDecodeAsync(
-    PreviewAnimationFramesOpen animation)
-{
-    if (!preparedGifDecodes.TryGetValue(
-            animation.PreviewRequestId,
-            out PreparedGifDecodeState? candidate))
-        return null;
-
-    if (!candidate.MatchesTarget(animation.TargetWidth, animation.TargetHeight))
-    {
-        if (preparedGifDecodes.TryRemove(
-                animation.PreviewRequestId,
-                out PreparedGifDecodeState? mismatched))
-            await mismatched.CancelAndDisposeAsync();
-        DiagLog.Write(
-            "RasterHost",
-            $"discarded prepared GIF packet for target mismatch: parent={animation.PreviewRequestId}; " +
-            $"prepared={candidate.TargetWidth}x{candidate.TargetHeight}; " +
-            $"requested={animation.TargetWidth}x{animation.TargetHeight}");
-        return null;
-    }
-
-    if (preparedGifDecodes.TryRemove(
-            animation.PreviewRequestId,
-            out PreparedGifDecodeState? matched))
-    {
-        return matched;
-    }
-    return null;
-}
-
-void StartPreparedAnimationHandoff(
-    PreviewAnimationFramesOpen animation,
-    PreparedGifDecodeState preparedDecode)
-{
-    if (animationPackets.ContainsKey(animation.RequestId))
-    {
-        TrackTerminalWorker(preparedDecode.CancelAndDisposeAsync());
-        _ = channel.SendAsync(new PreviewError(
-            animation.RequestId,
-            "Animation frame packet has not been released."));
-        return;
-    }
-
-    var cts = new CancellationTokenSource();
-    var gate = new SemaphoreSlim(1, 1);
-    if (!animationCts.TryAdd(animation.RequestId, cts)
-        || !animationHandoffGates.TryAdd(animation.RequestId, gate))
-    {
-        animationCts.TryRemove(animation.RequestId, out _);
-        cts.Dispose();
-        gate.Dispose();
-        TrackTerminalWorker(preparedDecode.CancelAndDisposeAsync());
-        _ = channel.SendAsync(new PreviewError(animation.RequestId, "Duplicate animation request ID."));
-        return;
-    }
-    animationParents[animation.RequestId] = animation.PreviewRequestId;
-
-    TrackTerminalWorker(Task.Run(async () =>
-    {
-        NativeAnimationPacket? packet = null;
-        try
-        {
-            packet = await preparedDecode.TakeAsync(cts.Token);
-            cts.Token.ThrowIfCancellationRequested();
-            if (packet is null)
-            {
-                await channel.SendAsync(new PreviewError(
-                    animation.RequestId,
-                    "Prepared GIF frame decode failed."));
-                return;
-            }
-            DiagLog.Write(
-                "RasterHost",
-                $"reused concurrently prepared GIF packet: request={animation.RequestId}; " +
-                $"frames={packet.FrameCount}; size={packet.Width}x{packet.Height}; bytes={packet.PacketLength}; " +
-                $"decode={preparedDecode.ElapsedMilliseconds}ms");
-            await gate.WaitAsync();
-            try
-            {
-                cts.Token.ThrowIfCancellationRequested();
-                if (!string.Equals(animation.PreviewRequestId, activeRequestId, StringComparison.Ordinal))
-                    return;
-
-                animationPackets[animation.RequestId] = packet;
-                try
-                {
-                    await channel.SendAsync(new PreviewAnimationFramesReady(
-                        animation.RequestId,
-                        animation.PreviewRequestId,
-                        packet.Section.Handle.DangerousGetHandle().ToInt64(),
-                        packet.FrameCount,
-                        packet.Width,
-                        packet.Height,
-                        packet.PacketLength,
-                        packet.IsTruncated));
-                    packet = null;
-                }
-                catch
-                {
-                    if (animationPackets.TryRemove(
-                            animation.RequestId,
-                            out NativeAnimationPacket? failed))
-                        failed.Dispose();
-                    throw;
-                }
-            }
-            finally
-            {
-                gate.Release();
-            }
-        }
-        catch (OperationCanceledException)
-        {
-        }
-        catch (Exception ex)
-        {
-            DiagLog.Write(
-                "RasterHost",
-                $"prepared GIF handoff failed request={animation.RequestId}: {ex}");
-            try { await channel.SendAsync(PreviewError.InternalFailure(animation.RequestId, "animation-handoff")); } catch { }
-        }
-        finally
-        {
-            packet?.Dispose();
-            if (animationCts.TryRemove(animation.RequestId, out var current))
-                current.Dispose();
-            if (!animationPackets.ContainsKey(animation.RequestId))
-                animationParents.TryRemove(animation.RequestId, out _);
-            animationHandoffGates.TryRemove(animation.RequestId, out _);
-        }
-    }));
-}
-
-void StartAnimationDecode(
-    PreviewAnimationFramesOpen animation,
-    string? path,
-    RetainedRasterSourceLease? source)
-{
-    if (animationPackets.ContainsKey(animation.RequestId))
-    {
-        _ = channel.SendAsync(new PreviewError(animation.RequestId, "Animation frame packet has not been released."));
-        source?.Dispose();
-        return;
-    }
-
-    var cts = new CancellationTokenSource();
-    var gate = new SemaphoreSlim(1, 1);
-    if (!animationCts.TryAdd(animation.RequestId, cts)
-        || !animationHandoffGates.TryAdd(animation.RequestId, gate))
-    {
-        animationCts.TryRemove(animation.RequestId, out _);
-        cts.Dispose();
-        gate.Dispose();
-        source?.Dispose();
-        _ = channel.SendAsync(new PreviewError(animation.RequestId, "Duplicate animation request ID."));
-        return;
-    }
-    animationParents[animation.RequestId] = animation.PreviewRequestId;
-
-    TrackTerminalWorker(Task.Run(async () =>
-    {
-        NativeAnimationPacket? packet = null;
-        try
-        {
-            packet = source is null
-                ? await NativeAnimationPacketDecoder.TryDecodeAsync(
-                    path!, animation.TargetWidth, animation.TargetHeight, cts.Token)
-                : await NativeAnimationPacketDecoder.TryDecodeHandleAsync(
-                    source.Handle,
-                    source.Length,
-                    source.LogicalName,
-                    animation.TargetWidth,
-                    animation.TargetHeight,
-                    cts.Token);
-            cts.Token.ThrowIfCancellationRequested();
-            if (packet is null)
-            {
-                await channel.SendAsync(new PreviewError(animation.RequestId, "Animation frame decode failed."));
-                return;
-            }
-            await gate.WaitAsync();
-            try
-            {
-                cts.Token.ThrowIfCancellationRequested();
-                if (!string.Equals(animation.PreviewRequestId, activeRequestId, StringComparison.Ordinal))
-                    return;
-
-                animationPackets[animation.RequestId] = packet;
-                try
-                {
-                    await channel.SendAsync(new PreviewAnimationFramesReady(
-                        animation.RequestId,
-                        animation.PreviewRequestId,
-                        packet.Section.Handle.DangerousGetHandle().ToInt64(),
-                        packet.FrameCount,
-                        packet.Width,
-                        packet.Height,
-                        packet.PacketLength,
-                        packet.IsTruncated));
-                    packet = null; // The handoff dictionary owns it until close or disconnect.
-                }
-                catch
-                {
-                    if (animationPackets.TryRemove(animation.RequestId, out NativeAnimationPacket? failed))
-                        failed.Dispose();
-                    throw;
-                }
-            }
-            finally
-            {
-                // CloseAnimationAsync waits on this gate before returning. Release the child
-                // source lease first so that close also fences the parent file lifetime.
-                source?.Dispose();
-                source = null;
-                gate.Release();
-            }
-        }
-        catch (OperationCanceledException) { }
-        catch (Exception ex)
-        {
-            DiagLog.Write("RasterHost", $"animation decode failed request={animation.RequestId}: {ex}");
-            try { await channel.SendAsync(PreviewError.InternalFailure(animation.RequestId, "animation-decode")); } catch { }
-        }
-        finally
-        {
-            source?.Dispose();
-            packet?.Dispose();
-            if (animationCts.TryRemove(animation.RequestId, out var current)) current.Dispose();
-            if (!animationPackets.ContainsKey(animation.RequestId))
-                animationParents.TryRemove(animation.RequestId, out _);
-            animationHandoffGates.TryRemove(animation.RequestId, out _);
-        }
-    }));
-}
-
-async Task CloseAnimationAsync(string requestId)
-{
-    animationCts.TryGetValue(requestId, out var cts);
-    try { cts?.Cancel(); } catch (ObjectDisposedException) { }
-    if (animationHandoffGates.TryGetValue(requestId, out var gate))
-        await gate.WaitAsync();
-    try
-    {
-        if (animationPackets.TryRemove(requestId, out var packet))
-            packet.Dispose();
-        animationParents.TryRemove(requestId, out _);
-    }
-    finally
-    {
-        gate?.Release();
-    }
-}
-
-void CancelAnimationsForParent(string previewRequestId)
-{
-    foreach (var pair in animationParents)
-        if (string.Equals(pair.Value, previewRequestId, StringComparison.Ordinal))
-            TrackTerminalWorker(CloseAnimationAsync(pair.Key));
-}
-
 void CancelOpen(string requestId)
 {
     CancellationTokenSource? cts;
@@ -1345,15 +1019,6 @@ void CancelOpen(string requestId)
     try { cts.Cancel(); } catch { }
 }
 
-void CancelPageRender(string requestId, int pageIndex, long pageGeneration)
-{
-    var key = (requestId, pageIndex, pageGeneration);
-    if (!pdfPageRenderCts.TryRemove(key, out var cts))
-        return;
-
-    try { cts.Cancel(); } catch (ObjectDisposedException) { }
-}
-
 async Task HandleOpenAsync(RasterOpen open, CancellationToken cancellationToken)
 {
     DiagLog.Write("RasterHost", $"open path={open.Path} ext={open.Probe.Extension} kind={open.Probe.Kind} size={open.Probe.Size}");
@@ -1362,7 +1027,7 @@ async Task HandleOpenAsync(RasterOpen open, CancellationToken cancellationToken)
         cancellationToken.ThrowIfCancellationRequested();
         if (IsPdf(open.Probe))
         {
-            await OpenPdfSessionAsync(open, () => PdfPreviewSession.OpenAsync(open.Path), cancellationToken);
+            await pdfPages.OpenAsync(open, () => PdfPreviewSession.OpenAsync(open.Path), cancellationToken);
             return;
         }
 
@@ -1377,7 +1042,7 @@ async Task HandleOpenAsync(RasterOpen open, CancellationToken cancellationToken)
                 open.TargetHeight,
                 open.HdrDisplayEnabled && producer.HdrScRgbSurfaceSupported);
             if (ShouldPrepareGifAnimation(open))
-                StartPreparedGifPathDecode(open);
+                animations.PreparePath(open);
 
             NativeDecodedImage? image = await imageTask;
             cancellationToken.ThrowIfCancellationRequested();
@@ -1447,7 +1112,7 @@ async Task HandleOpenAsync(RasterOpen open, CancellationToken cancellationToken)
             }
 
             DiagLog.Write("RasterHost", "path image decode returned no raster");
-            DeletePreparedGifDecode(open.RequestId);
+            animations.DiscardPrepared(open.RequestId);
         }
 
         if (IsImage(open.Probe))
@@ -1468,73 +1133,6 @@ async Task HandleOpenAsync(RasterOpen open, CancellationToken cancellationToken)
         await channel.SendAsync(IsImage(open.Probe)
             ? CreateImagePreviewError(open.RequestId, open.Probe.Extension)
             : PreviewError.InternalFailure(open.RequestId, "open", open.Probe?.Extension));
-    }
-}
-
-async Task OpenPdfSessionAsync(
-    RasterOpen open,
-    Func<Task<PdfPreviewSession>> openSession,
-    CancellationToken cancellationToken)
-{
-    if (pdfSessions.TryRemove(open.RequestId, out var old))
-        await DisposePdfSessionAsync(old, open.RequestId);
-    PdfPreviewSession? session = await openSession();
-    try
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-        var first = session.FirstPageSize;
-        uint pageCount = session.PageCount;
-        var pageGeometries = session.PageGeometries;
-        await surfacePublishGate.WaitAsync(cancellationToken);
-        try
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (!string.Equals(open.RequestId, activeRequestId, StringComparison.Ordinal))
-                return;
-
-            pdfSessions[open.RequestId] = session;
-            session = null;
-            try
-            {
-                await channel.SendAsync(new PreviewReady(
-                    open.RequestId,
-                    "pdf",
-                    $"{Path.GetFileName(open.Probe.Path)} — {pageCount} pages",
-                    first.Width,
-                    first.Height)
-                {
-                    PageCount = checked((int)pageCount),
-                    PageWidth = first.Width,
-                    PageHeight = first.Height,
-                    PdfPageGeometries = pageGeometries,
-                });
-            }
-            catch
-            {
-                if (pdfSessions.TryRemove(open.RequestId, out var failed))
-                    await DisposePdfSessionAsync(failed, open.RequestId);
-                throw;
-            }
-        }
-        finally
-        {
-            surfacePublishGate.Release();
-        }
-    }
-    finally
-    {
-        if (session is not null)
-            await DisposePdfSessionAsync(session, open.RequestId);
-    }
-}
-
-static async Task DisposePdfSessionAsync(PdfPreviewSession session, string requestId)
-{
-    try { await session.DisposeAsync(); }
-    catch (TimeoutException)
-    {
-        DiagLog.Write("RasterHost", $"PDF render drain timed out; exiting host: request={requestId}");
-        SupervisedHostProcessPolicy.ExitImmediately(31);
     }
 }
 
@@ -1640,95 +1238,6 @@ static bool PreferSystemImageDecoder(string path)
     return ext is ".png" or ".bmp" or ".webp" or ".jpg" or ".jpeg" or ".jpe" or ".tif" or ".tiff" or ".heic" or ".heif" or ".avif" or ".jxl";
 }
 
-async Task HandlePageOpenAsync(PreviewPageOpen page)
-{
-    var key = (page.RequestId, page.PageIndex, page.PageGeneration);
-    var pageCts = new CancellationTokenSource();
-    if (!pdfPageRenderCts.TryAdd(key, pageCts))
-    {
-        pageCts.Dispose();
-        DiagLog.Write("RasterHost", $"page render coalesced: request={page.RequestId} page={page.PageIndex}");
-        return;
-    }
-
-    try
-    {
-        if (!pdfSessions.TryGetValue(page.RequestId, out var session))
-        {
-            await channel.SendAsync(new PreviewPageError(page.RequestId, page.PageIndex, page.PageGeneration, false, "PDF session is no longer available"));
-            return;
-        }
-
-        var rendered = await session.RenderPageAsync(page.PageIndex, page.Scale, pageCts.Token);
-        await surfacePublishGate.WaitAsync(pageCts.Token);
-        try
-        {
-            pageCts.Token.ThrowIfCancellationRequested();
-            if (!string.Equals(page.RequestId, activeRequestId, StringComparison.Ordinal))
-                return;
-            if (!pdfSessions.TryGetValue(page.RequestId, out var current) || !ReferenceEquals(current, session))
-                return;
-            if (!pdfPageRenderCts.TryGetValue(key, out var currentCts) || !ReferenceEquals(currentCts, pageCts))
-                return;
-
-            var uploadWatch = Stopwatch.StartNew();
-            SurfaceTransfer handle = producer.CreatePresentedPageSurface(
-                page.RequestId, page.PageIndex, page.PageGeneration, rendered.Bgra, rendered.Width, rendered.Height);
-            uploadWatch.Stop();
-            DiagLog.Write("RasterHost", $"pdf page surface upload/create {uploadWatch.ElapsedMilliseconds}ms; request={page.RequestId}; page={page.PageIndex}; bytes={rendered.Bgra.Length}");
-            var sendWatch = Stopwatch.StartNew();
-            await channel.SendAsync(new PreviewSurface(
-                page.RequestId, handle.HostHandle, (uint)rendered.Width, (uint)rendered.Height, 96.0,
-                PreviewSurfaceFormats.SdrBgra8, page.PageIndex, page.PageGeneration)
-            {
-                TransferId = handle.TransferId,
-            });
-            sendWatch.Stop();
-            DiagLog.Write("RasterHost", $"pdf page surface send {sendWatch.ElapsedMilliseconds}ms; request={page.RequestId}; page={page.PageIndex}");
-        }
-        finally
-        {
-            surfacePublishGate.Release();
-        }
-    }
-    catch (OperationCanceledException)
-    {
-        DiagLog.Write("RasterHost", $"page render canceled: request={page.RequestId} page={page.PageIndex}");
-    }
-    catch (TimeoutException ex)
-    {
-        if (pageCts.IsCancellationRequested)
-            return;
-        DiagLog.Write(
-            "RasterHost",
-            $"page render timed out: request={page.RequestId} page={page.PageIndex}; detail={ex}");
-        await channel.SendAsync(new PreviewPageError(
-            page.RequestId,
-            page.PageIndex,
-            page.PageGeneration,
-            true,
-            "PDF page render timed out."));
-    }
-    catch (Exception ex)
-    {
-        if (pageCts.IsCancellationRequested)
-            return;
-        DiagLog.Write("RasterHost", $"page render failed: {ex.Message}");
-        await channel.SendAsync(new PreviewPageError(
-            page.RequestId,
-            page.PageIndex,
-            page.PageGeneration,
-            false,
-            "PDF page render failed."));
-    }
-    finally
-    {
-        ((ICollection<KeyValuePair<(string RequestId, int PageIndex, long PageGeneration), CancellationTokenSource>>)pdfPageRenderCts)
-            .Remove(new KeyValuePair<(string RequestId, int PageIndex, long PageGeneration), CancellationTokenSource>(key, pageCts));
-        pageCts.Dispose();
-    }
-}
-
 static bool IsPdf(QuickLook.Next.Contracts.FileProbe probe)
     => probe.Kind.Equals("pdf", StringComparison.OrdinalIgnoreCase)
        || probe.Extension.Equals(".pdf", StringComparison.OrdinalIgnoreCase)
@@ -1789,12 +1298,6 @@ static bool ShouldPrepareGifAnimation(RasterOpen open)
        && open.Probe.Kind.Equals("image", StringComparison.OrdinalIgnoreCase)
        && Path.GetExtension(open.Path).Equals(".gif", StringComparison.OrdinalIgnoreCase)
        && open.Probe.IsAnimated is not false;
-
-void DeletePreparedGifDecode(string requestId)
-{
-    if (preparedGifDecodes.TryRemove(requestId, out PreparedGifDecodeState? state))
-        TrackTerminalWorker(state.CancelAndDisposeAsync());
-}
 
 void CloseRasterSession(string requestId)
 {
@@ -1860,166 +1363,6 @@ internal sealed record RasterOpen(
     uint TargetHeight,
     bool PrepareAnimation,
     bool HdrDisplayEnabled = false);
-
-internal sealed class PreparedGifDecodeState
-{
-    private readonly CancellationTokenSource _cancellation;
-    private readonly Task<NativeAnimationPacket?> _worker;
-    private readonly long _startedTimestamp;
-    private int _claimed;
-
-    private PreparedGifDecodeState(
-        uint targetWidth,
-        uint targetHeight,
-        CancellationTokenSource cancellation,
-        Task<NativeAnimationPacket?> worker,
-        long startedTimestamp)
-    {
-        TargetWidth = targetWidth;
-        TargetHeight = targetHeight;
-        _cancellation = cancellation;
-        _worker = worker;
-        _startedTimestamp = startedTimestamp;
-    }
-
-    public uint TargetWidth { get; }
-    public uint TargetHeight { get; }
-    public long ElapsedMilliseconds
-        => Math.Max(0, (long)Stopwatch.GetElapsedTime(_startedTimestamp).TotalMilliseconds);
-
-    public static PreparedGifDecodeState StartHandle(
-        SafeFileHandle sourceHandle,
-        long sourceLength,
-        string logicalName,
-        uint targetWidth,
-        uint targetHeight)
-    {
-        SafeFileHandle decodeHandle = WindowsHandleTransfer.ReopenReadOnlyFile(
-            sourceHandle,
-            sourceLength);
-        var cancellation = new CancellationTokenSource();
-        long started = Stopwatch.GetTimestamp();
-        Task<NativeAnimationPacket?> worker = DecodeHandleAsync(
-            decodeHandle,
-            sourceLength,
-            logicalName,
-            targetWidth,
-            targetHeight,
-            cancellation.Token);
-        return new PreparedGifDecodeState(
-            targetWidth,
-            targetHeight,
-            cancellation,
-            worker,
-            started);
-    }
-
-    public static PreparedGifDecodeState StartPath(
-        string path,
-        uint targetWidth,
-        uint targetHeight)
-    {
-        var cancellation = new CancellationTokenSource();
-        long started = Stopwatch.GetTimestamp();
-        Task<NativeAnimationPacket?> worker = DecodePathAsync(
-            path,
-            targetWidth,
-            targetHeight,
-            cancellation.Token);
-        return new PreparedGifDecodeState(
-            targetWidth,
-            targetHeight,
-            cancellation,
-            worker,
-            started);
-    }
-
-    public bool MatchesTarget(uint targetWidth, uint targetHeight)
-        => TargetWidth == targetWidth && TargetHeight == targetHeight;
-
-    public async Task<NativeAnimationPacket?> TakeAsync(CancellationToken cancellationToken)
-    {
-        if (Interlocked.Exchange(ref _claimed, 1) != 0)
-            return null;
-
-        CancellationTokenRegistration registration = cancellationToken.Register(
-            static state =>
-            {
-                try { ((CancellationTokenSource)state!).Cancel(); }
-                catch (ObjectDisposedException) { }
-            },
-            _cancellation);
-        try
-        {
-            return await _worker;
-        }
-        catch (OperationCanceledException) when (_cancellation.IsCancellationRequested)
-        {
-            return null;
-        }
-        finally
-        {
-            registration.Dispose();
-            _cancellation.Dispose();
-        }
-    }
-
-    public async Task CancelAndDisposeAsync()
-    {
-        if (Interlocked.Exchange(ref _claimed, 1) != 0)
-            return;
-        try { _cancellation.Cancel(); }
-        catch (ObjectDisposedException) { }
-        await DisposeWorkerAsync();
-    }
-
-    private async Task DisposeWorkerAsync()
-    {
-        try
-        {
-            NativeAnimationPacket? packet = await _worker;
-            packet?.Dispose();
-        }
-        catch (OperationCanceledException)
-        {
-        }
-        finally
-        {
-            _cancellation.Dispose();
-        }
-    }
-
-    private static async Task<NativeAnimationPacket?> DecodeHandleAsync(
-        SafeFileHandle handle,
-        long sourceLength,
-        string logicalName,
-        uint targetWidth,
-        uint targetHeight,
-        CancellationToken cancellationToken)
-    {
-        using (handle)
-        {
-            return await NativeAnimationPacketDecoder.TryDecodeHandleAsync(
-                handle,
-                sourceLength,
-                logicalName,
-                targetWidth,
-                targetHeight,
-                cancellationToken);
-        }
-    }
-
-    private static async Task<NativeAnimationPacket?> DecodePathAsync(
-        string path,
-        uint targetWidth,
-        uint targetHeight,
-        CancellationToken cancellationToken)
-        => await NativeAnimationPacketDecoder.TryDecodeAsync(
-            path,
-            targetWidth,
-            targetHeight,
-            cancellationToken);
-}
 
 internal sealed class ImageMetadataRequestState(
     string requestId,

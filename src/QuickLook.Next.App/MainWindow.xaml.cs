@@ -34,17 +34,14 @@ public sealed partial class MainWindow : Window
     private const double MaxPdfWindowHeight = 900;
     private const double MaxTextWindowWidth = 1440;
     private const double MaxTextWindowHeight = 1000;
-    private const double RasterInfoRailWidth = 246;
-    private const double RasterToolbarHeight = 162;
-    private const double CompactRasterChromeWidth = 720;
     private const double MinRasterChromeContentWidth = 760;
-    private const double RasterContentMargin = 14;
     private const int SwitchDebounceMs = 30;
     private const int ImageSidecarLoadDelayMs = 180;
     private const int DuplicateOpenCloseGuardMs = 750;
     private static readonly TimeSpan CloudPreviewTimeout = TimeSpan.FromSeconds(45);
 
     private readonly NativeBridge _native = new();
+    private readonly PreviewContentLoader _contentLoader;
     private readonly NativeThumbnailScheduler _thumbnailScheduler;
     private readonly FolderListingCache _folderListingCache;
     private readonly PreviewWindowController _windowController;
@@ -57,8 +54,7 @@ public sealed partial class MainWindow : Window
     private RasterPreviewPresenter? _rasterPresenter;
     private AnimatedImagePreviewPresenter? _animatedImagePresenter;
     private ImageWaveformPresenter? _imageWaveformPresenter;
-    private bool _isRasterChromeEnabled;
-    private bool _isCompactInfoRailOpen;
+    private readonly PreviewInfoRailPresenter _infoRail;
     private ImageSidecarController? _imageSidecarController;
     private ExifPreviewPresenter? _exifPresenter;
     private PdfPreviewPresenter? _pdfPresenter;
@@ -115,128 +111,13 @@ public sealed partial class MainWindow : Window
         "ByteSizeGigabytesFormat",
         "ByteSizeTerabytesFormat",
     ];
-    private static readonly IReadOnlyDictionary<int, string> ExposureProgramResourceKeys = new Dictionary<int, string>
-    {
-        [0] = "ImageMetadataValueNotDefined",
-        [1] = "ImageMetadataValueManual",
-        [2] = "ImageMetadataValueNormalProgram",
-        [3] = "ImageMetadataValueAperturePriority",
-        [4] = "ImageMetadataValueShutterPriority",
-        [5] = "ImageMetadataValueCreativeProgram",
-        [6] = "ImageMetadataValueActionProgram",
-        [7] = "ImageMetadataValuePortraitMode",
-        [8] = "ImageMetadataValueLandscapeMode",
-    };
-    private static readonly IReadOnlyDictionary<int, string> ExposureModeResourceKeys = new Dictionary<int, string>
-    {
-        [0] = "ImageMetadataValueAutoExposure",
-        [1] = "ImageMetadataValueManualExposure",
-        [2] = "ImageMetadataValueAutoBracket",
-    };
-    private static readonly IReadOnlyDictionary<int, string> MeteringModeResourceKeys = new Dictionary<int, string>
-    {
-        [0] = "ImageMetadataValueUnknown",
-        [1] = "ImageMetadataValueAverage",
-        [2] = "ImageMetadataValueCenterWeightedAverage",
-        [3] = "ImageMetadataValueSpot",
-        [4] = "ImageMetadataValueMultiSpot",
-        [5] = "ImageMetadataValuePattern",
-        [6] = "ImageMetadataValuePartial",
-        [255] = "ImageMetadataValueOther",
-    };
-    private static readonly IReadOnlyDictionary<int, string> WhiteBalanceResourceKeys = new Dictionary<int, string>
-    {
-        [0] = "ImageMetadataValueAuto",
-        [1] = "ImageMetadataValueManual",
-    };
-    private static readonly IReadOnlyDictionary<int, string> LightSourceResourceKeys = new Dictionary<int, string>
-    {
-        [0] = "ImageMetadataValueUnknown",
-        [1] = "ImageMetadataValueDaylight",
-        [2] = "ImageMetadataValueFluorescent",
-        [3] = "ImageMetadataValueTungsten",
-        [4] = "ImageMetadataValueFlash",
-        [9] = "ImageMetadataValueFineWeather",
-        [10] = "ImageMetadataValueCloudy",
-        [11] = "ImageMetadataValueShade",
-        [12] = "ImageMetadataValueDaylightFluorescent",
-        [13] = "ImageMetadataValueDayWhiteFluorescent",
-        [14] = "ImageMetadataValueCoolWhiteFluorescent",
-        [15] = "ImageMetadataValueWhiteFluorescent",
-        [17] = "ImageMetadataValueStandardLightA",
-        [18] = "ImageMetadataValueStandardLightB",
-        [19] = "ImageMetadataValueStandardLightC",
-        [20] = "D55",
-        [21] = "D65",
-        [22] = "D75",
-        [23] = "D50",
-        [24] = "ImageMetadataValueIsoStudioTungsten",
-        [255] = "ImageMetadataValueOther",
-    };
-    private static readonly IReadOnlyDictionary<int, string> ColorSpaceResourceKeys = new Dictionary<int, string>
-    {
-        [1] = "sRGB",
-        [65535] = "ImageMetadataValueUncalibrated",
-    };
-    private static readonly IReadOnlyDictionary<int, string> NormalHardSoftResourceKeys = new Dictionary<int, string>
-    {
-        [0] = "ImageMetadataValueNormal",
-        [1] = "ImageMetadataValueSoft",
-        [2] = "ImageMetadataValueHard",
-    };
-    private static readonly IReadOnlyDictionary<int, string> GainControlResourceKeys = new Dictionary<int, string>
-    {
-        [0] = "ImageMetadataValueNone",
-        [1] = "ImageMetadataValueLowGainUp",
-        [2] = "ImageMetadataValueHighGainUp",
-        [3] = "ImageMetadataValueLowGainDown",
-        [4] = "ImageMetadataValueHighGainDown",
-    };
-    private static readonly IReadOnlyDictionary<string, string> ImageMetadataValueResourceKeys =
-        new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
-        {
-            ["uncompressed"] = "ImageMetadataValueUncompressed",
-            ["CCITT Group 3 1-D"] = "ImageMetadataValueCcittGroup3OneDimensional",
-            ["Group 3 fax"] = "ImageMetadataValueGroup3Fax",
-            ["Group 4 fax"] = "ImageMetadataValueGroup4Fax",
-            ["LZW"] = "ImageMetadataValueLzw",
-            ["JPEG"] = "ImageMetadataValueJpeg",
-            ["Deflate"] = "ImageMetadataValueDeflate",
-            ["PackBits"] = "ImageMetadataValuePackBits",
-            ["grayscale"] = "ImageMetadataValueGrayscale",
-            ["truecolor"] = "ImageMetadataValueTruecolor",
-            ["indexed color"] = "ImageMetadataValueIndexedColor",
-            ["grayscale with alpha"] = "ImageMetadataValueGrayscaleWithAlpha",
-            ["truecolor with alpha"] = "ImageMetadataValueTruecolorWithAlpha",
-            ["unknown"] = "ImageMetadataValueUnknown",
-            ["none"] = "ImageMetadataValueNone",
-            ["old JPEG"] = "ImageMetadataValueOldJpeg",
-            ["white is zero"] = "ImageMetadataValueWhiteIsZero",
-            ["black is zero"] = "ImageMetadataValueBlackIsZero",
-            ["palette color"] = "ImageMetadataValuePaletteColor",
-            ["transparency mask"] = "ImageMetadataValueTransparencyMask",
-            ["separated"] = "ImageMetadataValueSeparated",
-            ["sRGB"] = "ImageMetadataValueSrgb",
-        };
-    private enum PreviewInfoRailTab { Info, Exif, More }
-    private enum PreviewFailureKind { Content, TimedOut, Service, Surface }
-    private readonly record struct PreviewFailure(PreviewFailureKind Kind, bool CanRetry)
-    {
-        public string ErrorCode => Kind switch
-        {
-            PreviewFailureKind.TimedOut => PreviewErrorCodes.TimedOut,
-            PreviewFailureKind.Service => PreviewErrorCodes.ServiceUnavailable,
-            PreviewFailureKind.Surface => PreviewErrorCodes.SurfaceFailed,
-            _ => PreviewErrorCodes.ContentFailed,
-        };
-    }
-
     // Show the top status text (file name / errors) only while debugging; normal use is chromeless.
     private const bool ShowStatusBar = false;
 
     public MainWindow()
     {
         _previewSession = _previewCoordinator.Session;
+        _contentLoader = new PreviewContentLoader(_native);
         InitializeComponent();
         _pdfTextController = new PdfTextController(LoadPdfTextDocumentAsync);
         TextSearchBox.PlaceholderText = UiStrings.TextSearchPlaceholder;
@@ -286,6 +167,11 @@ public sealed partial class MainWindow : Window
             ImagePreviewToolbar,
             ImageFilmstrip,
             OfficePagesPanel);
+        _infoRail = new PreviewInfoRailPresenter(
+            _panelController, PreviewContentHost, CompactInfoRailToggle, InfoOpenFileLocationButton,
+            new(InfoTabButton, InfoTabUnderline, InfoDetailsPanel),
+            new(ExifTabButton, ExifTabUnderline, ExifDetailsPanel),
+            new(MoreTabButton, MoreTabUnderline, MoreActionsPanel));
         _windowController = new PreviewWindowController(
             this,
             () => WinRT.Interop.WindowNative.GetWindowHandle(this),
@@ -823,14 +709,11 @@ public sealed partial class MainWindow : Window
                 {
                     if (!IsPreviewGenerationCurrent(generation, previewToken)) return;
                     FileProbe declinedProbe = FallbackFileProbe.CreateMetadataOnlyProbe(path);
-                    var declined = CreateCloudMetadataPreview(
+                    ShowCloudMetadataPreview(
                         $"cloud-declined-{generation}",
                         path,
                         declinedProbe,
                         UiStrings.CloudDownloadDeclined);
-                    _previewSession.CommitPath(path);
-                    StatusText.Text = ShowTextPreview(declined);
-                    RevealPreviewWindow(activate: false);
                     return;
                 }
                 if (!IsPreviewGenerationCurrent(generation, previewToken)) return;
@@ -843,7 +726,7 @@ public sealed partial class MainWindow : Window
                 if (hydration != CloudHydrationResult.Completed)
                 {
                     FileProbe deferredProbe = FallbackFileProbe.CreateMetadataOnlyProbe(path);
-                    var deferred = CreateCloudMetadataPreview(
+                    ShowCloudMetadataPreview(
                         $"cloud-deferred-{generation}",
                         path,
                         deferredProbe,
@@ -852,9 +735,6 @@ public sealed partial class MainWindow : Window
                                 UiStrings.CloudDownloadTooLargeFormat,
                                 FormatBytes(CloudHydrationPolicy.MaxDownloadBytes))
                             : UiStrings.CloudDownloadDeferred);
-                    _previewSession.CommitPath(path);
-                    StatusText.Text = ShowTextPreview(deferred);
-                    RevealPreviewWindow(activate: false);
                     return;
                 }
                 availability = CloudFileAvailability.Local;
@@ -875,93 +755,35 @@ public sealed partial class MainWindow : Window
             MarkPreviewPhase(generation, "probe-complete", $"kind={probe.Kind}; ext={probe.Extension}; size={probe.Size}");
             if (!IsPreviewGenerationCurrent(generation, previewToken)) return;
             _currentProbe = probe;
-            bool forceAnimatedFirstFrameRaster = PrefersReducedMotion || mayRequireHydration;
-            PreviewRoute route = PreviewRoutePlanner.Plan(
-                probe.Kind,
-                mayRequireHydration,
-                forceAnimatedFirstFrameRaster);
-
-            if (route == PreviewRoute.CloudMetadata
-                && probe.Kind.Equals("unknown", StringComparison.OrdinalIgnoreCase))
+            var decision = PreviewRoutePlanner.PlanForProbe(probe, mayRequireHydration, PrefersReducedMotion);
+            PreviewRoute route = decision.Route;
+            if (route == PreviewRoute.CloudMetadata)
             {
-                var unknownCloudReady = CreateCloudMetadataPreview(
-                    $"cloud-unknown-{generation}",
-                    path,
-                    probe,
-                    availability == CloudFileAvailability.RequiresHydration
-                        ? UiStrings.CloudUnknownDeferred
-                        : UiStrings.CloudAvailabilityUnknownDeferred);
-                _previewSession.CommitPath(path);
-                StatusText.Text = ShowTextPreview(unknownCloudReady);
-                RevealPreviewWindow(activate: false);
+                bool media = PreviewRoutePlanner.IsMedia(probe.Kind);
+                bool unknown = probe.Kind.Equals("unknown", StringComparison.OrdinalIgnoreCase);
+                bool needsDownload = availability == CloudFileAvailability.RequiresHydration;
+                string status = media
+                    ? needsDownload ? UiStrings.CloudMediaDeferred : UiStrings.CloudMediaAvailabilityUnknownDeferred
+                    : unknown && needsDownload ? UiStrings.CloudUnknownDeferred : UiStrings.CloudAvailabilityUnknownDeferred;
+                string reason = media ? "media" : unknown ? "unknown" : "deferred";
+                ShowCloudMetadataPreview($"cloud-{reason}-{generation}", path, probe, status);
                 return;
             }
 
-            if (route == PreviewRoute.CloudMetadata
-                && !MediaPreviewPresenter.IsMediaProbe(probe))
-            {
-                var deferred = CreateCloudMetadataPreview(
-                    $"cloud-deferred-{generation}",
-                    path,
-                    probe,
-                    UiStrings.CloudAvailabilityUnknownDeferred);
-                _previewSession.CommitPath(path);
-                StatusText.Text = ShowTextPreview(deferred);
-                RevealPreviewWindow(activate: false);
-                return;
-            }
-
-            if (route is PreviewRoute.Media or PreviewRoute.CloudMetadata
-                && MediaPreviewPresenter.IsMediaProbe(probe))
+            if (route == PreviewRoute.Media)
             {
                 MarkPreviewPhase(generation, "route-selected", "route=media");
-                if (mayRequireHydration)
-                {
-                    var cloudMediaReady = CreateCloudMetadataPreview(
-                    $"cloud-media-{generation}",
-                    path,
-                    probe,
-                    availability == CloudFileAvailability.RequiresHydration
-                        ? UiStrings.CloudMediaDeferred
-                        : UiStrings.CloudMediaAvailabilityUnknownDeferred);
-                    _previewSession.CommitPath(path);
-                    StatusText.Text = ShowTextPreview(cloudMediaReady);
-                    RevealPreviewWindow(activate: false);
-                    return;
-                }
-                PreviewReady? mediaInfo = await Task.Run(() => _native.TryPreview($"media-info-{generation}", path, probe, previewToken), previewToken);
-                DiagLog.Write("App", $"preview native media info end gen={generation}; hasInfo={mediaInfo is not null}");
+                PreviewReady mediaReady = await _contentLoader.LoadMediaAsync(session, probe);
                 if (!IsPreviewGenerationCurrent(generation, previewToken)) return;
-                var mediaReady = new PreviewReady(
-                    $"media-{generation}",
-                    "media",
-                    System.IO.Path.GetFileName(path),
-                    800,
-                    probe.Kind.Equals("audio", StringComparison.OrdinalIgnoreCase) ? 140 : 450)
-                {
-                    MediaPath = path,
-                    TextContent = mediaInfo?.TextContent,
-                    TextFormat = mediaInfo?.TextFormat,
-                    TextLanguage = mediaInfo?.TextLanguage,
-                };
                 _previewSession.CommitPath(path);
                 StatusText.Text = ShowMediaPreview(mediaReady);
                 RevealPreviewWindow(ShouldActivateWindow(mediaReady));
                 return;
             }
 
-            AnimatedImageRenderPlan? animatedPlan = route == PreviewRoute.RasterHost
-                ? null
-                : AnimatedImagePreviewPresenter.CreateRenderPlan(probe);
-            if (!IsPreviewGenerationCurrent(generation, previewToken)) return;
-            if (animatedPlan is not null)
-            {
+            bool prepareAnimation = decision.PrepareAnimation;
+            if (prepareAnimation)
                 MarkPreviewPhase(generation, "route-selected", "route=animation; mode=native-frames");
-                DiagLog.Write("App", $"preview animated image candidate detected by Rust probe gen={generation}");
-                forceAnimatedFirstFrameRaster = true;
-                route = PreviewRoutePlanner.Plan(probe.Kind, mayRequireHydration, forceRaster: true);
-            }
-
 
             PreviewReady? nativeReady = null;
             if (route == PreviewRoute.ParserHost)
@@ -1000,7 +822,7 @@ public sealed partial class MainWindow : Window
                 if (!IsPreviewGenerationCurrent(generation, previewToken) || !_previewSession.IsCurrentRequest(parserRequestId)) return;
                 if (parserResult is PreviewError parserError)
                 {
-                    TryShowHostError(session, parserError);
+                    TryShowErrorPreview(session, PreviewFailure.FromHost(parserError));
                     return;
                 }
                 nativeReady = parserResult as PreviewReady
@@ -1009,25 +831,7 @@ public sealed partial class MainWindow : Window
             else if (route == PreviewRoute.NativeThenRaster)
             {
                 MarkPreviewPhase(generation, "route-selected", "route=native");
-                nativeReady = await Task.Run(() => _native.TryPreview($"native-{generation}", path, probe, previewToken), previewToken);
-                if (nativeReady is null && probe.Kind.Equals("text", StringComparison.OrdinalIgnoreCase))
-                    nativeReady = await Task.Run(
-                        () => FallbackFileProbe.TryCreateTextPreview($"managed-{generation}", path, previewToken),
-                        previewToken);
-                if (nativeReady is null && probe.Kind.Equals("database", StringComparison.OrdinalIgnoreCase))
-                {
-                    nativeReady = new PreviewReady(
-                        $"database-{generation}",
-                        "database",
-                        System.IO.Path.GetFileName(path),
-                        720,
-                        500)
-                    {
-                        TextContent = UiStrings.DatabasePreviewUnavailable,
-                        TextFormat = "plain",
-                        TextLanguage = "text",
-                    };
-                }
+                nativeReady = await _contentLoader.LoadNativeAsync(session, probe);
             }
             DiagLog.Write("App", $"preview native ready end gen={generation}; hasReady={nativeReady is not null}");
             if (!IsPreviewGenerationCurrent(generation, previewToken)) return;
@@ -1053,7 +857,6 @@ public sealed partial class MainWindow : Window
             MarkPreviewPhase(generation, "route-selected", "route=raster-host");
             if (!IsPreviewGenerationCurrent(generation, previewToken)) return;
             var targetSize = GetRasterDecodeTargetSize();
-            bool prepareAnimation = animatedPlan is not null;
             string requestId;
             Task<ControlMessage> completion;
             if (mayRequireHydration)
@@ -1157,7 +960,7 @@ public sealed partial class MainWindow : Window
             }
             if (result is PreviewError previewError)
             {
-                TryShowHostError(session, previewError);
+                TryShowErrorPreview(session, PreviewFailure.FromHost(previewError));
                 return;
             }
             if (result is PreviewReady { Kind: "pdf" } && pdfTextSourceHandle is not null)
@@ -1179,7 +982,7 @@ public sealed partial class MainWindow : Window
             };
             RevealPreviewWindow(result is PreviewReady ready && ShouldActivateWindow(ready));
             if (result is PreviewReady
-                && animatedPlan is not null)
+                && prepareAnimation)
             {
                 _ = TryUpgradeRasterToNativeAnimationAsync(
                     path,
@@ -1511,8 +1314,7 @@ public sealed partial class MainWindow : Window
         PreviewKindPillText.Text = LocalizePreviewKind(ready.Kind);
         PreviewMetaText.Text = BuildPreviewMetaLine(ready, path, _currentProbe);
 
-        _isRasterChromeEnabled = showRasterTools;
-        ApplyRasterChromeLayout();
+        _infoRail.SetEnabled(showRasterTools);
         UpdateImageAnimationPlaybackButton();
 
         PreviewDimensionsText.Text = BuildDimensionsText(ready);
@@ -1520,8 +1322,6 @@ public sealed partial class MainWindow : Window
         PreviewTypeText.Text = PreviewTypeTextFor(ready, path);
         PreviewModifiedText.Text = ModifiedText(path, _currentProbe);
         PreviewPathText.Text = string.IsNullOrWhiteSpace(path) ? UiStrings.EmptyValue : path;
-        if (showRasterTools)
-            SetPreviewInfoRailTab(PreviewInfoRailTab.Info);
         _rasterPresenter?.UpdateZoomLabel();
     }
 
@@ -1531,10 +1331,7 @@ public sealed partial class MainWindow : Window
         PreviewTitleText.Text = UiStrings.AppName;
         PreviewMetaText.Text = UiStrings.Ready;
         PreviewKindPillText.Text = UiStrings.ReadyKind;
-        _isRasterChromeEnabled = false;
-        _isCompactInfoRailOpen = false;
-        CompactInfoRailToggle.IsChecked = false;
-        _panelController.ResetChromeVisibility();
+        _infoRail.SetEnabled(false);
         PreviewDimensionsText.Text = UiStrings.EmptyValue;
         PreviewSizeText.Text = UiStrings.EmptyValue;
         PreviewTypeText.Text = UiStrings.EmptyValue;
@@ -1543,51 +1340,17 @@ public sealed partial class MainWindow : Window
         ImageZoomText.Text = UiStrings.FitZoom;
         UpdateImageAnimationPlaybackButton();
         ResetExifDetails();
-        SetPreviewInfoRailTab(PreviewInfoRailTab.Info);
-    }
-
-    private bool IsCompactRasterChrome => PreviewContentHost.ActualWidth is > 0 and < CompactRasterChromeWidth;
-
-    private void ApplyRasterChromeLayout()
-    {
-        bool isCompact = IsCompactRasterChrome;
-        if (!isCompact)
-            _isCompactInfoRailOpen = false;
-        bool showInfoRail = _isRasterChromeEnabled && (!isCompact || _isCompactInfoRailOpen);
-        bool reserveRailSpace = _isRasterChromeEnabled && !isCompact;
-        double rightMargin = reserveRailSpace ? RasterInfoRailWidth + RasterContentMargin : RasterContentMargin;
-        double bottomMargin = _isRasterChromeEnabled ? RasterToolbarHeight : RasterContentMargin;
-
-        _panelController.ToggleRasterTools(_isRasterChromeEnabled, showInfoRail);
-        PreviewRoot.Margin = new Thickness(RasterContentMargin, 0, rightMargin, bottomMargin);
-        AnimatedImagePreviewRoot.Margin = PreviewRoot.Margin;
-        ImagePreviewToolbar.Margin = new Thickness(RasterContentMargin, 0, rightMargin, RasterContentMargin);
-        ImageFilmstrip.Margin = new Thickness(RasterContentMargin, 0, rightMargin, 78);
-        CompactInfoRailToggle.Visibility = _isRasterChromeEnabled && isCompact ? Visibility.Visible : Visibility.Collapsed;
-        CompactInfoRailToggle.IsChecked = _isCompactInfoRailOpen;
-        string infoAction = _isCompactInfoRailOpen ? UiStrings.HidePreviewDetails : UiStrings.ShowPreviewDetails;
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(CompactInfoRailToggle, infoAction);
-        ToolTipService.SetToolTip(CompactInfoRailToggle, infoAction);
     }
 
     private void OnPreviewContentHostSizeChanged(object sender, SizeChangedEventArgs e)
-    {
-        if (!_isRasterChromeEnabled)
-            return;
-
-        bool wasCompact = e.PreviousSize.Width is > 0 and < CompactRasterChromeWidth;
-        bool isCompact = e.NewSize.Width < CompactRasterChromeWidth;
-        if (wasCompact != isCompact)
-            ApplyRasterChromeLayout();
-    }
+        => _infoRail?.OnSizeChanged(e);
 
     private void OnXamlRootChanged(Microsoft.UI.Xaml.XamlRoot sender, Microsoft.UI.Xaml.XamlRootChangedEventArgs args)
     {
         RefreshHdrDisplayCapability();
         _rasterPresenter?.UpdateLayout();
         _animatedImagePresenter?.ScheduleLayoutUpdate();
-        if (_isRasterChromeEnabled)
-            ApplyRasterChromeLayout();
+        _infoRail.ApplyLayout();
     }
 
     private void RefreshHdrDisplayCapability()
@@ -1724,11 +1487,11 @@ public sealed partial class MainWindow : Window
         return UiStrings.EmptyValue;
     }
 
-    private static PreviewReady CreateCloudMetadataPreview(string requestId, string path, FileProbe probe, string status)
+    private void ShowCloudMetadataPreview(string requestId, string path, FileProbe probe, string status)
     {
         string fileName = System.IO.Path.GetFileName(path);
         string modified = ModifiedText(path, probe);
-        return new PreviewReady(requestId, probe.Kind, fileName, 680, 420)
+        var ready = new PreviewReady(requestId, probe.Kind, fileName, 680, 420)
         {
             TextContent = UiStrings.Format(
                 UiStrings.CloudMetadataPreviewFormat,
@@ -1740,6 +1503,9 @@ public sealed partial class MainWindow : Window
             TextFormat = "plain",
             TextLanguage = "text",
         };
+        _previewSession.CommitPath(path);
+        StatusText.Text = ShowTextPreview(ready);
+        RevealPreviewWindow(activate: false);
     }
 
     private async Task<bool> ConfirmCloudHydrationAsync(
@@ -1908,103 +1674,24 @@ public sealed partial class MainWindow : Window
            && !string.IsNullOrWhiteSpace(path)
            && string.Equals(probe.Path, path, StringComparison.OrdinalIgnoreCase);
 
-    private bool TryShowHostError(PreviewSessionSnapshot session, PreviewError error)
-    {
-        string? normalizedFormat = ImageCodecPolicy.NormalizeFormat('.' + error.Format);
-        string diagnosticCode = string.IsNullOrWhiteSpace(error.Code)
-            ? PreviewErrorCodes.ContentFailed
-            : error.Code;
-        string knownCode = error.Code is PreviewErrorCodes.ImageCodecRequired or PreviewErrorCodes.ImageDecodeFailed
-            ? error.Code
-            : "unknown";
-        DiagLog.Write("App", $"host preview error: code={knownCode}; format={normalizedFormat ?? "unknown"}");
-        if (error.Code == PreviewErrorCodes.ImageCodecRequired
-            && normalizedFormat is string format)
-        {
-            return TryShowErrorPreview(
-                session,
-                UiStrings.ImageCodecRequiredTitle,
-                UiStrings.Format(UiStrings.ImageCodecRequiredMessageFormat, ImageFormatDisplayName(format)),
-                canRetry: false,
-                diagnosticCode: diagnosticCode,
-                reportedFormat: error.Format,
-                phase: error.Phase);
-        }
-        if (error.Code == PreviewErrorCodes.ImageDecodeFailed)
-        {
-            return TryShowErrorPreview(
-                session,
-                UiStrings.ImageDecodeFailedTitle,
-                UiStrings.ImageDecodeFailedMessage,
-                canRetry: false,
-                diagnosticCode: diagnosticCode,
-                reportedFormat: error.Format,
-                phase: error.Phase);
-        }
-        return TryShowErrorPreview(
-            session,
-            UiStrings.PreviewContentFailedTitle,
-            UiStrings.PreviewContentFailedMessage,
-            canRetry: false,
-            diagnosticCode: diagnosticCode,
-            reportedFormat: error.Format,
-            phase: error.Phase);
-    }
-
-    private static string ImageFormatDisplayName(string format)
-        => format switch
-        {
-            "avif" => "AVIF",
-            "heic" => "HEIC/HEIF",
-            "jxl" => "JPEG XL",
-            _ => format.ToUpperInvariant(),
-        };
-
     private bool TryShowErrorPreview(
         PreviewSessionSnapshot session,
         PreviewFailure failure,
         string? phase = null)
     {
-        (string title, string message) = failure.Kind switch
-        {
-            PreviewFailureKind.TimedOut => (UiStrings.PreviewTimedOutTitle, UiStrings.PreviewTimedOutMessage),
-            PreviewFailureKind.Service => (UiStrings.PreviewServiceUnavailableTitle, UiStrings.PreviewServiceUnavailableMessage),
-            PreviewFailureKind.Surface => (UiStrings.PreviewDisplayFailedTitle, UiStrings.PreviewDisplayFailedMessage),
-            _ => (UiStrings.PreviewContentFailedTitle, UiStrings.PreviewContentFailedMessage),
-        };
-        return TryShowErrorPreview(
-            session,
-            title,
-            message,
-            failure.CanRetry,
-            failure.ErrorCode,
-            phase: phase);
-    }
-
-    private bool TryShowErrorPreview(
-        PreviewSessionSnapshot session,
-        string title,
-        string message,
-        bool canRetry,
-        string diagnosticCode,
-        string? reportedFormat = null,
-        string? phase = null)
-    {
         PreviewFailureDiagnostic diagnostics = CreatePreviewFailureDiagnostics(
-            session,
-            diagnosticCode,
-            reportedFormat,
-            phase);
-        if (!_previewSession.TryBindError(session, canRetry, diagnostics, out PreviewErrorContext context))
+            session, failure.ErrorCode, failure.ReportedFormat, phase ?? failure.Phase);
+        if (!_previewSession.TryBindError(session, failure.CanRetry, diagnostics, out PreviewErrorContext context))
             return false;
 
+        var (title, message) = UiStrings.PreviewFailureText(failure);
         _panelController.ShowError();
         ErrorText.Text = message;
         PreviewTitleText.Text = title;
         PreviewMetaText.Text = ErrorText.Text;
         PreviewKindPillText.Text = UiStrings.ErrorKind;
         ErrorActionsPanel.Visibility = Visibility.Visible;
-        ErrorRetryButton.Visibility = canRetry ? Visibility.Visible : Visibility.Collapsed;
+        ErrorRetryButton.Visibility = failure.CanRetry ? Visibility.Visible : Visibility.Collapsed;
         ResizeWindowForContent(520, 352, MaxTextWindowWidth, MaxTextWindowHeight);
         StatusText.Text = UiStrings.Format(UiStrings.Get("PreviewErrorStatusFormat"), ErrorText.Text);
         RevealPreviewWindow(activate: false);
@@ -2297,8 +1984,8 @@ public sealed partial class MainWindow : Window
     private (uint Width, uint Height) GetRasterDecodeTargetSize()
     {
         var maxContent = GetMaxContentSize(MaxImageWindowWidth, MaxImageWindowHeight);
-        double width = Math.Max(1, maxContent.Width - RasterInfoRailWidth);
-        double height = Math.Max(1, maxContent.Height - RasterToolbarHeight);
+        double width = Math.Max(1, maxContent.Width - PreviewPanelController.InfoRailWidth);
+        double height = Math.Max(1, maxContent.Height - PreviewPanelController.ToolbarHeight);
         return ((uint)Math.Ceiling(width), (uint)Math.Ceiling(height));
     }
 
@@ -2920,7 +2607,7 @@ public sealed partial class MainWindow : Window
             {
                 if (!IsPreviewGenerationCurrent(generation, token) || !_previewSession.IsCurrentPath(path))
                     return;
-                RenderImageMetadata(metadata);
+                _exifPresenter?.Render(metadata);
             });
         }
         catch (OperationCanceledException)
@@ -2932,200 +2619,8 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private void RenderImageMetadata(ImageMetadata metadata)
-    {
-        var rows = new List<(string Label, string Value)>();
-        AddIfValue(rows, UiStrings.Get("ImageMetadataLabelFormat"), metadata.Format);
-        AddIfValue(rows, UiStrings.Get("ImageMetadataLabelTitle"), metadata.Title);
-        AddIfValue(rows, UiStrings.Get("ImageMetadataLabelComment"), metadata.Comment);
-        AddIfValue(
-            rows,
-            UiStrings.Get("ImageMetadataLabelDimensions"),
-            metadata.Width is > 0 && metadata.Height is > 0
-                ? UiStrings.Format(
-                    UiStrings.Get("ImageMetadataDimensionsFormat"),
-                    metadata.Width.Value,
-                    metadata.Height.Value)
-                : null);
-        AddIfValue(rows, UiStrings.Get("ImageMetadataLabelResolution"), FormatResolution(
-            metadata.HorizontalResolution,
-            metadata.VerticalResolution));
-        AddIfValue(rows, UiStrings.Get("ImageMetadataLabelBitDepth"), metadata.BitDepth?.ToString(CultureInfo.InvariantCulture));
-        AddIfValue(rows, UiStrings.Get("ImageMetadataLabelColorType"), LocalizeImageMetadataValue(metadata.ColorType));
-        AddIfValue(rows, UiStrings.Get("ImageMetadataLabelCompression"), LocalizeImageMetadataValue(metadata.Compression));
-        AddIfValue(rows, UiStrings.Get("ImageMetadataLabelAlpha"), FormatBoolean(metadata.HasAlpha));
-        AddIfValue(rows, UiStrings.Get("ImageMetadataLabelInterlace"), LocalizeImageMetadataValue(metadata.Interlace));
-        AddIfValue(rows, UiStrings.Get("ImageMetadataLabelAnimated"), FormatBoolean(metadata.Animated));
-        AddIfValue(rows, UiStrings.Get("ImageMetadataLabelFrames"), metadata.FrameCount?.ToString(CultureInfo.CurrentCulture));
-        AddIfValue(
-            rows,
-            UiStrings.Get("ImageMetadataLabelAnimationDuration"),
-            metadata.DurationMs is > 0
-                ? UiStrings.Format(
-                    UiStrings.Get("ImageMetadataDurationSecondsFormat"),
-                    metadata.DurationMs.Value / 1000.0)
-                : null);
-        AddIfValue(rows, UiStrings.Get("ImageMetadataLabelDateTaken"), FormatExifDateTime(metadata.DateTime));
-        AddIfValue(rows, UiStrings.Get("ImageMetadataLabelCamera"), JoinNonEmpty(metadata.Make, metadata.Model));
-        AddIfValue(rows, UiStrings.Get("ImageMetadataLabelLens"), JoinNonEmpty(metadata.LensMake, metadata.LensModel));
-        AddIfValue(rows, UiStrings.Get("ImageMetadataLabelFocalLength"), FormatDoubleWithUnit(metadata.FocalLength, "ImageMetadataMillimetersFormat"));
-        AddIfValue(rows, UiStrings.Get("ImageMetadataLabelEquivalent35mm"), FormatDoubleWithUnit(metadata.FocalLengthIn35mmFilm, "ImageMetadataMillimetersFormat"));
-        AddIfValue(rows, UiStrings.Get("ImageMetadataLabelAperture"), FormatAperture(metadata.FNumber));
-        AddIfValue(rows, UiStrings.Get("ImageMetadataLabelMaxAperture"), FormatAperture(metadata.MaxAperture));
-        AddIfValue(rows, UiStrings.Get("ImageMetadataLabelShutterSpeed"), FormatExposureSeconds(metadata.ExposureTime));
-        AddIfValue(rows, UiStrings.Get("ImageMetadataLabelIso"), metadata.Iso?.ToString(CultureInfo.CurrentCulture));
-        AddIfValue(rows, UiStrings.Get("ImageMetadataLabelExposureBias"), FormatDoubleWithUnit(metadata.ExposureBias, "ImageMetadataExposureValueFormat"));
-        AddIfValue(rows, UiStrings.Get("ImageMetadataLabelExposureProgram"), FormatExifEnum(metadata.ExposureProgram, ExposureProgramResourceKeys));
-        AddIfValue(rows, UiStrings.Get("ImageMetadataLabelExposureMode"), FormatExifEnum(metadata.ExposureMode, ExposureModeResourceKeys));
-        AddIfValue(rows, UiStrings.Get("ImageMetadataLabelMetering"), FormatExifEnum(metadata.MeteringMode, MeteringModeResourceKeys));
-        AddIfValue(rows, UiStrings.Get("ImageMetadataLabelWhiteBalance"), FormatExifEnum(metadata.WhiteBalance, WhiteBalanceResourceKeys));
-        AddIfValue(rows, UiStrings.Get("ImageMetadataLabelLightSource"), FormatExifEnum(metadata.LightSource, LightSourceResourceKeys));
-        AddIfValue(rows, UiStrings.Get("ImageMetadataLabelFlash"), FormatFlash(metadata.Flash));
-        AddIfValue(rows, UiStrings.Get("ImageMetadataLabelDigitalZoom"), FormatDoubleWithUnit(metadata.DigitalZoomRatio, "ImageMetadataZoomRatioFormat"));
-        AddIfValue(rows, UiStrings.Get("ImageMetadataLabelSubjectDistance"), FormatDoubleWithUnit(metadata.SubjectDistance, "ImageMetadataMetersFormat"));
-        AddIfValue(rows, UiStrings.Get("ImageMetadataLabelOrientation"), metadata.Orientation?.ToString(CultureInfo.CurrentCulture));
-        AddIfValue(rows, UiStrings.Get("ImageMetadataLabelPhotometric"), LocalizeImageMetadataValue(metadata.PhotometricInterpretation));
-        AddIfValue(rows, UiStrings.Get("ImageMetadataLabelContrast"), FormatExifEnum(metadata.Contrast, NormalHardSoftResourceKeys));
-        AddIfValue(rows, UiStrings.Get("ImageMetadataLabelSaturation"), FormatExifEnum(metadata.Saturation, NormalHardSoftResourceKeys));
-        AddIfValue(rows, UiStrings.Get("ImageMetadataLabelSharpness"), FormatExifEnum(metadata.Sharpness, NormalHardSoftResourceKeys));
-        AddIfValue(rows, UiStrings.Get("ImageMetadataLabelGainControl"), FormatExifEnum(metadata.GainControl, GainControlResourceKeys));
-        AddIfValue(rows, UiStrings.Get("ImageMetadataLabelColorSpace"), FormatExifEnum(metadata.ColorSpace, ColorSpaceResourceKeys));
-        AddIfValue(rows, UiStrings.Get("ImageMetadataLabelLocation"), FormatLocation(metadata.Latitude, metadata.Longitude));
-        AddIfValue(rows, UiStrings.Get("ImageMetadataLabelAltitude"), FormatDoubleWithUnit(metadata.Altitude, "ImageMetadataMetersFormat"));
-        AddIfValue(rows, UiStrings.Get("ImageMetadataLabelDirection"), FormatDoubleWithUnit(metadata.Direction, "ImageMetadataDegreesFormat"));
-        AddIfValue(rows, UiStrings.Get("ImageMetadataLabelSoftware"), metadata.Software);
-        AddIfValue(rows, UiStrings.Get("ImageMetadataLabelCameraSerial"), metadata.CameraSerial);
-        AddIfValue(rows, UiStrings.Get("ImageMetadataLabelLensSerial"), metadata.LensSerial);
-        AddIfValue(rows, UiStrings.Get("ImageMetadataLabelExifVersion"), metadata.ExifVersion);
-
-        if (rows.Count > 0)
-            _exifPresenter?.RenderRows(rows, metadata.Latitude, metadata.Longitude);
-    }
-
-    private static string? FormatExifDateTime(string? value)
-    {
-        if (string.IsNullOrWhiteSpace(value))
-            return null;
-        string trimmed = value.Trim();
-        return trimmed.Length >= 10 && trimmed[4] == ':' && trimmed[7] == ':'
-            ? trimmed[..4] + "-" + trimmed[5..7] + "-" + trimmed[8..]
-            : trimmed;
-    }
-
-    private static string? FormatDoubleWithUnit(double? value, string formatResourceKey)
-        => value.HasValue
-            ? UiStrings.Format(UiStrings.Get(formatResourceKey), value.Value)
-            : null;
-
-    private static string? FormatBoolean(bool? value)
-        => value.HasValue
-            ? UiStrings.Get(value.Value ? "ImageMetadataValueYes" : "ImageMetadataValueNo")
-            : null;
-
-    private static string? FormatAperture(double? value)
-        => value is { } aperture && double.IsFinite(aperture) && aperture > 0
-            ? UiStrings.Format(UiStrings.Get("ImageMetadataApertureFormat"), aperture)
-            : null;
-
-    private static string? FormatExposureSeconds(double? value)
-    {
-        if (!value.HasValue || value.Value <= 0)
-            return null;
-        return value.Value < 1.0
-            ? UiStrings.Format(UiStrings.Get("ImageMetadataExposureFractionFormat"), Math.Round(1.0 / value.Value))
-            : UiStrings.Format(UiStrings.Get("ImageMetadataExposureSecondsFormat"), value.Value);
-    }
-
-    private static string? FormatExifEnum(ushort? value, IReadOnlyDictionary<int, string> names)
-        => value.HasValue ? FormatExifEnum(value.Value.ToString(CultureInfo.InvariantCulture), names) : null;
-
-    private static string? FormatFlash(ushort? value)
-        => value.HasValue ? FormatFlash(value.Value.ToString(CultureInfo.InvariantCulture)) : null;
-
     private bool IsImageFilmstripLoadCurrent(string path, int generation, CancellationToken token)
         => IsPreviewGenerationCurrent(generation, token) && _previewSession.IsCurrentPath(path);
-
-    private static void AddIfValue(List<(string Label, string Value)> rows, string label, string? value)
-    {
-        if (!string.IsNullOrWhiteSpace(value) && value != "Unspecified")
-            rows.Add((label, value));
-    }
-
-    private static string? JoinNonEmpty(params string?[] values)
-    {
-        string[] parts = values
-            .Where(v => !string.IsNullOrWhiteSpace(v))
-            .Select(v => v!.Trim())
-            .Distinct(StringComparer.CurrentCultureIgnoreCase)
-            .ToArray();
-        return parts.Length == 0 ? null : string.Join(" ", parts);
-    }
-
-    private static string? FormatResolution(double? horizontal, double? vertical)
-    {
-        if (!horizontal.HasValue && !vertical.HasValue)
-            return null;
-        if (horizontal.HasValue && vertical.HasValue
-            && Math.Abs(horizontal.Value - vertical.Value) < 0.001)
-            return UiStrings.Format(UiStrings.Get("ImageMetadataResolutionDpiFormat"), horizontal.Value);
-        if (horizontal.HasValue && vertical.HasValue)
-        {
-            return UiStrings.Format(
-                UiStrings.Get("ImageMetadataResolutionPairDpiFormat"),
-                horizontal.Value,
-                vertical.Value);
-        }
-        return UiStrings.Format(
-            UiStrings.Get("ImageMetadataResolutionDpiFormat"),
-            horizontal ?? vertical!.Value);
-    }
-
-    private static string? LocalizeImageMetadataValue(string? value)
-    {
-        if (string.IsNullOrWhiteSpace(value))
-            return null;
-        string trimmed = value.Trim();
-        return ImageMetadataValueResourceKeys.TryGetValue(trimmed, out string? resourceKey)
-            ? UiStrings.Get(resourceKey)
-            : trimmed;
-    }
-
-    private static string? FormatExifEnum(string? raw, IReadOnlyDictionary<int, string> names)
-    {
-        if (string.IsNullOrWhiteSpace(raw))
-            return null;
-        string trimmed = raw.Trim();
-        if (!int.TryParse(trimmed, out int value))
-            return trimmed;
-        return names.TryGetValue(value, out string? resourceKey)
-            ? UiStrings.Get(resourceKey)
-            : trimmed;
-    }
-
-    private static string? FormatFlash(string? raw)
-    {
-        if (string.IsNullOrWhiteSpace(raw))
-            return null;
-        if (!int.TryParse(raw, out int flags))
-            return raw;
-
-        var parts = new List<string>();
-        parts.Add(UiStrings.Get((flags & 0x1) != 0
-            ? "ImageMetadataFlashFired"
-            : "ImageMetadataFlashDidNotFire"));
-        if ((flags & 0x18) == 0x18)
-            parts.Add(UiStrings.Get("ImageMetadataFlashAuto"));
-        if ((flags & 0x40) != 0)
-            parts.Add(UiStrings.Get("ImageMetadataFlashRedEyeReduction"));
-        if ((flags & 0x6) == 0x4)
-            parts.Add(UiStrings.Get("ImageMetadataFlashReturnDetected"));
-        else if ((flags & 0x6) == 0x6)
-            parts.Add(UiStrings.Get("ImageMetadataFlashReturnNotDetected"));
-        return string.Join(UiStrings.Get("ImageMetadataValueSeparator"), parts);
-    }
-
-    private static string? FormatLocation(double? latitude, double? longitude)
-        => latitude is { } lat && longitude is { } lon ? $"{lat:0.#####}, {lon:0.#####}" : null;
 
     private static T? FindDescendant<T>(DependencyObject root)
         where T : DependencyObject
@@ -3244,15 +2739,7 @@ public sealed partial class MainWindow : Window
     }
 
     private void OnCompactInfoRailToggleClick(object sender, RoutedEventArgs e)
-    {
-        if (!IsCompactRasterChrome)
-            return;
-
-        _isCompactInfoRailOpen = CompactInfoRailToggle.IsChecked == true;
-        ApplyRasterChromeLayout();
-        if (_isCompactInfoRailOpen)
-            InfoTabButton.Focus(FocusState.Programmatic);
-    }
+        => _infoRail.ToggleCompact();
 
     private void UpdateImageAnimationPlaybackButton()
     {
@@ -3421,38 +2908,16 @@ public sealed partial class MainWindow : Window
     }
 
     private void OnPreviewInfoTabClick(object sender, RoutedEventArgs e)
-        => SetPreviewInfoRailTab(PreviewInfoRailTab.Info);
+        => _infoRail.Select(PreviewInfoRailTab.Info);
 
     private void OnPreviewExifTabClick(object sender, RoutedEventArgs e)
-        => SetPreviewInfoRailTab(PreviewInfoRailTab.Exif);
+        => _infoRail.Select(PreviewInfoRailTab.Exif);
 
     private void OnPreviewMoreTabClick(object sender, RoutedEventArgs e)
-        => SetPreviewInfoRailTab(PreviewInfoRailTab.More);
+        => _infoRail.Select(PreviewInfoRailTab.More);
 
     private void OnOpenExifLocationInMapsClick(object sender, RoutedEventArgs e)
         => _exifPresenter?.OpenLocationInGoogleMaps();
-
-    private void SetPreviewInfoRailTab(PreviewInfoRailTab tab)
-    {
-        if (InfoDetailsPanel is null)
-            return;
-
-        InfoDetailsPanel.Visibility = tab == PreviewInfoRailTab.Info ? Visibility.Visible : Visibility.Collapsed;
-        ExifDetailsPanel.Visibility = tab == PreviewInfoRailTab.Exif ? Visibility.Visible : Visibility.Collapsed;
-        MoreActionsPanel.Visibility = tab == PreviewInfoRailTab.More ? Visibility.Visible : Visibility.Collapsed;
-        InfoOpenFileLocationButton.Visibility = tab == PreviewInfoRailTab.Info ? Visibility.Visible : Visibility.Collapsed;
-
-        SetPreviewInfoTabVisual(InfoTabButton, InfoTabUnderline, tab == PreviewInfoRailTab.Info);
-        SetPreviewInfoTabVisual(ExifTabButton, ExifTabUnderline, tab == PreviewInfoRailTab.Exif);
-        SetPreviewInfoTabVisual(MoreTabButton, MoreTabUnderline, tab == PreviewInfoRailTab.More);
-    }
-
-    private static void SetPreviewInfoTabVisual(Button button, FrameworkElement underline, bool selected)
-    {
-        underline.Visibility = selected ? Visibility.Visible : Visibility.Collapsed;
-        button.Opacity = selected ? 1.0 : 0.72;
-        button.BorderThickness = selected ? new Thickness(1) : new Thickness(0);
-    }
 
     // Keyboard ownership is split by focus owner: the initial Explorer open transfers focus to the
     // preview, later Explorer switches keep shell focus, and this handler covers keys typed while

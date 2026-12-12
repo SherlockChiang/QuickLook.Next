@@ -386,7 +386,7 @@ Require-Pattern $animatedImagePresenter 'public void PanBy\(double x, double y\)
     "Animated images must retain bounded keyboard panning."
 Require-Pattern $animatedImagePresenter 'WaveformUpdateIntervalMilliseconds\s*=\s*100[\s\S]*_nativeWaveformEnabled\s*=\s*enableWaveform[\s\S]*Path\.GetExtension\(path\)\.Equals\("\.gif"[\s\S]*if\s*\(_nativeWaveformEnabled[\s\S]*Task\.Run\(\(\)\s*=>\s*frames\.CreateWaveform\(frameIndex\)\)[\s\S]*version\s*!=\s*_waveformVersion' `
     "Animated WebP/APNG waveforms must remain throttled and stale-safe while GIF bypasses frame waveform scans."
-Require-Pattern $animatedImagePresenter 'CreateRenderPlan\(FileProbe\s+probe\)[\s\S]*probe\.IsAnimated' `
+Require-Pattern (Join-Path $Root "src/QuickLook.Next.Core/PreviewRoutePlanner.cs") 'PlanForProbe\(FileProbe\s+probe,[\s\S]{0,500}probe\.IsAnimated is not false' `
     "Animated image routing must consume bounded Rust FileProbe metadata."
 Require-Pattern $nativeAnimationProbe 'MAX_IMAGE_ANIMATION_PROBE_BYTES:\s*usize\s*=\s*4\s*\*\s*1024\s*\*\s*1024' `
     "GIF/WebP/APNG metadata probes must remain capped at 4 MiB."
@@ -546,7 +546,9 @@ Require-Pattern $appSettings 'SchemaVersion\s*<\s*4[\s\S]*PreviewWindowPolicy\.S
 $nativeBridge = Join-Path $Root "src/QuickLook.Next.App/NativeBridge.cs"
 Require-Pattern $nativeBridge 'CallInfoPreview[\s\S]*while\s*\(cap\s*<=\s*MaxNativePreviewJsonBytes\)[\s\S]*needed\s*=\s*-n' `
     "Native database summaries must honor the required output size instead of falling back to file icons."
-Require-Pattern $mainWindow 'nativeReady is null\s*&&\s*probe\.Kind\.Equals\("database"[\s\S]*DatabasePreviewUnavailable' `
+Require-Pattern $mainWindow 'route == PreviewRoute\.NativeThenRaster[\s\S]{0,300}nativeReady = await _contentLoader\.LoadNativeAsync\(session, probe\)' `
+    "Native previews must use the content loader for the authoritative probe."
+Require-Pattern (Join-Path $Root "src/QuickLook.Next.App/PreviewContentLoader.cs") 'nativeReady is null\s*&&\s*probe\.Kind\.Equals\("database"[\s\S]*DatabasePreviewUnavailable' `
     "Database parser failures must remain text previews instead of becoming Shell thumbnails."
 Require-Pattern $mainWindow 'BuildDimensionsText\(PreviewReady ready\)[\s\S]*ready\.Kind\s*==\s*"database"[\s\S]*UiStrings\.EmptyValue' `
     "Database previews must not expose preferred window dimensions as file dimensions."

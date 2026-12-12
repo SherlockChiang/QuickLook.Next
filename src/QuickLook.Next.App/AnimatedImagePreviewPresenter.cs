@@ -482,19 +482,6 @@ internal sealed class AnimatedImagePreviewPresenter
         e.Handled = true;
     }
 
-    public static AnimatedImageRenderPlan? CreateRenderPlan(FileProbe probe)
-    {
-        if (!probe.Kind.Equals("image", StringComparison.OrdinalIgnoreCase)
-            || probe.IsAnimated is false)
-        {
-            return null;
-        }
-
-        return probe.Extension.ToLowerInvariant() is ".gif" or ".webp" or ".png"
-            ? new AnimatedImageRenderPlan()
-            : null;
-    }
-
     private void SyncDecodedImageSize()
     {
         if (_image.Source is not BitmapSource bitmap)
@@ -530,5 +517,3 @@ internal sealed class AnimatedImagePreviewPresenter
 }
 
 internal readonly record struct AnimatedImagePreviewResult(string Status, double Width, double Height);
-
-internal readonly record struct AnimatedImageRenderPlan;

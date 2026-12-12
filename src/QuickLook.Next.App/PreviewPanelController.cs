@@ -137,21 +137,26 @@ internal sealed class PreviewPanelController
         _listingPanel.Visibility = Visibility.Visible;
     }
 
-    public void ToggleRasterTools(bool show, bool showPreviewInfoRail = true)
+    public const double InfoRailWidth = 246;
+    public const double ToolbarHeight = 162;
+    private const double ContentMargin = 14;
+
+    public void ApplyRasterLayout(bool show, bool compact, bool compactRailOpen)
     {
+        bool showPreviewInfoRail = !compact || compactRailOpen;
+        double rightMargin = show && !compact ? InfoRailWidth + ContentMargin : ContentMargin;
+        double bottomMargin = show ? ToolbarHeight : ContentMargin;
+        _previewRoot.Margin = new Thickness(ContentMargin, 0, rightMargin, bottomMargin);
+        _animatedImagePreviewRoot.Margin = _previewRoot.Margin;
+        _imagePreviewToolbar.Margin = new Thickness(ContentMargin, 0, rightMargin, ContentMargin);
+        _imageFilmstrip.Margin = new Thickness(ContentMargin, 0, rightMargin, 78);
         _previewInfoRail.Visibility = show && showPreviewInfoRail ? Visibility.Visible : Visibility.Collapsed;
         _imagePreviewToolbar.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
         if (!show)
             _imageFilmstrip.Visibility = Visibility.Collapsed;
     }
 
-    public void ResetChromeVisibility()
-    {
-        _previewInfoRail.Visibility = Visibility.Collapsed;
-        _imagePreviewToolbar.Visibility = Visibility.Collapsed;
-        _imageFilmstrip.Visibility = Visibility.Collapsed;
-        _previewRoot.Margin = new Thickness(14, 0, 14, 14);
-    }
+    public void ResetChromeVisibility() => ApplyRasterLayout(false, false, false);
 
     public void ResetPreviewState()
     {

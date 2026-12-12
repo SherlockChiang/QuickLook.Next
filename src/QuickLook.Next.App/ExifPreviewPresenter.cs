@@ -1,6 +1,7 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
+using QuickLook.Next.Contracts;
 using QuickLook.Next.Core;
 
 namespace QuickLook.Next.App;
@@ -54,7 +55,14 @@ internal sealed class ExifPreviewPresenter
         _unavailableText.Text = UiStrings.NoExifData;
     }
 
-    public void RenderRows(IReadOnlyList<(string Label, string Value)> rows, double? latitude, double? longitude)
+    public void Render(ImageMetadata metadata)
+    {
+        var rows = ImageMetadataRows.Build(metadata);
+        if (rows.Count > 0)
+            RenderRows(rows, metadata.Latitude, metadata.Longitude);
+    }
+
+    private void RenderRows(IReadOnlyList<(string Label, string Value)> rows, double? latitude, double? longitude)
     {
         _detailsList.Children.Clear();
         _latitude = latitude;
