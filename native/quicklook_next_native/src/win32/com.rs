@@ -34,36 +34,44 @@ mod tests {
     use super::StaApartment;
     use windows::Win32::Foundation::{CO_E_NOTINITIALIZED, RPC_E_CHANGED_MODE};
     use windows::Win32::System::Com::{
-        CoGetApartmentType, CoInitializeEx, CoUninitialize, APTTYPEQUALIFIER_NONE, APTTYPE_CURRENT,
-        APTTYPE_MTA, COINIT_MULTITHREADED,
+        CoGetApartmentType, CoInitializeEx, CoUninitialize, APTTYPE, APTTYPEQUALIFIER,
+        APTTYPEQUALIFIER_IMPLICIT_MTA, APTTYPEQUALIFIER_NONE, APTTYPE_CURRENT, APTTYPE_MAINSTA,
+        APTTYPE_MTA, APTTYPE_STA, COINIT_MULTITHREADED,
     };
 
-    // Avoid these two tests creating an implicit process MTA for one another's fresh threads.
-    static COM_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
-    fn apartment_type() -> windows::core::Result<windows::Win32::System::Com::APTTYPE> {
+    fn apartment_type() -> windows::core::Result<(APTTYPE, APTTYPEQUALIFIER)> {
         let mut kind = APTTYPE_CURRENT;
         let mut qualifier = APTTYPEQUALIFIER_NONE;
         // SAFETY: The typed local output slots are aligned, writable and disjoint.
         unsafe { CoGetApartmentType(&mut kind, &mut qualifier) }?;
-        Ok(kind)
+        Ok((kind, qualifier))
+    }
+
+    // Other tests can keep the process MTA alive. A fresh thread may observe it
+    // implicitly, but must not own any explicit initialization after teardown.
+    fn assert_no_thread_initialization() {
+        match apartment_type() {
+            Err(error) => assert_eq!(error.code(), CO_E_NOTINITIALIZED),
+            Ok(apartment) => assert_eq!(apartment, (APTTYPE_MTA, APTTYPEQUALIFIER_IMPLICIT_MTA)),
+        }
     }
 
     #[test]
     fn nested_sta_scopes_balance_success_and_s_false() {
-        let _test_lock = COM_TEST_LOCK.lock().unwrap();
         std::thread::spawn(|| {
-            assert_eq!(apartment_type().unwrap_err().code(), CO_E_NOTINITIALIZED);
+            assert_no_thread_initialization();
             let first = StaApartment::initialize().unwrap();
             let second = StaApartment::initialize().unwrap();
-            assert!(apartment_type().is_ok());
+            let sta = apartment_type().unwrap();
+            assert!(matches!(sta.0, APTTYPE_STA | APTTYPE_MAINSTA));
             drop(first);
-            assert!(
-                apartment_type().is_ok(),
+            assert_eq!(
+                apartment_type().unwrap(),
+                sta,
                 "nested initialization must remain active"
             );
             drop(second);
-            assert_eq!(apartment_type().unwrap_err().code(), CO_E_NOTINITIALIZED);
+            assert_no_thread_initialization();
         })
         .join()
         .unwrap();
@@ -71,7 +79,6 @@ mod tests {
 
     #[test]
     fn rejected_sta_initialization_does_not_uninitialize_existing_mta() {
-        let _test_lock = COM_TEST_LOCK.lock().unwrap();
         std::thread::spawn(|| {
             // SAFETY: Initialize this fresh thread; the successful call is balanced below.
             unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }
@@ -82,10 +89,13 @@ mod tests {
                 Err(error) => error,
             };
             assert_eq!(error.code(), RPC_E_CHANGED_MODE);
-            assert_eq!(apartment_type().unwrap(), APTTYPE_MTA);
+            assert_eq!(
+                apartment_type().unwrap(),
+                (APTTYPE_MTA, APTTYPEQUALIFIER_NONE)
+            );
             // SAFETY: Balance this thread's one successful MTA initialization only.
             unsafe { CoUninitialize() };
-            assert_eq!(apartment_type().unwrap_err().code(), CO_E_NOTINITIALIZED);
+            assert_no_thread_initialization();
         })
         .join()
         .unwrap();
