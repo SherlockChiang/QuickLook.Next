@@ -465,10 +465,22 @@ Require-Pattern $mainWindowXaml '<Border\s+[^>]*x:Name="AnimatedImagePreviewRoot
 $appearanceController = Join-Path $Root "src/QuickLook.Next.App/PreviewAppearanceController.cs"
 Require-Pattern $mainWindow '_appearance\s*=\s*new\s+PreviewAppearanceController\([\s\S]*_appearance\.Attach\(\)' `
     "MainWindow must attach PreviewAppearanceController for theme and accessibility visuals."
-Require-Pattern $appearanceController 'ApplyImageLetterboxBackgrounds\(\)[\s\S]*RootGrid\.Resources\.ThemeDictionaries\[themeKey\][\s\S]*PrefersReducedTransparency\s*\?\s*"PreviewSurfaceBrush"\s*:\s*"PreviewHeroSurfaceBrush"[\s\S]*background\s*\?\?=[\s\S]*Microsoft\.UI\.Colors\.Transparent[\s\S]*PreviewRoot\.Background\s*=\s*background[\s\S]*AnimatedImagePreviewRoot\.Background\s*=\s*background' `
+Require-Pattern (Join-Path $Root "src/QuickLook.Next.App/PreviewAppearancePolicy.cs") 'ResolveLetterboxBrushKey\(bool prefersReducedTransparency\)\s*=>\s*prefersReducedTransparency\s*\?\s*"PreviewSurfaceBrush"\s*:\s*"PreviewHeroSurfaceBrush"' `
+    "Reduced transparency must select the opaque image background."
+$letterboxPattern = 'void\s+ApplyImageLetterboxBackgrounds\(\)[\s\S]*?RootGrid\.Resources\.ThemeDictionaries\[themeKey\]' +
+    '[\s\S]*?string\s+brushKey\s*=\s*PreviewAppearancePolicy\.ResolveLetterboxBrushKey\(PrefersReducedTransparency\);' +
+    '\s*background\s*=\s*themeResources\[brushKey\]\s+as\s+Brush;' +
+    '[\s\S]*?background\s*\?\?=[\s\S]*?Microsoft\.UI\.Colors\.Transparent' +
+    '[\s\S]*?PreviewRoot\.Background\s*=\s*background;\s*AnimatedImagePreviewRoot\.Background\s*=\s*background;'
+Require-Pattern $appearanceController $letterboxPattern `
     "Image letterboxing must use the window backdrop with an accessible reduced-transparency fallback."
-Require-Pattern $appearanceController 'RootGrid\.ActualThemeChanged\s*\+=[\s\S]*?UpdateTitleBarColors\(\);\s*\r?\n\s*ApplyImageLetterboxBackgrounds\(\)' `
-    "Image letterboxing must initialize and refresh when the XAML theme changes."
+# Keep the handler and the initial refresh separate so neither call can satisfy both checks.
+$themeSubscription = '(?m)^\s*RootGrid\.ActualThemeChanged\s*\+=\s*\([^)]*\)\s*=>\s*\{'
+$refreshVisuals = '\s*UpdateTitleBarColors\(\);\s*ApplyImageLetterboxBackgrounds\(\);'
+Require-Pattern $appearanceController ($themeSubscription + $refreshVisuals) `
+    "Image letterboxing must refresh inside the XAML theme change handler."
+Require-Pattern $appearanceController ($themeSubscription + '[^{}]*\};' + $refreshVisuals) `
+    "Image letterboxing must initialize after subscribing to XAML theme changes."
 Require-Pattern $appearanceController 'ApplyAccessibilityVisuals\(\)[\s\S]*?TrySetBackdrop\(\);\s*\r?\n\s*ApplyImageLetterboxBackgrounds\(\)' `
     "Image letterboxing must refresh when transparency or high-contrast settings change."
 Require-Pattern $mainWindow '(?s)^(?!.*PreviewRoot\.Background\s*=\s*new\s+SolidColorBrush\([^)]*(?:Colors\.)?Black)(?!.*AnimatedImagePreviewRoot\.Background\s*=\s*new\s+SolidColorBrush\([^)]*(?:Colors\.)?Black).*$' `

@@ -114,6 +114,9 @@ public sealed class PreviewKeyboardPolicyTests
 
     [Theory]
     [InlineData(nameof(PreviewKeyKind.F), true, false, false, false, nameof(PreviewKeyCommand.OpenPdfSearch))]
+    [InlineData(nameof(PreviewKeyKind.F), false, false, false, false, nameof(PreviewKeyCommand.None))]
+    [InlineData(nameof(PreviewKeyKind.F), false, true, false, false, nameof(PreviewKeyCommand.None))]
+    [InlineData(nameof(PreviewKeyKind.F), false, false, true, true, nameof(PreviewKeyCommand.YieldToPdfSearchBox))]
     [InlineData(nameof(PreviewKeyKind.F3), false, false, true, false, nameof(PreviewKeyCommand.MovePdfSearchNext))]
     [InlineData(nameof(PreviewKeyKind.F3), false, true, true, true, nameof(PreviewKeyCommand.MovePdfSearchPrevious))]
     [InlineData(nameof(PreviewKeyKind.Escape), false, false, true, true, nameof(PreviewKeyCommand.ClosePdfSearch))]

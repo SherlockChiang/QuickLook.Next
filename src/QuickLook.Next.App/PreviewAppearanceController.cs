@@ -85,7 +85,7 @@ internal sealed class PreviewAppearanceController(
                 RootGrid.ActualTheme == ElementTheme.Light);
             if (RootGrid.Resources.ThemeDictionaries[themeKey] is ResourceDictionary themeResources)
             {
-                string brushKey = PrefersReducedTransparency ? "PreviewSurfaceBrush" : "PreviewHeroSurfaceBrush";
+                string brushKey = PreviewAppearancePolicy.ResolveLetterboxBrushKey(PrefersReducedTransparency);
                 background = themeResources[brushKey] as Brush;
             }
         }

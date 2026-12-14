@@ -79,7 +79,7 @@ if ($mainWindow.Length -gt 0 -and $keyboardRouter.Length -gt 0 -and $keyboardPol
     }
 
     $keyboardPolicyRequirements = @(
-        @('context\.PdfPreviewVisible[\s\S]{0,180}?PreviewKeyKind\.F[\s\S]{0,120}?OpenPdfSearch',
+        @('if\s*\(context\.PdfPreviewVisible\)\s*\{\s*if\s*\(context\.ControlDown\s*&&\s*key\s*==\s*PreviewKeyKind\.F\)\s*return\s+PreviewKeyCommand\.OpenPdfSearch;',
             "Ctrl+F must open PDF search only for a visible PDF preview."),
         @('context\.PdfSearchOpen[\s\S]{0,180}?PreviewKeyKind\.F3[\s\S]{0,180}?MovePdfSearchPrevious[\s\S]{0,120}?MovePdfSearchNext',
             "F3 and Shift+F3 must navigate PDF matches while search is open."),
