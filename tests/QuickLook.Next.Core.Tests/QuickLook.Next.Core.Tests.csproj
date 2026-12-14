@@ -34,6 +34,12 @@
              Link="AppModel\PreviewFailure.cs" />
     <Compile Include="..\..\src\QuickLook.Next.App\PreviewInputPreparer.cs"
              Link="AppModel\PreviewInputPreparer.cs" />
+    <Compile Include="..\..\src\QuickLook.Next.App\CloudHydrationReader.cs"
+             Link="AppModel\CloudHydrationReader.cs" />
+    <Compile Include="..\..\src\QuickLook.Next.App\NativeAnimationFrames.cs"
+             Link="AppModel\NativeAnimationFrames.cs" />
+    <Compile Include="..\..\src\QuickLook.Next.App\PreviewPresentationController.cs"
+             Link="AppModel\PreviewPresentationController.cs" />
     <Compile Include="..\..\src\QuickLook.Next.App\PreviewSession.cs"
              Link="AppModel\PreviewSession.cs" />
     <Compile Include="..\..\src\QuickLook.Next.App\ImageRefreshController.cs"

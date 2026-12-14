@@ -117,7 +117,7 @@ if ((Test-Path $nativeFfiPath) -and (Test-Path $nativeShellPath)) {
 
 $protocolText = Get-Content -LiteralPath (Join-Path $Root 'src/QuickLook.Next.Core/Protocol.cs') -Raw
 $builderText = Get-Content -LiteralPath (Join-Path $Root 'src/QuickLook.Next.RasterHost/ImageThumbnailBuilder.cs') -Raw
-$rasterText = Get-Content -LiteralPath (Join-Path $Root 'src/QuickLook.Next.RasterHost/Program.cs') -Raw
+$rasterText = Get-Content -LiteralPath (Join-Path $Root 'src/QuickLook.Next.RasterHost/RasterImagePublisher.cs') -Raw
 if ($protocolText -notmatch 'MaxEdge = 96' -or
     $protocolText -notmatch 'Bgra.Length == Width \* Height \* 4' -or
     $builderText -notmatch 'cancellationToken.ThrowIfCancellationRequested\(\)' -or

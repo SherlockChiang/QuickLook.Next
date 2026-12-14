@@ -272,11 +272,17 @@ else {
         $pdfScheduler -notmatch 'Task DisposeSessionsAsync\(\)[\s\S]*?foreach \(PdfPreviewSession session in _sessions\.Values\)[\s\S]*?await DisposePdfSessionAsync\(session,') {
         Add-Failure "RasterHost must cancel PDF page waiters and dispose each document session."
     }
+    $dispatchText = Get-Content -LiteralPath (Join-Path $Root "src/QuickLook.Next.RasterHost/RasterControlDispatcher.cs") -Raw
+    if ($dispatchText -notmatch 'trackTerminalWorker\(pdfPages\.RenderAsync\(page\)\)' -or
+        $dispatchText -notmatch 'trackTerminalWorker\(publisher\.RefreshAsync\(' -or
+        $dispatchText -notmatch 'animations\.StartPrepared\([\s\S]*animations\.StartDecode\(') {
+        Add-Failure "RasterHost dispatch must use tracked PDF, refresh and animation workers."
+    }
     foreach ($shutdownRequirement in @(
-            @{ Pattern = 'terminalWorkers[\s\S]*TrackTerminalWorker\(pdfPages\.RenderAsync\(page\)\)[\s\S]*pdfPages\.CancelWaiters\(\)[\s\S]*animations\.CancelAll\(\)[\s\S]*await DrainTerminalWorkersAsync\(\)'; Message = "RasterHost must track, cancel, and drain terminal workers before process cleanup." },
-            @{ Pattern = 'new AnimationScheduler\([^\r\n]*TrackTerminalWorker\)[\s\S]*animations\.StartPrepared\([\s\S]*animations\.StartDecode\([\s\S]*animations\.DiscardPrepared\('; Message = "RasterHost must include animation and prepared-GIF work in its terminal drain." },
+            @{ Pattern = 'terminalWorkers[\s\S]*new RasterControlDispatcher\([\s\S]{0,220}StartOpen, TrackTerminalWorker\)[\s\S]*dispatcher\.DispatchAsync\(msg\)[\s\S]*pdfPages\.CancelWaiters\(\)[\s\S]*animations\.CancelAll\(\)[\s\S]*await DrainTerminalWorkersAsync\(\)'; Message = "RasterHost must track, cancel, and drain terminal workers before process cleanup." },
+            @{ Pattern = 'new AnimationScheduler\([^\r\n]*TrackTerminalWorker\)[\s\S]*animations\.DiscardPrepared\('; Message = "RasterHost must include animation and prepared-GIF work in its terminal drain." },
             @{ Pattern = 'DrainTerminalWorkersAsync\(\)[\s\S]*TimeSpan\.FromSeconds\(5\)[\s\S]*while \(true\)[\s\S]*Task\.WhenAll\(workers\)\.WaitAsync\(remaining\)[\s\S]*terminal worker drain timed out[\s\S]*SupervisedHostProcessPolicy\.ExitImmediately\(31\)'; Message = "RasterHost terminal-worker drain must keep its bounded fail-stop timeout." },
-            @{ Pattern = 'Shutdown:\s*int terminalExitCode\s*=\s*0;\s*try[\s\S]*await idleTrimmer\.DisposeAsync\(\);[\s\S]*await DrainTerminalWorkersAsync\(\)[\s\S]*DrainMetadataWorkersAsync\(remainingMetadataRequests[\s\S]*await pdfPages\.DisposeSessionsAsync\(\)[\s\S]*catch \(Exception ex\)[\s\S]*terminalExitCode\s*=\s*31[\s\S]*SupervisedHostProcessPolicy\.ExitImmediately\(terminalExitCode\)'; Message = "RasterHost pipe termination must quiesce and drain owned work, then atomically fail-stop on cleanup errors." })) {
+            @{ Pattern = 'Shutdown:\s*int terminalExitCode\s*=\s*0;\s*try[\s\S]*await idleTrimmer\.DisposeAsync\(\);[\s\S]*metadataDrain = metadataScheduler\.CancelAndDrainAsync\(\)[\s\S]*await DrainTerminalWorkersAsync\(\)[\s\S]*await metadataDrain[\s\S]*await pdfPages\.DisposeSessionsAsync\(\)[\s\S]*catch \(Exception ex\)[\s\S]*terminalExitCode\s*=\s*31[\s\S]*SupervisedHostProcessPolicy\.ExitImmediately\(terminalExitCode\)'; Message = "RasterHost pipe termination must quiesce and drain owned work, then atomically fail-stop on cleanup errors." })) {
         if ($rasterHostProgramText -notmatch $shutdownRequirement.Pattern) {
             Add-Failure $shutdownRequirement.Message
         }

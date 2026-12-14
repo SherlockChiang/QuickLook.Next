@@ -82,13 +82,15 @@ if ($mainWindow.Length -gt 0) {
             "PDF copy must use only extracted text for the presenter's current page."),
         @('ResetPdfSearchUi\(\)[\s\S]{0,520}?_pdfTextController\.Clear\(\)[\s\S]{0,140}?ApplyPdfSearchState',
             "PDF reset must cancel extraction and release the retained source through PdfTextController.Clear."),
-        @('if \(raster && ready\.Kind == "pdf"\)\s*input\.TransferPdfTextSource\(_pdfTextController\)',
-            "Only a successful PDF preview may transfer the retained sidecar HANDLE to the text controller.")
+        @('_presentation\.Prepare\(input, ready, decision\.Route\)[\s\S]{0,160}PreviewRenderer\.Pdf => ShowPdfDocument\(ready\.RequestId, ready\)',
+            "PDF presentation must prepare the retained source before showing the document.")
     )
     foreach ($requirement in $requirements) {
         Require-Pattern $mainWindow $requirement[0] $requirement[1]
     }
 
+    $presentation = Read-RequiredFile "src/QuickLook.Next.App/PreviewPresentationController.cs"
+    Require-Pattern $presentation 'bool raster = route == PreviewRoute\.RasterHost;\s*if \(raster && ready\.Kind == "pdf"\)\s*input\.TransferPdfTextSource\(pdfText\)' "Only a successful PDF preview may transfer the retained sidecar HANDLE to the text controller."
     $inputText = Read-RequiredFile "src/QuickLook.Next.App/PreviewInputPreparer.cs"
     $opener = Read-RequiredFile "src/QuickLook.Next.App/PreviewHostOpener.cs"
     Require-Pattern $inputText 'RetainPdfTextSource\(\)\s*\{\s*if \(!Probe\.Kind\.Equals\("pdf"[\s\S]{0,120}Length > NativeAbi\.MaxPdfTextInputBytes[\s\S]{0,180}source = _handle[\s\S]{0,200}_pdfText = WindowsHandleTransfer\.ReopenReadOnlyFile\(source, Length\)' "The PDF sidecar must reopen the exact size-limited pinned source."

@@ -2938,7 +2938,10 @@ if (Test-Path $mainWindowShellPath) {
         $mainWindowShellText -notmatch 'IPreviewOpenTarget\.TryCloudThumbnailAsync[\s\S]{0,400}ShellBrokerSupervisor[\s\S]{0,400}GetThumbnailAsync[\s\S]{0,180}_previewSession\.IsCurrentRequest\(requestId\)') {
         Add-Failure "ShellBroker fallback must be limited to explicit cloud/legacy path image failures"
     }
-    if ($mainWindowShellText -notmatch 'availability != CloudFileAvailability\.Local\)\s*\{\s*if \(!await ConfirmCloudHydrationAsync' -or
+    $cloudControllerText = Get-Content -LiteralPath (Join-Path $Root "src/QuickLook.Next.App/CloudPreviewController.cs") -Raw
+    if ($mainWindowShellText -notmatch 'new CloudPreviewController\(\s*_previewSession, ConfirmCloudHydrationAsync,' -or
+        $mainWindowShellText -notmatch '_cloudPreview\.EnsureAvailableAsync\(session, availability\)' -or
+        $cloudControllerText -notmatch 'availability != CloudFileAvailability\.Local\)\s*\{\s*if \(!await confirmHydration\(path, previewToken\)' -or
         $mainWindowShellText -notmatch '_modalDialogGate\.WaitAsync\(cancellationToken\)' -or
         $mainWindowShellText -notmatch 'ContentDialog[\s\S]*CloudDownloadConsentTitle[\s\S]*DownloadForPreview' -or
         $mainWindowShellText -notmatch 'cancellationToken\.Register\([\s\S]*dialog\.Hide' -or

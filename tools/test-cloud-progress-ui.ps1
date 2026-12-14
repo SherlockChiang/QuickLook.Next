@@ -32,6 +32,7 @@ Write-Host "== CloudProgress UI guard ==" -ForegroundColor Cyan
 Write-Host "root: $Root"
 
 $xaml = Read-RequiredFile "src/QuickLook.Next.App/MainWindow.xaml"
+$controller = Read-RequiredFile "src/QuickLook.Next.App/CloudPreviewController.cs"
 $mainWindow = Read-RequiredFile "src/QuickLook.Next.App/MainWindow.xaml.cs"
 $uiStrings = Read-RequiredFile "src/QuickLook.Next.App/UiStrings.cs"
 
@@ -50,23 +51,30 @@ if ($mainWindow.Length -gt 0) {
     $requirements = @(
         @('AutomationProperties\.SetName\(CloudProgressPanel,\s*UiStrings\.CloudProgressAccessibleName\)[\s\S]{0,180}?AutomationProperties\.SetName\(CloudProgressBar,\s*UiStrings\.CloudProgressAccessibleName\)',
             "CloudProgress panel and bar must expose their localized accessible name."),
-        @('availability\s*!=\s*CloudFileAvailability\.Local[\s\S]{0,1400}?ShowCloudProgress\(path\)[\s\S]{0,180}?RevealPreviewWindow\(activate:\s*false,\s*finalContent:\s*false\)[\s\S]{0,260}?HydrateCloudFileAsync',
+        @('new CloudPreviewController\([\s\S]{0,160}?RevealPreviewWindow\(activate:\s*false,\s*finalContent:\s*false\)',
+            "Cloud progress must reveal the window without activation or finalizing content."),
+        @('ResetPreview\(\)[\s\S]{0,260}?_cloudPreview\.ResetCloudProgressUi\(\)',
+            "Preview reset must clear visible CloudProgress state.")
+    )
+    foreach ($requirement in $requirements) {
+        Require-Pattern $mainWindow $requirement[0] $requirement[1]
+    }
+    $requirements = @(
+        @('availability\s*!=\s*CloudFileAvailability\.Local[\s\S]{0,1400}?ShowCloudProgress\(path\)[\s\S]{0,180}?revealProgress\(\)[\s\S]{0,260}?HydrateCloudFileAsync',
             "Confirmed cloud hydration must reveal CloudProgress before starting the bounded read."),
-        @('IProgress<\(long Downloaded, long Length\)>[\s\S]{0,480}?IsPreviewGenerationCurrent\(generation,\s*cancellationToken\)[\s\S]{0,160}?UpdateCloudProgress\(path,\s*value\.Downloaded,\s*value\.Length\)',
+        @('IProgress<\(long Downloaded, long Length\)>[\s\S]{0,480}?sessionState\.IsCurrent\(generation,\s*cancellationToken\)[\s\S]{0,160}?UpdateCloudProgress\(path,\s*value\.Downloaded,\s*value\.Length\)',
             "Cloud progress callbacks must be generation-bound before updating visible UI."),
         @('ShowCloudProgress\(string path\)[\s\S]{0,520}?DownloadingCloudFileFormat[\s\S]{0,260}?CloudProgressBar\.IsIndeterminate\s*=\s*true[\s\S]{0,120}?CloudProgressPanel\.Visibility\s*=\s*Visibility\.Visible',
             "CloudProgress must begin with localized text and an indeterminate bar."),
         @('UpdateCloudProgress\(string path,\s*long downloaded,\s*long length\)[\s\S]{0,1100}?if\s*\(length\s*>\s*0\)[\s\S]{0,300}?CloudHydrationPolicy\.ProgressPercent\(downloaded,\s*length\)[\s\S]{0,420}?CloudProgressBar\.IsIndeterminate\s*=\s*false[\s\S]{0,160}?CloudProgressBar\.Value\s*=\s*percent[\s\S]{0,520}?DownloadingCloudFileBytesFormat[\s\S]{0,260}?CloudProgressBar\.IsIndeterminate\s*=\s*true',
             "CloudProgress must distinguish known-length percentage progress from unknown-length byte progress."),
-        @('finally[\s\S]{0,180}?Interlocked\.Exchange\(ref progressActive,\s*0\)[\s\S]{0,180}?IsPreviewGenerationCurrent\(generation,\s*cancellationToken\)[\s\S]{0,100}?ResetCloudProgressUi\(\)',
+        @('finally[\s\S]{0,180}?Interlocked\.Exchange\(ref progressActive,\s*0\)[\s\S]{0,180}?sessionState\.IsCurrent\(generation,\s*cancellationToken\)[\s\S]{0,100}?ResetCloudProgressUi\(\)',
             "Cloud hydration completion must clear progress only for the still-current generation."),
-        @('ResetPreview\(\)[\s\S]{0,260}?ResetCloudProgressUi\(\)',
-            "Preview reset must clear visible CloudProgress state."),
         @('ResetCloudProgressUi\(\)[\s\S]{0,360}?CloudProgressPanel\.Visibility\s*=\s*Visibility\.Collapsed[\s\S]{0,220}?CloudProgressBar\.Value\s*=\s*0[\s\S]{0,140}?CloudProgressText\.Text\s*=\s*""',
             "CloudProgress reset must collapse the panel and clear stale value and text.")
     )
     foreach ($requirement in $requirements) {
-        Require-Pattern $mainWindow $requirement[0] $requirement[1]
+        Require-Pattern $controller $requirement[0] $requirement[1]
     }
 }
 

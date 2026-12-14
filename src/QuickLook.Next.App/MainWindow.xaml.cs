@@ -18,8 +18,6 @@ using Microsoft.UI.Xaml.Media.Imaging;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.Graphics;
 using Windows.Storage;
-using Windows.Storage.FileProperties;
-using Windows.Storage.Streams;
 using Windows.UI.ViewManagement;
 using QuickLook.Next.Contracts;
 using QuickLook.Next.Core;
@@ -38,7 +36,8 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
     private const int SwitchDebounceMs = 30;
     private const int ImageSidecarLoadDelayMs = 180;
     private const int DuplicateOpenCloseGuardMs = 750;
-    private static readonly TimeSpan CloudPreviewTimeout = TimeSpan.FromSeconds(45);
+    private readonly CloudPreviewController _cloudPreview;
+    private readonly PreviewPresentationController _presentation;
 
     private readonly NativeBridge _native = new();
     private readonly PreviewContentLoader _contentLoader;
@@ -122,6 +121,11 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
         _inputs = new PreviewInputPreparer(_native);
         InitializeComponent();
         _pdfTextController = new PdfTextController(LoadPdfTextDocumentAsync);
+        _presentation = new PreviewPresentationController(_previewCoordinator, _pdfTextController);
+        _cloudPreview = new CloudPreviewController(
+            _previewSession, ConfirmCloudHydrationAsync,
+            () => RevealPreviewWindow(activate: false, finalContent: false), ShowCloudMetadataPreview,
+            StatusText, CloudProgressPanel, CloudProgressText, CloudProgressBar);
         TextSearchBox.PlaceholderText = UiStrings.TextSearchPlaceholder;
         AutomationProperties.SetName(CloudProgressPanel, UiStrings.CloudProgressAccessibleName);
         AutomationProperties.SetName(CloudProgressBar, UiStrings.CloudProgressAccessibleName);
@@ -678,49 +682,9 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
         ShowPreviewLoadingShell();
     }
 
-    async Task<CloudFileAvailability?> IPreviewOpenTarget.EnsureAvailableAsync(
+    Task<CloudFileAvailability?> IPreviewOpenTarget.EnsureAvailableAsync(
         PreviewSessionSnapshot session, CloudFileAvailability availability)
-    {
-        var (generation, previewToken, path, _) = session;
-        if (availability != CloudFileAvailability.Local)
-        {
-            if (!await ConfirmCloudHydrationAsync(path, previewToken))
-            {
-                if (!IsPreviewGenerationCurrent(generation, previewToken)) return null;
-                FileProbe declinedProbe = FallbackFileProbe.CreateMetadataOnlyProbe(path);
-                ShowCloudMetadataPreview(
-                    $"cloud-declined-{generation}",
-                    path,
-                    declinedProbe,
-                    UiStrings.CloudDownloadDeclined);
-                return null;
-            }
-            if (!IsPreviewGenerationCurrent(generation, previewToken)) return null;
-            ShowCloudProgress(path);
-            RevealPreviewWindow(activate: false, finalContent: false);
-            DiagLog.Write("App", $"cloud placeholder detected gen={generation}; path={path}");
-            CloudHydrationResult hydration = await HydrateCloudFileAsync(
-                path, generation, previewToken);
-            if (!IsPreviewGenerationCurrent(generation, previewToken)) return null;
-            if (hydration != CloudHydrationResult.Completed)
-            {
-                FileProbe deferredProbe = FallbackFileProbe.CreateMetadataOnlyProbe(path);
-                ShowCloudMetadataPreview(
-                    $"cloud-deferred-{generation}",
-                    path,
-                    deferredProbe,
-                    hydration == CloudHydrationResult.LimitExceeded
-                        ? UiStrings.Format(
-                            UiStrings.CloudDownloadTooLargeFormat,
-                            FormatBytes(CloudHydrationPolicy.MaxDownloadBytes))
-                        : UiStrings.CloudDownloadDeferred);
-                return null;
-            }
-            availability = CloudFileAvailability.Local;
-            DiagLog.Write("App", $"cloud hydration completed gen={generation}; path={path}");
-        }
-        return availability;
-    }
+        => _cloudPreview.EnsureAvailableAsync(session, availability);
 
     async Task<PreviewReady?> IPreviewOpenTarget.LoadContentAsync(
         PreviewSessionSnapshot session, FileProbe probe, PreviewRoute route)
@@ -747,7 +711,7 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
 
     PreviewHostOpen IPreviewOpenTarget.BeginHost(PreparedPreviewInput input, PreviewRouteDecision decision)
     {
-        TimeSpan? timeout = _currentPreviewWasCloudPlaceholder ? CloudPreviewTimeout : null;
+        TimeSpan? timeout = _currentPreviewWasCloudPlaceholder ? CloudPreviewController.CloudPreviewTimeout : null;
         if (decision.Route == PreviewRoute.ParserHost)
             return PreviewHostOpener.BeginParser(_parserSupervisor!, input, timeout);
 
@@ -796,7 +760,7 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
                 {
                     _imageWaveformPresenter!.Clear();
                 }
-                RevealPreviewWindow(ShouldActivateWindow(shellReady));
+                RevealPreviewWindow(_presentation.ShouldActivateWindow(shellReady));
                 return true;
             }
         }
@@ -811,24 +775,26 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
     void IPreviewOpenTarget.Present(
         PreviewSessionSnapshot session, PreparedPreviewInput input, PreviewReady ready, PreviewRouteDecision decision)
     {
-        bool raster = decision.Route == PreviewRoute.RasterHost;
-        if (raster && ready.Kind == "pdf")
-            input.TransferPdfTextSource(_pdfTextController);
-
-        StatusText.Text = ready switch
+        StatusText.Text = _presentation.Prepare(input, ready, decision.Route) switch
         {
-            { Kind: "pdf" } when raster => ShowPdfDocument(ready.RequestId, ready),
-            { OfficeLayout: not null } => ShowOfficeLayoutPreview(ready),
-            { Table: not null } => ShowTablePreview(ready),
-            { Listing: not null } => ShowListingPreview(ready),
-            { Markdown: not null } or { TextContent: not null } when decision.Route != PreviewRoute.Media => ShowTextPreview(ready),
-            { MediaPath: not null } => ShowMediaPreview(ready),
-            _ when raster => ShowRasterPreview(ready),
+            PreviewRenderer.Pdf => ShowPdfDocument(ready.RequestId, ready),
+            PreviewRenderer.Office => ShowOfficeLayoutPreview(ready),
+            PreviewRenderer.Table => ShowTablePreview(ready),
+            PreviewRenderer.Listing => ShowListingPreview(ready),
+            PreviewRenderer.Text => ShowTextPreview(ready),
+            PreviewRenderer.Media => ShowMediaPreview(ready),
+            PreviewRenderer.Raster => ShowRasterPreview(ready),
             _ => UiStrings.BuildPreviewStatus(ready.Kind, ready.Title),
         };
-        RevealPreviewWindow(decision.Route != PreviewRoute.CloudMetadata && ShouldActivateWindow(ready));
+        RevealPreviewWindow(decision.Route != PreviewRoute.CloudMetadata && _presentation.ShouldActivateWindow(ready));
         if (decision.PrepareAnimation)
-            _ = TryUpgradeRasterToNativeAnimationAsync(session.Path, session.Generation, session.Token, ready.RequestId);
+            _ = _presentation.TryUpgradeAsync(session, ready.RequestId, ExtractAnimationAsync, ShowNativeAnimatedImagePreview);
+    }
+
+    private Task<NativeAnimationFrames?> ExtractAnimationAsync(string requestId, CancellationToken token)
+    {
+        var size = GetRasterDecodeTargetSize();
+        return _supervisor!.ExtractAnimationFramesAsync(requestId, size.Width, size.Height, token);
     }
 
     private CancellationToken CurrentPreviewToken => _previewSession.Token;
@@ -837,71 +803,6 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
 
     private bool IsPreviewGenerationCurrent(int generation, CancellationToken cancellationToken)
         => _previewSession.IsCurrent(generation, cancellationToken);
-
-    private async Task TryUpgradeRasterToNativeAnimationAsync(
-        string path,
-        int generation,
-        CancellationToken cancellationToken,
-        string rasterRequestId)
-    {
-        NativeAnimationFrames? frames = null;
-        bool framesOwnershipTransferred = false;
-        long handoffStarted = Stopwatch.GetTimestamp();
-        try
-        {
-            var targetSize = GetRasterDecodeTargetSize();
-            frames = await _supervisor!.ExtractAnimationFramesAsync(
-                rasterRequestId, targetSize.Width, targetSize.Height, cancellationToken);
-
-            if (frames is null
-                || frames.FrameCount <= 1
-                || !IsPreviewGenerationCurrent(generation, cancellationToken)
-                || !_previewSession.IsCurrentPath(path)
-                || !_previewSession.IsCurrentRequest(rasterRequestId))
-            {
-                return;
-            }
-
-            var ready = new PreviewReady(
-                $"animated-native-{generation}",
-                "image",
-                System.IO.Path.GetFileName(path),
-                frames.Width,
-                frames.Height);
-            _previewSession.SetRequestId(null);
-            try
-            {
-                // ShowNativeAnimatedImagePreview consumes the mapping on every path: the
-                // presenter keeps it when rendering succeeds and disposes it before adoption.
-                framesOwnershipTransferred = true;
-                long initialElapsedMilliseconds = Math.Max(
-                    0,
-                    (long)Stopwatch.GetElapsedTime(handoffStarted).TotalMilliseconds);
-                StatusText.Text = ShowNativeAnimatedImagePreview(
-                    ready,
-                    path,
-                    frames,
-                    scheduleSidecars: false,
-                    initialElapsedMilliseconds: initialElapsedMilliseconds);
-            }
-            finally
-            {
-                await _previewCoordinator.CloseCurrentAsync(rasterRequestId);
-            }
-        }
-        catch (OperationCanceledException)
-        {
-        }
-        catch (Exception ex)
-        {
-            DiagLog.Write("App", $"animated image upgrade failed gen={generation}; {ex}");
-        }
-        finally
-        {
-            if (!framesOwnershipTransferred)
-                frames?.Dispose();
-        }
-    }
 
     private void BeginPreviewTransition()
     {
@@ -1084,23 +985,6 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
 
     private bool ShouldIgnoreDuplicateOpenClose(string path)
         => _duplicateOpenCloseGuard.ShouldIgnoreToggleClose(path, Environment.TickCount64);
-
-    private bool ShouldActivateWindow(PreviewReady ready)
-    {
-        bool contentNeedsFocus = ready.TextContent is not null
-            || ready.Listing is not null
-            || ready.Table is not null
-            || ready.Markdown is not null
-            || ready.OfficeLayout is not null;
-        bool activate = _previewSession.ShouldActivateWindow(contentNeedsFocus);
-        if (contentNeedsFocus && !activate)
-        {
-            DiagLog.Write(
-                "App",
-                $"preview stays non-activating for Explorer follow-up; source={_previewSession.Source}; path={_previewSession.ActivePath ?? "<none>"}");
-        }
-        return activate;
-    }
 
     private void UpdatePreviewChrome(PreviewReady ready, bool showRasterTools = false)
     {
@@ -1354,126 +1238,6 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
         {
             _modalDialogGate.Release();
         }
-    }
-
-    private async Task<CloudHydrationResult> HydrateCloudFileAsync(
-        string path,
-        int generation,
-        CancellationToken cancellationToken)
-    {
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeout.CancelAfter(CloudPreviewTimeout);
-        int progressActive = 1;
-        IProgress<(long Downloaded, long Length)> progress = new Progress<(long Downloaded, long Length)>(value =>
-        {
-            if (Volatile.Read(ref progressActive) == 0
-                || !IsPreviewGenerationCurrent(generation, cancellationToken))
-                return;
-            UpdateCloudProgress(path, value.Downloaded, value.Length);
-        });
-        try
-        {
-            return await Task.Run(async () =>
-            {
-                StorageFile cloudFile = await StorageFile.GetFileFromPathAsync(path).AsTask(timeout.Token);
-                BasicProperties properties = await cloudFile.GetBasicPropertiesAsync().AsTask(timeout.Token);
-                long declaredLength = properties.Size > long.MaxValue ? -1 : (long)properties.Size;
-                if (!CloudHydrationPolicy.IsDeclaredLengthAllowed(declaredLength))
-                    return CloudHydrationResult.LimitExceeded;
-                using IRandomAccessStreamWithContentType randomAccess =
-                    await cloudFile.OpenReadAsync().AsTask(timeout.Token);
-                using Stream stream = randomAccess.AsStreamForRead(bufferSize: 1);
-                byte[] buffer = new byte[64 * 1024];
-                long downloaded = 0;
-                long lastProgress = 0;
-                while (true)
-                {
-                    int nextRead = CloudHydrationPolicy.NextReadSize(downloaded, buffer.Length);
-                    if (nextRead == 0)
-                        return CloudHydrationResult.LimitExceeded;
-                    int read = await stream.ReadAsync(buffer.AsMemory(0, nextRead), timeout.Token);
-                    if (read == 0)
-                        break;
-                    downloaded += read;
-                    if (downloaded > CloudHydrationPolicy.MaxDownloadBytes)
-                        return CloudHydrationResult.LimitExceeded;
-                    long now = Stopwatch.GetTimestamp();
-                    if (lastProgress == 0 || Stopwatch.GetElapsedTime(lastProgress, now) >= TimeSpan.FromMilliseconds(250))
-                    {
-                        lastProgress = now;
-                        progress.Report((downloaded, declaredLength));
-                    }
-                }
-                return CloudHydrationResult.Completed;
-            }, timeout.Token);
-        }
-        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-        {
-            return CloudHydrationResult.Deferred;
-        }
-        catch (Exception ex) when (ex is IOException
-                                   or UnauthorizedAccessException
-                                   or NotSupportedException
-                                   or ArgumentException
-                                   or System.Runtime.InteropServices.COMException)
-        {
-            DiagLog.Write("App", "cloud hydration failed: " + ex.Message);
-            return CloudHydrationResult.Deferred;
-        }
-        finally
-        {
-            Interlocked.Exchange(ref progressActive, 0);
-            if (IsPreviewGenerationCurrent(generation, cancellationToken))
-                ResetCloudProgressUi();
-        }
-    }
-
-    private void ShowCloudProgress(string path)
-    {
-        string message = UiStrings.Format(
-            UiStrings.DownloadingCloudFileFormat,
-            Path.GetFileName(path));
-        StatusText.Text = message;
-        CloudProgressText.Text = message;
-        CloudProgressBar.Value = 0;
-        CloudProgressBar.IsIndeterminate = true;
-        CloudProgressPanel.Visibility = Visibility.Visible;
-    }
-
-    private void UpdateCloudProgress(string path, long downloaded, long length)
-    {
-        string message;
-        if (length > 0)
-        {
-            int percent = CloudHydrationPolicy.ProgressPercent(downloaded, length);
-            message = UiStrings.Format(
-                UiStrings.DownloadingCloudFileProgressFormat,
-                Path.GetFileName(path),
-                percent,
-                FormatBytes(downloaded),
-                FormatBytes(length));
-            CloudProgressBar.IsIndeterminate = false;
-            CloudProgressBar.Value = percent;
-        }
-        else
-        {
-            message = UiStrings.Format(
-                UiStrings.DownloadingCloudFileBytesFormat,
-                Path.GetFileName(path),
-                FormatBytes(downloaded));
-            CloudProgressBar.IsIndeterminate = true;
-        }
-
-        StatusText.Text = message;
-        CloudProgressText.Text = message;
-    }
-
-    private void ResetCloudProgressUi()
-    {
-        CloudProgressPanel.Visibility = Visibility.Collapsed;
-        CloudProgressBar.IsIndeterminate = false;
-        CloudProgressBar.Value = 0;
-        CloudProgressText.Text = "";
     }
 
     private static bool ProbeMatchesPath(FileProbe? probe, string? path)
@@ -1796,12 +1560,11 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
         return ((uint)Math.Ceiling(width), (uint)Math.Ceiling(height));
     }
 
-    private string ShowNativeAnimatedImagePreview(
+    private void ShowNativeAnimatedImagePreview(
         PreviewReady ready,
         string path,
         NativeAnimationFrames frames,
-        bool scheduleSidecars = true,
-        long initialElapsedMilliseconds = 0)
+        long initialElapsedMilliseconds)
     {
         bool presenterOwnsFrames = false;
         try
@@ -1825,9 +1588,7 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
             _imageWaveformPresenter?.Clear();
             UpdateImageAnimationPlaybackButton();
             ResizeWindowForContent(Math.Max(result.Width, MinRasterChromeContentWidth), result.Height, MaxImageWindowWidth, MaxImageWindowHeight);
-            if (scheduleSidecars)
-                ScheduleImageSidecarLoads(ready);
-            return frames.IsTruncated
+            StatusText.Text = frames.IsTruncated
                 ? $"{result.Status} - {UiStrings.Get("AnimationFramesTruncated")}"
                 : result.Status;
         }
@@ -2078,7 +1839,7 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
     {
         _imageRefresh.Clear();
         DiagLog.Write("App", $"preview reset; visible={_previewVisible}; request={_previewSession.CurrentRequestId}");
-        ResetCloudProgressUi();
+        _cloudPreview.ResetCloudProgressUi();
         ResetTextSearchUi();
         ResetPdfSearchUi();
         _rasterPresenter?.Clear();

@@ -220,6 +220,8 @@ Require-Pattern $imageWaveform 'ScopeHeight\s*=\s*96' `
     "Image waveforms must retain their fixed 96-row budget."
 Require-Pattern $imageWaveform '1_000_000d' `
     "Image waveform generation must retain its one-million-sample ceiling."
+$imagePublisher = Join-Path $Root "src/QuickLook.Next.RasterHost/RasterImagePublisher.cs"
+$metadataScheduler = Join-Path $Root "src/QuickLook.Next.RasterHost/ImageMetadataScheduler.cs"
 $rasterHostProgram = Join-Path $Root "src/QuickLook.Next.RasterHost/Program.cs"
 $nativeImageDecoder = Join-Path $Root "src/QuickLook.Next.RasterHost/NativeImageDecoder.cs"
 $nativeAnimationPacketDecoder = Join-Path $Root "src/QuickLook.Next.RasterHost/NativeAnimationPacketDecoder.cs"
@@ -229,9 +231,9 @@ $propertyHandlerMetadataReader =
     Join-Path $Root "src/QuickLook.Next.RasterHost/WindowsPropertyHandlerMetadataReader.cs"
 $rasterHostStaticImageIntegration = Join-Path $Root "tests/QuickLook.Next.RasterHost.IntegrationTests/RasterHostStaticImageHandleTests.cs"
 $nativeImageWaveformPacketTests = Join-Path $Root "tests/QuickLook.Next.RasterHost.IntegrationTests/NativeImageWaveformPacketTests.cs"
-Require-Pattern $rasterHostProgram 'PreviewSurface\([\s\S]*PreviewReady\([\s\S]*return await PublishImageWaveformAsync' `
+Require-Pattern $imagePublisher 'PreviewSurface\([\s\S]*PreviewReady\([\s\S]*return await PublishImageWaveformAsync' `
     "Static image surfaces and readiness must be published before their waveform message."
-Require-Pattern $rasterHostProgram 'ImageWaveform waveform = image\.Waveform \?\? await Task\.Run\([\s\S]*ImageWaveformBuilder\.Create' `
+Require-Pattern $imagePublisher 'ImageWaveform waveform = image\.Waveform \?\? await Task\.Run\([\s\S]*ImageWaveformBuilder\.Create' `
     "Compatibility image decoders must retain the bounded managed waveform fallback."
 Require-Pattern $nativeImageDecoder 'HandleImageWaveform[\s\S]*ql_decode_image_with_waveform_handle\([\s\S]*ParseDecodedImageWithWaveform' `
     "Rust-native HANDLE images must consume the additive waveform packet without a managed BGRA rescan."
@@ -273,7 +275,7 @@ Require-Pattern $propertyHandlerMetadataReader 'public\s+unsafe\s+int\s+Read\(ni
     "The Property Handler IStream must validate native read sizes before exposing the caller buffer to managed code."
 Require-Pattern $propertyHandlerMetadataReader 'PropertyHandlerTimeoutExitCode\s*=\s*32[\s\S]*DrainGrace\s*=\s*TimeSpan\.FromMilliseconds\(250\)[\s\S]*worker\.WaitAsync\(DrainGrace\)[\s\S]*SupervisedHostProcessPolicy\.ExitImmediately\(PropertyHandlerTimeoutExitCode\)' `
     "A Property Handler call that cannot drain within 250 ms must fail-stop the isolated RasterHost."
-Require-Pattern $rasterHostProgram 'imageMetadataTimeout\s*=\s*TimeSpan\.FromMilliseconds\(1500\)[\s\S]*TryAcquire\(\s*RetainedRasterOperations\.Metadata[\s\S]*NativeImageMetadataReader\.TryReadHandleAsync\([\s\S]*PreviewImageMetadataReady\(' `
+Require-Pattern $metadataScheduler 'imageMetadataTimeout\s*=\s*TimeSpan\.FromMilliseconds\(1500\)[\s\S]*TryAcquire\(\s*RetainedRasterOperations\.Metadata[\s\S]*NativeImageMetadataReader\.TryReadHandleAsync\([\s\S]*PreviewImageMetadataReady\(' `
     "Image metadata must remain an optional 1.5-second child operation over an independent retained HANDLE lease."
 Require-Pattern $rasterHostStaticImageIntegration 'Image_metadata_child_keeps_an_independent_handle_lease_after_parent_close[\s\S]*missing-metadata-[^;]*\.png[\s\S]*PreviewImageMetadataOpen\(metadataRequestId,\s*parentRequestId\)[\s\S]*PreviewClose\(parentRequestId\)[\s\S]*Metadata\.Format[\s\S]*Metadata\.Width[\s\S]*Metadata\.Height[\s\S]*PreviewImageMetadataClose\(metadataRequestId\)[\s\S]*TryOverwriteFile\(physicalPath\)' `
     "RasterHost must verify path-free metadata identity, parent/child lease independence, and final source release."
@@ -578,18 +580,22 @@ Require-Pattern $nativeAbi 'MaxSqliteShmBytes\s*=\s*4L\s*\*\s*1024\s*\*\s*1024' 
 $cloudFileStatus = Join-Path $Root "src/QuickLook.Next.Core/CloudFileStatus.cs"
 Require-Pattern $cloudFileStatus 'Recall attributes, not cloud identity alone[\s\S]*return CloudFileAvailability\.Local' `
     "Hydrated cloud reparse files must remain eligible for normal image and animation routing."
-Require-Pattern $mainWindow 'ConfirmCloudHydrationAsync\(path,\s*previewToken\)[\s\S]*HydrateCloudFileAsync\([\s\S]*generation,\s*previewToken\)[\s\S]*availability\s*=\s*CloudFileAvailability\.Local' `
+$cloudController = Join-Path $Root "src/QuickLook.Next.App/CloudPreviewController.cs"
+$cloudReader = Join-Path $Root "src/QuickLook.Next.App/CloudHydrationReader.cs"
+Require-Pattern $cloudReader 'CloudHydrationPolicy\.NextReadSize\(downloaded, buffer\.Length\)[\s\S]*ReadAsync\(buffer\.AsMemory\(0, nextRead\), token\)[\s\S]*downloaded > CloudHydrationPolicy\.MaxDownloadBytes' `
+    "Each cloud read must honor the remaining budget, reject overflow and observe cancellation."
+Require-Pattern $cloudController 'confirmHydration\(path,\s*previewToken\)[\s\S]*HydrateCloudFileAsync\([\s\S]*generation,\s*previewToken\)[\s\S]*availability\s*=\s*CloudFileAvailability\.Local' `
     "Cloud placeholders must hydrate before normal preview routing."
-Require-Pattern $mainWindow 'Task\.Run\(async\s*\(\)\s*=>[\s\S]*GetFileFromPathAsync\(path\)\.AsTask\(timeout\.Token\)[\s\S]*GetBasicPropertiesAsync\(\)\.AsTask\(timeout\.Token\)[\s\S]*IsDeclaredLengthAllowed\(declaredLength\)[\s\S]*OpenReadAsync\(\)\.AsTask\(timeout\.Token\)[\s\S]*AsStreamForRead\(bufferSize:\s*1\)[\s\S]*ReadAsync\(buffer\.AsMemory\(0,\s*nextRead\),\s*timeout\.Token\)' `
+Require-Pattern $cloudController 'Task\.Run\(async\s*\(\)\s*=>[\s\S]*GetFileFromPathAsync\(path\)\.AsTask\(timeout\.Token\)[\s\S]*GetBasicPropertiesAsync\(\)\.AsTask\(timeout\.Token\)[\s\S]*IsDeclaredLengthAllowed\(declaredLength\)[\s\S]*OpenReadAsync\(\)\.AsTask\(timeout\.Token\)[\s\S]*AsStreamForRead\(bufferSize:\s*1\)[\s\S]*CloudHydrationReader\.ReadAsync\(stream, declaredLength, progress, timeout\.Token\)' `
     "Cloud hydration WinRT open and reads must remain off the UI thread, cancellable, and free of sequential read-ahead."
-Require-Pattern $mainWindow 'Stopwatch\.GetElapsedTime\(lastProgress,\s*now\)\s*>=\s*TimeSpan\.FromMilliseconds\(250\)[\s\S]*progress\.Report\(\(downloaded,\s*declaredLength\)\)' `
+Require-Pattern $cloudReader 'Stopwatch\.GetElapsedTime\(lastProgress,\s*now\)\s*>=\s*TimeSpan\.FromMilliseconds\(250\)[\s\S]*progress\.Report\(\(downloaded,\s*declaredLength\)\)' `
     "Cloud hydration progress reports must remain throttled to at most four updates per second."
-Require-Pattern $mainWindow 'new Progress<\(long Downloaded,\s*long Length\)>\(value\s*=>[\s\S]*Volatile\.Read\(ref progressActive\)[\s\S]*IsPreviewGenerationCurrent\(generation,\s*cancellationToken\)[\s\S]*UpdateCloudProgress\(path,\s*value\.Downloaded,\s*value\.Length\)[\s\S]*Interlocked\.Exchange\(ref progressActive,\s*0\)' `
+Require-Pattern $cloudController 'new Progress<\(long Downloaded,\s*long Length\)>\(value\s*=>[\s\S]*Volatile\.Read\(ref progressActive\)[\s\S]*sessionState\.IsCurrent\(generation,\s*cancellationToken\)[\s\S]*UpdateCloudProgress\(path,\s*value\.Downloaded,\s*value\.Length\)[\s\S]*Interlocked\.Exchange\(ref progressActive,\s*0\)' `
     "Cloud hydration progress presentation must reject stale preview generations."
 $cloudHydrationPolicy = Join-Path $Root "src/QuickLook.Next.Core/CloudHydrationPolicy.cs"
 Require-Pattern $cloudHydrationPolicy 'MaxDownloadBytes\s*=\s*256L\s*\*\s*1024\s*\*\s*1024[\s\S]*MaxDownloadBytes\s*-\s*downloadedBytes\s*\+\s*1' `
     "Cloud hydration must retain its 256 MiB limit and one-byte overflow detection read."
-Require-Pattern $mainWindow 'availability\s*!=\s*CloudFileAvailability\.Local[\s\S]*ConfirmCloudHydrationAsync[\s\S]*HydrateCloudFileAsync' `
+Require-Pattern $cloudController 'availability\s*!=\s*CloudFileAvailability\.Local[\s\S]*confirmHydration[\s\S]*HydrateCloudFileAsync' `
     "Every non-local or unknown cloud status must require consent and bounded hydration before content routing."
 $cloudHydrationTests = Join-Path $Root "tests/QuickLook.Next.Core.Tests/CloudHydrationPolicyTests.cs"
 Require-Pattern $cloudHydrationTests '268435456,\s*true[\s\S]*268435457,\s*false[\s\S]*268435456,\s*65536,\s*1[\s\S]*268435457,\s*65536,\s*0' `
