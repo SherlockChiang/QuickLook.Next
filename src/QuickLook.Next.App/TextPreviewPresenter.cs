@@ -169,18 +169,23 @@ internal sealed class TextPreviewPresenter
 
         ApplyOutlineVisibility();
         if (focusContent)
-        {
-            FrameworkElement focusTarget = isStructuredMarkdown
-                ? _markdownListView
-                : useLineList
-                    ? _textListView
-                    : _textBlock;
-            focusTarget.Focus(FocusState.Programmatic);
-        }
+            FocusContent();
         var size = EstimateTextPreviewSize(text, ready.TextFormat, wrap, maxContent);
         if (_outlineItems.Count > 0)
             size = (Math.Min(maxContent.Width, size.Width + OutlineWidth + OutlineGap), size.Height);
         return new TextPreviewResult(UiStrings.BuildPreviewStatus(ready.Kind, ready.Title), size.Width, size.Height);
+    }
+
+    public bool IsVisible => _textPreviewContainer.Visibility == Visibility.Visible;
+
+    public void FocusContent()
+    {
+        FrameworkElement target = _markdownListView.Visibility == Visibility.Visible
+            ? _markdownListView
+            : _textListView.Visibility == Visibility.Visible
+                ? _textListView
+                : _textBlock;
+        target.Focus(FocusState.Programmatic);
     }
 
     private async Task RenderContentAsync(PreviewReady ready, string text, bool useLineList, int renderVersion)

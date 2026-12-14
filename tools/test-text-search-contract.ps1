@@ -36,6 +36,15 @@ $mainWindow = Read-RequiredFile "src/QuickLook.Next.App/MainWindow.xaml.cs"
 $keyboardRouter = Read-RequiredFile "src/QuickLook.Next.App/PreviewKeyboardRouter.cs"
 $keyboardPolicy = Read-RequiredFile "src/QuickLook.Next.App/PreviewKeyboardPolicy.cs"
 $search = Read-RequiredFile "src/QuickLook.Next.App/PreviewSearchController.cs"
+$bar = Read-RequiredFile "src/QuickLook.Next.App/PreviewSearchBar.cs"
+Require-Pattern $mainWindow 'new\(TextSearchBar, TextSearchBox, TextSearchCountText, TextSearchPreviousButton, TextSearchNextButton\)' `
+    "Text search must bind its own bar, query, count and navigation controls."
+Require-Pattern $bar 'void Open\(\)\s*\{\s*root\.Visibility = Visibility\.Visible;\s*queryBox\.Focus\(FocusState\.Programmatic\);\s*queryBox\.SelectAll\(\);' `
+    "Opening search must show the search row and focus its query box."
+Require-Pattern $bar 'void Close\(\)\s*\{\s*root\.Visibility = Visibility\.Collapsed;\s*IsClearing = true;\s*try\s*\{\s*queryBox\.Text = "";\s*\}\s*finally\s*\{\s*IsClearing = false;' `
+    "Closing either search bar must suppress query changes only while clearing its own text."
+Require-Pattern $search 'OnTextSearchTextChanged\(\)\s*\{\s*if \(textBar\.IsClearing\)\s*return;' `
+    "Text search must ignore changes from clearing its query."
 $presenter = Read-RequiredFile "src/QuickLook.Next.App/TextPreviewPresenter.cs"
 $uiStrings = Read-RequiredFile "src/QuickLook.Next.App/UiStrings.cs"
 $native = Read-RequiredFile "native/quicklook_next_native/src/lib.rs"
@@ -82,7 +91,7 @@ if ($mainWindow.Length -gt 0 -and $keyboardRouter.Length -gt 0 -and $keyboardPol
             "Text search box changes must forward to PreviewSearchController."),
         @('OnTextSearchBoxKeyDown\([^\r\n]*\)\s*=>\s*_search\.OnTextSearchBoxKeyDown\(e,\s*PreviewKeyboardRouter\.IsVirtualKeyDown\(Windows\.System\.VirtualKey\.Shift\)\)',
             "Text search box keys must forward to PreviewSearchController."),
-        @('ResetPreview\(\)[\s\S]{0,260}?_search\.ResetTextSearchUi\(\)[\s\S]{0,120}?_search\.ResetPdfSearchUi\(\)[\s\S]{0,420}?_textPresenter\?\.Clear\(\)',
+        @('ResetPreview\(\)[\s\S]{0,260}?_search\.ResetTextSearchUi\(\)[\s\S]{0,120}?_search\.ResetPdfSearchUi\(\)[\s\S]{0,420}?_textPresenter\.Clear\(\)',
             "Preview reset must hide and clear text/PDF search before releasing presenter state.")
     )
     foreach ($requirement in $mainWindowRequirements) {
@@ -90,7 +99,7 @@ if ($mainWindow.Length -gt 0 -and $keyboardRouter.Length -gt 0 -and $keyboardPol
     }
 
     $keyboardPolicyRequirements = @(
-        @('context\.TextPreviewVisible[\s\S]{0,180}?PreviewKeyKind\.F[\s\S]{0,120}?OpenTextSearch',
+        @('if\s*\(context\.TextPreviewVisible\)\s*\{\s*if\s*\(context\.ControlDown\s*&&\s*key\s*==\s*PreviewKeyKind\.F\)\s*return\s+PreviewKeyCommand\.OpenTextSearch;',
             "Ctrl+F must open search only for a visible text preview."),
         @('context\.TextSearchOpen[\s\S]{0,180}?PreviewKeyKind\.F3[\s\S]{0,180}?MoveTextSearchPrevious[\s\S]{0,120}?MoveTextSearchNext',
             "F3 and Shift+F3 must navigate only while text search is open."),
@@ -120,14 +129,12 @@ if ($mainWindow.Length -gt 0 -and $keyboardRouter.Length -gt 0 -and $keyboardPol
             "Enter and Shift+Enter must navigate search matches in both directions."),
         @('OnTextSearchBoxKeyDown\([^\r\n]*\)[\s\S]{0,500}?VirtualKey\.Escape[\s\S]{0,120}?CloseTextSearch\(\)',
             "Escape must close text search from the query box."),
-        @('OpenTextSearch\(\)[\s\S]{0,500}?TextSearchBar\.Visibility\s*=\s*Visibility\.Visible[\s\S]{0,260}?SetSearchQuery\(TextSearchBox\.Text\)',
+        @('OpenTextSearch\(\)[\s\S]{0,500}?textBar\.Open\(\)[\s\S]{0,260}?SetSearchQuery\(textBar\.Query\)',
             "Opening search must reveal the stable row and apply its current query."),
-        @('OnTextSearchTextChanged\(\)[\s\S]{0,360}?SetSearchQuery\(TextSearchBox\.Text\)',
+        @('OnTextSearchTextChanged\(\)[\s\S]{0,360}?SetSearchQuery\(textBar\.Query\)',
             "Text changes must update the existing TextPreviewPresenter search index."),
-        @('CloseTextSearch\(\)[\s\S]{0,650}?ClearSearch\(\)[\s\S]{0,160}?FocusTextPreviewContent\(\)',
-            "Closing search must clear highlights and return focus to preview content."),
-        @('FocusTextPreviewContent\(\)[\s\S]{0,420}?MarkdownListView\.Visibility[\s\S]{0,180}?TextListView\.Visibility[\s\S]{0,180}?TextPreviewBlock[\s\S]{0,100}?Focus\(FocusState\.Programmatic\)',
-            "Focus restoration must cover Markdown, virtual text rows, and rich text.")
+        @('CloseTextSearch\(\)\s*\{\s*textBar\.Close\(\);[\s\S]{0,100}?textPresenter\.ClearSearch\(\)[\s\S]{0,100}?textPresenter\.FocusContent\(\)',
+            "Closing search must clear highlights and return focus to preview content.")
     )
     foreach ($requirement in $searchRequirements) {
         Require-Pattern $search $requirement[0] $requirement[1]
@@ -135,6 +142,8 @@ if ($mainWindow.Length -gt 0 -and $keyboardRouter.Length -gt 0 -and $keyboardPol
 }
 
 if ($presenter.Length -gt 0) {
+    Require-Pattern $presenter 'void FocusContent\(\)[\s\S]{0,120}?_markdownListView\.Visibility[\s\S]{0,120}?_textListView\.Visibility[\s\S]{0,120}?_textBlock[\s\S]{0,100}?Focus\(FocusState\.Programmatic\)' `
+        "Focus restoration must cover Markdown, virtual text rows, and rich text."
     foreach ($api in @("SetSearchQuery", "MoveSearch", "ClearSearch")) {
         Require-Pattern $presenter ('public\s+TextSearchState\s+' + $api + '\s*\(') `
             "TextPreviewPresenter must retain its bounded $api API."

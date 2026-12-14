@@ -18,7 +18,7 @@ internal sealed class PreviewDialogs(FrameworkElement root)
                 UiStrings.CloudDownloadConsentMessageFormat,
                 Path.GetFileName(path),
                 UiStrings.UnknownFileSize,
-                MainWindow.FormatBytes(CloudHydrationPolicy.MaxDownloadBytes)),
+                PreviewMetadataFormatter.FormatBytes(CloudHydrationPolicy.MaxDownloadBytes)),
             UiStrings.DownloadForPreview, token);
 
     public Task<bool> ConfirmDeleteAsync(string path, CancellationToken token)

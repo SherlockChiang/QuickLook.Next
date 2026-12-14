@@ -18,14 +18,9 @@ internal sealed class PreviewKeyboardRouter(
     ShellNavigationController shellNavigation,
     Func<bool> isPreviewActiveForClose,
     Func<bool> isImagePreviewActive,
-    Func<PdfPreviewPresenter?> getPdfPresenter,
-    Func<ListingPreviewPresenter?> getListingPresenter,
+    PdfPreviewPresenter pdfPresenter,
+    ListingPreviewPresenter listingPresenter,
     Action queueCloseIntent,
-    FrameworkElement TextPreviewContainer,
-    FrameworkElement TextSearchBar,
-    FrameworkElement PdfScrollViewer,
-    FrameworkElement PdfSearchBar,
-    FrameworkElement PdfSearchBox,
     FrameworkElement ListingPanel)
 {
     private bool _keyboardCloseQueued;
@@ -44,9 +39,9 @@ internal sealed class PreviewKeyboardRouter(
                 isPreviewActiveForClose(),
                 dialogs.IsOpen,
                 modifierDown,
-                TextSearchBar.Visibility == Visibility.Visible,
-                PdfSearchBar.Visibility == Visibility.Visible,
-                PdfScrollViewer.Visibility == Visibility.Visible,
+                search.TextSearchOpen,
+                search.PdfSearchOpen,
+                search.PdfPreviewVisible,
                 isImagePreviewActive(),
                 focusedEditor)
             && TryHandleNavigation(e.Key, modifierDown))
@@ -68,11 +63,11 @@ internal sealed class PreviewKeyboardRouter(
             shiftDown,
             modifierDown,
             FocusedControlUsesSpace: focusedElement is Control,
-            FocusedPdfSearchBox: ReferenceEquals(focusedElement, PdfSearchBox),
-            TextPreviewVisible: TextPreviewContainer.Visibility == Visibility.Visible,
-            TextSearchOpen: TextSearchBar.Visibility == Visibility.Visible,
-            PdfPreviewVisible: PdfScrollViewer.Visibility == Visibility.Visible,
-            PdfSearchOpen: PdfSearchBar.Visibility == Visibility.Visible,
+            FocusedPdfSearchBox: search.IsPdfSearchBox(focusedElement),
+            TextPreviewVisible: search.TextPreviewVisible,
+            TextSearchOpen: search.TextSearchOpen,
+            PdfPreviewVisible: search.PdfPreviewVisible,
+            PdfSearchOpen: search.PdfSearchOpen,
             ListingVisible: ListingPanel.Visibility == Visibility.Visible,
             CanSpaceClose: ShouldHandleSpaceAsClose());
 
@@ -126,7 +121,7 @@ internal sealed class PreviewKeyboardRouter(
                 }
                 break;
             case PreviewKeyCommand.FocusListingFilter:
-                getListingPresenter()?.FocusFilter();
+                listingPresenter.FocusFilter();
                 e.Handled = true;
                 return;
         }
@@ -147,7 +142,7 @@ internal sealed class PreviewKeyboardRouter(
             || IsVirtualKeyDown(VirtualKey.Control)
             || IsVirtualKeyDown(VirtualKey.Menu);
         PreviewNavigationAction action = PreviewNavigationPolicy.Resolve(
-            pdfVisible: PdfScrollViewer.Visibility == Visibility.Visible,
+            pdfVisible: search.PdfPreviewVisible,
             imageVisible: false,
             modifierDown,
             ToNavigationKey(e.Key));
@@ -160,11 +155,11 @@ internal sealed class PreviewKeyboardRouter(
         PreviewNavigationKey navigationKey = ToNavigationKey(key);
         if (navigationKey == PreviewNavigationKey.Other || !isPreviewActiveForClose() || dialogs.IsOpen)
             return false;
-        if (TextSearchBar.Visibility == Visibility.Visible || PdfSearchBar.Visibility == Visibility.Visible)
+        if (search.TextSearchOpen || search.PdfSearchOpen)
             return false;
 
         return TryExecuteNavigation(PreviewNavigationPolicy.Resolve(
-            PdfScrollViewer.Visibility == Visibility.Visible,
+            search.PdfPreviewVisible,
             isImagePreviewActive(),
             modifierDown,
             navigationKey,
@@ -176,9 +171,9 @@ internal sealed class PreviewKeyboardRouter(
         switch (action)
         {
             case PreviewNavigationAction.PreviousPdfPage:
-                return getPdfPresenter()?.GoToPreviousPage() == true;
+                return pdfPresenter.GoToPreviousPage();
             case PreviewNavigationAction.NextPdfPage:
-                return getPdfPresenter()?.GoToNextPage() == true;
+                return pdfPresenter.GoToNextPage();
             case PreviewNavigationAction.PreviousImage:
                 _ = shellNavigation.NavigateAsync(-1, imagesOnly: true);
                 return true;
@@ -201,10 +196,10 @@ internal sealed class PreviewKeyboardRouter(
         switch (PreviewKeyboardPolicy.ResolveEscape(
             isPreviewActiveForClose(),
             dialogs.IsOpen,
-            TextPreviewContainer.Visibility == Visibility.Visible,
-            TextSearchBar.Visibility == Visibility.Visible,
-            PdfScrollViewer.Visibility == Visibility.Visible,
-            PdfSearchBar.Visibility == Visibility.Visible,
+            search.TextPreviewVisible,
+            search.TextSearchOpen,
+            search.PdfPreviewVisible,
+            search.PdfSearchOpen,
             FocusManager.GetFocusedElement() is TextBox or PasswordBox or AutoSuggestBox))
         {
             case PreviewEscapeAction.CloseTextSearch:

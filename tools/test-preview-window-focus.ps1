@@ -171,10 +171,17 @@ if ($mainWindow.Length -gt 0 -and $reveal.Length -gt 0 -and $trayShell.Length -g
         "Visible content resize must raise without activating the preview."
     Require-Pattern $mainWindow 'PreviewWindowPolicy\.ParseLevel\(AppSettings\.Current\.PreviewWindowLevel\)' `
         "MainWindow must supply the validated window-level policy to PreviewWindowController."
-    Require-Pattern $mainWindow 'Activated \+= _reveal\.OnWindowActivated;' `
-        "MainWindow must route window activation notifications to PreviewRevealController."
-    Require-Pattern $reveal 'OnWindowActivated[\s\S]*DispatcherQueuePriority\.Low[\s\S]*PreviewWindowPolicy\.ShouldCloseAfterDeactivation' `
-        "Focus-loss close must be confirmed after transient activation changes settle."
+    $focusLoss = Read-RequiredFile "src/QuickLook.Next.App/PreviewFocusLossController.cs"
+    Require-Pattern $mainWindow 'new PreviewFocusLossController\(\s*_previewSession,\s*action => DispatcherQueue\.TryEnqueue\(DispatcherQueuePriority\.Low, \(\) => action\(\)\),' `
+        "Focus-loss checks must run at low priority on the preview dispatcher."
+    Require-Pattern $mainWindow '\(\) => new PreviewFocusState\(\s*AppSettings\.Current\.ClosePreviewOnFocusLoss, _reveal\.IsVisible,\s*_dialogs\.IsOpen, _trayShell\.IsSettingsWindowOpen\),\s*QueueCloseIntent\);' `
+        "Focus-loss checks must read current visibility, dialogs and settings at confirmation time."
+    Require-Pattern $mainWindow 'Activated \+= [^\r\n]*focusLoss\.OnActivationChanged\(args\.WindowActivationState != WindowActivationState\.Deactivated\)' `
+        "Window activation and deactivation must both reach the focus-loss controller."
+    Require-Pattern $focusLoss 'enqueueLowPriority\(\(\) => ConfirmFocusLoss\(generation\)\)[\s\S]*?session\.Generation != generation[\s\S]*?readState\(\)[\s\S]*?PreviewWindowPolicy\.ShouldCloseAfterDeactivation\([\s\S]*?queueCloseIntent\(\);' `
+        "Focus-loss close must be confirmed for the same preview after transient activation changes settle."
+    Require-Pattern $mainWindow 'ClosePreviewAsync\(ResetPreview,\s*HidePreviewWindow\)[\s\S]*?void HidePreviewWindow\(\)\s*\{\s*_previewDisplayTracker\.Stop\(\);\s*_switchDebouncer\.Cancel\(\);\s*_reveal\.HideWindow\(\);' `
+        "Hiding a preview must stop display tracking and cancel pending Explorer switches first."
     Require-Pattern $trayShell 'windowController\.ApplyConfiguredLevel\(isPreviewVisible\(\)\)' `
         "Window-level setting changes must apply immediately to a visible preview."
 }

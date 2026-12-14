@@ -64,4 +64,17 @@ public sealed class PreviewWindowPolicyTests
         bool alreadyHidden,
         bool expected)
         => Assert.Equal(expected, PreviewWindowPolicy.ShouldHideForResize(revealPending, visible, alreadyHidden));
+
+    [Theory]
+    [InlineData(true, false, true)]
+    [InlineData(true, true, false)]
+    [InlineData(false, false, false)]
+    [InlineData(false, true, false)]
+    public void CanReuseWindow_requires_visible_non_hidden_window(
+        bool isVisible,
+        bool isTemporarilyHidden,
+        bool expected)
+        => Assert.Equal(
+            expected,
+            PreviewWindowPolicy.CanReuseWindow(isVisible, isTemporarilyHidden));
 }

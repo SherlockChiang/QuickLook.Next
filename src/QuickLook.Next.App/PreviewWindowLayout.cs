@@ -12,6 +12,15 @@ internal sealed class PreviewWindowLayout(
     Window window, FrameworkElement root, FrameworkElement titleBar,
     PreviewWindowController controller, Func<bool> isVisible, Func<bool> isPending)
 {
+    private const double MaxTextWindowWidth = 1440;
+    private const double MaxTextWindowHeight = 1000;
+
+    public (double Width, double Height) GetMaxTextContentSize()
+        => GetMaxContentSize(MaxTextWindowWidth, MaxTextWindowHeight);
+
+    public void ResizeForTextContent(double width, double height, bool raiseWindow = true)
+        => ResizeWindowForContent(width, height, MaxTextWindowWidth, MaxTextWindowHeight, raiseWindow);
+
     public bool IsFullscreen { get; private set; }
     public bool IsTemporarilyHidden { get; private set; }
 

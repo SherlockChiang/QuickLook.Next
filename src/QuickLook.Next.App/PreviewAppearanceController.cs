@@ -55,7 +55,7 @@ internal sealed class PreviewAppearanceController(
         ApplyImageLetterboxBackgrounds();
     }
 
-    public void ApplyAccessibilityVisuals()
+    private void ApplyAccessibilityVisuals()
     {
         TrySetBackdrop();
         ApplyImageLetterboxBackgrounds();
@@ -63,7 +63,7 @@ internal sealed class PreviewAppearanceController(
         refreshPresenters();
     }
 
-    public void TrySetBackdrop()
+    private void TrySetBackdrop()
     {
         try
         {
@@ -75,7 +75,7 @@ internal sealed class PreviewAppearanceController(
         }
     }
 
-    public void ApplyImageLetterboxBackgrounds()
+    private void ApplyImageLetterboxBackgrounds()
     {
         Brush? background = null;
         try
@@ -98,7 +98,7 @@ internal sealed class PreviewAppearanceController(
         AnimatedImagePreviewRoot.Background = background;
     }
 
-    public void UpdateTitleBarColors()
+    private void UpdateTitleBarColors()
     {
         try
         {

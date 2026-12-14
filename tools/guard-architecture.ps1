@@ -3083,27 +3083,37 @@ if ((Test-Path $englishResources) -and (Test-Path $chineseResources)) {
 
     $mainWindowCode = Join-Path $Root "src\QuickLook.Next.App\MainWindow.xaml.cs"
     $revealControllerCode = Join-Path $Root "src\QuickLook.Next.App\PreviewRevealController.cs"
+    $revealViewCode = Join-Path $Root "src\QuickLook.Next.App\PreviewRevealView.cs"
     $revealPolicyCode = Join-Path $Root "src\QuickLook.Next.App\PreviewRevealPolicy.cs"
-    if ((Test-Path $mainWindowCode) -and (Test-Path $revealControllerCode) -and (Test-Path $revealPolicyCode)) {
+    if ((Test-Path $mainWindowCode) -and (Test-Path $revealControllerCode) -and (Test-Path $revealViewCode) -and (Test-Path $revealPolicyCode)) {
         $mainWindowCodeText = Get-Content -LiteralPath $mainWindowCode -Raw
         $revealControllerText = Get-Content -LiteralPath $revealControllerCode -Raw
+        $revealViewText = Get-Content -LiteralPath $revealViewCode -Raw
         $revealPolicyText = Get-Content -LiteralPath $revealPolicyCode -Raw
-        if ($mainWindowCodeText -notmatch '_reveal\s*=\s*new\s+PreviewRevealController\(' -or
-            $mainWindowCodeText -notmatch '_reveal\?\.AnnounceLifecycle\(' -or
-            $revealControllerText -notmatch 'void AnnounceLifecycle\(' -or
-            $revealControllerText -notmatch 'RaiseNotificationEvent\(' -or
-            $revealControllerText -notmatch '"preview\.lifecycle"' -or
-            $revealControllerText -notmatch 'AutomationNotificationKind\.Other' -or
-            $revealControllerText -notmatch 'AutomationNotificationKind\.ActionCompleted' -or
-            $revealControllerText -notmatch 'AutomationNotificationKind\.ActionAborted' -or
-            $revealControllerText -notmatch 'Session\.Generation != generation' -or
-            $revealControllerText -notmatch 'PreviewRevealPolicy\.ResolveAnnouncement\(' -or
-            $revealControllerText -notmatch 'AnnounceLifecycle\(\s*ErrorText,' -or
-            $revealControllerText -notmatch 'AnnounceLifecycle\(\s*PreviewContentHost,' -or
-            $revealControllerText -notmatch 'AutomationNotificationProcessing\.ImportantMostRecent' -or
+        if ($mainWindowCodeText -notmatch '_revealView\s*=\s*new\s+PreviewRevealView\(\s*_previewSession,' -or
+            $mainWindowCodeText -notmatch '_reveal\s*=\s*new\s+PreviewRevealController\([^;]*_revealView,' -or
+            $mainWindowCodeText -notmatch 'new PreviewSearchController\([^;]*_revealView\.AnnounceLifecycle' -or
+            $mainWindowCodeText -notmatch 'new PreviewSurfaceReceiver\([\s\S]{0,550}?TryShowErrorPreview,\s*_revealView\.AnnounceLifecycle\);' -or
+            $revealControllerText -notmatch 'if \(CanReuseWindow\)\s*\{[^{}]*view\.AnnounceLoading\(\);' -or
+            $revealControllerText -notmatch 'ShowWindow\(\s*activate: PreviewRevealPolicy\.ShouldActivateLoadingShell[^;]*;\s*view\.AnnounceLoading\(\);' -or
+            $revealControllerText -notmatch 'view\.ShowContent\(finalContent\);' -or
+            $revealViewText -notmatch 'AnnounceLoading\(\)\s*\{\s*AnnounceLifecycle\(\s*LoadingRing,' -or
+            $revealViewText -notmatch 'void AnnounceLifecycle\(' -or
+            $revealViewText -notmatch 'RaiseNotificationEvent\(' -or
+            $revealViewText -notmatch '"preview\.lifecycle"' -or
+            $revealViewText -notmatch 'AutomationNotificationKind\.Other' -or
+            $revealViewText -notmatch 'AutomationNotificationKind\.ActionCompleted' -or
+            $revealViewText -notmatch 'AutomationNotificationKind\.ActionAborted' -or
+            $revealViewText -notmatch 'session\.Generation != generation' -or
+            $revealViewText -notmatch 'PreviewRevealPolicy\.ResolveAnnouncement\(' -or
+            $revealViewText -notmatch 'AnnounceLifecycle\(\s*ErrorText,' -or
+            $revealViewText -notmatch 'AnnounceLifecycle\(\s*PreviewContentHost,' -or
+            $revealViewText -notmatch 'AutomationNotificationProcessing\.ImportantMostRecent' -or
             $revealPolicyText -notmatch 'PreviewRevealAnnouncement ResolveAnnouncement\(') {
             Add-Failure "Preview loading, success, and failure must raise explicit accessibility notifications"
         }
+    } else {
+        Add-Failure "Missing preview lifecycle source for accessibility checks"
     }
 }
 

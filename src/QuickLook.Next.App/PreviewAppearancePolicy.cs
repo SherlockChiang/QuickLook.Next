@@ -20,4 +20,7 @@ internal static class PreviewAppearancePolicy
 
     public static string ResolveLetterboxBrushKey(bool prefersReducedTransparency)
         => prefersReducedTransparency ? "PreviewSurfaceBrush" : "PreviewHeroSurfaceBrush";
+
+    public static string ResolveTrayIconFileName(bool isLightTheme)
+        => isLightTheme ? "QuickLookNextLight.ico" : "QuickLookNextDark.ico";
 }

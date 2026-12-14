@@ -11,16 +11,12 @@ internal sealed class PreviewTrayShellController(
     PreviewWindowController windowController,
     NativeBridge native,
     Func<bool> isPreviewVisible,
-    Func<bool> prefersReducedMotion,
     Action showPreview,
     Action<string> setStatus,
     Action stopDisplayTracker,
-    Action disposeKeyboardHook,
-    Action stopHosts,
-    Action updateAnimationPlaybackButton,
-    Action<NativeIntent> onNativeIntent,
-    Func<AnimatedImagePreviewPresenter?> getAnimatedPresenter,
-    Func<TextPreviewPresenter?> getTextPresenter)
+    Action stopPreviewServices,
+    Action applyPreviewSettings,
+    Action<NativeIntent> onNativeIntent)
 {
     private TrayIconManager? _trayIcon;
     private SettingsWindow? _settingsWindow;
@@ -39,7 +35,7 @@ internal sealed class PreviewTrayShellController(
         _trayIcon.Ensure();
     }
 
-    public void ShowSettingsWindow()
+    private void ShowSettingsWindow()
     {
         if (_settingsWindow is null)
         {
@@ -57,7 +53,7 @@ internal sealed class PreviewTrayShellController(
         _settingsWindow.Activate();
     }
 
-    public bool RetryNativeHook()
+    private bool RetryNativeHook()
     {
         try
         {
@@ -74,17 +70,11 @@ internal sealed class PreviewTrayShellController(
         }
     }
 
-    public void OnSettingsChanged()
+    private void OnSettingsChanged()
     {
         RefreshTrayIcon();
         windowController.ApplyConfiguredLevel(isPreviewVisible());
-        if (prefersReducedMotion())
-            getAnimatedPresenter()?.PausePlayback();
-        updateAnimationPlaybackButton();
-        getTextPresenter()?.ApplyTextPreferences(
-            AppSettings.Current.TextWrapping,
-            AppSettings.Current.TextSize,
-            AppSettings.Current.TextLineNumbers);
+        applyPreviewSettings();
     }
 
     public void RemoveTrayIcon()
@@ -103,17 +93,12 @@ internal sealed class PreviewTrayShellController(
     public void RefreshTrayIcon()
         => _trayIcon?.Refresh();
 
-    public void ShowTrayBalloon(string title, string message)
-        => _trayIcon?.ShowBalloon(title, message);
-
     public void ExitApp()
     {
         stopDisplayTracker();
         RemoveTrayIcon();
         _settingsWindow?.Close();
-        disposeKeyboardHook();
-        native.Stop();
-        stopHosts();
+        stopPreviewServices();
         try { Application.Current.Exit(); }
         catch (Exception ex) { DiagLog.Write("App", "graceful exit failed: " + ex); }
     }
@@ -134,12 +119,12 @@ internal sealed class PreviewTrayShellController(
         }
     }
 
-    public string ResolveAppIconPath()
+    private string ResolveAppIconPath()
         => System.IO.Path.Combine(AppContext.BaseDirectory, "Assets", "QuickLookNext.ico");
 
-    public string ResolveTrayIconPath()
+    private string ResolveTrayIconPath()
         => System.IO.Path.Combine(
             AppContext.BaseDirectory,
             "Assets",
-            PreviewRevealPolicy.ResolveTrayIconFileName(RootGrid.ActualTheme == ElementTheme.Light));
+            PreviewAppearancePolicy.ResolveTrayIconFileName(RootGrid.ActualTheme == ElementTheme.Light));
 }

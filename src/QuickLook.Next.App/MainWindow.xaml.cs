@@ -1,6 +1,7 @@
 using System.IO;
 using System.Diagnostics;
 using Microsoft.UI.Composition;
+using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Automation.Peers;
@@ -20,8 +21,6 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
     private const double MaxImageWindowHeight = 900;
     private const double MaxPdfWindowWidth = 1040;
     private const double MaxPdfWindowHeight = 900;
-    private const double MaxTextWindowWidth = 1440;
-    private const double MaxTextWindowHeight = 1000;
     private const double MinRasterChromeContentWidth = 760;
     private const int SwitchDebounceMs = 30;
     private const int DuplicateOpenCloseGuardMs = 750;
@@ -36,9 +35,9 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
     private readonly PreviewWindowController _windowController;
     private readonly PreviewDisplayTracker _previewDisplayTracker;
     private readonly TitleBarInsetController _titleBarInsetController;
-    private TextPreviewPresenter? _textPresenter;
+    private readonly TextPreviewPresenter _textPresenter;
     private TablePreviewPresenter? _tablePresenter;
-    private ListingPreviewPresenter? _listingPresenter;
+    private readonly ListingPreviewPresenter _listingPresenter;
     private OfficePreviewPresenter? _officePresenter;
     private RasterPreviewPresenter? _rasterPresenter;
     private AnimatedImagePreviewPresenter? _animatedImagePresenter;
@@ -46,8 +45,7 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
     private readonly PreviewInfoRailPresenter _infoRail;
     private ImageSidecarController? _imageSidecarController;
     private ExifPreviewPresenter? _exifPresenter;
-    private PdfPreviewPresenter? _pdfPresenter;
-    private readonly PdfTextController _pdfTextController;
+    private readonly PdfPreviewPresenter _pdfPresenter;
     private MediaPreviewPresenter? _mediaPresenter;
     private Compositor? _compositor;
     private RasterHostSupervisor? _supervisor;
@@ -74,10 +72,10 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
     private readonly PreviewFileActions _files;
     private readonly PreviewErrorController _errors;
     private readonly DuplicateOpenCloseGuard _duplicateOpenCloseGuard = new(DuplicateOpenCloseGuardMs);
-    private PreviewLifecycleTiming? _previewTiming => _previewCoordinator.Timing;
     private readonly PreviewAppearanceController _appearance;
     private readonly PreviewChildResourceLoader _childResources;
     private readonly PreviewSurfaceReceiver _surfaceReceiver;
+    private readonly PreviewRevealView _revealView;
     private readonly PreviewRevealController _reveal;
     private readonly PreviewKeyboardRouter _keyboard;
     private readonly PreviewTrayShellController _trayShell;
@@ -97,32 +95,8 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
         _switchDebouncer = new SwitchIntentDebouncer<(NativeIntent Intent, long ReceivedAt)>(
             SwitchDebounceMs,
             action => DispatcherQueue.TryEnqueue(() => action()));
-        _pdfTextController = new PdfTextController(LoadPdfTextDocumentAsync);
-        _search = new PreviewSearchController(
-            _previewSession,
-            _pdfTextController,
-            () => _textPresenter,
-            () => _pdfPresenter,
-            (element, message, kind, processing) => _reveal?.AnnounceLifecycle(element, message, kind, processing),
-            TextPreviewContainer,
-            TextSearchBar,
-            TextSearchBox,
-            TextSearchCountText,
-            TextSearchPreviousButton,
-            TextSearchNextButton,
-            MarkdownListView,
-            TextListView,
-            TextPreviewBlock,
-            PdfScrollViewer,
-            PdfSearchBar,
-            PdfSearchBox,
-            PdfSearchCountText,
-            PdfSearchPreviousButton,
-            PdfSearchNextButton,
-            PdfSearchProgressRing,
-            PdfSearchStatusText,
-            PdfCopyPageTextButton);
-        _presentation = new PreviewPresentationController(_previewCoordinator, _pdfTextController);
+        var pdfTextController = new PdfTextController(LoadPdfTextDocumentAsync);
+        _presentation = new PreviewPresentationController(_previewCoordinator, pdfTextController);
         _errors = new PreviewErrorController(_previewCoordinator);
         _dialogs = new PreviewDialogs(RootGrid);
         _cloudPreview = new CloudPreviewController(
@@ -139,7 +113,6 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
         ToolTipService.SetToolTip(TextSearchPreviousButton, UiStrings.TextSearchPreviousMatch);
         ToolTipService.SetToolTip(TextSearchNextButton, UiStrings.TextSearchNextMatch);
         ToolTipService.SetToolTip(TextSearchCloseButton, UiStrings.TextSearchClose);
-        _search.ApplyTextSearchState(default);
         PdfSearchBox.PlaceholderText = UiStrings.PdfSearchPlaceholder;
         AutomationProperties.SetName(PdfSearchBox, UiStrings.PdfSearchAccessibleName);
         AutomationProperties.SetName(PdfSearchPreviousButton, UiStrings.PdfSearchPreviousMatch);
@@ -153,7 +126,6 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
         ErrorCopyDiagnosticsText.Text = UiStrings.CopyDiagnostics;
         AutomationProperties.SetName(ErrorCopyDiagnosticsButton, UiStrings.CopyDiagnostics);
         ToolTipService.SetToolTip(ErrorCopyDiagnosticsButton, UiStrings.CopyDiagnostics);
-        _search.ApplyPdfSearchState(_pdfTextController.State);
         ListingFilterBox.PlaceholderText = UiStrings.ListingFilterPlaceholder;
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(ListingFilterBox, UiStrings.ListingFilterAccessibleName);
         _thumbnailScheduler = new NativeThumbnailScheduler(_native);
@@ -327,7 +299,15 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
             DispatcherQueue,
             () => _compositor,
             () => _supervisor);
-        _pdfPresenter.CurrentPageChanged += _ => _search.ApplyPdfSearchState(_pdfTextController.State);
+        _revealView = new PreviewRevealView(
+            _previewSession, _appearance, PreviewContentHost, ErrorPanel, ErrorText, LoadingRing, StatusText);
+        _search = new PreviewSearchController(
+            _previewSession, pdfTextController, _textPresenter, _pdfPresenter,
+            _revealView.AnnounceLifecycle,
+            new(TextSearchBar, TextSearchBox, TextSearchCountText, TextSearchPreviousButton, TextSearchNextButton),
+            new(PdfSearchBar, PdfSearchBox, PdfSearchCountText, PdfSearchPreviousButton, PdfSearchNextButton),
+            PdfSearchProgressRing, PdfSearchStatusText, PdfCopyPageTextButton);
+        _search.Attach();
         _mediaPresenter = new MediaPreviewPresenter(MediaPreviewElement);
         _mediaPresenter.MediaFailed += OnMediaPreviewFailed;
         _surfaceReceiver = new PreviewSurfaceReceiver(
@@ -345,7 +325,7 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
             StatusText,
             PreviewContentHost,
             TryShowErrorPreview,
-            (element, message, kind, processing) => _reveal?.AnnounceLifecycle(element, message, kind, processing));
+            _revealView.AnnounceLifecycle);
         _listingPresenter = new ListingPreviewPresenter(
             ListingTitle,
             ListingSummary,
@@ -363,36 +343,9 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
             _childResources.PreviewListingItemAsync,
             _childResources.LoadListingIconAsync);
         _reveal = new PreviewRevealController(
-            DispatcherQueue,
-            _previewCoordinator,
-            _native,
-            _windowController,
-            _layout,
-            _duplicateOpenCloseGuard,
-            _previewDisplayTracker,
-            _switchDebouncer,
-            _shellNavigation,
-            _dialogs,
-            () => _trayShell?.IsSettingsWindowOpen == true,
-            () => _textPresenter,
-            () => PrefersReducedMotion,
-            () =>
-            {
-                EnsureCompositor();
-                return _compositor;
-            },
-            SetBackgroundEfficiency,
-            () => _keyboard?.ResetCloseQueue(),
-            () => _ = HandleNativeIntentSafelyAsync(new NativeIntent(PreviewIntent.Close, [])),
-            TryShowErrorPreview,
-            PreviewContentHost,
-            ErrorPanel,
-            ErrorText,
-            LoadingRing,
-            TextPreviewContainer,
-            StatusText,
-            MaxTextWindowWidth,
-            MaxTextWindowHeight);
+            _previewCoordinator, _native, _windowController, _layout,
+            _duplicateOpenCloseGuard, _shellNavigation, _textPresenter, _revealView,
+            EnsureCompositor, SetBackgroundEfficiency, () => _keyboard?.ResetCloseQueue(), TryShowErrorPreview);
         _keyboard = new PreviewKeyboardRouter(
             _dialogs,
             _search,
@@ -401,18 +354,10 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
             () => _reveal.IsActiveForClose,
             () => PreviewKeyboardPolicy.IsImagePreviewActive(
                 _imageInput.Active is not null,
-                PdfScrollViewer.Visibility == Visibility.Visible,
+                _search.PdfPreviewVisible,
                 _currentProbe?.Kind,
                 ShellNavigationController.IsImagePath(_previewSession.ActivePath)),
-            () => _pdfPresenter,
-            () => _listingPresenter,
-            () => _ = HandleNativeIntentSafelyAsync(new NativeIntent(PreviewIntent.Close, [])),
-            TextPreviewContainer,
-            TextSearchBar,
-            PdfScrollViewer,
-            PdfSearchBar,
-            PdfSearchBox,
-            ListingPanel);
+            _pdfPresenter, _listingPresenter, QueueCloseIntent, ListingPanel);
         _trayShell = new PreviewTrayShellController(
             RootGrid,
             () => WinRT.Interop.WindowNative.GetWindowHandle(this),
@@ -420,21 +365,12 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
             _windowController,
             _native,
             () => _reveal.IsVisible,
-            () => PrefersReducedMotion,
             () => _reveal.ShowWindow(activate: true),
             message => StatusText.Text = message,
             _previewDisplayTracker.Stop,
-            () => _previewKeyboardHook?.Dispose(),
-            () =>
-            {
-                _supervisor?.Stop();
-                _parserSupervisor?.Stop();
-                _shellBroker?.Stop();
-            },
-            UpdateImageAnimationPlaybackButton,
-            OnNativeIntent,
-            () => _animatedImagePresenter,
-            () => _textPresenter);
+            StopPreviewServices,
+            ApplyPreviewSettings,
+            OnNativeIntent);
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(AppTitleBar);
         _titleBarInsetController = new TitleBarInsetController(this, AppTitleBar);
@@ -463,7 +399,14 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
             args.Cancel = true;
             _ = ClosePreviewImmediatelyAsync();
         };
-        Activated += _reveal.OnWindowActivated;
+        var focusLoss = new PreviewFocusLossController(
+            _previewSession,
+            action => DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () => action()),
+            () => new PreviewFocusState(
+                AppSettings.Current.ClosePreviewOnFocusLoss, _reveal.IsVisible,
+                _dialogs.IsOpen, _trayShell.IsSettingsWindowOpen),
+            QueueCloseIntent);
+        Activated += (_, args) => focusLoss.OnActivationChanged(args.WindowActivationState != WindowActivationState.Deactivated);
         _layout.GetAppWindow().Changed += (_, args) =>
         {
             if (args.DidPositionChange && !_lifetimeCts.IsCancellationRequested)
@@ -487,16 +430,35 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
             _hdrDisplayCapability.Dispose();
             _lifetimeCts.Cancel();
             _uiWatchdog?.Dispose();
-            _previewKeyboardHook?.Dispose();
-            _native.Stop();
             _trayShell.RemoveTrayIcon();
-            _supervisor?.Stop();
-            _parserSupervisor?.Stop();
-            _shellBroker?.Stop();
+            StopPreviewServices();
         };
 
         _listingPresenter.UpdateSortHeaders();
     }
+
+    private void StopPreviewServices()
+    {
+        _previewKeyboardHook?.Dispose();
+        _native.Stop();
+        _supervisor?.Stop();
+        _parserSupervisor?.Stop();
+        _shellBroker?.Stop();
+    }
+
+    private void ApplyPreviewSettings()
+    {
+        if (PrefersReducedMotion)
+            _animatedImagePresenter?.PausePlayback();
+        UpdateImageAnimationPlaybackButton();
+        _textPresenter.ApplyTextPreferences(
+            AppSettings.Current.TextWrapping,
+            AppSettings.Current.TextSize,
+            AppSettings.Current.TextLineNumbers);
+    }
+
+    private void QueueCloseIntent()
+        => _ = HandleNativeIntentSafelyAsync(new NativeIntent(PreviewIntent.Close, []));
 
     public async Task StartBackgroundAsync()
     {
@@ -587,7 +549,14 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
     {
         _reveal.CancelFrameCallbacks();
         _duplicateOpenCloseGuard.Clear();
-        await _previewCoordinator.ClosePreviewAsync(ResetPreview, _reveal.HideWindow);
+        await _previewCoordinator.ClosePreviewAsync(ResetPreview, HidePreviewWindow);
+    }
+
+    private void HidePreviewWindow()
+    {
+        _previewDisplayTracker.Stop();
+        _switchDebouncer.Cancel();
+        _reveal.HideWindow();
     }
 
     private RasterHostSupervisor EnsureRasterSupervisor()
@@ -908,7 +877,7 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
     private void OnPreviewDisplayChanged(nint explorerWindow)
     {
         RefreshHdrDisplayCapability();
-        if (_reveal.IsVisible && !_layout.IsTemporarilyHidden)
+        if (_reveal.CanReuseWindow)
             _windowController.RaiseForExplorerMove(explorerWindow);
     }
 
@@ -949,7 +918,7 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
                 UiStrings.CloudMetadataPreviewFormat,
                 fileName,
                 UiStrings.LocalizePreviewKind(probe.Kind),
-                FormatBytes(probe.Size),
+                PreviewMetadataFormatter.FormatBytes(probe.Size),
                 modified,
                 status),
             TextFormat = "plain",
@@ -973,7 +942,7 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
         PreviewKindPillText.Text = UiStrings.ErrorKind;
         ErrorActionsPanel.Visibility = Visibility.Visible;
         ErrorRetryButton.Visibility = failure.CanRetry ? Visibility.Visible : Visibility.Collapsed;
-        _layout.ResizeWindowForContent(520, 352, MaxTextWindowWidth, MaxTextWindowHeight);
+        _layout.ResizeForTextContent(520, 352);
         StatusText.Text = UiStrings.Format(UiStrings.Get("PreviewErrorStatusFormat"), ErrorText.Text);
         _reveal.Reveal(activate: false);
         DispatcherQueue.TryEnqueue(() =>
@@ -1089,7 +1058,7 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
         UpdatePreviewChrome(ready);
         _panelController.ShowPdf();
         _rasterPresenter?.Clear();
-        PdfPreviewResult result = _pdfPresenter!.Render(requestId, ready, _layout.GetMaxContentSize(MaxPdfWindowWidth, MaxPdfWindowHeight));
+        PdfPreviewResult result = _pdfPresenter.Render(requestId, ready, _layout.GetMaxContentSize(MaxPdfWindowWidth, MaxPdfWindowHeight));
         _layout.ResizeWindowForContent(result.Width, result.Height, MaxPdfWindowWidth, MaxPdfWindowHeight);
         return result.Status;
     }
@@ -1102,16 +1071,16 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
 
         bool wrap = TextWrappingPolicy.ShouldWrap(AppSettings.Current.TextWrapping, ready.TextFormat, ready.Markdown is not null);
         _reveal.MarkPhase(_previewSession.Generation, "text-render-start", $"chars={ready.TextContent?.Length ?? 0}");
-        TextPreviewResult result = _textPresenter!.Render(
+        TextPreviewResult result = _textPresenter.Render(
             ready,
-            _layout.GetMaxContentSize(MaxTextWindowWidth, MaxTextWindowHeight),
+            _layout.GetMaxTextContentSize(),
             wrap,
             AppSettings.Current.TextSize,
             AppSettings.Current.TextLineNumbers,
             _previewSession.ShouldFocusContent());
         _reveal.MarkPhase(_previewSession.Generation, "text-render-scheduled", $"status={result.Status}");
         _heroPresenter.StartLoad(ready);
-        _layout.ResizeWindowForContent(result.Width, result.Height, MaxTextWindowWidth, MaxTextWindowHeight);
+        _layout.ResizeForTextContent(result.Width, result.Height);
         return result.Status;
     }
 
@@ -1121,8 +1090,8 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
         _panelController.ShowTable();
         _rasterPresenter?.Clear();
 
-        TablePreviewResult result = _tablePresenter!.Render(ready, _layout.GetMaxContentSize(MaxTextWindowWidth, MaxTextWindowHeight));
-        _layout.ResizeWindowForContent(result.Width, result.Height, MaxTextWindowWidth, MaxTextWindowHeight);
+        TablePreviewResult result = _tablePresenter!.Render(ready, _layout.GetMaxTextContentSize());
+        _layout.ResizeForTextContent(result.Width, result.Height);
         return result.Status;
     }
 
@@ -1132,8 +1101,8 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
         _panelController.ShowOffice();
         _rasterPresenter?.Clear();
 
-        OfficePreviewResult result = _officePresenter!.Render(ready, _layout.GetMaxContentSize(MaxTextWindowWidth, MaxTextWindowHeight));
-        _layout.ResizeWindowForContent(result.Width, result.Height, MaxTextWindowWidth, MaxTextWindowHeight);
+        OfficePreviewResult result = _officePresenter!.Render(ready, _layout.GetMaxTextContentSize());
+        _layout.ResizeForTextContent(result.Width, result.Height);
         return result.Status;
     }
 
@@ -1154,10 +1123,10 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
         _panelController.ShowListing();
         _rasterPresenter?.Clear();
 
-        ListingPreviewResult result = _listingPresenter!.Render(ready, _layout.GetMaxContentSize(MaxTextWindowWidth, MaxTextWindowHeight));
+        ListingPreviewResult result = _listingPresenter.Render(ready, _layout.GetMaxTextContentSize());
         _heroPresenter.ShowListingFallback(ready);
         _heroPresenter.StartLoad(ready);
-        _layout.ResizeWindowForContent(result.Width, result.Height, MaxTextWindowWidth, MaxTextWindowHeight);
+        _layout.ResizeForTextContent(result.Width, result.Height);
         return result.Status;
     }
 
@@ -1185,7 +1154,7 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
         _imageWaveformPresenter?.Clear();
         _mediaPresenter?.Clear();
         _pdfPresenter?.Clear();
-        _textPresenter?.Clear();
+        _textPresenter.Clear();
         _tablePresenter?.Clear();
         _officePresenter?.Clear();
         _listingPresenter?.Reset();
@@ -1323,7 +1292,7 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
             Clipboard.SetContent(package);
             StatusText.Text = UiStrings.DiagnosticsCopied;
             StatusBar.Visibility = Visibility.Visible;
-            _reveal.AnnounceLifecycle(
+            _revealView.AnnounceLifecycle(
                 ErrorCopyDiagnosticsButton,
                 StatusText.Text,
                 AutomationNotificationKind.ActionCompleted,
@@ -1340,9 +1309,6 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
 
     private async void OnDeletePreviewFileClick(object sender, RoutedEventArgs e)
         => await _files.DeleteAsync();
-
-    internal static string FormatBytes(long bytes)
-        => PreviewMetadataFormatter.FormatBytes(bytes);
 
     private void EnsureCompositor()
     {

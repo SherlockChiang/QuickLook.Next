@@ -1,54 +1,32 @@
 using System.Diagnostics;
-using System.Numerics;
-using Microsoft.UI.Composition;
-using Microsoft.UI.Dispatching;
-using Microsoft.UI.Xaml;
-using Microsoft.UI.Xaml.Automation.Peers;
-using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Media;
 using QuickLook.Next.Core;
 
 namespace QuickLook.Next.App;
 
 internal sealed class PreviewRevealController(
-    DispatcherQueue dispatcherQueue,
     PreviewCoordinator coordinator,
     NativeBridge native,
     PreviewWindowController windowController,
     PreviewWindowLayout layout,
     DuplicateOpenCloseGuard duplicateOpenCloseGuard,
-    PreviewDisplayTracker previewDisplayTracker,
-    SwitchIntentDebouncer<(NativeIntent Intent, long ReceivedAt)> switchDebouncer,
     ShellNavigationController shellNavigation,
-    PreviewDialogs dialogs,
-    Func<bool> isSettingsWindowOpen,
-    Func<TextPreviewPresenter?> getTextPresenter,
-    Func<bool> prefersReducedMotion,
-    Func<Compositor?> ensureCompositor,
+    TextPreviewPresenter textPresenter,
+    PreviewRevealView view,
+    Action ensureCompositor,
     Action<bool> setBackgroundEfficiency,
     Action resetKeyboardCloseQueue,
-    Action queueCloseIntent,
-    Func<PreviewSessionSnapshot, PreviewFailure, string?, bool> tryShowErrorPreview,
-    FrameworkElement PreviewContentHost,
-    FrameworkElement ErrorPanel,
-    TextBlock ErrorText,
-    ProgressRing LoadingRing,
-    FrameworkElement TextPreviewContainer,
-    TextBlock StatusText,
-    double maxTextWindowWidth,
-    double maxTextWindowHeight)
+    Func<PreviewSessionSnapshot, PreviewFailure, string?, bool> tryShowErrorPreview)
 {
     private bool _previewVisible;
     private bool _previewRevealPending;
-    private bool _previewWindowActivated;
-    private bool _focusLossCloseQueued;
     private long _loadingShellShowStarted;
 
     private PreviewSession Session => coordinator.Session;
     private PreviewLifecycleTiming? Timing => coordinator.Timing;
 
     public bool IsVisible => _previewVisible;
+    public bool CanReuseWindow => PreviewWindowPolicy.CanReuseWindow(_previewVisible, layout.IsTemporarilyHidden);
     public bool IsRevealPending => _previewRevealPending;
     public bool IsActiveForClose => _previewVisible || _previewRevealPending;
 
@@ -58,23 +36,15 @@ internal sealed class PreviewRevealController(
         DiagLog.Write("App", $"preview transition begin; visible={_previewVisible}; request={Session.CurrentRequestId}");
         native.SetPreviewVisible(true);
         _previewRevealPending = true;
-        PreviewContentHost.Opacity = 0;
-        PreviewContentHost.IsHitTestVisible = false;
-        ErrorPanel.Visibility = Visibility.Collapsed;
-        LoadingRing.Visibility = Visibility.Visible;
-        LoadingRing.IsActive = true;
+        view.BeginTransition();
     }
 
     public void ShowLoadingShell()
     {
-        if (PreviewRevealPolicy.ShouldReuseVisibleLoadingIndicator(_previewVisible, layout.IsTemporarilyHidden))
+        if (CanReuseWindow)
         {
             MarkPhase(Session.Generation, "loading-indicator-visible");
-            AnnounceLifecycle(
-                LoadingRing,
-                StatusText.Text,
-                AutomationNotificationKind.Other,
-                AutomationNotificationProcessing.MostRecent);
+            view.AnnounceLoading();
             return;
         }
 
@@ -87,23 +57,16 @@ internal sealed class PreviewRevealController(
         ShowWindow(
             activate: PreviewRevealPolicy.ShouldActivateLoadingShell(Session.Source),
             resizeToDefault: true);
-        AnnounceLifecycle(
-            LoadingRing,
-            StatusText.Text,
-            AutomationNotificationKind.Other,
-            AutomationNotificationProcessing.MostRecent);
+        view.AnnounceLoading();
         MarkPhase(Session.Generation, "loading-shell-show-requested");
         layout.EndTransition();
     }
 
     public void Reveal(bool activate, bool finalContent = true)
     {
-        bool textPreviewVisible = TextPreviewContainer.Visibility == Visibility.Visible;
-        if (getTextPresenter() is { } presenter
-            && PreviewRevealPolicy.ShouldWaitForTextContent(
-                finalContent,
-                textPreviewVisible,
-                presenter.ContentReady.IsCompletedSuccessfully))
+        bool textPreviewVisible = textPresenter.IsVisible;
+        if (PreviewRevealPolicy.ShouldWaitForTextContent(
+                finalContent, textPreviewVisible, textPresenter.ContentReady.IsCompletedSuccessfully))
         {
             _ = RevealTextWhenReadyAsync(activate, Session.Generation, Session.Token);
             return;
@@ -113,9 +76,8 @@ internal sealed class PreviewRevealController(
         DiagLog.Write("App", $"preview reveal; activate={activate}; visible={_previewVisible}; tempHidden={layout.IsTemporarilyHidden}");
         _previewRevealPending = false;
         resetKeyboardCloseQueue();
-        LoadingRing.IsActive = false;
-        LoadingRing.Visibility = Visibility.Collapsed;
-        if (PreviewRevealPolicy.ShouldShowWindowOnReveal(_previewVisible, layout.IsTemporarilyHidden))
+        view.StopLoading();
+        if (!CanReuseWindow)
         {
             ShowWindow(activate, resizeToDefault: false);
             layout.EndTransition();
@@ -125,32 +87,7 @@ internal sealed class PreviewRevealController(
             windowController.Raise(activate);
             ensureCompositor();
         }
-        FadeInContent();
-        bool isError = ErrorPanel.Visibility == Visibility.Visible;
-        switch (PreviewRevealPolicy.ResolveAnnouncement(finalContent, isError))
-        {
-            case PreviewRevealAnnouncement.Completed:
-                AnnounceLifecycle(
-                    PreviewContentHost,
-                    UiStrings.PreviewReadyAnnouncement,
-                    AutomationNotificationKind.ActionCompleted,
-                    AutomationNotificationProcessing.MostRecent);
-                break;
-            case PreviewRevealAnnouncement.Aborted:
-                AnnounceLifecycle(
-                    ErrorText,
-                    ErrorText.Text,
-                    AutomationNotificationKind.ActionAborted,
-                    AutomationNotificationProcessing.ImportantMostRecent);
-                break;
-            default:
-                AnnounceLifecycle(
-                    PreviewContentHost,
-                    StatusText.Text,
-                    AutomationNotificationKind.Other,
-                    AutomationNotificationProcessing.MostRecent);
-                break;
-        }
+        view.ShowContent(finalContent);
         MarkPhase(Session.Generation, finalContent ? "reveal-called" : "placeholder-reveal");
         if (finalContent)
         {
@@ -167,7 +104,7 @@ internal sealed class PreviewRevealController(
         windowController.SetNoActivateStyle(enabled: false);
         var appWindow = layout.GetAppWindow();
         if (!_previewVisible && resizeToDefault)
-            layout.ResizeWindowForContent(560, 340, maxTextWindowWidth, maxTextWindowHeight, raiseWindow: false);
+            layout.ResizeForTextContent(560, 340, raiseWindow: false);
         else if (openingFromHidden)
             layout.CenterPreviewWindowInCurrentDisplay(appWindow);
         bool fallbackShown = false;
@@ -191,22 +128,16 @@ internal sealed class PreviewRevealController(
         setBackgroundEfficiency(false);
         native.SetPreviewVisible(true);
         if (!_previewRevealPending)
-            PreviewContentHost.Opacity = 1;
+            view.RestoreOpacity();
     }
 
     public void HideWindow()
     {
         using var trace = DiagLog.TraceScope("App", $"window hide visible={_previewVisible}; request={Session.CurrentRequestId}", 100);
-        previewDisplayTracker.Stop();
-        switchDebouncer.Cancel();
         resetKeyboardCloseQueue();
         _previewRevealPending = false;
         layout.EndTransition();
-        LoadingRing.IsActive = false;
-        LoadingRing.Visibility = Visibility.Collapsed;
-        ErrorPanel.Visibility = Visibility.Collapsed;
-        PreviewContentHost.Opacity = 1;
-        PreviewContentHost.IsHitTestVisible = true;
+        view.Reset();
         native.SetPreviewVisible(false);
         windowController.RestoreShellFocusIfOwned(shellNavigation.TakeSourceFrame());
         try { layout.GetAppWindow().Hide(); }
@@ -215,35 +146,6 @@ internal sealed class PreviewRevealController(
         windowController.ReleaseTopmost();
         _previewVisible = false;
         setBackgroundEfficiency(true);
-    }
-
-    public void OnWindowActivated(object sender, WindowActivatedEventArgs args)
-    {
-        _previewWindowActivated = args.WindowActivationState != WindowActivationState.Deactivated;
-        if (_previewWindowActivated || _focusLossCloseQueued)
-            return;
-
-        _focusLossCloseQueued = true;
-        int generation = Session.Generation;
-        dispatcherQueue.TryEnqueue(
-            DispatcherQueuePriority.Low,
-            () =>
-            {
-                _focusLossCloseQueued = false;
-                if (Session.Generation != generation
-                    || !PreviewWindowPolicy.ShouldCloseAfterDeactivation(
-                        AppSettings.Current.ClosePreviewOnFocusLoss,
-                        _previewVisible,
-                        _previewWindowActivated,
-                        dialogs.IsOpen,
-                        isSettingsWindowOpen()))
-                {
-                    return;
-                }
-
-                DiagLog.Write("App", "preview close after confirmed focus loss");
-                queueCloseIntent();
-            });
     }
 
     public void CancelFrameCallbacks()
@@ -257,35 +159,6 @@ internal sealed class PreviewRevealController(
     {
         if (Timing is { } timing && timing.Generation == generation)
             timing.Mark(phase, detail);
-    }
-
-    public void CompleteTiming(int generation, string outcome)
-    {
-        if (Timing is { } timing && timing.Generation == generation)
-            timing.Complete(outcome);
-    }
-
-    public void AnnounceLifecycle(
-        FrameworkElement element,
-        string message,
-        AutomationNotificationKind kind,
-        AutomationNotificationProcessing processing)
-    {
-        if (string.IsNullOrWhiteSpace(message))
-            return;
-        int generation = Session.Generation;
-        dispatcherQueue.TryEnqueue(() =>
-        {
-            if (Session.Generation != generation)
-                return;
-            AutomationPeer? peer = FrameworkElementAutomationPeer.FromElement(element)
-                ?? FrameworkElementAutomationPeer.CreatePeerForElement(element);
-            peer?.RaiseNotificationEvent(
-                kind,
-                processing,
-                message,
-                "preview.lifecycle");
-        });
     }
 
     private void OnLoadingShellFirstFrame(object? sender, object e)
@@ -313,9 +186,9 @@ internal sealed class PreviewRevealController(
         try
         {
             bool ready = await PreviewContentCompletion.WaitAsync(
-                () => getTextPresenter()!.ContentReady,
+                () => textPresenter.ContentReady,
                 () => Session.IsCurrent(generation, token)
-                    && TextPreviewContainer.Visibility == Visibility.Visible,
+                    && textPresenter.IsVisible,
                 token);
             if (ready) Reveal(activate);
         }
@@ -327,26 +200,5 @@ internal sealed class PreviewRevealController(
                 && Session.TryGetActiveSnapshot(Session.ActivePath ?? "", out var session))
                 tryShowErrorPreview(session, new PreviewFailure(PreviewFailureKind.Content, true), "text-render");
         }
-    }
-
-    private void FadeInContent()
-    {
-        PreviewContentHost.Opacity = 1;
-        PreviewContentHost.IsHitTestVisible = true;
-        if (prefersReducedMotion())
-            return;
-
-        var visual = ElementCompositionPreview.GetElementVisual(PreviewContentHost);
-        var compositor = visual.Compositor;
-        var animation = compositor.CreateScalarKeyFrameAnimation();
-        animation.InsertKeyFrame(0f, 0f);
-        animation.InsertKeyFrame(
-            1f,
-            1f,
-            compositor.CreateCubicBezierEasingFunction(
-                new Vector2(0.1f, 0.9f),
-                new Vector2(0.2f, 1f)));
-        animation.Duration = TimeSpan.FromMilliseconds(110);
-        visual.StartAnimation("Opacity", animation);
     }
 }

@@ -56,4 +56,12 @@ public sealed class PreviewAppearancePolicyTests
         bool prefersReducedTransparency,
         string expected)
         => Assert.Equal(expected, PreviewAppearancePolicy.ResolveLetterboxBrushKey(prefersReducedTransparency));
+
+    [Theory]
+    [InlineData(true, "QuickLookNextLight.ico")]
+    [InlineData(false, "QuickLookNextDark.ico")]
+    public void ResolveTrayIconFileName_selects_theme_variant(
+        bool isLightTheme,
+        string expected)
+        => Assert.Equal(expected, PreviewAppearancePolicy.ResolveTrayIconFileName(isLightTheme));
 }

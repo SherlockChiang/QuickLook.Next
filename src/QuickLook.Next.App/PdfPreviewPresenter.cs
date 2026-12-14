@@ -16,6 +16,9 @@ internal sealed class PdfPreviewPresenter
 {
     public event Action<int>? CurrentPageChanged;
 
+    public bool IsVisible => _scrollViewer.Visibility == Visibility.Visible;
+    public void FocusContent() => _scrollViewer.Focus(FocusState.Programmatic);
+
     private enum PdfPageState
     {
         Requested,

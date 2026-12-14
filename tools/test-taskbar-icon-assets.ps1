@@ -87,18 +87,18 @@ if ($visualElements.BackgroundColor -ne "transparent") {
 
 $mainWindowPath = Join-Path $Root "src\QuickLook.Next.App\MainWindow.xaml.cs"
 $trayShellPath = Join-Path $Root "src\QuickLook.Next.App\PreviewTrayShellController.cs"
-$revealPolicyPath = Join-Path $Root "src\QuickLook.Next.App\PreviewRevealPolicy.cs"
+$appearancePolicyPath = Join-Path $Root "src\QuickLook.Next.App\PreviewAppearancePolicy.cs"
 $mainWindow = Get-Content -LiteralPath $mainWindowPath -Raw
 $trayShell = Get-Content -LiteralPath $trayShellPath -Raw
-$revealPolicy = Get-Content -LiteralPath $revealPolicyPath -Raw
+$appearancePolicy = Get-Content -LiteralPath $appearancePolicyPath -Raw
 if ($mainWindow -notmatch '_trayShell\s*=\s*new\s+PreviewTrayShellController\(' -or
     $trayShell -notmatch 'ResolveAppIconPath\(\)\s*\r?\n\s*=>\s*System\.IO\.Path\.Combine\(AppContext\.BaseDirectory,\s*"Assets",\s*"QuickLookNext\.ico"\)') {
     throw "Window icons must always use the transparent color ICO instead of theme-plated variants."
 }
 if ($trayShell -notmatch 'new\s+TrayIconManager\([\s\S]{0,200}ResolveTrayIconPath' -or
-    $trayShell -notmatch 'ResolveTrayIconPath\(\)[\s\S]{0,220}PreviewRevealPolicy\.ResolveTrayIconFileName' -or
-    $revealPolicy -notmatch 'QuickLookNextLight\.ico' -or
-    $revealPolicy -notmatch 'QuickLookNextDark\.ico') {
+    $trayShell -notmatch 'ResolveTrayIconPath\(\)[\s\S]{0,220}PreviewAppearancePolicy\.ResolveTrayIconFileName' -or
+    $appearancePolicy -notmatch 'QuickLookNextLight\.ico' -or
+    $appearancePolicy -notmatch 'QuickLookNextDark\.ico') {
     throw "The notification-area icon must retain transparent high-contrast theme variants."
 }
 

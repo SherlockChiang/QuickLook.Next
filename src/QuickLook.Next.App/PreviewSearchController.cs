@@ -11,57 +11,52 @@ namespace QuickLook.Next.App;
 internal sealed class PreviewSearchController(
     PreviewSession session,
     PdfTextController pdfTextController,
-    Func<TextPreviewPresenter?> getTextPresenter,
-    Func<PdfPreviewPresenter?> getPdfPresenter,
+    TextPreviewPresenter textPresenter,
+    PdfPreviewPresenter pdfPresenter,
     Action<FrameworkElement, string, AutomationNotificationKind, AutomationNotificationProcessing> announceLifecycle,
-    FrameworkElement TextPreviewContainer,
-    Border TextSearchBar,
-    TextBox TextSearchBox,
-    TextBlock TextSearchCountText,
-    Button TextSearchPreviousButton,
-    Button TextSearchNextButton,
-    FrameworkElement MarkdownListView,
-    FrameworkElement TextListView,
-    FrameworkElement TextPreviewBlock,
-    FrameworkElement PdfScrollViewer,
-    Border PdfSearchBar,
-    TextBox PdfSearchBox,
-    TextBlock PdfSearchCountText,
-    Button PdfSearchPreviousButton,
-    Button PdfSearchNextButton,
+    PreviewSearchBar textBar,
+    PreviewSearchBar pdfBar,
     ProgressRing PdfSearchProgressRing,
     TextBlock PdfSearchStatusText,
     Button PdfCopyPageTextButton)
 {
-    private bool _suppressTextSearchTextChanged;
-    private bool _suppressPdfSearchTextChanged;
+    public bool TextPreviewVisible => textPresenter.IsVisible;
+    public bool PdfPreviewVisible => pdfPresenter.IsVisible;
+    public bool TextSearchOpen => textBar.IsOpen;
+    public bool PdfSearchOpen => pdfBar.IsOpen;
+    public bool IsPdfSearchBox(object? element) => pdfBar.IsQueryBox(element);
+
+    public void Attach()
+    {
+        ApplyTextSearchState(default);
+        ApplyPdfSearchState(pdfTextController.State);
+        pdfPresenter.CurrentPageChanged += _ => ApplyPdfSearchState(pdfTextController.State);
+    }
 
     public void OpenPdfSearch()
     {
-        if (PdfScrollViewer.Visibility != Visibility.Visible)
+        if (!PdfPreviewVisible)
             return;
 
-        PdfSearchBar.Visibility = Visibility.Visible;
-        PdfSearchBox.Focus(FocusState.Programmatic);
-        PdfSearchBox.SelectAll();
-        ApplyPdfSearchState(pdfTextController.SetSearchQuery(PdfSearchBox.Text));
+        pdfBar.Open();
+        ApplyPdfSearchState(pdfTextController.SetSearchQuery(pdfBar.Query));
         _ = EnsurePdfSearchLoadedAsync(navigateCurrent: true);
     }
 
-    public async Task<bool> EnsurePdfSearchLoadedAsync(bool navigateCurrent)
+    private async Task<bool> EnsurePdfSearchLoadedAsync(bool navigateCurrent)
     {
         int generation = session.Generation;
         CancellationToken cancellationToken = session.Token;
         Task<PdfTextSearchState> loadTask = pdfTextController.EnsureLoadedAsync(cancellationToken);
         ApplyPdfSearchState(pdfTextController.State);
-        PdfTextSearchState state = await loadTask;
+        await loadTask;
         if (!session.IsCurrent(generation, cancellationToken)
-            || PdfScrollViewer.Visibility != Visibility.Visible)
+            || !PdfPreviewVisible)
         {
             return false;
         }
 
-        state = pdfTextController.SetSearchQuery(PdfSearchBox.Text);
+        PdfTextSearchState state = pdfTextController.SetSearchQuery(pdfBar.Query);
         ApplyPdfSearchState(state);
         if (navigateCurrent)
             NavigateToPdfSearchMatch(state);
@@ -70,10 +65,10 @@ internal sealed class PreviewSearchController(
 
     public void OnPdfSearchTextChanged()
     {
-        if (_suppressPdfSearchTextChanged)
+        if (pdfBar.IsClearing)
             return;
 
-        PdfTextSearchState state = pdfTextController.SetSearchQuery(PdfSearchBox.Text);
+        PdfTextSearchState state = pdfTextController.SetSearchQuery(pdfBar.Query);
         ApplyPdfSearchState(state);
         NavigateToPdfSearchMatch(state);
     }
@@ -88,7 +83,7 @@ internal sealed class PreviewSearchController(
     private void NavigateToPdfSearchMatch(PdfTextSearchState state)
     {
         if (state.PageIndex >= 0)
-            getPdfPresenter()?.GoToPage(state.PageIndex);
+            pdfPresenter.GoToPage(state.PageIndex);
     }
 
     public async Task CopyPdfPageTextAsync()
@@ -97,7 +92,7 @@ internal sealed class PreviewSearchController(
         {
             if (!await EnsurePdfSearchLoadedAsync(navigateCurrent: false))
                 return;
-            int pageIndex = getPdfPresenter()?.CurrentPageIndex ?? -1;
+            int pageIndex = pdfPresenter.CurrentPageIndex;
             string? text = pdfTextController.GetPageText(pageIndex);
             if (text is null)
             {
@@ -112,7 +107,7 @@ internal sealed class PreviewSearchController(
             PdfSearchStatusText.Text = UiStrings.PdfPageTextCopied;
             PdfSearchStatusText.Visibility = Visibility.Visible;
             announceLifecycle(
-                PdfSearchBar,
+                pdfBar.Root,
                 UiStrings.PdfPageTextCopied,
                 AutomationNotificationKind.ActionCompleted,
                 AutomationNotificationProcessing.ImportantMostRecent);
@@ -142,51 +137,26 @@ internal sealed class PreviewSearchController(
 
     public void ClosePdfSearch()
     {
-        PdfSearchBar.Visibility = Visibility.Collapsed;
-        _suppressPdfSearchTextChanged = true;
-        try
-        {
-            PdfSearchBox.Text = "";
-        }
-        finally
-        {
-            _suppressPdfSearchTextChanged = false;
-        }
+        pdfBar.Close();
         ApplyPdfSearchState(pdfTextController.ClearSearch());
-        PdfScrollViewer.Focus(FocusState.Programmatic);
+        pdfPresenter.FocusContent();
     }
 
     public void ResetPdfSearchUi()
     {
-        PdfSearchBar.Visibility = Visibility.Collapsed;
-        _suppressPdfSearchTextChanged = true;
-        try
-        {
-            PdfSearchBox.Text = "";
-        }
-        finally
-        {
-            _suppressPdfSearchTextChanged = false;
-        }
+        pdfBar.Close();
         pdfTextController.Clear();
         ApplyPdfSearchState(pdfTextController.State);
     }
 
-    public void ApplyPdfSearchState(PdfTextSearchState state)
+    private void ApplyPdfSearchState(PdfTextSearchState state)
     {
-        PdfSearchCountText.Text = UiStrings.Format(
-            UiStrings.TextSearchCountFormat,
-            state.Current,
-            state.Count);
-        bool hasMatches = state.Count > 0;
-        PdfSearchPreviousButton.IsEnabled = hasMatches;
-        PdfSearchNextButton.IsEnabled = hasMatches;
+        pdfBar.ApplyMatches(state.Current, state.Count);
         PdfSearchProgressRing.IsActive = state.LoadStatus == PdfTextLoadStatus.Loading;
         PdfSearchProgressRing.Visibility = PdfSearchProgressRing.IsActive
             ? Visibility.Visible
             : Visibility.Collapsed;
-        PdfCopyPageTextButton.IsEnabled = getPdfPresenter() is { } presenter
-            && pdfTextController.GetPageText(presenter.CurrentPageIndex) is not null;
+        PdfCopyPageTextButton.IsEnabled = pdfTextController.GetPageText(pdfPresenter.CurrentPageIndex) is not null;
 
         string status = state.LoadStatus switch
         {
@@ -207,27 +177,24 @@ internal sealed class PreviewSearchController(
 
     public void OpenTextSearch()
     {
-        if (TextPreviewContainer.Visibility != Visibility.Visible || getTextPresenter() is not { } textPresenter)
+        if (!TextPreviewVisible)
             return;
 
-        TextSearchBar.Visibility = Visibility.Visible;
-        TextSearchBox.Focus(FocusState.Programmatic);
-        TextSearchBox.SelectAll();
-        ApplyTextSearchState(textPresenter.SetSearchQuery(TextSearchBox.Text));
+        textBar.Open();
+        ApplyTextSearchState(textPresenter.SetSearchQuery(textBar.Query));
     }
 
     public void OnTextSearchTextChanged()
     {
-        if (_suppressTextSearchTextChanged || getTextPresenter() is not { } textPresenter)
+        if (textBar.IsClearing)
             return;
 
-        ApplyTextSearchState(textPresenter.SetSearchQuery(TextSearchBox.Text));
+        ApplyTextSearchState(textPresenter.SetSearchQuery(textBar.Query));
     }
 
     public void MoveTextSearch(int delta)
     {
-        if (getTextPresenter() is { } textPresenter)
-            ApplyTextSearchState(textPresenter.MoveSearch(delta));
+        ApplyTextSearchState(textPresenter.MoveSearch(delta));
     }
 
     public void OnTextSearchBoxKeyDown(KeyRoutedEventArgs e, bool shiftDown)
@@ -246,51 +213,17 @@ internal sealed class PreviewSearchController(
 
     public void CloseTextSearch()
     {
-        TextSearchBar.Visibility = Visibility.Collapsed;
-        _suppressTextSearchTextChanged = true;
-        try
-        {
-            TextSearchBox.Text = "";
-        }
-        finally
-        {
-            _suppressTextSearchTextChanged = false;
-        }
-
-        ApplyTextSearchState(getTextPresenter()?.ClearSearch() ?? default);
-        FocusTextPreviewContent();
+        textBar.Close();
+        ApplyTextSearchState(textPresenter.ClearSearch());
+        textPresenter.FocusContent();
     }
 
     public void ResetTextSearchUi()
     {
-        TextSearchBar.Visibility = Visibility.Collapsed;
-        _suppressTextSearchTextChanged = true;
-        try
-        {
-            TextSearchBox.Text = "";
-        }
-        finally
-        {
-            _suppressTextSearchTextChanged = false;
-        }
+        textBar.Close();
         ApplyTextSearchState(default);
     }
 
-    public void ApplyTextSearchState(TextSearchState state)
-    {
-        TextSearchCountText.Text = UiStrings.Format(UiStrings.TextSearchCountFormat, state.Current, state.Count);
-        bool hasMatches = state.Count > 0;
-        TextSearchPreviousButton.IsEnabled = hasMatches;
-        TextSearchNextButton.IsEnabled = hasMatches;
-    }
-
-    private void FocusTextPreviewContent()
-    {
-        FrameworkElement focusTarget = MarkdownListView.Visibility == Visibility.Visible
-            ? MarkdownListView
-            : TextListView.Visibility == Visibility.Visible
-                ? TextListView
-                : TextPreviewBlock;
-        focusTarget.Focus(FocusState.Programmatic);
-    }
+    private void ApplyTextSearchState(TextSearchState state)
+        => textBar.ApplyMatches(state.Current, state.Count);
 }

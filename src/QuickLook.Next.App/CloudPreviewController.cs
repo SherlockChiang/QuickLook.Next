@@ -57,7 +57,7 @@ internal sealed class CloudPreviewController(
                     hydration == CloudHydrationResult.LimitExceeded
                         ? UiStrings.Format(
                             UiStrings.CloudDownloadTooLargeFormat,
-                            MainWindow.FormatBytes(CloudHydrationPolicy.MaxDownloadBytes))
+                            PreviewMetadataFormatter.FormatBytes(CloudHydrationPolicy.MaxDownloadBytes))
                         : UiStrings.CloudDownloadDeferred);
                 return null;
             }
@@ -140,8 +140,8 @@ internal sealed class CloudPreviewController(
                 UiStrings.DownloadingCloudFileProgressFormat,
                 Path.GetFileName(path),
                 percent,
-                MainWindow.FormatBytes(downloaded),
-                MainWindow.FormatBytes(length));
+                PreviewMetadataFormatter.FormatBytes(downloaded),
+                PreviewMetadataFormatter.FormatBytes(length));
             CloudProgressBar.IsIndeterminate = false;
             CloudProgressBar.Value = percent;
         }
@@ -150,7 +150,7 @@ internal sealed class CloudPreviewController(
             message = UiStrings.Format(
                 UiStrings.DownloadingCloudFileBytesFormat,
                 Path.GetFileName(path),
-                MainWindow.FormatBytes(downloaded));
+                PreviewMetadataFormatter.FormatBytes(downloaded));
             CloudProgressBar.IsIndeterminate = true;
         }
 

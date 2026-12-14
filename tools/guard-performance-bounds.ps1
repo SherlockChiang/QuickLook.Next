@@ -954,8 +954,12 @@ Require-Pattern $textPresenter 'ContentReady\s*=\s*RenderContentAsync\(ready,\s*
 Require-Pattern $textPresenter 'paragraph\.Inlines\.Add\(new Run \{ Text = code \}\)' `
     "Plain text must retain the complete bounded payload when syntax highlighting is disabled."
 $mainWindowText = Get-Content -LiteralPath $mainWindow -Raw
-if ($mainWindowText -notmatch 'MaxTextWindowWidth\s*=\s*1440' -or
-    $mainWindowText -notmatch 'MaxTextWindowHeight\s*=\s*1000') {
+$windowLayoutText = Get-Content -LiteralPath (Join-Path $Root "src/QuickLook.Next.App/PreviewWindowLayout.cs") -Raw
+if ($windowLayoutText -notmatch 'MaxTextWindowWidth\s*=\s*1440' -or
+    $windowLayoutText -notmatch 'MaxTextWindowHeight\s*=\s*1000' -or
+    $windowLayoutText -notmatch 'GetMaxTextContentSize\(\)\s*=>\s*GetMaxContentSize\(MaxTextWindowWidth, MaxTextWindowHeight\)' -or
+    $windowLayoutText -notmatch 'ResizeForTextContent\([^)]*\)\s*=>\s*ResizeWindowForContent\(width, height, MaxTextWindowWidth, MaxTextWindowHeight, raiseWindow\)' -or
+    $mainWindowText -notmatch '_textPresenter\.Render\([^;]*_layout\.GetMaxTextContentSize\(\)[^;]*;[\s\S]{0,350}_layout\.ResizeForTextContent\(result\.Width, result\.Height\)') {
     $failures.Add("Text previews must retain expanded multi-resolution window bounds.")
 }
 
