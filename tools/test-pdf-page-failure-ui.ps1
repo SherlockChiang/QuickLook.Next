@@ -33,6 +33,7 @@ Write-Host "root: $Root"
 
 $presenter = Read-RequiredFile "src/QuickLook.Next.App/PdfPreviewPresenter.cs"
 $mainWindow = Read-RequiredFile "src/QuickLook.Next.App/MainWindow.xaml.cs"
+$surfaceReceiver = Read-RequiredFile "src/QuickLook.Next.App/PreviewSurfaceReceiver.cs"
 $protocol = Read-RequiredFile "src/QuickLook.Next.Core/Protocol.cs"
 $uiStrings = Read-RequiredFile "src/QuickLook.Next.App/UiStrings.cs"
 
@@ -64,9 +65,11 @@ if ($presenter.Length -gt 0) {
     }
 }
 
-if ($mainWindow.Length -gt 0) {
-    Require-Pattern $mainWindow 'OnPdfPageErrorReceived\(PreviewPageError error\)[\s\S]{0,700}?_previewSession\.IsCurrentRequest\(error\.RequestId\)[\s\S]{0,180}?HandlePageError\(error\)\s*!=\s*true[\s\S]{0,320}?PdfPageTimedOutStatusFormat[\s\S]{0,220}?PdfPageFailedStatusFormat[\s\S]{0,300}?AnnouncePreviewLifecycle' `
-        "MainWindow must announce only presenter-accepted current PDF page failures."
+if ($mainWindow.Length -gt 0 -and $surfaceReceiver.Length -gt 0) {
+    Require-Pattern $mainWindow '_supervisor\.PageErrorReceived\s*\+=\s*_surfaceReceiver\.OnPdfPageErrorReceived' `
+        "MainWindow must route RasterHost PDF page errors through PreviewSurfaceReceiver."
+    Require-Pattern $surfaceReceiver 'OnPdfPageErrorReceived\(PreviewPageError error\)[\s\S]{0,700}?Session\.IsCurrentRequest\(error\.RequestId\)[\s\S]{0,180}?HandlePageError\(error\)\s*!=\s*true[\s\S]{0,320}?PdfPageTimedOutStatusFormat[\s\S]{0,220}?PdfPageFailedStatusFormat[\s\S]{0,300}?announceLifecycle' `
+        "PreviewSurfaceReceiver must announce only presenter-accepted current PDF page failures."
 }
 
 if ($protocol.Length -gt 0) {

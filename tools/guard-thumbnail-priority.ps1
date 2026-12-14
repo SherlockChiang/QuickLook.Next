@@ -17,6 +17,8 @@ $appRoot = Join-Path $Root "src/QuickLook.Next.App"
 $mainWindowPath = Join-Path $appRoot "MainWindow.xaml.cs"
 $heroPresenterPath = Join-Path $appRoot "PreviewHeroPresenter.cs"
 $heroPolicyPath = Join-Path $appRoot "PreviewHeroPolicy.cs"
+$childLoaderPath = Join-Path $appRoot "PreviewChildResourceLoader.cs"
+$surfaceReceiverPath = Join-Path $appRoot "PreviewSurfaceReceiver.cs"
 $sidecarPath = Join-Path $appRoot "ImageSidecarController.cs"
 $schedulerPath = Join-Path $appRoot "NativeThumbnailScheduler.cs"
 $nativeFfiPath = Join-Path $Root "native/quicklook_next_native/src/ffi/thumbnail.rs"
@@ -27,6 +29,8 @@ foreach ($path in @(
         $mainWindowPath,
         $heroPresenterPath,
         $heroPolicyPath,
+        $childLoaderPath,
+        $surfaceReceiverPath,
         $sidecarPath,
         $schedulerPath,
         $nativeFfiPath,
@@ -38,11 +42,15 @@ foreach ($path in @(
 
 if (Test-Path $mainWindowPath) {
     $mainWindowText = Get-Content -LiteralPath $mainWindowPath -Raw
-    if ($mainWindowText -match '_native\.TryGetThumbnail\(') {
+    $childLoaderText = if (Test-Path $childLoaderPath) { Get-Content -LiteralPath $childLoaderPath -Raw } else { "" }
+    $heroPresenterText = if (Test-Path $heroPresenterPath) { Get-Content -LiteralPath $heroPresenterPath -Raw } else { "" }
+    if ($mainWindowText -match '_native\.TryGetThumbnail\(' -or
+        $childLoaderText -match '_native\.TryGetThumbnail\(') {
         Add-Failure "MainWindow must route native thumbnails through NativeThumbnailScheduler"
     }
-    if ($mainWindowText -notmatch 'NativeThumbnailPriority\.Foreground') {
-        Add-Failure "MainWindow does not mark current-preview thumbnails as foreground"
+    if ($childLoaderText -notmatch 'NativeThumbnailPriority\.Foreground' -or
+        $heroPresenterText -notmatch 'NativeThumbnailPriority\.Foreground') {
+        Add-Failure "Current-preview listing icons and hero thumbnails must use foreground priority"
     }
     if ($mainWindowText -notmatch 'NativeThumbnailPriority\.Background') {
         Add-Failure "MainWindow does not mark filmstrip thumbnails as background"
@@ -50,7 +58,8 @@ if (Test-Path $mainWindowPath) {
     if ($mainWindowText -notmatch 'NativeThumbnailPriority\.Background, cacheOnly: true') {
         Add-Failure "Automatic filmstrip thumbnails must use the Shell cache only"
     }
-    if ($mainWindowText -notmatch '(?s)LoadAsync\(\s*path,\s*32,\s*NativeThumbnailPriority\.Foreground,\s*cacheOnly:\s*true') {
+    if ($mainWindowText -notmatch 'new\s+ListingPreviewPresenter\([\s\S]{0,600}_childResources\.LoadListingIconAsync\)' -or
+        $childLoaderText -notmatch '(?s)LoadAsync\(\s*path,\s*32,\s*NativeThumbnailPriority\.Foreground,\s*cacheOnly:\s*true') {
         Add-Failure "Automatic listing thumbnails must use the Shell cache only"
     }
     $heroPresenterText = if (Test-Path $heroPresenterPath) { Get-Content -LiteralPath $heroPresenterPath -Raw } else { "" }
@@ -135,8 +144,10 @@ if ($protocolText -notmatch 'MaxEdge = 96' -or
     $builderText -match '\bFile\.|\bDirectory\.|TryDecode') {
     Add-Failure 'Current-image thumbnails must sample bounded existing pixels without opening or decoding another file.'
 }
+$surfaceReceiverText = if (Test-Path $surfaceReceiverPath) { Get-Content -LiteralPath $surfaceReceiverPath -Raw } else { "" }
 if ($rasterText -notmatch '(?s)surfacePublishGate.Release\(\);.*ImageThumbnailBuilder.Create.*sessions\.IsCurrent\(parent\).*SendAsync\(thumbnail, cancellationToken\)' -or
-    $mainWindowText -notmatch 'void OnImageThumbnailReceived[\s\S]{0,240}?IsCurrentRequest\(message.RequestId\)[\s\S]{0,180}?HasValidPixels\(\)') {
+    $mainWindowText -notmatch '_supervisor\.ImageThumbnailReceived\s*\+=\s*_surfaceReceiver\.OnImageThumbnailReceived' -or
+    $surfaceReceiverText -notmatch 'void OnImageThumbnailReceived[\s\S]{0,240}?IsCurrentRequest\(message\.RequestId\)[\s\S]{0,180}?HasValidPixels\(\)') {
     Add-Failure 'Thumbnail sidecars must follow surface publication and retain cancellation/current-request validation.'
 }
 if ($sidecarText -notmatch '(?s)void Clear\(\).*?_previewThumbnail = null' -or

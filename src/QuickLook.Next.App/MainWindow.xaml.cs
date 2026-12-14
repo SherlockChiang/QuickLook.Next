@@ -1,9 +1,7 @@
 using System.Numerics;
 using System.IO;
 using System.Diagnostics;
-using Microsoft.UI;
 using Microsoft.UI.Composition;
-using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Automation.Peers;
@@ -12,7 +10,6 @@ using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Windows.ApplicationModel.DataTransfer;
-using Windows.UI.ViewManagement;
 using QuickLook.Next.Contracts;
 using QuickLook.Next.Core;
 
@@ -87,8 +84,9 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
     private readonly DuplicateOpenCloseGuard _duplicateOpenCloseGuard = new(DuplicateOpenCloseGuardMs);
     private long _loadingShellShowStarted;
     private PreviewLifecycleTiming? _previewTiming => _previewCoordinator.Timing;
-    private readonly UISettings _uiSettings = new();
-    private readonly AccessibilitySettings _accessibilitySettings = new();
+    private readonly PreviewAppearanceController _appearance;
+    private readonly PreviewChildResourceLoader _childResources;
+    private readonly PreviewSurfaceReceiver _surfaceReceiver;
     private readonly HdrDisplayCapabilityTracker _hdrDisplayCapability = new();
     private bool _hdrDisplayTrackingAttached;
     private readonly ImageRefreshController _imageRefresh;
@@ -215,6 +213,31 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
                 : PreviewWindowLevel.Standard);
         _layout = new PreviewWindowLayout(
             this, RootGrid, AppTitleBar, _windowController, () => _previewVisible, () => _previewRevealPending);
+        _appearance = new PreviewAppearanceController(
+            this,
+            RootGrid,
+            PreviewRoot,
+            AnimatedImagePreviewRoot,
+            _layout,
+            DispatcherQueue,
+            () => AppSettings.Current.Animation,
+            () =>
+            {
+                _tablePresenter?.RefreshPalette();
+                _officePresenter?.RefreshPalette();
+                _textPresenter?.RefreshPalette();
+            },
+            () =>
+            {
+                ApplyWindowIcon();
+                RefreshTrayIcon();
+            });
+        _childResources = new PreviewChildResourceLoader(
+            _previewCoordinator,
+            _thumbnailScheduler,
+            EnsureParserHostStartedAsync,
+            () => _parserSupervisor,
+            (path, handoff) => PreviewWindowPathAsync(path, handoff));
         _previewDisplayTracker = new PreviewDisplayTracker(
             DispatcherQueue, _layout.GetAppWindow, () => _layout.IsFullscreen, OnPreviewDisplayChanged);
         _textPresenter = new TextPreviewPresenter(
@@ -226,7 +249,7 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
             MarkdownOutlinePanel,
             MarkdownOutlineList,
             () => RootGrid.ActualTheme,
-            () => (IsHighContrast, _uiSettings.GetColorValue(UIColorType.Background), _uiSettings.GetColorValue(UIColorType.Foreground)));
+            _appearance.GetHighContrastPalette);
         _tablePresenter = new TablePreviewPresenter(
             TableScrollViewer,
             TableTitleText,
@@ -235,14 +258,14 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
             TableSheetTabsScroller,
             TableSheetTabsPanel,
             () => RootGrid.ActualTheme,
-            () => (IsHighContrast, _uiSettings.GetColorValue(UIColorType.Background), _uiSettings.GetColorValue(UIColorType.Foreground)));
+            _appearance.GetHighContrastPalette);
         _officePresenter = new OfficePreviewPresenter(
             OfficeScrollViewer,
             OfficePagesPanel,
             OfficeCoveragePanel,
             OfficeCoverageText,
-            () => (IsHighContrast, _uiSettings.GetColorValue(UIColorType.Background), _uiSettings.GetColorValue(UIColorType.Foreground)),
-            LoadOfficeLayoutImageAsync);
+            _appearance.GetHighContrastPalette,
+            _childResources.LoadOfficeLayoutImageAsync);
         _rasterPresenter = new RasterPreviewPresenter(PreviewRoot, RasterFallbackImage, ImageZoomText);
         _imageRefresh = new ImageRefreshController(
             _previewSession, _lifetimeCts.Token, () => _supervisor,
@@ -313,6 +336,22 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
         _pdfPresenter.CurrentPageChanged += _ => _search.ApplyPdfSearchState(_pdfTextController.State);
         _mediaPresenter = new MediaPreviewPresenter(MediaPreviewElement);
         _mediaPresenter.MediaFailed += OnMediaPreviewFailed;
+        _surfaceReceiver = new PreviewSurfaceReceiver(
+            _previewCoordinator,
+            _imageRefresh,
+            () =>
+            {
+                EnsureCompositor();
+                return _compositor;
+            },
+            () => _pdfPresenter,
+            () => _rasterPresenter,
+            () => _imageWaveformPresenter,
+            () => _imageSidecarController,
+            StatusText,
+            PreviewContentHost,
+            TryShowErrorPreview,
+            AnnouncePreviewLifecycle);
         _listingPresenter = new ListingPreviewPresenter(
             ListingTitle,
             ListingSummary,
@@ -327,17 +366,13 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
             () => _previewSession.Generation,
             () => CurrentPreviewToken,
             IsPreviewGenerationCurrent,
-            PreviewListingItemAsync,
-            LoadListingIconAsync);
+            _childResources.PreviewListingItemAsync,
+            _childResources.LoadListingIconAsync);
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(AppTitleBar);
         _titleBarInsetController = new TitleBarInsetController(this, AppTitleBar);
         Title = UiStrings.AppName;
-        TrySetBackdrop();
-        try { _uiSettings.ColorValuesChanged += (_, _) => DispatcherQueue.TryEnqueue(ApplyAccessibilityVisuals); }
-        catch (Exception ex) { DiagLog.Write("App", "UI color notifications unavailable: " + ex.Message); }
-        try { _accessibilitySettings.HighContrastChanged += (_, _) => DispatcherQueue.TryEnqueue(ApplyAccessibilityVisuals); }
-        catch (Exception ex) { DiagLog.Write("App", "high contrast notifications unavailable: " + ex.Message); }
+        _appearance.Attach();
         _previewKeyboardHook = new PreviewKeyboardHook(
             WinRT.Interop.WindowNative.GetWindowHandle(this),
             ShouldHandleSpaceAsPreviewClose,
@@ -392,15 +427,6 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
             _shellBroker?.Stop();
         };
 
-        RootGrid.ActualThemeChanged += (s, e) =>
-        {
-            UpdateTitleBarColors();
-            ApplyImageLetterboxBackgrounds();
-            ApplyWindowIcon();
-            RefreshTrayIcon();
-        };
-        UpdateTitleBarColors();
-        ApplyImageLetterboxBackgrounds();
         _listingPresenter.UpdateSortHeaders();
     }
 
@@ -518,10 +544,10 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
         {
             _supervisor = new RasterHostSupervisor(ResolveHostExePath(), DispatcherQueue);
             _supervisor.SetBackgroundEfficiency(_backgroundEfficiencyEnabled ?? true);
-            _supervisor.SurfaceReceived += OnSurfaceReceived;
-            _supervisor.PageErrorReceived += OnPdfPageErrorReceived;
-            _supervisor.ImageWaveformReceived += OnImageWaveformReceived;
-            _supervisor.ImageThumbnailReceived += OnImageThumbnailReceived;
+            _supervisor.SurfaceReceived += _surfaceReceiver.OnSurfaceReceived;
+            _supervisor.PageErrorReceived += _surfaceReceiver.OnPdfPageErrorReceived;
+            _supervisor.ImageWaveformReceived += _surfaceReceiver.OnImageWaveformReceived;
+            _supervisor.ImageThumbnailReceived += _surfaceReceiver.OnImageThumbnailReceived;
             _supervisor.ImageRefreshFailed += _imageRefresh.OnFailed;
         }
 
@@ -1117,151 +1143,6 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
         visual.StartAnimation("Opacity", animation);
     }
 
-    private void OnSurfaceReceived(PreviewSurface surface)
-    {
-        using var trace = DiagLog.TraceScope(
-            "App",
-            $"surface received request={surface.RequestId}; page={surface.PageIndex}; size={surface.Width}x{surface.Height}",
-            50);
-        bool handleConsumed = false;
-        bool refreshAccepted = false;
-        try
-        {
-            EnsureCompositor();
-            Compositor? compositor = _compositor;
-            if (compositor is null)
-            {
-                DiagLog.Write("App", "surface ignored: compositor unavailable");
-                ShowSurfaceFailure(surface.RequestId, UiStrings.SurfaceFailed);
-                return;
-            }
-
-            // Only accept surfaces for the exact current request. While switching/closing the session request id is
-            // null, so late surfaces for a just-closed request are dropped — never build a composition surface
-            // from a handle whose swapchain the host may already be retiring.
-            if (!_previewSession.IsCurrentRequest(surface.RequestId)) return;
-            if (surface.ImageGeneration != 0
-                && !_imageRefresh.CanAccept(surface))
-                return;
-
-            if (surface.PageIndex >= 0)
-            {
-                if (_pdfPresenter is null)
-                    return;
-
-                var pdfAttachWatch = Stopwatch.StartNew();
-                handleConsumed = true;
-                if (!_pdfPresenter.AttachSurface(surface, out string? pdfError))
-                {
-                    DiagLog.Write("App", "pdf page surface attach failed: " + pdfError);
-                    StatusText.Text = UiStrings.PdfPageFailed;
-                    return;
-                }
-                pdfAttachWatch.Stop();
-                DiagLog.Write("App", $"pdf page surface attach/apply {pdfAttachWatch.ElapsedMilliseconds}ms; request={surface.RequestId}; page={surface.PageIndex}; size={surface.Width}x{surface.Height}");
-                return;
-            }
-
-            if (_rasterPresenter is null)
-            {
-                DiagLog.Write("App", "surface ignored: raster presenter unavailable");
-                return;
-            }
-
-            var attachWatch = Stopwatch.StartNew();
-            handleConsumed = true;
-            if (!_rasterPresenter.AttachSurface(compositor, surface, out string? error))
-            {
-                if (surface.ImageGeneration == 0)
-                    ShowSurfaceFailure(surface.RequestId, error ?? UiStrings.SurfaceFailed);
-                else
-                    DiagLog.Write("App", "image refresh surface attach failed: " + error);
-                return;
-            }
-            if (surface.ImageGeneration > 0)
-            {
-                refreshAccepted = true;
-                _imageRefresh.Commit(surface);
-            }
-            attachWatch.Stop();
-            DiagLog.Write("App", $"image surface attach {attachWatch.ElapsedMilliseconds}ms; size={surface.Width}x{surface.Height}; format={surface.Format}; hdr={surface.IsHdr}; generation={surface.ImageGeneration}");
-            var layoutWatch = Stopwatch.StartNew();
-            _rasterPresenter.UpdateLayout();
-            if (surface.ImageGeneration == 0)
-                _imageWaveformPresenter?.Show(IsCurrentGifPreview() ? null : surface.Waveform);
-            layoutWatch.Stop();
-            DiagLog.Write("App", $"image presenter apply {layoutWatch.ElapsedMilliseconds}ms; size={surface.Width}x{surface.Height}");
-            _ = _imageRefresh.ScheduleDisplayAsync();
-        }
-        catch (Exception ex)
-        {
-            DiagLog.Write("App", $"FATAL ERROR in OnSurfaceReceived: {ex}");
-        }
-        finally
-        {
-            if (!handleConsumed)
-                CompositionInterop.CloseSharedHandle((nint)surface.SharedHandle);
-            if (!refreshAccepted)
-                _imageRefresh.Release(surface.RequestId, surface.ImageGeneration);
-        }
-    }
-
-    private void OnImageWaveformReceived(PreviewImageWaveform message)
-    {
-        if (_previewSession.IsCurrentRequest(message.RequestId) && !IsCurrentGifPreview())
-            _imageWaveformPresenter?.Show(message.Waveform);
-    }
-
-    private void OnImageThumbnailReceived(PreviewImageThumbnail message)
-    {
-        if (!_previewSession.IsCurrentRequest(message.RequestId)
-            || _previewSession.CurrentPath is not { } path
-            || !message.HasValidPixels())
-            return;
-
-        ImageSource? source = PreviewHeroPresenter.CreateBitmapSource(new NativeRasterImage(message.Bgra, message.Width, message.Height));
-        if (source is not null)
-            _imageSidecarController?.SetPreviewThumbnail(path, source);
-    }
-
-    private bool IsCurrentGifPreview()
-        => string.Equals(
-            Path.GetExtension(_previewSession.CurrentPath),
-            ".gif",
-            StringComparison.OrdinalIgnoreCase);
-
-    private void OnPdfPageErrorReceived(PreviewPageError error)
-    {
-        if (!_previewSession.IsCurrentRequest(error.RequestId)
-            || _pdfPresenter?.HandlePageError(error) != true)
-            return;
-
-        StatusText.Text = error.TimedOut
-            ? UiStrings.Format(UiStrings.PdfPageTimedOutStatusFormat, error.PageIndex + 1)
-            : UiStrings.Format(UiStrings.PdfPageFailedStatusFormat, error.PageIndex + 1);
-        AnnouncePreviewLifecycle(
-            PreviewContentHost,
-            StatusText.Text,
-            AutomationNotificationKind.ActionAborted,
-            AutomationNotificationProcessing.ImportantMostRecent);
-    }
-
-    private void ShowSurfaceFailure(string requestId, string message)
-    {
-        string? path = _previewSession.ActivePath;
-        if (!_previewSession.IsCurrentRequest(requestId)
-            || string.IsNullOrWhiteSpace(path)
-            || !_previewSession.TryGetActiveSnapshot(path, out PreviewSessionSnapshot session))
-            return;
-
-        DiagLog.Write("App", "surface preview failed: " + message);
-        _ = _previewCoordinator.CloseCurrentAsync(requestId);
-        TryShowErrorPreview(
-            session,
-            new PreviewFailure(PreviewFailureKind.Surface, false),
-            phase: "surface-attach");
-    }
-
     private void OnMediaPreviewFailed(string path)
     {
         if (!_previewSession.TryGetActiveSnapshot(path, out PreviewSessionSnapshot session))
@@ -1281,29 +1162,6 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
     private void OnAnimatedImageRootSizeChanged(object sender, SizeChangedEventArgs e)
     {
         _animatedImagePresenter?.ScheduleLayoutUpdate();
-    }
-
-    private void ApplyImageLetterboxBackgrounds()
-    {
-        Brush? background = null;
-        try
-        {
-            string themeKey = IsHighContrast
-                ? "HighContrast"
-                : RootGrid.ActualTheme == ElementTheme.Light ? "Light" : "Dark";
-            if (RootGrid.Resources.ThemeDictionaries[themeKey] is ResourceDictionary themeResources)
-            {
-                string brushKey = PrefersReducedTransparency ? "PreviewSurfaceBrush" : "PreviewHeroSurfaceBrush";
-                background = themeResources[brushKey] as Brush;
-            }
-        }
-        catch { }
-
-        background ??= new SolidColorBrush(PrefersReducedTransparency
-            ? RootGrid.ActualTheme == ElementTheme.Light ? Microsoft.UI.Colors.White : Microsoft.UI.ColorHelper.FromArgb(255, 31, 31, 31)
-            : Microsoft.UI.Colors.Transparent);
-        PreviewRoot.Background = background;
-        AnimatedImagePreviewRoot.Background = background;
     }
 
     private void OnPreviousPdfPageClick(object sender, RoutedEventArgs e)
@@ -1444,49 +1302,6 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
         return result.Status;
     }
 
-    private async Task<NativeRasterImage?> LoadOfficeLayoutImageAsync(
-        string parentPreviewRequestId,
-        string imageRef,
-        int targetWidth,
-        int targetHeight,
-        CancellationToken cancellationToken)
-    {
-        if (string.IsNullOrWhiteSpace(parentPreviewRequestId)
-            || string.IsNullOrWhiteSpace(imageRef)
-            || targetWidth is <= 0 or > NativeAbi.MaxOfficeImageDimension
-            || targetHeight is <= 0 or > NativeAbi.MaxOfficeImageDimension
-            || !_previewSession.IsCurrentRequest(parentPreviewRequestId))
-        {
-            return null;
-        }
-
-        try
-        {
-            await EnsureParserHostStartedAsync(cancellationToken);
-            if (cancellationToken.IsCancellationRequested
-                || !_previewSession.IsCurrentRequest(parentPreviewRequestId))
-            {
-                return null;
-            }
-
-            return await _parserSupervisor!.ExtractOfficeImageAsync(
-                parentPreviewRequestId,
-                imageRef,
-                targetWidth,
-                targetHeight,
-                cancellationToken);
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            return null;
-        }
-        catch (Exception ex)
-        {
-            DiagLog.Write("App", "Office layout image request failed: " + ex.Message);
-            return null;
-        }
-    }
-
     private string ShowMediaPreview(PreviewReady ready)
     {
         UpdatePreviewChrome(ready);
@@ -1522,110 +1337,6 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
 
     private async void OnListingListViewKeyDown(object sender, Microsoft.UI.Xaml.Input.KeyRoutedEventArgs e)
         => await (_listingPresenter?.OnKeyDownAsync(e) ?? Task.CompletedTask);
-
-    private async Task PreviewListingItemAsync(PreviewListing? listing, ListingRow row)
-    {
-        int generation = _previewSession.Generation;
-        CancellationToken token = CurrentPreviewToken;
-        string? requestId = _previewSession.CurrentRequestId;
-        if (!IsPreviewGenerationCurrent(generation, token))
-            return;
-
-        string? path = row.NativePath;
-        ArchiveEntryHandoff? archiveHandoff = null;
-        string? currentParserPreviewRequestId = _currentPreviewWasCloudPlaceholder
-            ? null
-            : _previewCoordinator.ParserRequestId;
-        // Direct HANDLE archive listings deliberately omit RootPath. Anchored package and legacy/cloud
-        // listings retain a real path and must continue through the compatibility extraction branch.
-        bool isParentBoundArchiveListing =
-            listing is not null
-            && string.IsNullOrWhiteSpace(listing.RootPath)
-            && (string.Equals(_currentProbe?.Kind, "archive", StringComparison.OrdinalIgnoreCase)
-                || string.Equals(_currentProbe?.Kind, "ebook", StringComparison.OrdinalIgnoreCase));
-        string? archiveParentRequestId =
-            isParentBoundArchiveListing
-                ? currentParserPreviewRequestId
-                : null;
-        if (string.IsNullOrWhiteSpace(path)
-            && listing is not null
-            && listing.ListingKind.Equals("archive", StringComparison.OrdinalIgnoreCase)
-            && (archiveParentRequestId is not null || !string.IsNullOrWhiteSpace(listing.RootPath)))
-        {
-            await EnsureParserHostStartedAsync();
-            if (!IsPreviewGenerationCurrent(generation, token)
-                || !string.Equals(_previewSession.CurrentRequestId, requestId, StringComparison.Ordinal))
-            {
-                return;
-            }
-            archiveHandoff = await _parserSupervisor!.ExtractArchiveEntryAsync(
-                listing.RootPath,
-                row.Path,
-                archiveParentRequestId,
-                token);
-            if (!IsPreviewGenerationCurrent(generation, token)
-                || !string.Equals(_previewSession.CurrentRequestId, requestId, StringComparison.Ordinal))
-            {
-                if (archiveHandoff is not null)
-                    await _parserSupervisor.ReleaseArchiveEntryAsync(archiveHandoff);
-                return;
-            }
-            if (archiveHandoff is not null)
-            {
-                path = archiveHandoff.Path;
-            }
-        }
-
-        if (string.IsNullOrWhiteSpace(path))
-            return;
-
-        if (IsPreviewGenerationCurrent(generation, token)
-            && string.Equals(_previewSession.CurrentRequestId, requestId, StringComparison.Ordinal))
-        {
-            await PreviewWindowPathAsync(path, archiveHandoff);
-        }
-        else if (archiveHandoff is not null)
-        {
-            await _parserSupervisor!.ReleaseArchiveEntryAsync(archiveHandoff);
-        }
-    }
-
-    private async Task<ImageSource?> LoadListingIconAsync(
-        ListingRow row,
-        int generation,
-        CancellationToken cancellationToken)
-    {
-        string? path = row.NativePath;
-        if (string.IsNullOrWhiteSpace(path))
-            return null;
-
-        try
-        {
-            bool mayRequireHydration = await Task.Run(() => CloudFileStatus.MayRequireHydration(path), cancellationToken);
-            if (mayRequireHydration || !IsPreviewGenerationCurrent(generation, cancellationToken))
-                return null;
-            NativeRasterImage? raster = await _thumbnailScheduler.LoadAsync(
-                path,
-                32,
-                NativeThumbnailPriority.Foreground,
-                cacheOnly: true,
-                cancellationToken);
-
-            if (!IsPreviewGenerationCurrent(generation, cancellationToken) || raster is null)
-                return null;
-
-            return PreviewHeroPresenter.CreateBitmapSource(raster);
-        }
-        catch (OperationCanceledException)
-        {
-            return null;
-        }
-        catch (Exception ex)
-        {
-            DiagLog.Write("App", "listing icon load failed: " + ex.Message);
-            return null;
-        }
-    }
 
     private void ResetPreview()
     {
@@ -1999,86 +1710,7 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
         _compositor ??= ElementCompositionPreview.GetElementVisual(PreviewRoot).Compositor;
     }
 
-
-    private void TrySetBackdrop()
-    {
-        try
-        {
-            SystemBackdrop = PrefersReducedTransparency ? null : new MicaBackdrop();
-        }
-        catch { SystemBackdrop = null; }
-    }
-
-    private bool IsHighContrast => _accessibilitySettings.HighContrast;
-    private bool PrefersReducedTransparency => IsHighContrast || !_uiSettings.AdvancedEffectsEnabled;
-    private bool PrefersReducedMotion => IsHighContrast || AppSettings.Current.Animation switch
-    {
-        "always" => false,
-        "still" => true,
-        _ => !_uiSettings.AnimationsEnabled,
-    };
-
-    private void ApplyAccessibilityVisuals()
-    {
-        TrySetBackdrop();
-        ApplyImageLetterboxBackgrounds();
-        UpdateTitleBarColors();
-        _tablePresenter?.RefreshPalette();
-        _officePresenter?.RefreshPalette();
-        _textPresenter?.RefreshPalette();
-    }
-
-    private void UpdateTitleBarColors()
-    {
-        try
-        {
-            if (AppWindowTitleBar.IsCustomizationSupported())
-            {
-                var titleBar = _layout.GetAppWindow().TitleBar;
-                if (IsHighContrast)
-                {
-                    titleBar.ButtonForegroundColor = null;
-                    titleBar.ButtonHoverForegroundColor = null;
-                    titleBar.ButtonHoverBackgroundColor = null;
-                    titleBar.ButtonPressedForegroundColor = null;
-                    titleBar.ButtonPressedBackgroundColor = null;
-                    titleBar.ButtonInactiveForegroundColor = null;
-                    titleBar.ButtonInactiveBackgroundColor = null;
-                    titleBar.ButtonBackgroundColor = null;
-                    return;
-                }
-                bool isDark = RootGrid.ActualTheme == ElementTheme.Dark;
-
-                if (isDark)
-                {
-                    titleBar.ButtonForegroundColor = Microsoft.UI.Colors.White;
-                    titleBar.ButtonHoverForegroundColor = Microsoft.UI.Colors.White;
-                    titleBar.ButtonHoverBackgroundColor = Windows.UI.Color.FromArgb(0x1F, 0xFF, 0xFF, 0xFF);
-                    titleBar.ButtonPressedForegroundColor = Microsoft.UI.Colors.White;
-                    titleBar.ButtonPressedBackgroundColor = Windows.UI.Color.FromArgb(0x3F, 0xFF, 0xFF, 0xFF);
-                    titleBar.ButtonInactiveForegroundColor = Microsoft.UI.Colors.DarkGray;
-                    titleBar.ButtonInactiveBackgroundColor = Microsoft.UI.Colors.Transparent;
-                }
-                else
-                {
-                    titleBar.ButtonForegroundColor = Microsoft.UI.Colors.Black;
-                    titleBar.ButtonHoverForegroundColor = Microsoft.UI.Colors.Black;
-                    titleBar.ButtonHoverBackgroundColor = Windows.UI.Color.FromArgb(0x1F, 0, 0, 0);
-                    titleBar.ButtonPressedForegroundColor = Microsoft.UI.Colors.Black;
-                    titleBar.ButtonPressedBackgroundColor = Windows.UI.Color.FromArgb(0x3F, 0, 0, 0);
-                    titleBar.ButtonInactiveForegroundColor = Microsoft.UI.Colors.Gray;
-                    titleBar.ButtonInactiveBackgroundColor = Microsoft.UI.Colors.Transparent;
-                }
-
-                titleBar.ButtonBackgroundColor = Microsoft.UI.Colors.Transparent;
-                titleBar.ButtonInactiveBackgroundColor = Microsoft.UI.Colors.Transparent;
-            }
-        }
-        catch (Exception ex)
-        {
-            DiagLog.Write("App", "Failed to customize title bar: " + ex.Message);
-        }
-    }
+    private bool PrefersReducedMotion => _appearance.PrefersReducedMotion;
 
     private void ShowPreviewWindow(bool activate, bool resizeToDefault = true)
     {

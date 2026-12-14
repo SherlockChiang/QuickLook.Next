@@ -2614,22 +2614,29 @@ if (Test-Path $mainWindowPath) {
         $pinnedRasterOpen -notmatch 'finally[\s\S]*pinnedHandle\.Dispose\(\)') {
         Add-Failure "RasterHost must consume the already-probed pinned source without reopening or reprobeing its path"
     }
-    if ($mainWindowText -notmatch 'bool\s+isParentBoundArchiveListing\s*=\s*listing\s+is\s+not\s+null\s*&&\s*string\.IsNullOrWhiteSpace\(listing\.RootPath\)[\s\S]*string\.Equals\(_currentProbe\?\.Kind,\s*"archive",\s*StringComparison\.OrdinalIgnoreCase\)[\s\S]*string\.Equals\(_currentProbe\?\.Kind,\s*"ebook",\s*StringComparison\.OrdinalIgnoreCase\)' -or
-        $mainWindowText -notmatch 'string\?\s+archiveParentRequestId\s*=\s*isParentBoundArchiveListing\s*\?\s*currentParserPreviewRequestId\s*:\s*null' -or
-        $mainWindowText -notmatch 'ExtractArchiveEntryAsync\(\s*listing\.RootPath,\s*row\.Path,\s*archiveParentRequestId,') {
+    $childWorkflowPath = Join-Path $Root "src/QuickLook.Next.App/PreviewChildResourceWorkflow.cs"
+    $childLoaderPath = Join-Path $Root "src/QuickLook.Next.App/PreviewChildResourceLoader.cs"
+    $childWorkflowText = if (Test-Path $childWorkflowPath) { Get-Content -LiteralPath $childWorkflowPath -Raw } else { "" }
+    $childLoaderText = if (Test-Path $childLoaderPath) { Get-Content -LiteralPath $childLoaderPath -Raw } else { "" }
+    if ($childWorkflowText -notmatch 'bool\s+isParentBoundArchiveListing\s*=\s*listing\s+is\s+not\s+null\s*&&\s*string\.IsNullOrWhiteSpace\(listing\.RootPath\)\s*&&\s*\(string\.Equals\(probeKind,\s*"archive",\s*StringComparison\.OrdinalIgnoreCase\)\s*\|\|\s*string\.Equals\(probeKind,\s*"ebook",\s*StringComparison\.OrdinalIgnoreCase\)\)' -or
+        $childWorkflowText -notmatch 'string\?\s+archiveParentRequestId\s*=\s*ResolveArchiveParentRequestId\(' -or
+        $childLoaderText -notmatch 'PreviewListingItemAsync\([\s\S]{0,600}PreviewChildResourceWorkflow\.OpenListingItemAsync\([\s\S]{0,400}ExtractArchiveEntryAsync\(') {
         Add-Failure "Direct HANDLE archive listing clicks must send the current parent request ID while anchored compatibility listings remain path-based"
     }
     $listingPreviewMethod = [regex]::Match(
-        $mainWindowText,
-        'private\s+async\s+Task\s+PreviewListingItemAsync\([\s\S]*?(?=\r?\n\s*private\s+async\s+Task<ImageSource\?>)').Value
-    if ($listingPreviewMethod -notmatch 'int\s+generation\s*=\s*_previewSession\.Generation' -or
-        $listingPreviewMethod -notmatch 'CancellationToken\s+token\s*=\s*CurrentPreviewToken' -or
-        ([regex]::Matches($listingPreviewMethod, 'IsPreviewGenerationCurrent\(generation,\s*token\)')).Count -lt 3 -or
-        $listingPreviewMethod -notmatch 'ReleaseArchiveEntryAsync\(archiveHandoff\)') {
+        $childWorkflowText,
+        'public\s+static\s+async\s+Task\s+OpenListingItemAsync<THandoff>\([\s\S]*\z').Value
+    if ($mainWindowText -notmatch 'new\s+ListingPreviewPresenter\([\s\S]{0,600}_childResources\.PreviewListingItemAsync' -or
+        $listingPreviewMethod -notmatch 'int\s+generation\s*=\s*session\.Generation' -or
+        $listingPreviewMethod -notmatch 'CancellationToken\s+token\s*=\s*session\.Token' -or
+        ([regex]::Matches($listingPreviewMethod, 'session\.IsCurrent\(generation,\s*token\)')).Count -lt 3 -or
+        $listingPreviewMethod -notmatch 'await\s+releaseArchiveEntry\(handoff\)' -or
+        $childLoaderText -notmatch 'ReleaseArchiveEntryAsync\(handoff\)') {
         Add-Failure "Archive listing clicks must retain their generation/token and release stale handoffs"
     }
-    if ($mainWindowText -notmatch 'new\s+OfficePreviewPresenter\([\s\S]{0,500}LoadOfficeLayoutImageAsync\)' -or
-        $mainWindowText -notmatch 'LoadOfficeLayoutImageAsync\([\s\S]*_previewSession\.IsCurrentRequest\(parentPreviewRequestId\)[\s\S]*ExtractOfficeImageAsync\(') {
+    if ($mainWindowText -notmatch 'new\s+OfficePreviewPresenter\([\s\S]{0,500}_childResources\.LoadOfficeLayoutImageAsync\)' -or
+        $childWorkflowText -notmatch 'LoadOfficeImageAsync<TResult>\([\s\S]*session\.IsCurrentRequest\(parentPreviewRequestId\)' -or
+        $childLoaderText -notmatch 'LoadOfficeLayoutImageAsync\([\s\S]*PreviewChildResourceWorkflow\.LoadOfficeImageAsync\([\s\S]*ExtractOfficeImageAsync\(') {
         Add-Failure "MainWindow must bind lazy Office layout images to the current retained ParserHost preview"
     }
     $sidecarSchedulerPath = Join-Path $Root "src/QuickLook.Next.App/ImageSidecarScheduler.cs"
