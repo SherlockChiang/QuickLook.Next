@@ -29,7 +29,7 @@ so new keys can be added against the same contract instead of reverse-engineerin
 | Input | Explorer owns keyboard focus | Preview window owns keyboard focus |
 | --- | --- | --- |
 | Space | Hook toggles the preview: close when visible, open otherwise (`WM_QL_PREVIEW` / `WM_QL_CLOSE`) | `ClosePreviewFromKeyboard` unless the focused element uses Space |
-| Arrow keys | Delayed selection switch: generation-checked 80 ms timer re-reads the active Explorer tab or desktop selection (`WM_QL_SWITCH_DELAYED`) | PDF Left/Up and Right/Down move by whole pages; all four arrows navigate neighboring images in image previews and neighboring files in other previews when the focused control leaves the key unhandled |
+| Arrow keys | Delayed selection switch: generation-checked 80 ms timer re-reads the active Explorer tab or desktop selection (`WM_QL_SWITCH_DELAYED`) | PDF Left/Up and Right/Down move by whole pages; bare Left/Right during image preview tunnel at `RootGrid.PreviewKeyDown` (unless modal, search, or text input is active) so filmstrip/rail controls cannot swallow image switching; other arrow keys navigate neighboring images or files when unhandled by the focused control |
 | Page Up / Page Down | — | PDF previous/next page |
 | Mouse click on an Explorer item | Delayed selection switch (`mouse_proc`) | Ownership transfer to the preview window |
 | Esc | Close a visible preview (`WM_QL_CLOSE`) unless an Explorer text input has focus | WinUI controls/search bars dismiss themselves first; the root event or HWND-only focus fallback calls `TryHandlePreviewWindowEscape` |
@@ -77,6 +77,6 @@ so new keys can be added against the same contract instead of reverse-engineerin
 
 - Hook thread, key classification, and switch timer: `native/quicklook_next_native/src/lib.rs`
   (`keyboard_proc`, `mouse_proc`, `hook_thread`, `switch_timer_proc`, `accepts_switch_event`).
-- Preview-window key handling: `src/QuickLook.Next.App/MainWindow.xaml.cs` (`OnRootGridKeyDown`).
+- Preview-window key handling: `src/QuickLook.Next.App/PreviewKeyboardRouter.cs` (`OnRootGridPreviewKeyDown`, `OnRootGridKeyDown`) and `src/QuickLook.Next.App/PreviewKeyboardPolicy.cs`.
 - Focus policy: `src/QuickLook.Next.App/PreviewSession.cs`.
 - Window activation styles: `src/QuickLook.Next.App/PreviewWindowController.cs`.

@@ -1321,6 +1321,20 @@ unsafe fn find_shell_neighbor(request: &NeighborRequest) -> Result<ShellNeighbor
             start = focused_current();
         }
     }
+    if start.is_none() {
+        for index in 0..count {
+            if !still_current() {
+                return Ok(ShellNeighbor::Unavailable);
+            }
+            // SAFETY: `index` is within `0..count` for this verified view on the Shell STA.
+            if unsafe { shell_item_path(&folder_view, &folder, index) }
+                .is_some_and(|path| path.eq_ignore_ascii_case(&request.path))
+            {
+                start = Some(index);
+                break;
+            }
+        }
+    }
     let Some(start) = start else {
         return Ok(ShellNeighbor::Unavailable);
     };

@@ -116,4 +116,34 @@ internal static class PreviewKeyboardPolicy
 
         return PreviewKeyCommand.None;
     }
+
+    public static bool IsImagePreviewActive(
+        bool hasActiveImageTarget,
+        bool pdfPreviewVisible,
+        string? currentProbeKind,
+        bool activePathIsImage)
+        => hasActiveImageTarget
+            || (!pdfPreviewVisible
+                && (string.Equals(currentProbeKind, "image", StringComparison.OrdinalIgnoreCase)
+                    || (currentProbeKind is null && activePathIsImage)));
+
+    public static bool ShouldInterceptPreviewNavigation(
+        PreviewNavigationKey key,
+        bool previewActive,
+        bool modalDialogOpen,
+        bool modifierDown,
+        bool textSearchOpen,
+        bool pdfSearchOpen,
+        bool pdfPreviewVisible,
+        bool imagePreviewActive,
+        bool focusedEditor)
+        => key is PreviewNavigationKey.Left or PreviewNavigationKey.Right
+            && previewActive
+            && !modalDialogOpen
+            && !modifierDown
+            && !textSearchOpen
+            && !pdfSearchOpen
+            && !pdfPreviewVisible
+            && imagePreviewActive
+            && !focusedEditor;
 }

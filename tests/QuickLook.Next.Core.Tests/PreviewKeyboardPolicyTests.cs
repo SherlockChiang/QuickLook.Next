@@ -165,4 +165,64 @@ public sealed class PreviewKeyboardPolicyTests
 
         Assert.Equal(expected, PreviewKeyboardPolicy.ResolveKeyCommand(key, context));
     }
+
+    [Theory]
+    [InlineData(true, false, null, false, true)]
+    [InlineData(false, false, "image", false, true)]
+    [InlineData(false, false, "IMAGE", false, true)]
+    [InlineData(false, false, null, true, true)]
+    [InlineData(false, false, "text", true, false)]
+    [InlineData(false, false, null, false, false)]
+    [InlineData(false, true, "image", true, false)]
+    [InlineData(true, true, "image", true, true)]
+    public void IsImagePreviewActive_preserves_image_navigation_during_load_and_rejects_pdf_or_non_image(
+        bool hasActiveImageTarget,
+        bool pdfPreviewVisible,
+        string? currentProbeKind,
+        bool activePathIsImage,
+        bool expected)
+        => Assert.Equal(
+            expected,
+            PreviewKeyboardPolicy.IsImagePreviewActive(
+                hasActiveImageTarget,
+                pdfPreviewVisible,
+                currentProbeKind,
+                activePathIsImage));
+
+    [Theory]
+    [InlineData(nameof(PreviewNavigationKey.Left), true, false, false, false, false, false, true, false, true)]
+    [InlineData(nameof(PreviewNavigationKey.Right), true, false, false, false, false, false, true, false, true)]
+    [InlineData(nameof(PreviewNavigationKey.Up), true, false, false, false, false, false, true, false, false)]
+    [InlineData(nameof(PreviewNavigationKey.Down), true, false, false, false, false, false, true, false, false)]
+    [InlineData(nameof(PreviewNavigationKey.Left), false, false, false, false, false, false, true, false, false)]
+    [InlineData(nameof(PreviewNavigationKey.Left), true, true, false, false, false, false, true, false, false)]
+    [InlineData(nameof(PreviewNavigationKey.Left), true, false, true, false, false, false, true, false, false)]
+    [InlineData(nameof(PreviewNavigationKey.Left), true, false, false, true, false, false, true, false, false)]
+    [InlineData(nameof(PreviewNavigationKey.Left), true, false, false, false, true, false, true, false, false)]
+    [InlineData(nameof(PreviewNavigationKey.Left), true, false, false, false, false, true, true, false, false)]
+    [InlineData(nameof(PreviewNavigationKey.Left), true, false, false, false, false, false, false, false, false)]
+    [InlineData(nameof(PreviewNavigationKey.Left), true, false, false, false, false, false, true, true, false)]
+    public void ShouldInterceptPreviewNavigation_only_captures_bare_horizontal_arrows_for_image_preview(
+        string keyName,
+        bool previewActive,
+        bool modalDialogOpen,
+        bool modifierDown,
+        bool textSearchOpen,
+        bool pdfSearchOpen,
+        bool pdfPreviewVisible,
+        bool imagePreviewActive,
+        bool focusedEditor,
+        bool expected)
+        => Assert.Equal(
+            expected,
+            PreviewKeyboardPolicy.ShouldInterceptPreviewNavigation(
+                Enum.Parse<PreviewNavigationKey>(keyName),
+                previewActive,
+                modalDialogOpen,
+                modifierDown,
+                textSearchOpen,
+                pdfSearchOpen,
+                pdfPreviewVisible,
+                imagePreviewActive,
+                focusedEditor));
 }

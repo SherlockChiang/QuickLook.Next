@@ -399,6 +399,11 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
             _imageInput,
             _shellNavigation,
             () => _reveal.IsActiveForClose,
+            () => PreviewKeyboardPolicy.IsImagePreviewActive(
+                _imageInput.Active is not null,
+                PdfScrollViewer.Visibility == Visibility.Visible,
+                _currentProbe?.Kind,
+                ShellNavigationController.IsImagePath(_previewSession.ActivePath)),
             () => _pdfPresenter,
             () => _listingPresenter,
             () => _ = HandleNativeIntentSafelyAsync(new NativeIntent(PreviewIntent.Close, [])),
@@ -445,6 +450,7 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
         PreviewRoot.SizeChanged += OnRootSizeChanged;
         AnimatedImagePreviewRoot.SizeChanged += OnAnimatedImageRootSizeChanged;
         PreviewContentHost.SizeChanged += OnPreviewContentHostSizeChanged;
+        RootGrid.PreviewKeyDown += _keyboard.OnRootGridPreviewKeyDown;
         RootGrid.KeyDown += _keyboard.OnRootGridKeyDown;
         PdfScrollViewer.AddHandler(
             UIElement.KeyDownEvent,

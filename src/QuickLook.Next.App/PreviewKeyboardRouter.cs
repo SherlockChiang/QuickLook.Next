@@ -17,6 +17,7 @@ internal sealed class PreviewKeyboardRouter(
     PreviewImageInput imageInput,
     ShellNavigationController shellNavigation,
     Func<bool> isPreviewActiveForClose,
+    Func<bool> isImagePreviewActive,
     Func<PdfPreviewPresenter?> getPdfPresenter,
     Func<ListingPreviewPresenter?> getListingPresenter,
     Action queueCloseIntent,
@@ -31,6 +32,28 @@ internal sealed class PreviewKeyboardRouter(
 
     public void ResetCloseQueue()
         => _keyboardCloseQueued = false;
+
+    public void OnRootGridPreviewKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        bool modifierDown = IsVirtualKeyDown(VirtualKey.Shift)
+            || IsVirtualKeyDown(VirtualKey.Control)
+            || IsVirtualKeyDown(VirtualKey.Menu);
+        bool focusedEditor = FocusManager.GetFocusedElement() is TextBox or PasswordBox or AutoSuggestBox;
+        if (PreviewKeyboardPolicy.ShouldInterceptPreviewNavigation(
+                ToNavigationKey(e.Key),
+                isPreviewActiveForClose(),
+                dialogs.IsOpen,
+                modifierDown,
+                TextSearchBar.Visibility == Visibility.Visible,
+                PdfSearchBar.Visibility == Visibility.Visible,
+                PdfScrollViewer.Visibility == Visibility.Visible,
+                isImagePreviewActive(),
+                focusedEditor)
+            && TryHandleNavigation(e.Key, modifierDown))
+        {
+            e.Handled = true;
+        }
+    }
 
     public void OnRootGridKeyDown(object sender, KeyRoutedEventArgs e)
     {
@@ -142,7 +165,7 @@ internal sealed class PreviewKeyboardRouter(
 
         return TryExecuteNavigation(PreviewNavigationPolicy.Resolve(
             PdfScrollViewer.Visibility == Visibility.Visible,
-            imageInput.Active is not null,
+            isImagePreviewActive(),
             modifierDown,
             navigationKey,
             fileNavigationAvailable: shellNavigation.CanNavigate));
