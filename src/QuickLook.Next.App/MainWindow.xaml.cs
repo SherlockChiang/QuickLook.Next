@@ -1,9 +1,7 @@
 using System.Numerics;
 using System.IO;
 using System.Diagnostics;
-using System.Globalization;
 using System.Runtime.InteropServices.WindowsRuntime;
-using Microsoft.VisualBasic.FileIO;
 using Microsoft.UI;
 using Microsoft.UI.Composition;
 using Microsoft.UI.Windowing;
@@ -16,8 +14,6 @@ using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Windows.ApplicationModel.DataTransfer;
-using Windows.Graphics;
-using Windows.Storage;
 using Windows.UI.ViewManagement;
 using QuickLook.Next.Contracts;
 using QuickLook.Next.Core;
@@ -77,26 +73,22 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
     private readonly PreviewPanelController _panelController;
     private bool _isStarted;
     private bool _previewVisible;
-    private bool _isFullscreen;
     private bool? _backgroundEfficiencyEnabled;
     private CancellationTokenSource? _switchDebounceCts;
     private bool _previewRevealPending;
-    private bool _previewTemporarilyHidden;
+    private readonly PreviewWindowLayout _layout;
+    private readonly PreviewImageInput _imageInput;
     private bool _keyboardCloseQueued;
-    private bool _isModalDialogOpen;
     private bool _previewWindowActivated;
     private bool _focusLossCloseQueued;
-    private readonly SemaphoreSlim _modalDialogGate = new(1, 1);
+    private readonly PreviewDialogs _dialogs;
+    private readonly PreviewFileActions _files;
+    private readonly PreviewErrorController _errors;
     private readonly DuplicateOpenCloseGuard _duplicateOpenCloseGuard = new(DuplicateOpenCloseGuardMs);
     private long _loadingShellShowStarted;
     private PreviewLifecycleTiming? _previewTiming => _previewCoordinator.Timing;
-    private ScrollViewer? _imageFilmstripScrollViewer;
-    private bool _imageFilmstripDragging;
-    private bool _imageFilmstripSuppressClick;
     private bool _suppressTextSearchTextChanged;
     private bool _suppressPdfSearchTextChanged;
-    private Windows.Foundation.Point _imageFilmstripDragStart;
-    private double _imageFilmstripDragStartOffset;
     private readonly UISettings _uiSettings = new();
     private readonly AccessibilitySettings _accessibilitySettings = new();
     private readonly HdrDisplayCapabilityTracker _hdrDisplayCapability = new();
@@ -122,8 +114,10 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
         InitializeComponent();
         _pdfTextController = new PdfTextController(LoadPdfTextDocumentAsync);
         _presentation = new PreviewPresentationController(_previewCoordinator, _pdfTextController);
+        _errors = new PreviewErrorController(_previewCoordinator);
+        _dialogs = new PreviewDialogs(RootGrid);
         _cloudPreview = new CloudPreviewController(
-            _previewSession, ConfirmCloudHydrationAsync,
+            _previewSession, _dialogs.ConfirmCloudHydrationAsync,
             () => RevealPreviewWindow(activate: false, finalContent: false), ShowCloudMetadataPreview,
             StatusText, CloudProgressPanel, CloudProgressText, CloudProgressBar);
         TextSearchBox.PlaceholderText = UiStrings.TextSearchPlaceholder;
@@ -184,8 +178,10 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
             () => _settingsWindow is null
                 ? PreviewWindowPolicy.ParseLevel(AppSettings.Current.PreviewWindowLevel)
                 : PreviewWindowLevel.Standard);
+        _layout = new PreviewWindowLayout(
+            this, RootGrid, AppTitleBar, _windowController, () => _previewVisible, () => _previewRevealPending);
         _previewDisplayTracker = new PreviewDisplayTracker(
-            DispatcherQueue, GetAppWindow, () => _isFullscreen, OnPreviewDisplayChanged);
+            DispatcherQueue, _layout.GetAppWindow, () => _layout.IsFullscreen, OnPreviewDisplayChanged);
         _textPresenter = new TextPreviewPresenter(
             TextPreviewBlock,
             TextScrollViewer,
@@ -217,7 +213,7 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
             _previewSession, _lifetimeCts.Token, () => _supervisor,
             () => _previewVisible && !_previewRevealPending && PreviewRoot.Visibility == Visibility.Visible
                 && _rasterPresenter.HasSurface && string.Equals(_currentProbe?.Kind, "image", StringComparison.OrdinalIgnoreCase),
-            () => _rasterPresenter.LargerDecodeTarget(WindowDpiScale));
+            () => _rasterPresenter.LargerDecodeTarget(_layout.WindowDpiScale));
         _rasterPresenter.ZoomChanged += () => _ = _imageRefresh.ScheduleZoomAsync();
         _imageWaveformPresenter = new ImageWaveformPresenter(ImageWaveformPanel, ImageWaveformImage);
         _animatedImagePresenter = new AnimatedImagePreviewPresenter(
@@ -227,6 +223,10 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
         {
             WaveformChanged = waveform => _imageWaveformPresenter.Show(waveform),
         };
+        _imageInput = new PreviewImageInput(
+            RootGrid, PreviewContentHost, PreviewRoot, AnimatedImagePreviewRoot, ImageFilmstrip, ImageFilmstripList,
+            _rasterPresenter, _animatedImagePresenter, _layout);
+        _imageInput.Attach();
         _imageSidecarController = new ImageSidecarController(
             ImageFilmstripList,
             ImageFilmstrip,
@@ -236,6 +236,14 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
             IsImageFilmstripLoadCurrent,
             (path, size, token) => _thumbnailScheduler.LoadAsync(path, size, NativeThumbnailPriority.Background, cacheOnly: true, token),
             CreateBitmapSource);
+        _files = new PreviewFileActions(
+            _previewSession, _dialogs, _imageSidecarController,
+            path => PreviewWindowPathAsync(path), ClosePreviewImmediatelyAsync,
+            status =>
+            {
+                StatusText.Text = status;
+                StatusBar.Visibility = Visibility.Visible;
+            });
         _shellNavigation = new ShellNavigationController(
             _previewCoordinator, _native, _folderListingCache.Get, _imageSidecarController,
             () => WinRT.Interop.WindowNative.GetWindowHandle(this),
@@ -294,46 +302,24 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
             ClosePreviewFromKeyboard,
             TryHandlePreviewWindowEscape,
             key => TryHandlePreviewNavigation(key, modifierDown: false),
-            OnWindowMouseWheel);
+            _imageInput.OnWindowMouseWheel);
         PreviewRoot.SizeChanged += OnRootSizeChanged;
         AnimatedImagePreviewRoot.SizeChanged += OnAnimatedImageRootSizeChanged;
         PreviewContentHost.SizeChanged += OnPreviewContentHostSizeChanged;
-        AnimatedImagePreviewRoot.PointerPressed += OnAnimatedImageRootPointerPressed;
-        AnimatedImagePreviewRoot.PointerMoved += OnAnimatedImageRootPointerMoved;
-        AnimatedImagePreviewRoot.PointerReleased += OnAnimatedImageRootPointerReleased;
-        AnimatedImagePreviewRoot.PointerCanceled += OnAnimatedImageRootPointerCaptureLost;
-        AnimatedImagePreviewRoot.PointerCaptureLost += OnAnimatedImageRootPointerCaptureLost;
-        AnimatedImagePreviewRoot.DoubleTapped += OnAnimatedImageRootDoubleTapped;
-        PreviewRoot.PointerPressed += OnPreviewRootPointerPressed;
-        PreviewRoot.PointerMoved += OnPreviewRootPointerMoved;
-        PreviewRoot.PointerReleased += OnPreviewRootPointerReleased;
-        PreviewRoot.PointerCanceled += OnPreviewRootPointerCaptureLost;
-        PreviewRoot.PointerCaptureLost += OnPreviewRootPointerCaptureLost;
-        PreviewRoot.DoubleTapped += OnPreviewRootDoubleTapped;
         RootGrid.KeyDown += OnRootGridKeyDown;
         PdfScrollViewer.AddHandler(
             UIElement.KeyDownEvent,
             new Microsoft.UI.Xaml.Input.KeyEventHandler(OnPdfScrollViewerKeyDown),
             handledEventsToo: true);
-        GetAppWindow().Closing += (appWindow, args) =>
+        _layout.GetAppWindow().Closing += (appWindow, args) =>
         {
             // Intercept the close (X button / Alt+F4 / taskbar close): hide the window instead of
             // destroying it. The app stays alive in the tray; Escape or tray "Exit" truly quits.
             args.Cancel = true;
             _ = ClosePreviewImmediatelyAsync();
         };
-        ImageFilmstripList.Loaded += OnImageFilmstripListLoaded;
-        ImageFilmstripList.PointerPressed += OnImageFilmstripPointerPressed;
-        ImageFilmstripList.PointerMoved += OnImageFilmstripPointerMoved;
-        ImageFilmstripList.PointerReleased += OnImageFilmstripPointerReleased;
-        ImageFilmstripList.PointerCanceled += OnImageFilmstripPointerCanceled;
-        ImageFilmstripList.PointerCaptureLost += OnImageFilmstripPointerCaptureLost;
-        PreviewContentHost.AddHandler(
-            UIElement.PointerWheelChangedEvent,
-            new Microsoft.UI.Xaml.Input.PointerEventHandler(OnPreviewContentPointerWheelChanged),
-            handledEventsToo: true);
         Activated += OnPreviewWindowActivated;
-        GetAppWindow().Changed += (_, args) =>
+        _layout.GetAppWindow().Changed += (_, args) =>
         {
             if (args.DidPositionChange && !_lifetimeCts.IsCancellationRequested)
                 RefreshHdrDisplayCapability();
@@ -626,7 +612,7 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
         if (intent.Intent == PreviewIntent.Fullscreen)
         {
             if (_previewVisible || _previewRevealPending)
-                ToggleFullscreen();
+                _layout.ToggleFullscreen();
             return;
         }
 
@@ -819,7 +805,7 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
 
     private void ShowPreviewLoadingShell()
     {
-        if (_previewVisible && !_previewTemporarilyHidden)
+        if (_previewVisible && !_layout.IsTemporarilyHidden)
         {
             MarkPreviewPhase(_previewSession.Generation, "loading-indicator-visible");
             AnnouncePreviewLifecycle(
@@ -845,7 +831,7 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
             AutomationNotificationKind.Other,
             AutomationNotificationProcessing.MostRecent);
         MarkPreviewPhase(_previewSession.Generation, "loading-shell-show-requested");
-        _previewTemporarilyHidden = false;
+        _layout.EndTransition();
     }
 
     private void OnLoadingShellFirstFrame(object? sender, object e)
@@ -868,15 +854,15 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
         }
         if (finalContent && TextPreviewContainer.Visibility == Visibility.Visible)
             MarkPreviewPhase(_previewSession.Generation, "text-render-complete");
-        DiagLog.Write("App", $"preview reveal; activate={activate}; visible={_previewVisible}; tempHidden={_previewTemporarilyHidden}");
+        DiagLog.Write("App", $"preview reveal; activate={activate}; visible={_previewVisible}; tempHidden={_layout.IsTemporarilyHidden}");
         _previewRevealPending = false;
         _keyboardCloseQueued = false;
         LoadingRing.IsActive = false;
         LoadingRing.Visibility = Visibility.Collapsed;
-        if (!_previewVisible || _previewTemporarilyHidden)
+        if (!_previewVisible || _layout.IsTemporarilyHidden)
         {
             ShowPreviewWindow(activate, resizeToDefault: false);
-            _previewTemporarilyHidden = false;
+            _layout.EndTransition();
         }
         else
         {
@@ -1043,7 +1029,7 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
     {
         try
         {
-            _hdrDisplayCapability.Refresh(GetWindowId());
+            _hdrDisplayCapability.Refresh(_layout.GetWindowId());
         }
         catch (Exception ex)
         {
@@ -1054,7 +1040,7 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
     private void OnPreviewDisplayChanged(nint explorerWindow)
     {
         RefreshHdrDisplayCapability();
-        if (_previewVisible && !_previewTemporarilyHidden)
+        if (_previewVisible && !_layout.IsTemporarilyHidden)
             _windowController.RaiseForExplorerMove(explorerWindow);
     }
 
@@ -1199,47 +1185,6 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
         };
     }
 
-    private async Task<bool> ConfirmCloudHydrationAsync(
-        string path,
-        CancellationToken cancellationToken)
-    {
-        await _modalDialogGate.WaitAsync(cancellationToken);
-        try
-        {
-            var dialog = new ContentDialog
-            {
-                Title = UiStrings.CloudDownloadConsentTitle,
-                Content = UiStrings.Format(
-                    UiStrings.CloudDownloadConsentMessageFormat,
-                    Path.GetFileName(path),
-                    UiStrings.UnknownFileSize,
-                    FormatBytes(CloudHydrationPolicy.MaxDownloadBytes)),
-                PrimaryButtonText = UiStrings.DownloadForPreview,
-                CloseButtonText = UiStrings.Cancel,
-                DefaultButton = ContentDialogButton.Close,
-                XamlRoot = RootGrid.XamlRoot,
-            };
-            _isModalDialogOpen = true;
-            try
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                var showOperation = dialog.ShowAsync();
-                using CancellationTokenRegistration registration = cancellationToken.Register(
-                    () => DispatcherQueue.TryEnqueue(dialog.Hide));
-                ContentDialogResult result = await showOperation;
-                return !cancellationToken.IsCancellationRequested && result == ContentDialogResult.Primary;
-            }
-            finally
-            {
-                _isModalDialogOpen = false;
-            }
-        }
-        finally
-        {
-            _modalDialogGate.Release();
-        }
-    }
-
     private static bool ProbeMatchesPath(FileProbe? probe, string? path)
         => probe is not null
            && !string.IsNullOrWhiteSpace(path)
@@ -1250,9 +1195,7 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
         PreviewFailure failure,
         string? phase = null)
     {
-        PreviewFailureDiagnostic diagnostics = CreatePreviewFailureDiagnostics(
-            session, failure.ErrorCode, failure.ReportedFormat, phase ?? failure.Phase);
-        if (!_previewSession.TryBindError(session, failure.CanRetry, diagnostics, out PreviewErrorContext context))
+        if (!_errors.TryBind(session, failure, phase, out PreviewErrorContext context))
             return false;
 
         var (title, message) = UiStrings.PreviewFailureText(failure);
@@ -1263,7 +1206,7 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
         PreviewKindPillText.Text = UiStrings.ErrorKind;
         ErrorActionsPanel.Visibility = Visibility.Visible;
         ErrorRetryButton.Visibility = failure.CanRetry ? Visibility.Visible : Visibility.Collapsed;
-        ResizeWindowForContent(520, 352, MaxTextWindowWidth, MaxTextWindowHeight);
+        _layout.ResizeWindowForContent(520, 352, MaxTextWindowWidth, MaxTextWindowHeight);
         StatusText.Text = UiStrings.Format(UiStrings.Get("PreviewErrorStatusFormat"), ErrorText.Text);
         RevealPreviewWindow(activate: false);
         DispatcherQueue.TryEnqueue(() =>
@@ -1280,28 +1223,6 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
                 ErrorOpenFileButton.Focus(FocusState.Programmatic);
         });
         return true;
-    }
-
-    private PreviewFailureDiagnostic CreatePreviewFailureDiagnostics(
-        PreviewSessionSnapshot session,
-        string errorCode,
-        string? reportedFormat,
-        string? phase)
-    {
-        PreviewLifecycleTiming? timing = _previewTiming is { } current
-            && current.Generation == session.Generation
-                ? current
-                : null;
-        FileProbe? probe = ProbeMatchesPath(_currentProbe, session.Path) ? _currentProbe : null;
-        return PreviewFailureDiagnostics.Create(
-            errorCode,
-            phase ?? timing?.CurrentPhase,
-            timing?.CorrelationId ?? 0,
-            ApplicationVersion.Current,
-            reportedFormat,
-            probe?.Extension,
-            probe?.Kind,
-            probe?.Size ?? -1);
     }
 
     private void FadeInPreviewContent()
@@ -1538,8 +1459,8 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
     {
         UpdatePreviewChrome(ready, showRasterTools: true);
         _panelController.ShowRaster();
-        RasterPreviewResult result = _rasterPresenter!.Render(ready, GetMaxContentSize(MaxImageWindowWidth, MaxImageWindowHeight));
-        ResizeWindowForContent(Math.Max(result.Width, MinRasterChromeContentWidth), result.Height, MaxImageWindowWidth, MaxImageWindowHeight);
+        RasterPreviewResult result = _rasterPresenter!.Render(ready, _layout.GetMaxContentSize(MaxImageWindowWidth, MaxImageWindowHeight));
+        _layout.ResizeWindowForContent(Math.Max(result.Width, MinRasterChromeContentWidth), result.Height, MaxImageWindowWidth, MaxImageWindowHeight);
         DispatcherQueue.TryEnqueue(() =>
         {
             if (_previewSession.IsCurrentRequest(ready.RequestId))
@@ -1554,7 +1475,7 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
 
     private (uint Width, uint Height) GetRasterDecodeTargetSize()
     {
-        var maxContent = GetMaxContentSize(MaxImageWindowWidth, MaxImageWindowHeight);
+        var maxContent = _layout.GetMaxContentSize(MaxImageWindowWidth, MaxImageWindowHeight);
         double width = Math.Max(1, maxContent.Width - PreviewPanelController.InfoRailWidth);
         double height = Math.Max(1, maxContent.Height - PreviewPanelController.ToolbarHeight);
         return ((uint)Math.Ceiling(width), (uint)Math.Ceiling(height));
@@ -1574,7 +1495,7 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
                 path,
                 ready,
                 frames,
-                GetMaxContentSize(MaxImageWindowWidth, MaxImageWindowHeight),
+                _layout.GetMaxContentSize(MaxImageWindowWidth, MaxImageWindowHeight),
                 enableWaveform: !string.Equals(
                     Path.GetExtension(path),
                     ".gif",
@@ -1587,7 +1508,7 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
             _rasterPresenter?.Clear();
             _imageWaveformPresenter?.Clear();
             UpdateImageAnimationPlaybackButton();
-            ResizeWindowForContent(Math.Max(result.Width, MinRasterChromeContentWidth), result.Height, MaxImageWindowWidth, MaxImageWindowHeight);
+            _layout.ResizeWindowForContent(Math.Max(result.Width, MinRasterChromeContentWidth), result.Height, MaxImageWindowWidth, MaxImageWindowHeight);
             StatusText.Text = frames.IsTruncated
                 ? $"{result.Status} - {UiStrings.Get("AnimationFramesTruncated")}"
                 : result.Status;
@@ -1604,8 +1525,8 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
         UpdatePreviewChrome(ready);
         _panelController.ShowPdf();
         _rasterPresenter?.Clear();
-        PdfPreviewResult result = _pdfPresenter!.Render(requestId, ready, GetMaxContentSize(MaxPdfWindowWidth, MaxPdfWindowHeight));
-        ResizeWindowForContent(result.Width, result.Height, MaxPdfWindowWidth, MaxPdfWindowHeight);
+        PdfPreviewResult result = _pdfPresenter!.Render(requestId, ready, _layout.GetMaxContentSize(MaxPdfWindowWidth, MaxPdfWindowHeight));
+        _layout.ResizeWindowForContent(result.Width, result.Height, MaxPdfWindowWidth, MaxPdfWindowHeight);
         return result.Status;
     }
 
@@ -1619,14 +1540,14 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
         MarkPreviewPhase(_previewSession.Generation, "text-render-start", $"chars={ready.TextContent?.Length ?? 0}");
         TextPreviewResult result = _textPresenter!.Render(
             ready,
-            GetMaxContentSize(MaxTextWindowWidth, MaxTextWindowHeight),
+            _layout.GetMaxContentSize(MaxTextWindowWidth, MaxTextWindowHeight),
             wrap,
             AppSettings.Current.TextSize,
             AppSettings.Current.TextLineNumbers,
             _previewSession.ShouldFocusContent());
         MarkPreviewPhase(_previewSession.Generation, "text-render-scheduled", $"status={result.Status}");
         StartPreviewHeroLoad(ready);
-        ResizeWindowForContent(result.Width, result.Height, MaxTextWindowWidth, MaxTextWindowHeight);
+        _layout.ResizeWindowForContent(result.Width, result.Height, MaxTextWindowWidth, MaxTextWindowHeight);
         return result.Status;
     }
 
@@ -1636,8 +1557,8 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
         _panelController.ShowTable();
         _rasterPresenter?.Clear();
 
-        TablePreviewResult result = _tablePresenter!.Render(ready, GetMaxContentSize(MaxTextWindowWidth, MaxTextWindowHeight));
-        ResizeWindowForContent(result.Width, result.Height, MaxTextWindowWidth, MaxTextWindowHeight);
+        TablePreviewResult result = _tablePresenter!.Render(ready, _layout.GetMaxContentSize(MaxTextWindowWidth, MaxTextWindowHeight));
+        _layout.ResizeWindowForContent(result.Width, result.Height, MaxTextWindowWidth, MaxTextWindowHeight);
         return result.Status;
     }
 
@@ -1647,8 +1568,8 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
         _panelController.ShowOffice();
         _rasterPresenter?.Clear();
 
-        OfficePreviewResult result = _officePresenter!.Render(ready, GetMaxContentSize(MaxTextWindowWidth, MaxTextWindowHeight));
-        ResizeWindowForContent(result.Width, result.Height, MaxTextWindowWidth, MaxTextWindowHeight);
+        OfficePreviewResult result = _officePresenter!.Render(ready, _layout.GetMaxContentSize(MaxTextWindowWidth, MaxTextWindowHeight));
+        _layout.ResizeWindowForContent(result.Width, result.Height, MaxTextWindowWidth, MaxTextWindowHeight);
         return result.Status;
     }
 
@@ -1701,8 +1622,8 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
         _panelController.ShowMedia();
         _rasterPresenter?.Clear();
 
-        MediaPreviewResult result = _mediaPresenter!.Render(ready, GetMaxContentSize(MaxImageWindowWidth, MaxImageWindowHeight));
-        ResizeWindowForContent(result.Width, result.Height, MaxImageWindowWidth, MaxImageWindowHeight);
+        MediaPreviewResult result = _mediaPresenter!.Render(ready, _layout.GetMaxContentSize(MaxImageWindowWidth, MaxImageWindowHeight));
+        _layout.ResizeWindowForContent(result.Width, result.Height, MaxImageWindowWidth, MaxImageWindowHeight);
         return result.Status;
     }
 
@@ -1712,10 +1633,10 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
         _panelController.ShowListing();
         _rasterPresenter?.Clear();
 
-        ListingPreviewResult result = _listingPresenter!.Render(ready, GetMaxContentSize(MaxTextWindowWidth, MaxTextWindowHeight));
+        ListingPreviewResult result = _listingPresenter!.Render(ready, _layout.GetMaxContentSize(MaxTextWindowWidth, MaxTextWindowHeight));
         ShowListingHeroFallback(ready);
         StartPreviewHeroLoad(ready);
-        ResizeWindowForContent(result.Width, result.Height, MaxTextWindowWidth, MaxTextWindowHeight);
+        _layout.ResizeWindowForContent(result.Width, result.Height, MaxTextWindowWidth, MaxTextWindowHeight);
         return result.Status;
     }
 
@@ -2190,115 +2111,10 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
     private bool IsImageFilmstripLoadCurrent(string path, int generation, CancellationToken token)
         => IsPreviewGenerationCurrent(generation, token) && _previewSession.IsCurrentPath(path);
 
-    private static T? FindDescendant<T>(DependencyObject root)
-        where T : DependencyObject
-    {
-        int count = VisualTreeHelper.GetChildrenCount(root);
-        for (int i = 0; i < count; i++)
-        {
-            DependencyObject child = VisualTreeHelper.GetChild(root, i);
-            if (child is T typed)
-                return typed;
-            if (FindDescendant<T>(child) is { } descendant)
-                return descendant;
-        }
-
-        return null;
-    }
-
-    private (double Width, double Height) GetMaxContentSize(double preferredMaxWidth, double preferredMaxHeight)
-        => PreviewWindowSizer.GetMaxContentSize(GetWindowId(), preferredMaxWidth, preferredMaxHeight, WindowDpiScale);
-
-    private double WindowDpiScale
-        => PreviewWindowSizer.GetWindowScale(WinRT.Interop.WindowNative.GetWindowHandle(this), RasterizationScale);
-
-    private double RasterizationScale
-    {
-        get
-        {
-            double scale = RootGrid.XamlRoot?.RasterizationScale ?? 1.0;
-            return double.IsFinite(scale) && scale > 0 ? scale : 1.0;
-        }
-    }
-
-    private void ResizeWindowForContent(
-        double contentWidth,
-        double contentHeight,
-        double maxWidth,
-        double maxHeight,
-        bool raiseWindow = true)
-    {
-        if (_isFullscreen)
-            return;
-
-        SizeInt32 size = PreviewWindowSizer.GetWindowSizeForContent(
-            GetWindowId(),
-            contentWidth,
-            contentHeight,
-            maxWidth,
-            maxHeight,
-            WindowDpiScale);
-        DiagLog.Write("App", $"window resize content={contentWidth:0}x{contentHeight:0}; target={size.Width}x{size.Height}; visible={_previewVisible}; pending={_previewRevealPending}; raise={raiseWindow}");
-        TemporarilyHideWindowForTransitionResize();
-        AppWindow appWindow = GetAppWindow();
-        PointInt32? position = PreviewWindowSizer.GetCenteredPosition(GetWindowId(), size);
-        if (position is { } point)
-            appWindow.MoveAndResize(new RectInt32(point.X, point.Y, size.Width, size.Height));
-        else
-            appWindow.Resize(size);
-        if (raiseWindow && _previewVisible)
-            _windowController.Raise(activate: false);
-    }
-
-    private void CenterPreviewWindowInCurrentDisplay(AppWindow appWindow)
-    {
-        PointInt32? position = PreviewWindowSizer.GetCenteredPosition(GetWindowId(), appWindow.Size);
-        if (position is { } point)
-            appWindow.Move(point);
-    }
-
-    private void TemporarilyHideWindowForTransitionResize()
-    {
-        if (!_previewRevealPending || !_previewVisible || _previewTemporarilyHidden)
-            return;
-
-        try { GetAppWindow().Hide(); }
-        catch { _windowController.Hide(); }
-        DiagLog.Write("App", "window temporarily hidden for transition resize");
-        _previewTemporarilyHidden = true;
-    }
-
-    private void OnImageZoomOutClick(object sender, RoutedEventArgs e)
-    {
-        if (_animatedImagePresenter?.HasImage == true && AnimatedImagePreviewRoot.Visibility == Visibility.Visible)
-            _animatedImagePresenter.ZoomBy(1.0 / 1.15);
-        else
-            _rasterPresenter?.ZoomBy(1.0 / 1.15);
-    }
-
-    private void OnImageZoomInClick(object sender, RoutedEventArgs e)
-    {
-        if (_animatedImagePresenter?.HasImage == true && AnimatedImagePreviewRoot.Visibility == Visibility.Visible)
-            _animatedImagePresenter.ZoomBy(1.15);
-        else
-            _rasterPresenter?.ZoomBy(1.15);
-    }
-
-    private void OnImageZoomFitClick(object sender, RoutedEventArgs e)
-    {
-        if (_animatedImagePresenter?.HasImage == true && AnimatedImagePreviewRoot.Visibility == Visibility.Visible)
-            _animatedImagePresenter.ResetView();
-        else
-            _rasterPresenter?.ResetView();
-    }
-
-    private void OnImageActualSizeClick(object sender, RoutedEventArgs e)
-    {
-        if (_animatedImagePresenter?.HasImage == true && AnimatedImagePreviewRoot.Visibility == Visibility.Visible)
-            _animatedImagePresenter.SetActualSize();
-        else
-            _rasterPresenter?.SetActualSize();
-    }
+    private void OnImageZoomOutClick(object sender, RoutedEventArgs e) => _imageInput.Active?.ZoomBy(1.0 / 1.15);
+    private void OnImageZoomInClick(object sender, RoutedEventArgs e) => _imageInput.Active?.ZoomBy(1.15);
+    private void OnImageZoomFitClick(object sender, RoutedEventArgs e) => _imageInput.Active?.ResetView();
+    private void OnImageActualSizeClick(object sender, RoutedEventArgs e) => _imageInput.Active?.SetActualSize();
 
     private void OnImageAnimationPlaybackClick(object sender, RoutedEventArgs e)
     {
@@ -2323,138 +2139,7 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
     private void OnImageZoomPresetClick(object sender, RoutedEventArgs e)
     {
         if (sender is Button { Tag: string raw } && double.TryParse(raw, out double zoom))
-        {
-            if (_animatedImagePresenter?.HasImage == true && AnimatedImagePreviewRoot.Visibility == Visibility.Visible)
-                _animatedImagePresenter.SetZoom(zoom);
-            else
-                _rasterPresenter?.SetZoom(zoom);
-        }
-    }
-
-    private void OnImageFilmstripListLoaded(object sender, RoutedEventArgs e)
-        => _imageFilmstripScrollViewer = FindDescendant<ScrollViewer>(ImageFilmstripList);
-
-    private void OnImageFilmstripPointerPressed(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
-    {
-        _imageFilmstripScrollViewer ??= FindDescendant<ScrollViewer>(ImageFilmstripList);
-        if (_imageFilmstripScrollViewer is null)
-            return;
-
-        var point = e.GetCurrentPoint(ImageFilmstripList);
-        if (!point.Properties.IsLeftButtonPressed)
-            return;
-
-        _imageFilmstripDragging = true;
-        _imageFilmstripSuppressClick = false;
-        _imageFilmstripDragStart = point.Position;
-        _imageFilmstripDragStartOffset = _imageFilmstripScrollViewer.HorizontalOffset;
-        ImageFilmstripList.CapturePointer(e.Pointer);
-    }
-
-    private void OnImageFilmstripPointerMoved(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
-    {
-        if (!_imageFilmstripDragging || _imageFilmstripScrollViewer is null)
-            return;
-
-        Windows.Foundation.Point point = e.GetCurrentPoint(ImageFilmstripList).Position;
-        double delta = point.X - _imageFilmstripDragStart.X;
-        if (Math.Abs(delta) > 5)
-            _imageFilmstripSuppressClick = true;
-
-        _imageFilmstripScrollViewer.ChangeView(_imageFilmstripDragStartOffset - delta, null, null, disableAnimation: true);
-        e.Handled = true;
-    }
-
-    private void OnImageFilmstripPointerReleased(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
-    {
-        if (!_imageFilmstripDragging)
-            return;
-
-        _imageFilmstripDragging = false;
-        try { ImageFilmstripList.ReleasePointerCapture(e.Pointer); } catch { }
-    }
-
-    private void OnImageFilmstripPointerCanceled(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
-        => EndImageFilmstripDrag(e.Pointer);
-
-    private void OnImageFilmstripPointerCaptureLost(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
-        => _imageFilmstripDragging = false;
-
-    private void OnPreviewContentPointerWheelChanged(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
-    {
-        if (ImageFilmstrip.Visibility == Visibility.Visible
-            && IsPointInside(e.GetCurrentPoint(ImageFilmstrip).Position, ImageFilmstrip))
-        {
-            _imageFilmstripScrollViewer ??= FindDescendant<ScrollViewer>(ImageFilmstripList);
-            if (_imageFilmstripScrollViewer is null)
-                return;
-
-            int delta = e.GetCurrentPoint(ImageFilmstripList).Properties.MouseWheelDelta;
-            if (delta == 0)
-                return;
-
-            _imageFilmstripScrollViewer.ChangeView(
-                _imageFilmstripScrollViewer.HorizontalOffset - delta,
-                null,
-                null,
-                disableAnimation: false);
-            e.Handled = true;
-            return;
-        }
-
-        if (PreviewRoot.Visibility == Visibility.Visible
-            && IsPointInside(e.GetCurrentPoint(PreviewRoot).Position, PreviewRoot))
-            _rasterPresenter?.OnPointerWheelChanged(e);
-        else if (AnimatedImagePreviewRoot.Visibility == Visibility.Visible
-            && IsPointInside(e.GetCurrentPoint(AnimatedImagePreviewRoot).Position, AnimatedImagePreviewRoot))
-            _animatedImagePresenter?.OnPointerWheelChanged(e);
-    }
-
-    private static bool IsPointInside(Windows.Foundation.Point point, FrameworkElement element)
-        => point.X >= 0 && point.Y >= 0 && point.X < element.ActualWidth && point.Y < element.ActualHeight;
-
-    private bool OnWindowMouseWheel(int delta, int clientPixelX, int clientPixelY)
-    {
-        double scale = RasterizationScale;
-        var rootPoint = new Windows.Foundation.Point(clientPixelX / scale, clientPixelY / scale);
-
-        if (ImageFilmstrip.Visibility == Visibility.Visible && TryGetPointInElement(rootPoint, ImageFilmstrip, out _))
-        {
-            _imageFilmstripScrollViewer ??= FindDescendant<ScrollViewer>(ImageFilmstripList);
-            if (_imageFilmstripScrollViewer is not { } scrollViewer)
-                return false;
-            scrollViewer.ChangeView(scrollViewer.HorizontalOffset - delta, null, null, disableAnimation: false);
-            return true;
-        }
-
-        if (PreviewRoot.Visibility == Visibility.Visible && TryGetPointInElement(rootPoint, PreviewRoot, out var imagePoint))
-        {
-            _rasterPresenter?.OnMouseWheel(delta, imagePoint);
-            return _rasterPresenter?.HasSurface == true;
-        }
-        if (AnimatedImagePreviewRoot.Visibility == Visibility.Visible
-            && TryGetPointInElement(rootPoint, AnimatedImagePreviewRoot, out imagePoint))
-        {
-            _animatedImagePresenter?.OnMouseWheel(delta, imagePoint);
-            return _animatedImagePresenter?.HasImage == true;
-        }
-        return false;
-    }
-
-    private bool TryGetPointInElement(
-        Windows.Foundation.Point rootPoint,
-        FrameworkElement element,
-        out Windows.Foundation.Point elementPoint)
-    {
-        Windows.Foundation.Point origin = element.TransformToVisual(RootGrid).TransformPoint(default);
-        elementPoint = new Windows.Foundation.Point(rootPoint.X - origin.X, rootPoint.Y - origin.Y);
-        return IsPointInside(elementPoint, element);
-    }
-
-    private void EndImageFilmstripDrag(Microsoft.UI.Xaml.Input.Pointer pointer)
-    {
-        _imageFilmstripDragging = false;
-        try { ImageFilmstripList.ReleasePointerCapture(pointer); } catch { }
+            _imageInput.Active?.SetZoom(zoom);
     }
 
     private async void OnPreviousImageClick(object sender, RoutedEventArgs e)
@@ -2465,11 +2150,8 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
 
     private async void OnImageFilmstripItemClick(object sender, ItemClickEventArgs e)
     {
-        if (_imageFilmstripSuppressClick)
-        {
-            _imageFilmstripSuppressClick = false;
+        if (_imageInput.ConsumeDragClick())
             return;
-        }
 
         if (e.ClickedItem is ImageFilmstripItem item)
             await _shellNavigation.SelectImageAsync(item.Path);
@@ -2585,61 +2267,21 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
             return;
         }
 
-        if (!IsImagePreviewVisible())
-            return;
-
-        if (e.Key == Windows.System.VirtualKey.Home
-            || (controlDown && e.Key is Windows.System.VirtualKey.Number0 or Windows.System.VirtualKey.NumberPad0))
-        {
-            if (_animatedImagePresenter?.HasImage == true && AnimatedImagePreviewRoot.Visibility == Visibility.Visible)
-                _animatedImagePresenter.ResetView();
-            else
-                _rasterPresenter?.ResetView();
+        if (_imageInput.TryHandleKey(e.Key, controlDown, shiftDown))
             e.Handled = true;
-            return;
-        }
-
-        if (shiftDown && e.Key is Windows.System.VirtualKey.Left
-            or Windows.System.VirtualKey.Right
-            or Windows.System.VirtualKey.Up
-            or Windows.System.VirtualKey.Down)
-        {
-            const double keyboardPanStep = 48;
-            double x = e.Key switch
-            {
-                Windows.System.VirtualKey.Left => keyboardPanStep,
-                Windows.System.VirtualKey.Right => -keyboardPanStep,
-                _ => 0,
-            };
-            double y = e.Key switch
-            {
-                Windows.System.VirtualKey.Up => keyboardPanStep,
-                Windows.System.VirtualKey.Down => -keyboardPanStep,
-                _ => 0,
-            };
-            if (_animatedImagePresenter?.HasImage == true && AnimatedImagePreviewRoot.Visibility == Visibility.Visible)
-                _animatedImagePresenter.PanBy(x, y);
-            else
-                _rasterPresenter?.PanBy(x, y);
-            e.Handled = true;
-        }
     }
-
-    private bool IsImagePreviewVisible()
-        => (_rasterPresenter?.HasSurface == true && PreviewRoot.Visibility == Visibility.Visible)
-            || (_animatedImagePresenter?.HasImage == true && AnimatedImagePreviewRoot.Visibility == Visibility.Visible);
 
     private bool TryHandlePreviewNavigation(Windows.System.VirtualKey key, bool modifierDown)
     {
         PreviewNavigationKey navigationKey = ToPreviewNavigationKey(key);
-        if (navigationKey == PreviewNavigationKey.Other || !IsPreviewActiveForClose() || _isModalDialogOpen)
+        if (navigationKey == PreviewNavigationKey.Other || !IsPreviewActiveForClose() || _dialogs.IsOpen)
             return false;
         if (TextSearchBar.Visibility == Visibility.Visible || PdfSearchBar.Visibility == Visibility.Visible)
             return false;
 
         return TryExecutePreviewNavigation(PreviewNavigationPolicy.Resolve(
             PdfScrollViewer.Visibility == Visibility.Visible,
-            IsImagePreviewVisible(),
+            _imageInput.Active is not null,
             modifierDown,
             navigationKey,
             fileNavigationAvailable: _shellNavigation.CanNavigate));
@@ -2968,7 +2610,7 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
 
     private bool TryHandlePreviewWindowEscape()
     {
-        if (!IsPreviewActiveForClose() || _isModalDialogOpen)
+        if (!IsPreviewActiveForClose() || _dialogs.IsOpen)
             return false;
         if (TextPreviewContainer.Visibility == Visibility.Visible && TextSearchBar.Visibility == Visibility.Visible)
             CloseTextSearch();
@@ -2998,48 +2640,38 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
 
     private bool ShouldHandleSpaceAsPreviewClose()
     {
-        if (!IsPreviewActiveForClose() || _isModalDialogOpen)
+        if (!IsPreviewActiveForClose() || _dialogs.IsOpen)
             return false;
 
         return true;
     }
 
     private void OnOpenFileLocationClick(object sender, RoutedEventArgs e)
-        => OpenCurrentPreviewPath(revealInExplorer: true);
+        => _files.OpenCurrent(revealInExplorer: true);
 
     private void OnOpenPreviewFileClick(object sender, RoutedEventArgs e)
-        => OpenCurrentPreviewPath(revealInExplorer: false);
+        => _files.OpenCurrent(revealInExplorer: false);
 
     private void OnOpenErrorPreviewFileClick(object sender, RoutedEventArgs e)
-        => OpenPreviewPath(_previewSession.ErrorActionPath, revealInExplorer: false);
+        => _files.Open(_previewSession.ErrorActionPath, revealInExplorer: false);
 
     private void OnRevealErrorPreviewFileClick(object sender, RoutedEventArgs e)
-        => OpenPreviewPath(_previewSession.ErrorActionPath, revealInExplorer: true);
+        => _files.Open(_previewSession.ErrorActionPath, revealInExplorer: true);
 
     private async void OnRetryPreviewClick(object sender, RoutedEventArgs e)
     {
-        if (_previewSession.ErrorContext is not PreviewErrorContext context
-            || !context.CanRetry
-            || !_previewSession.IsCurrentError(context))
-        {
-            return;
-        }
-
-        await PreviewWindowPathAsync(context.Path);
+        if (_errors.RetryPath is { } path)
+            await PreviewWindowPathAsync(path);
     }
 
     private void OnCopyErrorDiagnosticsClick(object sender, RoutedEventArgs e)
     {
-        if (_previewSession.ErrorContext is not PreviewErrorContext context
-            || !_previewSession.IsCurrentError(context))
-        {
-            return;
-        }
-
         try
         {
+            if (_errors.SerializeCurrentDiagnostics() is not { } diagnostics)
+                return;
             var package = new DataPackage();
-            package.SetText(PreviewFailureDiagnostics.Serialize(context.Diagnostics));
+            package.SetText(diagnostics);
             Clipboard.SetContent(package);
             StatusText.Text = UiStrings.DiagnosticsCopied;
             StatusBar.Visibility = Visibility.Visible;
@@ -3056,182 +2688,10 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
     }
 
     private async void OnCopyPreviewFileClick(object sender, RoutedEventArgs e)
-    {
-        string? path = _previewSession.CurrentPath;
-        if (string.IsNullOrWhiteSpace(path))
-            return;
-
-        try
-        {
-            var package = new DataPackage();
-            if (System.IO.File.Exists(path))
-            {
-                StorageFile file = await StorageFile.GetFileFromPathAsync(path);
-                package.RequestedOperation = DataPackageOperation.Copy;
-                package.SetStorageItems([file]);
-                StatusText.Text = UiStrings.FileCopied;
-            }
-            else
-            {
-                package.SetText(path);
-                StatusText.Text = UiStrings.PathCopied;
-            }
-            Clipboard.SetContent(package);
-            StatusBar.Visibility = Visibility.Visible;
-            RefreshCurrentImageFilmstrip();
-        }
-        catch (Exception ex)
-        {
-            DiagLog.Write("App", "copy preview file failed: " + ex.Message);
-        }
-    }
+        => await _files.CopyAsync();
 
     private async void OnDeletePreviewFileClick(object sender, RoutedEventArgs e)
-    {
-        string? path = _previewSession.CurrentPath;
-        if (string.IsNullOrWhiteSpace(path) || !System.IO.File.Exists(path))
-            return;
-
-        var dialog = new ContentDialog
-        {
-            Title = UiStrings.DeleteFileTitle,
-            Content = string.Format(CultureInfo.CurrentCulture, UiStrings.DeleteFileMessage, Path.GetFileName(path)),
-            PrimaryButtonText = UiStrings.MoveToRecycleBin,
-            CloseButtonText = UiStrings.Cancel,
-            DefaultButton = ContentDialogButton.Close,
-            XamlRoot = RootGrid.XamlRoot,
-        };
-
-        await _modalDialogGate.WaitAsync();
-        try
-        {
-            _isModalDialogOpen = true;
-            ContentDialogResult result = await dialog.ShowAsync();
-            if (result != ContentDialogResult.Primary)
-                return;
-        }
-        finally
-        {
-            _isModalDialogOpen = false;
-            _modalDialogGate.Release();
-        }
-
-        string? nextPath = _imageSidecarController?.NextPathAfterDelete(path);
-        try
-        {
-            FileSystem.DeleteFile(path, UIOption.OnlyErrorDialogs, RecycleOption.SendToRecycleBin);
-            _imageSidecarController?.RemovePath(path);
-            StatusText.Text = UiStrings.MovedToRecycleBin;
-            StatusBar.Visibility = Visibility.Visible;
-
-            if (!string.IsNullOrWhiteSpace(nextPath) && System.IO.File.Exists(nextPath))
-            {
-                await PreviewWindowPathAsync(nextPath);
-                return;
-            }
-
-            await ClosePreviewImmediatelyAsync();
-        }
-        catch (Exception ex)
-        {
-            DiagLog.Write("App", "delete preview file failed: " + ex.Message);
-            StatusText.Text = UiStrings.Get("DeleteFileFailed");
-            StatusBar.Visibility = Visibility.Visible;
-        }
-    }
-
-    private void RefreshCurrentImageFilmstrip()
-    {
-        string? path = _previewSession.CurrentPath;
-        if (string.IsNullOrWhiteSpace(path) || !ShellNavigationController.IsImagePath(path) || !System.IO.File.Exists(path))
-            return;
-
-        int generation = _previewSession.Generation;
-        CancellationToken token = CurrentPreviewToken;
-        _ = _imageSidecarController?.LoadFilmstripAsync(path, generation, token);
-    }
-
-    private void OpenCurrentPreviewPath(bool revealInExplorer)
-        => OpenPreviewPath(_previewSession.CurrentPath, revealInExplorer);
-
-    private void OpenPreviewPath(string? path, bool revealInExplorer)
-    {
-        if (string.IsNullOrWhiteSpace(path))
-            return;
-
-        try
-        {
-            if (revealInExplorer && System.IO.File.Exists(path))
-            {
-                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
-                {
-                    FileName = "explorer.exe",
-                    Arguments = "/select,\"" + path + "\"",
-                    UseShellExecute = true,
-                });
-                if (_previewSession.IsCurrentPath(path))
-                    RefreshCurrentImageFilmstrip();
-                return;
-            }
-
-            if (Directory.Exists(path))
-            {
-                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
-                {
-                    FileName = path,
-                    UseShellExecute = true,
-                });
-                if (_previewSession.IsCurrentPath(path))
-                    RefreshCurrentImageFilmstrip();
-                return;
-            }
-
-            if (System.IO.File.Exists(path))
-            {
-                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
-                {
-                    FileName = path,
-                    UseShellExecute = true,
-                });
-                if (_previewSession.IsCurrentPath(path))
-                    RefreshCurrentImageFilmstrip();
-            }
-        }
-        catch (Exception ex)
-        {
-            DiagLog.Write("App", "open preview path failed: " + ex.Message);
-        }
-    }
-
-    private void OnPreviewRootPointerPressed(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
-        => _rasterPresenter?.OnPointerPressed(e);
-
-    private void OnPreviewRootPointerMoved(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
-        => _rasterPresenter?.OnPointerMoved(e);
-
-    private void OnPreviewRootPointerReleased(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
-        => _rasterPresenter?.OnPointerReleased(e);
-
-    private void OnPreviewRootPointerCaptureLost(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
-        => _rasterPresenter?.OnPointerCaptureLost();
-
-    private void OnPreviewRootDoubleTapped(object sender, Microsoft.UI.Xaml.Input.DoubleTappedRoutedEventArgs e)
-        => _rasterPresenter?.OnDoubleTapped(e);
-
-    private void OnAnimatedImageRootPointerPressed(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
-        => _animatedImagePresenter?.OnPointerPressed(e);
-
-    private void OnAnimatedImageRootPointerMoved(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
-        => _animatedImagePresenter?.OnPointerMoved(e);
-
-    private void OnAnimatedImageRootPointerReleased(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
-        => _animatedImagePresenter?.OnPointerReleased(e);
-
-    private void OnAnimatedImageRootPointerCaptureLost(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
-        => _animatedImagePresenter?.OnPointerCaptureLost();
-
-    private void OnAnimatedImageRootDoubleTapped(object sender, Microsoft.UI.Xaml.Input.DoubleTappedRoutedEventArgs e)
-        => _animatedImagePresenter?.OnDoubleTapped(e);
+        => await _files.DeleteAsync();
 
     internal static string FormatBytes(long bytes)
     {
@@ -3287,7 +2747,7 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
         {
             if (AppWindowTitleBar.IsCustomizationSupported())
             {
-                var titleBar = GetAppWindow().TitleBar;
+                var titleBar = _layout.GetAppWindow().TitleBar;
                 if (IsHighContrast)
                 {
                     titleBar.ButtonForegroundColor = null;
@@ -3338,11 +2798,11 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
         using var trace = DiagLog.TraceScope("App", $"window show activate={activate}; resizeDefault={resizeToDefault}; visible={_previewVisible}", 100);
         bool openingFromHidden = !_previewVisible;
         _windowController.SetNoActivateStyle(enabled: false);
-        var appWindow = GetAppWindow();
+        var appWindow = _layout.GetAppWindow();
         if (!_previewVisible && resizeToDefault)
-            ResizeWindowForContent(560, 340, MaxTextWindowWidth, MaxTextWindowHeight, raiseWindow: false);
+            _layout.ResizeWindowForContent(560, 340, MaxTextWindowWidth, MaxTextWindowHeight, raiseWindow: false);
         else if (openingFromHidden)
-            CenterPreviewWindowInCurrentDisplay(appWindow);
+            _layout.CenterPreviewWindowInCurrentDisplay(appWindow);
         bool fallbackShown = false;
         try { appWindow.Show(false); }
         catch
@@ -3385,7 +2845,7 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
                         AppSettings.Current.ClosePreviewOnFocusLoss,
                         _previewVisible,
                         _previewWindowActivated,
-                        _isModalDialogOpen,
+                        _dialogs.IsOpen,
                         _settingsWindow is not null))
                 {
                     return;
@@ -3403,7 +2863,7 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
         CancelSwitchDebounce();
         _keyboardCloseQueued = false;
         _previewRevealPending = false;
-        _previewTemporarilyHidden = false;
+        _layout.EndTransition();
         LoadingRing.IsActive = false;
         LoadingRing.Visibility = Visibility.Collapsed;
         ErrorPanel.Visibility = Visibility.Collapsed;
@@ -3411,9 +2871,9 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
         PreviewContentHost.IsHitTestVisible = true;
         _native.SetPreviewVisible(false);
         _windowController.RestoreShellFocusIfOwned(_shellNavigation.TakeSourceFrame());
-        try { GetAppWindow().Hide(); }
+        try { _layout.GetAppWindow().Hide(); }
         catch { _windowController.Hide(); }
-        ExitFullscreen();
+        _layout.ExitFullscreen();
         _windowController.ReleaseTopmost();
         _previewVisible = false;
         SetBackgroundEfficiency(enabled: true);
@@ -3429,48 +2889,6 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
         _supervisor?.SetBackgroundEfficiency(enabled);
         _parserSupervisor?.SetBackgroundEfficiency(enabled);
     }
-
-    private AppWindow GetAppWindow()
-        => AppWindow.GetFromWindowId(GetWindowId());
-
-    private void ToggleFullscreen()
-    {
-        try
-        {
-            if (_isFullscreen)
-            {
-                ExitFullscreen();
-                return;
-            }
-
-            GetAppWindow().SetPresenter(AppWindowPresenterKind.FullScreen);
-            AppTitleBar.Visibility = Visibility.Collapsed;
-            _isFullscreen = true;
-        }
-        catch (Exception ex)
-        {
-            DiagLog.Write("App", "fullscreen transition failed: " + ex.Message);
-        }
-    }
-
-    private void ExitFullscreen()
-    {
-        if (!_isFullscreen)
-            return;
-        try
-        {
-            GetAppWindow().SetPresenter(AppWindowPresenterKind.Default);
-            AppTitleBar.Visibility = Visibility.Visible;
-            _isFullscreen = false;
-        }
-        catch (Exception ex)
-        {
-            DiagLog.Write("App", "fullscreen exit failed: " + ex.Message);
-        }
-    }
-
-    private WindowId GetWindowId()
-        => Win32Interop.GetWindowIdFromWindow(WinRT.Interop.WindowNative.GetWindowHandle(this));
 
     private void EnsureTrayIcon()
     {
@@ -3541,7 +2959,7 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
         if (!System.IO.File.Exists(iconPath))
             return;
 
-        try { GetAppWindow().SetIcon(iconPath); }
+        try { _layout.GetAppWindow().SetIcon(iconPath); }
         catch (Exception ex) { DiagLog.Write("App", "window icon failed: " + ex.Message); }
     }
 

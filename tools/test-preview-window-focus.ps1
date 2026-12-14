@@ -160,9 +160,12 @@ if ($mainWindow.Length -gt 0) {
         Add-Failure "RevealPreviewWindow must route activation through PreviewWindowController.Raise."
     }
 
-    Require-Pattern $mainWindow 'ResizeWindowForContent\([\s\S]*?bool\s+raiseWindow\s*=\s*true' `
+    $layout = Read-RequiredFile "src/QuickLook.Next.App/PreviewWindowLayout.cs"
+    Require-Pattern $mainWindow 'new PreviewWindowLayout\([\s\S]{0,150}_windowController, \(\) => _previewVisible[\s\S]*_layout\.ResizeWindowForContent\(' `
+        "MainWindow must bind the layout controller to live visibility."
+    Require-Pattern $layout 'ResizeWindowForContent\([\s\S]*?bool\s+raiseWindow\s*=\s*true' `
         "ResizeWindowForContent must name its z-order operation separately from Topmost state."
-    Require-Pattern $mainWindow 'if\s*\(raiseWindow\s*&&\s*_previewVisible\)[\s\S]*?_windowController\.Raise\(activate:\s*false\)' `
+    Require-Pattern $layout 'if\s*\(raiseWindow\s*&&\s*isVisible\(\)\)[\s\S]*?controller\.Raise\(activate:\s*false\)' `
         "Visible content resize must raise without activating the preview."
     Require-Pattern $mainWindow 'PreviewWindowPolicy\.ParseLevel\(AppSettings\.Current\.PreviewWindowLevel\)' `
         "MainWindow must supply the validated window-level policy to PreviewWindowController."

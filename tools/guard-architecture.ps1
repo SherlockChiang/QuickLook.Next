@@ -2939,13 +2939,19 @@ if (Test-Path $mainWindowShellPath) {
         Add-Failure "ShellBroker fallback must be limited to explicit cloud/legacy path image failures"
     }
     $cloudControllerText = Get-Content -LiteralPath (Join-Path $Root "src/QuickLook.Next.App/CloudPreviewController.cs") -Raw
-    if ($mainWindowShellText -notmatch 'new CloudPreviewController\(\s*_previewSession, ConfirmCloudHydrationAsync,' -or
+    $dialogsText = Get-Content -LiteralPath (Join-Path $Root "src/QuickLook.Next.App/PreviewDialogs.cs") -Raw
+    $fileActionsText = Get-Content -LiteralPath (Join-Path $Root "src/QuickLook.Next.App/PreviewFileActions.cs") -Raw
+    $fileWorkflowText = Get-Content -LiteralPath (Join-Path $Root "src/QuickLook.Next.App/PreviewFileActionWorkflow.cs") -Raw
+    if ($mainWindowShellText -notmatch 'new CloudPreviewController\(\s*_previewSession, _dialogs\.ConfirmCloudHydrationAsync,' -or
+        $mainWindowShellText -notmatch 'new PreviewFileActions\(\s*_previewSession, _dialogs,' -or
         $mainWindowShellText -notmatch '_cloudPreview\.EnsureAvailableAsync\(session, availability\)' -or
         $cloudControllerText -notmatch 'availability != CloudFileAvailability\.Local\)\s*\{\s*if \(!await confirmHydration\(path, previewToken\)' -or
-        $mainWindowShellText -notmatch '_modalDialogGate\.WaitAsync\(cancellationToken\)' -or
-        $mainWindowShellText -notmatch 'ContentDialog[\s\S]*CloudDownloadConsentTitle[\s\S]*DownloadForPreview' -or
-        $mainWindowShellText -notmatch 'cancellationToken\.Register\([\s\S]*dialog\.Hide' -or
-        $mainWindowShellText -notmatch 'OnDeletePreviewFileClick[\s\S]*_modalDialogGate\.WaitAsync\(\)[\s\S]*dialog\.ShowAsync\(\)[\s\S]*_modalDialogGate\.Release\(\)') {
+        $dialogsText -notmatch 'ConfirmCloudHydrationAsync\([^\r\n]*\s*=> ConfirmAsync\(\s*UiStrings\.CloudDownloadConsentTitle[\s\S]{0,300}UiStrings\.DownloadForPreview, token\)' -or
+        $dialogsText -notmatch 'ConfirmDeleteAsync\([^\r\n]*\s*=> ConfirmAsync\(\s*UiStrings\.DeleteFileTitle[\s\S]{0,200}UiStrings\.MoveToRecycleBin, token\)' -or
+        $dialogsText -notmatch '_modalDialogGate\.WaitAsync\(cancellationToken\)[\s\S]*new ContentDialog[\s\S]*dialog\.ShowAsync\(\)[\s\S]*cancellationToken\.Register\([\s\S]*dialog\.Hide[\s\S]*finally[\s\S]*_modalDialogGate\.Release\(\)' -or
+        $mainWindowShellText -notmatch 'OnDeletePreviewFileClick[\s\S]{0,100}_files\.DeleteAsync\(\)' -or
+        $fileActionsText -notmatch 'PreviewFileActionWorkflow\.DeleteAsync\([\s\S]{0,200}dialogs\.ConfirmDeleteAsync[\s\S]{0,200}FileSystem\.DeleteFile\(path, UIOption\.OnlyErrorDialogs, RecycleOption\.SendToRecycleBin\)' -or
+        $fileWorkflowText -notmatch 'await confirmDelete\(snapshot\.Path, snapshot\.Token\)[\s\S]{0,100}!session\.IsCurrentFileAction\(snapshot\)[\s\S]{0,160}deleteFile\(snapshot\.Path\)') {
         Add-Failure "Cloud hydration must require one serialized, cancellable, localized consent dialog"
     }
 }

@@ -104,6 +104,42 @@ public sealed class PreviewSessionTests
     }
 
     [Fact]
+    public void FileActionsBindOnlyToCommittedContentAndInvalidateOnSwitchReopenOrClose()
+    {
+        var session = new PreviewSession();
+        Assert.False(session.TryBeginFileAction(out _));
+
+        PreviewSessionSnapshot first = session.Begin("A.png", PreviewNavigationSource.ExplorerOpen);
+        Assert.False(session.TryBeginFileAction(out _));
+
+        session.CommitPath("A.png");
+        Assert.True(session.TryBeginFileAction(out PreviewSessionSnapshot bound));
+        Assert.Equal(first, bound);
+        Assert.True(session.IsCurrentFileAction(bound));
+
+        session.Begin("B.png", PreviewNavigationSource.ExplorerSwitch);
+        Assert.False(session.IsCurrentFileAction(bound));
+        Assert.False(session.TryBeginFileAction(out _));
+
+        session.CommitPath("B.png");
+        Assert.True(session.TryBeginFileAction(out PreviewSessionSnapshot secondBound));
+        Assert.False(session.IsCurrentFileAction(bound));
+        Assert.True(session.IsCurrentFileAction(secondBound));
+
+        session.Begin("B.png", PreviewNavigationSource.ExplorerOpen);
+        session.CommitPath("B.png");
+        Assert.False(session.IsCurrentFileAction(secondBound));
+
+        Assert.True(session.TryBeginFileAction(out PreviewSessionSnapshot thirdBound));
+        session.BeginClose();
+        Assert.False(session.IsCurrentFileAction(thirdBound));
+
+        session.Clear();
+        Assert.False(session.IsCurrentFileAction(thirdBound));
+        Assert.False(session.TryBeginFileAction(out _));
+    }
+
+    [Fact]
     public void Explorer_open_preview_activates_for_initial_space_open()
         => AssertFocusPolicy(
             PreviewNavigationSource.ExplorerOpen,

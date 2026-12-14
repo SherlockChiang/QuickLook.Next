@@ -96,11 +96,21 @@ if ($app.Length -gt 0) {
 }
 
 $mainWindow = Read-RequiredFile "src/QuickLook.Next.App/MainWindow.xaml.cs"
+$previewDialogs = Read-RequiredFile "src/QuickLook.Next.App/PreviewDialogs.cs"
 $settingsWindow = Read-RequiredFile "src/QuickLook.Next.App/SettingsWindow.xaml.cs"
-if ($mainWindow.Length -gt 0 -and $settingsWindow.Length -gt 0) {
-    $dialogCount = ([regex]::Matches($mainWindow + $settingsWindow, 'new\s+ContentDialog\s*\{')).Count
-    if ($dialogCount -ne 3) {
-        Add-Failure "The application dialog surface contract expects the three localized ContentDialog instances (found $dialogCount)."
+if ($mainWindow.Length -gt 0 -and $previewDialogs.Length -gt 0 -and $settingsWindow.Length -gt 0) {
+    $mainDialogCount = ([regex]::Matches($mainWindow, 'new\s+ContentDialog\s*\{')).Count
+    $previewDialogCount = ([regex]::Matches($previewDialogs, 'new\s+ContentDialog\s*\{')).Count
+    $settingsDialogCount = ([regex]::Matches($settingsWindow, 'new\s+ContentDialog\s*\{')).Count
+    $confirmFlowCount = ([regex]::Matches(
+        $previewDialogs,
+        'public\s+Task<bool>\s+Confirm(?:CloudHydration|Delete)Async\([^\r\n]*\)\s*=>\s*ConfirmAsync\(')).Count
+    if ($mainDialogCount -ne 0 -or
+        $previewDialogCount -ne 1 -or
+        $settingsDialogCount -ne 1 -or
+        $confirmFlowCount -ne 2) {
+        Add-Failure ("The application dialog surface contract expects the three localized ContentDialog flows " +
+            "(found main=$mainDialogCount, preview=$previewDialogCount, settings=$settingsDialogCount, flows=$confirmFlowCount).")
     }
 }
 

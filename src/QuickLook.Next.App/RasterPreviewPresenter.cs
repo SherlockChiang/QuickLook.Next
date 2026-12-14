@@ -10,7 +10,7 @@ using QuickLook.Next.Core;
 
 namespace QuickLook.Next.App;
 
-internal sealed class RasterPreviewPresenter
+internal sealed class RasterPreviewPresenter : IImageInputTarget
 {
     private const double MinImageZoom = 0.1;
     private const double InfoRailWidth = 246;

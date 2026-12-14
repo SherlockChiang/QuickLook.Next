@@ -10,7 +10,7 @@ using QuickLook.Next.Core;
 
 namespace QuickLook.Next.App;
 
-internal sealed class AnimatedImagePreviewPresenter
+internal sealed class AnimatedImagePreviewPresenter : IImageInputTarget
 {
     private const double MinZoom = 0.1;
     private const double MaxZoom = 12.0;

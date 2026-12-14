@@ -19,6 +19,9 @@ internal static class PreviewWindowPolicy
             ? PreviewWindowLevel.AlwaysOnTop
             : PreviewWindowLevel.Standard;
 
+    public static bool ShouldHideForResize(bool revealPending, bool visible, bool alreadyHidden)
+        => revealPending && visible && !alreadyHidden;
+
     public static bool ShouldCloseAfterDeactivation(
         bool closeOnFocusLoss,
         bool previewVisible,

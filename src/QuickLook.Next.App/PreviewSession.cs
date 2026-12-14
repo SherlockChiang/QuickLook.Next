@@ -101,6 +101,19 @@ internal sealed class PreviewSession
         return true;
     }
 
+    // A new preview can be pending while CurrentPath still points at its predecessor.
+    // File commands must bind to committed content, even when reopening the same path.
+    public bool TryBeginFileAction(out PreviewSessionSnapshot snapshot)
+    {
+        snapshot = default;
+        return PendingPath is null
+            && CurrentPath is { } path
+            && TryGetActiveSnapshot(path, out snapshot);
+    }
+
+    public bool IsCurrentFileAction(PreviewSessionSnapshot snapshot)
+        => PendingPath is null && IsCurrent(snapshot) && IsCurrentPath(snapshot.Path);
+
     public bool TryBindError(
         PreviewSessionSnapshot snapshot,
         bool canRetry,

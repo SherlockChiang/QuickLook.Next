@@ -474,15 +474,18 @@ Require-Pattern $mainWindow 'PrewarmHostAsync\("RasterHost"[\s\S]*Task\.Delay\(5
     "ParserHost and RasterHost idle prewarming must remain staggered to avoid a startup resource burst."
 Require-Pattern $mainWindow '_officePresenter\?\.Clear\(\)' `
     "Preview reset must release retained Office layout state."
-Require-Pattern $mainWindow 'PreviewRoot\.PointerCanceled\s*\+=' `
+$imageInput = Join-Path $Root "src/QuickLook.Next.App/PreviewImageInput.cs"
+Require-Pattern $mainWindow '_imageInput\.Attach\(\)[\s\S]*_imageInput\.OnWindowMouseWheel[\s\S]*TryHandlePreviewNavigation\(e\.Key, modifierDown\)[\s\S]{0,200}_imageInput\.TryHandleKey\(e\.Key, controlDown, shiftDown\)' `
+    "Image pointer and keyboard routing must preserve navigation priority."
+Require-Pattern $imageInput 'AttachTarget\(PreviewRoot, raster\)[\s\S]*root\.PointerCanceled\s*\+=[^\r\n]*target\.OnPointerCaptureLost' `
     "Static image drag must recover from pointer cancellation."
-Require-Pattern $mainWindow 'AnimatedImagePreviewRoot\.PointerCaptureLost\s*\+=' `
+Require-Pattern $imageInput 'AttachTarget\(AnimatedImagePreviewRoot, animated\)[\s\S]*root\.PointerCaptureLost\s*\+=[^\r\n]*target\.OnPointerCaptureLost' `
     "Animated image drag must recover from pointer capture loss."
-Require-Pattern $mainWindow 'shiftDown\s*&&\s*e\.Key\s+is\s+Windows\.System\.VirtualKey\.Left' `
+Require-Pattern $imageInput 'if \(!shiftDown\)\s*return false;[\s\S]{0,150}VirtualKey\.Left: target\.PanBy' `
     "Image keyboard panning must remain available without replacing arrow-key sibling navigation."
-Require-Pattern $mainWindow 'PreviewContentHost\.AddHandler\([\s\S]*PointerWheelChangedEvent[\s\S]*handledEventsToo:\s*true' `
+Require-Pattern $imageInput 'PreviewContentHost\.AddHandler\([\s\S]*PointerWheelChangedEvent[\s\S]*handledEventsToo:\s*true' `
     "Preview wheel routing must receive events already handled by nested scroll viewers."
-Require-Pattern $mainWindow 'IsPointInside\(e\.GetCurrentPoint\(ImageFilmstrip\)\.Position,\s*ImageFilmstrip\)' `
+Require-Pattern $imageInput 'IsPointInside\(e\.GetCurrentPoint\(ImageFilmstrip\)\.Position,\s*ImageFilmstrip\)' `
     "Mouse wheel input over the image filmstrip must use geometric hit testing."
 Require-Pattern $mainWindow 'MinRasterChromeContentWidth\s*=\s*760' `
     "Small image windows must remain wide enough for the info rail and complete zoom toolbar."

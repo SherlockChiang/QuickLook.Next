@@ -103,9 +103,20 @@ else {
         $previewSessionText -notmatch 'Clear\(\)[\s\S]{0,300}_errorContext\s*=\s*null') {
         Add-Failure "Navigation, close, and clear must invalidate preview error actions."
     }
-    if ($mainWindowText -notmatch 'TryShowErrorPreview\([\s\S]{0,900}TryBindError\(' -or
+    $errorController = Get-Content -LiteralPath (Join-Path $appRoot "PreviewErrorController.cs") -Raw
+    $fileActions = Get-Content -LiteralPath (Join-Path $appRoot "PreviewFileActions.cs") -Raw
+    $fileWorkflow = Get-Content -LiteralPath (Join-Path $appRoot "PreviewFileActionWorkflow.cs") -Raw
+    if ($fileActions -notmatch 'CopyAsync\(\)[\s\S]{0,120}PreviewFileActionWorkflow\.CopyAsync[\s\S]{0,320}StorageFile\.GetFileFromPathAsync[\s\S]{0,500}Clipboard\.SetContent' -or
+        $fileActions -notmatch 'DeleteAsync\(\)[\s\S]{0,120}PreviewFileActionWorkflow\.DeleteAsync[\s\S]{0,240}dialogs\.ConfirmDeleteAsync[\s\S]{0,240}FileSystem\.DeleteFile' -or
+        $fileWorkflow -notmatch 'CopyAsync<TPayload>[\s\S]{0,600}TryBeginFileAction\(out var snapshot\)[\s\S]{0,240}await prepareFile\(snapshot\.Path, snapshot\.Token\)[\s\S]{0,160}!session\.IsCurrentFileAction\(snapshot\)[\s\S]{0,100}setClipboard\(payload\)' -or
+        $fileWorkflow -notmatch 'DeleteAsync\([\s\S]{0,600}TryBeginFileAction\(out var snapshot\)[\s\S]{0,240}await confirmDelete\(snapshot\.Path, snapshot\.Token\)[\s\S]{0,120}!session\.IsCurrentFileAction\(snapshot\)[\s\S]{0,200}deleteFile\(snapshot\.Path\)[\s\S]{0,120}!session\.IsCurrentFileAction\(snapshot\)') {
+        Add-Failure "File commands must revalidate committed content after awaiting clipboard data or delete confirmation."
+    }
+    if ($mainWindowText -notmatch 'TryShowErrorPreview\([\s\S]{0,900}_errors\.TryBind\(' -or
+        $errorController -notmatch 'Session\.TryBindError\(session, failure\.CanRetry, diagnostics, out context\)' -or
         $mainWindowText -notmatch 'DispatcherQueue\.TryEnqueue\([\s\S]{0,240}IsCurrentError\(context\)' -or
-        $mainWindowText -notmatch 'OnRetryPreviewClick[\s\S]{0,500}ErrorContext[\s\S]{0,250}IsCurrentError\(context\)' -or
+        $mainWindowText -notmatch 'OnRetryPreviewClick[\s\S]{0,160}_errors\.RetryPath' -or
+        $errorController -notmatch 'RetryPath => Session\.ErrorContext is \{ CanRetry: true \} context && Session\.IsCurrentError\(context\)\s*\? context\.Path' -or
         $mainWindowText -notmatch 'OnOpenErrorPreviewFileClick[\s\S]{0,160}ErrorActionPath' -or
         $mainWindowText -notmatch 'OnRevealErrorPreviewFileClick[\s\S]{0,160}ErrorActionPath') {
         Add-Failure "Error UI actions and queued focus must consume the current PreviewErrorContext."

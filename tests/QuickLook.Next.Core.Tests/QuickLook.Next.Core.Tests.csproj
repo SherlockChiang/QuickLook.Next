@@ -32,6 +32,14 @@
              Link="AppModel\PreviewCoordinator.cs" />
     <Compile Include="..\..\src\QuickLook.Next.App\PreviewFailure.cs"
              Link="AppModel\PreviewFailure.cs" />
+    <Compile Include="..\..\src\QuickLook.Next.App\PreviewErrorController.cs"
+             Link="AppModel\PreviewErrorController.cs" />
+    <Compile Include="..\..\src\QuickLook.Next.App\ApplicationVersion.cs"
+             Link="AppModel\ApplicationVersion.cs" />
+    <Compile Include="..\..\src\QuickLook.Next.App\FilmstripDrag.cs"
+             Link="AppModel\FilmstripDrag.cs" />
+    <Compile Include="..\..\src\QuickLook.Next.App\PreviewFileActionWorkflow.cs"
+             Link="AppModel\PreviewFileActionWorkflow.cs" />
     <Compile Include="..\..\src\QuickLook.Next.App\PreviewInputPreparer.cs"
              Link="AppModel\PreviewInputPreparer.cs" />
     <Compile Include="..\..\src\QuickLook.Next.App\CloudHydrationReader.cs"

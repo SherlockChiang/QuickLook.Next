@@ -43,7 +43,10 @@ Require-Pattern $mainWindow 'VirtualKey\.Escape && TryHandlePreviewWindowEscape\
 $keyboardHook = Read-RequiredFile 'src/QuickLook.Next.App/PreviewKeyboardHook.cs'
 Require-Pattern $keyboardHook 'VK_ESCAPE = 0x1B[\s\S]*_onEscape = onEscape[\s\S]*if \(!repeat\)[\s\S]{0,100}?_escapeDownHandled = _onEscape\(\)[\s\S]{0,100}?return 0' `
     'HWND-only focus must route one Escape through the App and consume it without repeated dismissal.'
-Require-Pattern $mainWindow 'private bool TryHandlePreviewWindowEscape\(\)[\s\S]{0,900}?_isModalDialogOpen[\s\S]{0,900}?CloseTextSearch\(\)[\s\S]{0,900}?ClosePdfSearch\(\)[\s\S]{0,900}?TextBox or PasswordBox or AutoSuggestBox[\s\S]{0,300}?ClosePreviewFromKeyboard\(\)' `
+$previewDialogs = Read-RequiredFile 'src/QuickLook.Next.App/PreviewDialogs.cs'
+Require-Pattern $previewDialogs 'IsOpen\s*=\s*true;[\s\S]{0,200}dialog\.ShowAsync\(\)[\s\S]{0,600}await showOperation;[\s\S]{0,200}finally\s*\{\s*IsOpen\s*=\s*false;' `
+    'Modal dialog tracking must stay active while ContentDialog is open and always clear in finally.'
+Require-Pattern $mainWindow 'private bool TryHandlePreviewWindowEscape\(\)[\s\S]{0,900}?_dialogs\.IsOpen[\s\S]{0,900}?CloseTextSearch\(\)[\s\S]{0,900}?ClosePdfSearch\(\)[\s\S]{0,900}?TextBox or PasswordBox or AutoSuggestBox[\s\S]{0,300}?ClosePreviewFromKeyboard\(\)' `
     'The window Escape fallback must preserve modal, search, and focused editor ownership.'
 
 if ($xaml.Length -gt 0) {
