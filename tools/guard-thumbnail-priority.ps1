@@ -15,6 +15,8 @@ Write-Host "root: $Root"
 
 $appRoot = Join-Path $Root "src/QuickLook.Next.App"
 $mainWindowPath = Join-Path $appRoot "MainWindow.xaml.cs"
+$heroPresenterPath = Join-Path $appRoot "PreviewHeroPresenter.cs"
+$heroPolicyPath = Join-Path $appRoot "PreviewHeroPolicy.cs"
 $sidecarPath = Join-Path $appRoot "ImageSidecarController.cs"
 $schedulerPath = Join-Path $appRoot "NativeThumbnailScheduler.cs"
 $nativeFfiPath = Join-Path $Root "native/quicklook_next_native/src/ffi/thumbnail.rs"
@@ -23,6 +25,8 @@ $nativeShellPath = Join-Path (
 
 foreach ($path in @(
         $mainWindowPath,
+        $heroPresenterPath,
+        $heroPolicyPath,
         $sidecarPath,
         $schedulerPath,
         $nativeFfiPath,
@@ -49,7 +53,14 @@ if (Test-Path $mainWindowPath) {
     if ($mainWindowText -notmatch '(?s)LoadAsync\(\s*path,\s*32,\s*NativeThumbnailPriority\.Foreground,\s*cacheOnly:\s*true') {
         Add-Failure "Automatic listing thumbnails must use the Shell cache only"
     }
-    if (($mainWindowText | Select-String -Pattern 'NativeThumbnailPriority\.Foreground, cacheOnly: false' -AllMatches).Matches.Count -lt 3) {
+    $heroPresenterText = if (Test-Path $heroPresenterPath) { Get-Content -LiteralPath $heroPresenterPath -Raw } else { "" }
+    $heroPolicyText = if (Test-Path $heroPolicyPath) { Get-Content -LiteralPath $heroPolicyPath -Raw } else { "" }
+    if ($mainWindowText -notmatch '_heroPresenter\s*=\s*new\s+PreviewHeroPresenter\([\s\S]{0,200}_thumbnailScheduler' -or
+        $heroPresenterText -match '_native\.TryGetThumbnail\(' -or
+        $heroPresenterText -notmatch 'case\s+PreviewHeroKind\.Package:[\s\S]{0,600}NativeThumbnailPriority\.Foreground,\s*cacheOnly:\s*false' -or
+        $heroPresenterText -notmatch 'case\s+PreviewHeroKind\.Executable:\s*case\s+PreviewHeroKind\.Certificate:[\s\S]{0,200}NativeThumbnailPriority\.Foreground,\s*cacheOnly:\s*false' -or
+        $heroPolicyText -notmatch 'PreviewHeroKind\.Package\s+or\s+PreviewHeroKind\.Executable\s*=>\s*512' -or
+        $heroPolicyText -notmatch 'PreviewHeroKind\.Certificate\s*=>\s*256') {
         Add-Failure "Explicit package, executable, and certificate heroes must retain foreground thumbnail generation"
     }
 }

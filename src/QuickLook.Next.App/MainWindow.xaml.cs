@@ -1,7 +1,6 @@
 using System.Numerics;
 using System.IO;
 using System.Diagnostics;
-using System.Runtime.InteropServices.WindowsRuntime;
 using Microsoft.UI;
 using Microsoft.UI.Composition;
 using Microsoft.UI.Windowing;
@@ -12,7 +11,6 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
-using Microsoft.UI.Xaml.Media.Imaging;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.UI.ViewManagement;
 using QuickLook.Next.Contracts;
@@ -30,7 +28,6 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
     private const double MaxTextWindowHeight = 1000;
     private const double MinRasterChromeContentWidth = 760;
     private const int SwitchDebounceMs = 30;
-    private const int ImageSidecarLoadDelayMs = 180;
     private const int DuplicateOpenCloseGuardMs = 750;
     private readonly CloudPreviewController _cloudPreview;
     private readonly PreviewPresentationController _presentation;
@@ -74,7 +71,10 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
     private bool _isStarted;
     private bool _previewVisible;
     private bool? _backgroundEfficiencyEnabled;
-    private CancellationTokenSource? _switchDebounceCts;
+    private readonly SwitchIntentDebouncer<(NativeIntent Intent, long ReceivedAt)> _switchDebouncer;
+    private readonly PreviewSearchController _search;
+    private readonly PreviewHeroPresenter _heroPresenter;
+    private readonly ImageSidecarScheduler _imageSidecarScheduler;
     private bool _previewRevealPending;
     private readonly PreviewWindowLayout _layout;
     private readonly PreviewImageInput _imageInput;
@@ -87,22 +87,12 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
     private readonly DuplicateOpenCloseGuard _duplicateOpenCloseGuard = new(DuplicateOpenCloseGuardMs);
     private long _loadingShellShowStarted;
     private PreviewLifecycleTiming? _previewTiming => _previewCoordinator.Timing;
-    private bool _suppressTextSearchTextChanged;
-    private bool _suppressPdfSearchTextChanged;
     private readonly UISettings _uiSettings = new();
     private readonly AccessibilitySettings _accessibilitySettings = new();
     private readonly HdrDisplayCapabilityTracker _hdrDisplayCapability = new();
     private bool _hdrDisplayTrackingAttached;
     private readonly ImageRefreshController _imageRefresh;
 
-    private static readonly string[] ByteSizeFormatResourceKeys =
-    [
-        "ByteSizeBytesFormat",
-        "ByteSizeKilobytesFormat",
-        "ByteSizeMegabytesFormat",
-        "ByteSizeGigabytesFormat",
-        "ByteSizeTerabytesFormat",
-    ];
     // Show the top status text (file name / errors) only while debugging; normal use is chromeless.
     private const bool ShowStatusBar = false;
 
@@ -112,7 +102,34 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
         _contentLoader = new PreviewContentLoader(_native);
         _inputs = new PreviewInputPreparer(_native);
         InitializeComponent();
+        _switchDebouncer = new SwitchIntentDebouncer<(NativeIntent Intent, long ReceivedAt)>(
+            SwitchDebounceMs,
+            action => DispatcherQueue.TryEnqueue(() => action()));
         _pdfTextController = new PdfTextController(LoadPdfTextDocumentAsync);
+        _search = new PreviewSearchController(
+            _previewSession,
+            _pdfTextController,
+            () => _textPresenter,
+            () => _pdfPresenter,
+            AnnouncePreviewLifecycle,
+            TextPreviewContainer,
+            TextSearchBar,
+            TextSearchBox,
+            TextSearchCountText,
+            TextSearchPreviousButton,
+            TextSearchNextButton,
+            MarkdownListView,
+            TextListView,
+            TextPreviewBlock,
+            PdfScrollViewer,
+            PdfSearchBar,
+            PdfSearchBox,
+            PdfSearchCountText,
+            PdfSearchPreviousButton,
+            PdfSearchNextButton,
+            PdfSearchProgressRing,
+            PdfSearchStatusText,
+            PdfCopyPageTextButton);
         _presentation = new PreviewPresentationController(_previewCoordinator, _pdfTextController);
         _errors = new PreviewErrorController(_previewCoordinator);
         _dialogs = new PreviewDialogs(RootGrid);
@@ -130,7 +147,7 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
         ToolTipService.SetToolTip(TextSearchPreviousButton, UiStrings.TextSearchPreviousMatch);
         ToolTipService.SetToolTip(TextSearchNextButton, UiStrings.TextSearchNextMatch);
         ToolTipService.SetToolTip(TextSearchCloseButton, UiStrings.TextSearchClose);
-        ApplyTextSearchState(default);
+        _search.ApplyTextSearchState(default);
         PdfSearchBox.PlaceholderText = UiStrings.PdfSearchPlaceholder;
         AutomationProperties.SetName(PdfSearchBox, UiStrings.PdfSearchAccessibleName);
         AutomationProperties.SetName(PdfSearchPreviousButton, UiStrings.PdfSearchPreviousMatch);
@@ -144,10 +161,28 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
         ErrorCopyDiagnosticsText.Text = UiStrings.CopyDiagnostics;
         AutomationProperties.SetName(ErrorCopyDiagnosticsButton, UiStrings.CopyDiagnostics);
         ToolTipService.SetToolTip(ErrorCopyDiagnosticsButton, UiStrings.CopyDiagnostics);
-        ApplyPdfSearchState(_pdfTextController.State);
+        _search.ApplyPdfSearchState(_pdfTextController.State);
         ListingFilterBox.PlaceholderText = UiStrings.ListingFilterPlaceholder;
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(ListingFilterBox, UiStrings.ListingFilterAccessibleName);
         _thumbnailScheduler = new NativeThumbnailScheduler(_native);
+        _heroPresenter = new PreviewHeroPresenter(
+            DispatcherQueue,
+            _previewSession,
+            _thumbnailScheduler,
+            () => _currentPreviewWasCloudPlaceholder,
+            () => EnsureParserHostStartedAsync(),
+            () => _parserSupervisor,
+            ListingPanel,
+            ListingHeroFrame,
+            ListingHeroImage,
+            ListingFolderHeroIcon,
+            ListingArchiveHeroIcon,
+            TextPreviewContainer,
+            TextHeroPanel,
+            TextHeroFrame,
+            TextHeroImage,
+            TextHeroTitle,
+            TextHeroSubtitle);
         _folderListingCache = new FolderListingCache(_native.TryPreviewFolderListing);
         _panelController = new PreviewPanelController(
             PreviewRoot,
@@ -227,15 +262,22 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
             RootGrid, PreviewContentHost, PreviewRoot, AnimatedImagePreviewRoot, ImageFilmstrip, ImageFilmstripList,
             _rasterPresenter, _animatedImagePresenter, _layout);
         _imageInput.Attach();
+        _imageSidecarScheduler = new ImageSidecarScheduler(
+            DispatcherQueue,
+            _previewSession,
+            () => _currentPreviewWasCloudPlaceholder,
+            () => _supervisor,
+            () => _imageSidecarController,
+            () => _exifPresenter);
         _imageSidecarController = new ImageSidecarController(
             ImageFilmstripList,
             ImageFilmstrip,
             DispatcherQueue,
             _folderListingCache.Get,
             ShellNavigationController.IsImagePath,
-            IsImageFilmstripLoadCurrent,
+            _imageSidecarScheduler.IsFilmstripLoadCurrent,
             (path, size, token) => _thumbnailScheduler.LoadAsync(path, size, NativeThumbnailPriority.Background, cacheOnly: true, token),
-            CreateBitmapSource);
+            PreviewHeroPresenter.CreateBitmapSource);
         _files = new PreviewFileActions(
             _previewSession, _dialogs, _imageSidecarController,
             path => PreviewWindowPathAsync(path), ClosePreviewImmediatelyAsync,
@@ -268,7 +310,7 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
             DispatcherQueue,
             () => _compositor,
             () => _supervisor);
-        _pdfPresenter.CurrentPageChanged += _ => ApplyPdfSearchState(_pdfTextController.State);
+        _pdfPresenter.CurrentPageChanged += _ => _search.ApplyPdfSearchState(_pdfTextController.State);
         _mediaPresenter = new MediaPreviewPresenter(MediaPreviewElement);
         _mediaPresenter.MediaFailed += OnMediaPreviewFailed;
         _listingPresenter = new ListingPreviewPresenter(
@@ -419,36 +461,8 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
         }
     }
 
-    private async Task PrewarmPreviewHostsAsync(CancellationToken cancellationToken)
-    {
-        try
-        {
-            await Task.Delay(1500, cancellationToken);
-            await PrewarmHostAsync("RasterHost", 750, () => EnsureRasterHostStartedAsync(cancellationToken));
-            await Task.Delay(500, cancellationToken);
-            await PrewarmHostAsync("ParserHost", 500, () => EnsureParserHostStartedAsync(cancellationToken));
-        }
-        catch (OperationCanceledException)
-        {
-        }
-
-        async Task PrewarmHostAsync(string hostName, int warningMilliseconds, Func<Task> start)
-        {
-            try
-            {
-                using (DiagLog.TraceScope("App", $"{hostName} idle prewarm", warningMilliseconds))
-                    await start();
-            }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-            {
-                throw;
-            }
-            catch (Exception ex)
-            {
-                DiagLog.Write("App", $"{hostName} prewarm failed: {ex.Message}");
-            }
-        }
-    }
+    private Task PrewarmPreviewHostsAsync(CancellationToken cancellationToken)
+        => PreviewHostPrewarmer.RunAsync(EnsureRasterHostStartedAsync, EnsureParserHostStartedAsync, cancellationToken);
 
     private void OnNativeIntent(NativeIntent intent)
     {
@@ -458,59 +472,20 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
             double queueDelayMs = Stopwatch.GetElapsedTime(receivedAt).TotalMilliseconds;
             DiagLog.Write("App", $"native intent={intent.Intent}; path={intent.PrimaryPath ?? "<none>"}; visible={_previewVisible}; uiQueue={queueDelayMs:0.0}ms");
             if (intent.Intent == PreviewIntent.Switch)
-                DebounceSwitchIntent(intent, receivedAt);
+            {
+                if (_previewVisible)
+                {
+                    _switchDebouncer.Schedule(
+                        (intent, receivedAt),
+                        pending => _ = HandleNativeIntentSafelyAsync(pending.Intent, pending.ReceivedAt));
+                }
+            }
             else
             {
-                CancelSwitchDebounce();
+                _switchDebouncer.Cancel();
                 _ = HandleNativeIntentSafelyAsync(intent, receivedAt);
             }
         });
-    }
-
-    private void DebounceSwitchIntent(NativeIntent intent, long receivedAt)
-    {
-        if (!_previewVisible)
-            return;
-
-        CancelSwitchDebounce();
-        var cts = new CancellationTokenSource();
-        _switchDebounceCts = cts;
-        Task.Delay(SwitchDebounceMs, cts.Token).ContinueWith(task =>
-        {
-            if (task.IsCanceled)
-            {
-                cts.Dispose();
-                return;
-            }
-            if (!DispatcherQueue.TryEnqueue(() =>
-            {
-                try
-                {
-                    if (_switchDebounceCts != cts || cts.IsCancellationRequested)
-                        return;
-                    _switchDebounceCts = null;
-                    _ = HandleNativeIntentSafelyAsync(intent, receivedAt);
-                }
-                finally
-                {
-                    cts.Dispose();
-                }
-            }))
-            {
-                cts.Dispose();
-            }
-        }, TaskScheduler.Default);
-    }
-
-    private void CancelSwitchDebounce()
-    {
-        if (_switchDebounceCts is null)
-            return;
-
-        try { _switchDebounceCts.Cancel(); }
-        catch { }
-        _switchDebounceCts.Dispose();
-        _switchDebounceCts = null;
     }
 
     private async Task HandleNativeIntentSafelyAsync(NativeIntent intent, long receivedAt = 0)
@@ -587,16 +562,13 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
         // +/- zoom the image preview (only when one is showing; the global key isn't swallowed elsewhere).
         if (intent.Intent is PreviewIntent.ZoomIn or PreviewIntent.ZoomOut)
         {
-            if (_rasterPresenter?.HasSurface == true && PreviewRoot.Visibility == Visibility.Visible)
-                _rasterPresenter.ZoomBy(intent.Intent == PreviewIntent.ZoomIn ? 1.15 : 1.0 / 1.15);
-            else if (_animatedImagePresenter?.HasImage == true && AnimatedImagePreviewRoot.Visibility == Visibility.Visible)
-                _animatedImagePresenter.ZoomBy(intent.Intent == PreviewIntent.ZoomIn ? 1.15 : 1.0 / 1.15);
+            _imageInput.Active?.ZoomBy(intent.Intent == PreviewIntent.ZoomIn ? 1.15 : 1.0 / 1.15);
             return;
         }
 
         if (intent.Intent == PreviewIntent.Close)
         {
-            CancelSwitchDebounce();
+            _switchDebouncer.Cancel();
             await ClosePreviewImmediatelyAsync();
             return;
         }
@@ -983,16 +955,16 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
 
         Title = title;
         PreviewTitleText.Text = title;
-        PreviewKindPillText.Text = LocalizePreviewKind(ready.Kind);
-        PreviewMetaText.Text = BuildPreviewMetaLine(ready, path, _currentProbe);
+        PreviewKindPillText.Text = UiStrings.LocalizePreviewKind(ready.Kind);
+        PreviewMetaText.Text = PreviewMetadataFormatter.BuildMetaLine(ready, path, _currentProbe);
 
         _infoRail.SetEnabled(showRasterTools);
         UpdateImageAnimationPlaybackButton();
 
-        PreviewDimensionsText.Text = BuildDimensionsText(ready);
-        PreviewSizeText.Text = FileSizeText(path, _currentProbe);
-        PreviewTypeText.Text = PreviewTypeTextFor(ready, path);
-        PreviewModifiedText.Text = ModifiedText(path, _currentProbe);
+        PreviewDimensionsText.Text = PreviewMetadataFormatter.BuildDimensionsText(ready);
+        PreviewSizeText.Text = PreviewMetadataFormatter.FileSizeText(path, _currentProbe);
+        PreviewTypeText.Text = PreviewMetadataFormatter.PreviewTypeTextFor(ready, path);
+        PreviewModifiedText.Text = PreviewMetadataFormatter.ModifiedText(path, _currentProbe);
         PreviewPathText.Text = string.IsNullOrWhiteSpace(path) ? UiStrings.EmptyValue : path;
         _rasterPresenter?.UpdateZoomLabel();
     }
@@ -1011,7 +983,7 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
         PreviewPathText.Text = UiStrings.EmptyValue;
         ImageZoomText.Text = UiStrings.FitZoom;
         UpdateImageAnimationPlaybackButton();
-        ResetExifDetails();
+        _imageSidecarScheduler.ResetExif();
     }
 
     private void OnPreviewContentHostSizeChanged(object sender, SizeChangedEventArgs e)
@@ -1063,102 +1035,6 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
             DispatcherQueue.TryEnqueue(ApplyCapabilityChange);
     }
 
-    private static string BuildPreviewMetaLine(PreviewReady ready, string? path, FileProbe? probe)
-    {
-        var parts = new List<string>();
-        string dimensions = BuildDimensionsText(ready);
-        if (dimensions != UiStrings.EmptyValue)
-            parts.Add(dimensions);
-        string size = FileSizeText(path, probe);
-        if (size != UiStrings.EmptyValue)
-            parts.Add(size);
-        string container = ExtractPreviewInfoLine(ready.TextContent, "Container");
-        if (!string.IsNullOrWhiteSpace(container))
-            parts.Add(container);
-        parts.Add(PreviewTypeTextFor(ready, path));
-        string modified = ModifiedText(path, probe);
-        if (modified != UiStrings.EmptyValue)
-            parts.Add(UiStrings.Format(UiStrings.PreviewModifiedMetadataFormat, modified));
-        return string.Join("  |  ", parts);
-    }
-
-    private static string ExtractPreviewInfoLine(string? text, string label)
-    {
-        if (string.IsNullOrWhiteSpace(text))
-            return "";
-
-        string prefix = label + ":";
-        foreach (string line in text.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n'))
-        {
-            if (line.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
-                return line[prefix.Length..].Trim();
-        }
-        return "";
-    }
-
-    private static string BuildDimensionsText(PreviewReady ready)
-    {
-        if (ready.Kind == "database")
-            return UiStrings.EmptyValue;
-        if (ready.Kind == "pdf" && ready.PageCount > 0)
-            return FormatPageCount(ready.PageCount);
-        if (ready.PreferredWidth > 0 && ready.PreferredHeight > 0)
-            return $"{ready.PreferredWidth:N0} x {ready.PreferredHeight:N0}";
-        if (ready.OfficeLayout is { Pages.Length: > 0 } layout)
-            return FormatPageCount(Math.Max(layout.Pages.Length, layout.TotalPageCount));
-        if (ready.Listing is { } listing)
-            return ListingPreviewPresenter.BuildRootSummary(listing);
-        if (ready.Table is { } table)
-            return UiStrings.Format(UiStrings.TableDimensionsFormat, table.TotalRows, table.TotalColumns);
-        return UiStrings.EmptyValue;
-    }
-
-    private static string FormatPageCount(int pageCount)
-        => UiStrings.Format(pageCount == 1 ? UiStrings.PageCountSingularFormat : UiStrings.PageCountFormat, pageCount);
-
-    private static string PreviewTypeTextFor(PreviewReady ready, string? path)
-    {
-        string ext = string.IsNullOrWhiteSpace(path)
-            ? ""
-            : System.IO.Path.GetExtension(path).TrimStart('.').ToUpperInvariant();
-        string kind = LocalizePreviewKind(ready.Kind);
-        return string.IsNullOrEmpty(ext) ? kind : $"{ext} {kind}";
-    }
-
-    private static string LocalizePreviewKind(string? kind)
-        => UiStrings.LocalizePreviewKind(kind);
-
-    private static string FileSizeText(string? path, FileProbe? probe)
-    {
-        if (ProbeMatchesPath(probe, path) && !probe!.Kind.Equals("folder", StringComparison.OrdinalIgnoreCase))
-            return FormatBytes(probe.Size);
-        try
-        {
-            if (!string.IsNullOrWhiteSpace(path) && System.IO.File.Exists(path))
-                return FormatBytes(new FileInfo(path).Length);
-        }
-        catch { }
-        return UiStrings.EmptyValue;
-    }
-
-    private static string ModifiedText(string? path, FileProbe? probe)
-    {
-        if (ProbeMatchesPath(probe, path) && probe!.ModifiedUnix > 0)
-            return DateTimeOffset.FromUnixTimeSeconds(probe.ModifiedUnix).LocalDateTime.ToString("g");
-        try
-        {
-            if (!string.IsNullOrWhiteSpace(path))
-            {
-                if (System.IO.File.Exists(path))
-                    return new FileInfo(path).LastWriteTime.ToString("g");
-                if (Directory.Exists(path))
-                    return new DirectoryInfo(path).LastWriteTime.ToString("g");
-            }
-        }
-        catch { }
-        return UiStrings.EmptyValue;
-    }
-
     private void ShowCloudMetadataPreview(string requestId, string path, FileProbe probe, string status)
     {
         var ready = CreateCloudMetadataPreview(requestId, path, probe, status);
@@ -1170,13 +1046,13 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
     private static PreviewReady CreateCloudMetadataPreview(string requestId, string path, FileProbe probe, string status)
     {
         string fileName = System.IO.Path.GetFileName(path);
-        string modified = ModifiedText(path, probe);
+        string modified = PreviewMetadataFormatter.ModifiedText(path, probe);
         return new PreviewReady(requestId, probe.Kind, fileName, 680, 420)
         {
             TextContent = UiStrings.Format(
                 UiStrings.CloudMetadataPreviewFormat,
                 fileName,
-                LocalizePreviewKind(probe.Kind),
+                UiStrings.LocalizePreviewKind(probe.Kind),
                 FormatBytes(probe.Size),
                 modified,
                 status),
@@ -1184,11 +1060,6 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
             TextLanguage = "text",
         };
     }
-
-    private static bool ProbeMatchesPath(FileProbe? probe, string? path)
-        => probe is not null
-           && !string.IsNullOrWhiteSpace(path)
-           && string.Equals(probe.Path, path, StringComparison.OrdinalIgnoreCase);
 
     private bool TryShowErrorPreview(
         PreviewSessionSnapshot session,
@@ -1348,7 +1219,7 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
             || !message.HasValidPixels())
             return;
 
-        ImageSource? source = CreateBitmapSource(new NativeRasterImage(message.Bgra, message.Width, message.Height));
+        ImageSource? source = PreviewHeroPresenter.CreateBitmapSource(new NativeRasterImage(message.Bgra, message.Width, message.Height));
         if (source is not null)
             _imageSidecarController?.SetPreviewThumbnail(path, source);
     }
@@ -1469,7 +1340,7 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
                 _ = _imageRefresh.ScheduleDisplayAsync();
             }
         });
-        ScheduleImageSidecarLoads(ready);
+        _imageSidecarScheduler.Schedule(ready);
         return result.Status;
     }
 
@@ -1546,7 +1417,7 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
             AppSettings.Current.TextLineNumbers,
             _previewSession.ShouldFocusContent());
         MarkPreviewPhase(_previewSession.Generation, "text-render-scheduled", $"status={result.Status}");
-        StartPreviewHeroLoad(ready);
+        _heroPresenter.StartLoad(ready);
         _layout.ResizeWindowForContent(result.Width, result.Height, MaxTextWindowWidth, MaxTextWindowHeight);
         return result.Status;
     }
@@ -1634,8 +1505,8 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
         _rasterPresenter?.Clear();
 
         ListingPreviewResult result = _listingPresenter!.Render(ready, _layout.GetMaxContentSize(MaxTextWindowWidth, MaxTextWindowHeight));
-        ShowListingHeroFallback(ready);
-        StartPreviewHeroLoad(ready);
+        _heroPresenter.ShowListingFallback(ready);
+        _heroPresenter.StartLoad(ready);
         _layout.ResizeWindowForContent(result.Width, result.Height, MaxTextWindowWidth, MaxTextWindowHeight);
         return result.Status;
     }
@@ -1743,7 +1614,7 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
             if (!IsPreviewGenerationCurrent(generation, cancellationToken) || raster is null)
                 return null;
 
-            return CreateBitmapSource(raster);
+            return PreviewHeroPresenter.CreateBitmapSource(raster);
         }
         catch (OperationCanceledException)
         {
@@ -1761,8 +1632,8 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
         _imageRefresh.Clear();
         DiagLog.Write("App", $"preview reset; visible={_previewVisible}; request={_previewSession.CurrentRequestId}");
         _cloudPreview.ResetCloudProgressUi();
-        ResetTextSearchUi();
-        ResetPdfSearchUi();
+        _search.ResetTextSearchUi();
+        _search.ResetPdfSearchUi();
         _rasterPresenter?.Clear();
         _animatedImagePresenter?.Clear();
         _imageWaveformPresenter?.Clear();
@@ -1781,335 +1652,10 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
             PreviewContentHost.Opacity = 1;
         }
 
-        ClearPreviewHeroImages();
-        ClearImageSidecars();
+        _heroPresenter.Clear();
+        _imageSidecarScheduler.Clear();
         ResetPreviewChrome();
     }
-
-    private void StartPreviewHeroLoad(PreviewReady ready)
-    {
-        string? path = _previewSession.CurrentPath;
-        if (string.IsNullOrWhiteSpace(path) || !ShouldLoadPreviewHero(ready, path))
-        {
-            if (ready.Listing is not null && ListingPanel.Visibility == Visibility.Visible)
-                ShowListingHeroFallback(ready);
-            else
-                ClearPreviewHeroImages();
-            return;
-        }
-
-        int generation = _previewSession.Generation;
-        CancellationToken token = CurrentPreviewToken;
-        string? parentPreviewRequestId = _previewSession.CurrentRequestId;
-        bool cloudOrigin = _currentPreviewWasCloudPlaceholder;
-        Task.Run(async () =>
-        {
-            if (!IsPreviewGenerationCurrent(generation, token) || !_previewSession.IsCurrentPath(path))
-                return null;
-            return await LoadPreviewHeroRasterAsync(
-                ready,
-                path,
-                cloudOrigin,
-                parentPreviewRequestId,
-                generation,
-                token);
-        }, token).ContinueWith(task =>
-        {
-            if (task.IsFaulted || task.IsCanceled || task.Result is null)
-                return;
-
-            DispatcherQueue.TryEnqueue(() =>
-            {
-                if (!IsPreviewGenerationCurrent(generation) || !_previewSession.IsCurrentPath(path))
-                    return;
-
-                var source = CreateBitmapSource(task.Result);
-                if (source is null)
-                    return;
-
-                if (ListingPanel.Visibility == Visibility.Visible)
-                {
-                    ListingHeroImage.Source = source;
-                    ListingHeroImage.Visibility = Visibility.Visible;
-                    ListingFolderHeroIcon.Visibility = Visibility.Collapsed;
-                    ListingArchiveHeroIcon.Visibility = Visibility.Collapsed;
-                    ListingHeroFrame.Visibility = Visibility.Visible;
-                }
-                else if (TextPreviewContainer.Visibility == Visibility.Visible)
-                {
-                    TextHeroImage.Source = source;
-                    TextHeroTitle.Text = ready.Title;
-                    TextHeroSubtitle.Text = BuildPreviewHeroSubtitle(ready, path);
-                    TextHeroFrame.Visibility = Visibility.Visible;
-                    TextHeroPanel.Visibility = Visibility.Visible;
-                }
-            });
-        }, TaskScheduler.Default);
-    }
-
-    private async Task<NativeRasterImage?> LoadPreviewHeroRasterAsync(
-        PreviewReady ready,
-        string path,
-        bool cloudOrigin,
-        string? parentPreviewRequestId,
-        int generation,
-        CancellationToken token)
-    {
-        if (cloudOrigin)
-            return null;
-
-        if (IsPackagePreview(ready, path))
-        {
-            await EnsureParserHostStartedAsync();
-            if (!IsPreviewGenerationCurrent(generation, token)
-                || !string.Equals(_previewSession.CurrentRequestId, parentPreviewRequestId, StringComparison.Ordinal))
-                return null;
-            NativeRasterImage? icon = await _parserSupervisor!.ExtractHeroRasterAsync(
-                path, "package", parentPreviewRequestId, token);
-            return icon ?? await _thumbnailScheduler.LoadAsync(path, 512, NativeThumbnailPriority.Foreground, cacheOnly: false, token);
-        }
-
-        if (IsOfficePreviewWithImages(ready))
-        {
-            await EnsureParserHostStartedAsync();
-            if (!IsPreviewGenerationCurrent(generation, token)
-                || !string.Equals(_previewSession.CurrentRequestId, parentPreviewRequestId, StringComparison.Ordinal))
-                return null;
-            return await _parserSupervisor!.ExtractHeroRasterAsync(
-                path, "office", parentPreviewRequestId, token);
-        }
-
-        if (IsExecutablePreview(ready, path))
-            return await _thumbnailScheduler.LoadAsync(path, 512, NativeThumbnailPriority.Foreground, cacheOnly: false, token);
-
-        if (ready.Kind == "certificate")
-            return await _thumbnailScheduler.LoadAsync(path, 256, NativeThumbnailPriority.Foreground, cacheOnly: false, token);
-
-        return null;
-    }
-
-    private static bool ShouldLoadPreviewHero(PreviewReady ready, string path)
-        => !IsDatabasePath(path)
-           && ready.OfficeLayout is null
-           && (IsPackagePreview(ready, path)
-           || IsExecutablePreview(ready, path)
-           || ready.Kind == "certificate"
-           || IsOfficePreviewWithImages(ready));
-
-    private static bool IsDatabasePath(string path)
-    {
-        string fileName = System.IO.Path.GetFileName(path);
-        return fileName.EndsWith("-wal", StringComparison.OrdinalIgnoreCase)
-            || fileName.EndsWith("-shm", StringComparison.OrdinalIgnoreCase)
-            || System.IO.Path.GetExtension(path).ToLowerInvariant()
-                is ".sqlite" or ".sqlite3" or ".db" or ".db3" or ".s3db" or ".sqlite-shm" or ".sqlite-wal" or ".mdb" or ".accdb";
-    }
-
-    private static bool IsPackagePreview(PreviewReady ready, string path)
-    {
-        string ext = System.IO.Path.GetExtension(path).ToLowerInvariant();
-        return ready.Kind == "package"
-            || ext is ".apk" or ".apks" or ".aab" or ".msix" or ".msixbundle" or ".appx" or ".appxbundle";
-    }
-
-    private static bool IsExecutablePreview(PreviewReady ready, string path)
-    {
-        string ext = System.IO.Path.GetExtension(path).ToLowerInvariant();
-        return ready.Kind == "executable"
-            || ext is ".exe" or ".dll" or ".sys" or ".scr" or ".cpl" or ".ocx";
-    }
-
-    private static bool IsOfficePreviewWithImages(PreviewReady ready)
-    {
-        if (ready.Kind != "office" || string.IsNullOrWhiteSpace(ready.TextContent))
-            return false;
-
-        foreach (string line in ready.TextContent.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n'))
-        {
-            string trimmed = line.Trim();
-            if (!trimmed.StartsWith("Images:", StringComparison.OrdinalIgnoreCase))
-                continue;
-            return !trimmed.Equals("Images: 0", StringComparison.OrdinalIgnoreCase);
-        }
-        return false;
-    }
-
-    private void ShowListingHeroFallback(PreviewReady ready)
-    {
-        bool isFolder = ready.Listing?.ListingKind.Equals(
-            "folder",
-            StringComparison.OrdinalIgnoreCase) == true;
-        bool isArchive = ready.Listing?.ListingKind.Equals(
-            "archive",
-            StringComparison.OrdinalIgnoreCase) == true;
-        ListingHeroImage.Source = null;
-        ListingHeroImage.Visibility = Visibility.Collapsed;
-        ListingFolderHeroIcon.Visibility = isFolder ? Visibility.Visible : Visibility.Collapsed;
-        ListingArchiveHeroIcon.Visibility = isArchive ? Visibility.Visible : Visibility.Collapsed;
-        ListingHeroFrame.Visibility = isFolder || isArchive ? Visibility.Visible : Visibility.Collapsed;
-    }
-
-    private static string BuildPreviewHeroSubtitle(PreviewReady ready, string path)
-    {
-        string ext = System.IO.Path.GetExtension(path).TrimStart('.').ToUpperInvariant();
-        return ready.Kind switch
-        {
-            "office" => string.IsNullOrEmpty(ext)
-                ? UiStrings.OfficeEmbeddedImagePreview
-                : UiStrings.Format(UiStrings.OfficeEmbeddedImagePreviewFormat, ext),
-            "package" => UiStrings.PackageHeroSubtitle,
-            "executable" => UiStrings.ExecutableHeroSubtitle,
-            "certificate" => UiStrings.CertificateHeroSubtitle,
-            _ => ext,
-        };
-    }
-
-    private static ImageSource? CreateBitmapSource(NativeRasterImage raster)
-    {
-        if (raster.Width <= 0 || raster.Height <= 0 || raster.Bgra.Length < raster.Width * raster.Height * 4)
-            return null;
-
-        try
-        {
-            var bitmap = new WriteableBitmap(raster.Width, raster.Height);
-            using (var stream = bitmap.PixelBuffer.AsStream())
-            {
-                stream.Write(raster.Bgra, 0, raster.Width * raster.Height * 4);
-            }
-            bitmap.Invalidate();
-            return bitmap;
-        }
-        catch (Exception ex)
-        {
-            DiagLog.Write("App", "preview hero bitmap failed: " + ex.Message);
-            return null;
-        }
-    }
-
-    private void ClearPreviewHeroImages()
-    {
-        TextHeroImage.Source = null;
-        TextHeroTitle.Text = "";
-        TextHeroSubtitle.Text = "";
-        TextHeroPanel.Visibility = Visibility.Collapsed;
-        TextHeroFrame.Visibility = Visibility.Collapsed;
-        ListingHeroImage.Source = null;
-        ListingHeroImage.Visibility = Visibility.Collapsed;
-        ListingFolderHeroIcon.Visibility = Visibility.Collapsed;
-        ListingArchiveHeroIcon.Visibility = Visibility.Collapsed;
-        ListingHeroFrame.Visibility = Visibility.Collapsed;
-    }
-
-    private void StartImageSidecarLoads(PreviewReady ready)
-    {
-        string? path = _previewSession.CurrentPath;
-        if (string.IsNullOrWhiteSpace(path) || !ShellNavigationController.IsImagePath(path))
-        {
-            ClearImageSidecars();
-            return;
-        }
-        string imagePath = path;
-
-        int generation = _previewSession.Generation;
-        CancellationToken token = CurrentPreviewToken;
-        _ = _imageSidecarController?.LoadFilmstripAsync(imagePath, generation, token);
-    }
-
-    private void ScheduleImageSidecarLoads(PreviewReady ready)
-    {
-        string? path = _previewSession.CurrentPath;
-        if (string.IsNullOrWhiteSpace(path))
-            return;
-        if (_currentPreviewWasCloudPlaceholder)
-        {
-            DiagLog.Write("App", $"image sidecars skipped for cloud-origin preview: {path}");
-            ClearImageSidecars();
-            return;
-        }
-
-        int generation = _previewSession.Generation;
-        CancellationToken token = CurrentPreviewToken;
-        _ = LoadImageMetadataAsync(ready.RequestId, path, generation, token);
-        DispatcherQueue.TryEnqueue(() =>
-        {
-            if (!IsPreviewGenerationCurrent(generation, token) || !_previewSession.IsCurrentPath(path))
-                return;
-            _ = StartImageSidecarLoadsAfterDelayAsync(ready, path, generation, token);
-        });
-    }
-
-    private async Task StartImageSidecarLoadsAfterDelayAsync(PreviewReady ready, string path, int generation, CancellationToken token)
-    {
-        try
-        {
-            await Task.Delay(ImageSidecarLoadDelayMs, token);
-            if (!IsPreviewGenerationCurrent(generation, token) || !_previewSession.IsCurrentPath(path))
-                return;
-            bool stillRequiresHydration = await Task.Run(() => CloudFileStatus.MayRequireHydration(path), token);
-            if (stillRequiresHydration)
-            {
-                DiagLog.Write("App", $"image sidecars skipped while cloud hydration remains pending: {path}");
-                return;
-            }
-
-            DispatcherQueue.TryEnqueue(() =>
-            {
-                if (!IsPreviewGenerationCurrent(generation, token) || !_previewSession.IsCurrentPath(path))
-                    return;
-                StartImageSidecarLoads(ready);
-            });
-        }
-        catch (OperationCanceledException)
-        {
-        }
-    }
-
-    private void ClearImageSidecars()
-    {
-        _imageSidecarController?.Clear();
-        ResetExifDetails();
-    }
-
-    private void ResetExifDetails()
-        => _exifPresenter?.Reset();
-
-    private async Task LoadImageMetadataAsync(
-        string previewRequestId,
-        string path,
-        int generation,
-        CancellationToken token)
-    {
-        try
-        {
-            using var trace = DiagLog.TraceScope(
-                "App",
-                $"HANDLE image metadata load gen={generation}; request={previewRequestId}; path={path}",
-                250);
-            ImageMetadata? metadata = await _supervisor!.GetImageMetadataAsync(
-                previewRequestId,
-                token);
-            if (metadata is null
-                || !IsPreviewGenerationCurrent(generation, token)
-                || !_previewSession.IsCurrentPath(path))
-                return;
-            DispatcherQueue.TryEnqueue(() =>
-            {
-                if (!IsPreviewGenerationCurrent(generation, token) || !_previewSession.IsCurrentPath(path))
-                    return;
-                _exifPresenter?.Render(metadata);
-            });
-        }
-        catch (OperationCanceledException)
-        {
-        }
-        catch (Exception ex)
-        {
-            DiagLog.Write("App", "HANDLE image metadata load failed: " + ex.Message);
-        }
-    }
-
-    private bool IsImageFilmstripLoadCurrent(string path, int generation, CancellationToken token)
-        => IsPreviewGenerationCurrent(generation, token) && _previewSession.IsCurrentPath(path);
 
     private void OnImageZoomOutClick(object sender, RoutedEventArgs e) => _imageInput.Active?.ZoomBy(1.0 / 1.15);
     private void OnImageZoomInClick(object sender, RoutedEventArgs e) => _imageInput.Active?.ZoomBy(1.15);
@@ -2194,16 +1740,15 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
         bool textPreviewVisible = TextPreviewContainer.Visibility == Visibility.Visible;
         if (textPreviewVisible && controlDown && e.Key == Windows.System.VirtualKey.F)
         {
-            OpenTextSearch();
+            _search.OpenTextSearch();
             e.Handled = true;
             return;
         }
         if (textPreviewVisible
             && TextSearchBar.Visibility == Visibility.Visible
-            && e.Key == Windows.System.VirtualKey.F3
-            && _textPresenter is { } textPresenter)
+            && e.Key == Windows.System.VirtualKey.F3)
         {
-            ApplyTextSearchState(textPresenter.MoveSearch(shiftDown ? -1 : 1));
+            _search.MoveTextSearch(shiftDown ? -1 : 1);
             e.Handled = true;
             return;
         }
@@ -2211,7 +1756,7 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
             && TextSearchBar.Visibility == Visibility.Visible
             && e.Key == Windows.System.VirtualKey.Escape)
         {
-            CloseTextSearch();
+            _search.CloseTextSearch();
             e.Handled = true;
             return;
         }
@@ -2219,7 +1764,7 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
         bool pdfPreviewVisible = PdfScrollViewer.Visibility == Visibility.Visible;
         if (pdfPreviewVisible && controlDown && e.Key == Windows.System.VirtualKey.F)
         {
-            OpenPdfSearch();
+            _search.OpenPdfSearch();
             e.Handled = true;
             return;
         }
@@ -2227,7 +1772,7 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
             && PdfSearchBar.Visibility == Visibility.Visible
             && e.Key == Windows.System.VirtualKey.F3)
         {
-            MovePdfSearch(shiftDown ? -1 : 1);
+            _search.MovePdfSearch(shiftDown ? -1 : 1);
             e.Handled = true;
             return;
         }
@@ -2235,7 +1780,7 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
             && PdfSearchBar.Visibility == Visibility.Visible
             && e.Key == Windows.System.VirtualKey.Escape)
         {
-            ClosePdfSearch();
+            _search.ClosePdfSearch();
             e.Handled = true;
             return;
         }
@@ -2328,294 +1873,47 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
         => (Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(key)
             & Windows.UI.Core.CoreVirtualKeyStates.Down) != 0;
 
-    private void OpenPdfSearch()
-    {
-        if (PdfScrollViewer.Visibility != Visibility.Visible)
-            return;
-
-        PdfSearchBar.Visibility = Visibility.Visible;
-        PdfSearchBox.Focus(FocusState.Programmatic);
-        PdfSearchBox.SelectAll();
-        ApplyPdfSearchState(_pdfTextController.SetSearchQuery(PdfSearchBox.Text));
-        _ = EnsurePdfSearchLoadedAsync(navigateCurrent: true);
-    }
-
-    private async Task<bool> EnsurePdfSearchLoadedAsync(bool navigateCurrent)
-    {
-        int generation = _previewSession.Generation;
-        CancellationToken cancellationToken = CurrentPreviewToken;
-        Task<PdfTextSearchState> loadTask = _pdfTextController.EnsureLoadedAsync(cancellationToken);
-        ApplyPdfSearchState(_pdfTextController.State);
-        PdfTextSearchState state = await loadTask;
-        if (!IsPreviewGenerationCurrent(generation, cancellationToken)
-            || PdfScrollViewer.Visibility != Visibility.Visible)
-        {
-            return false;
-        }
-
-        state = _pdfTextController.SetSearchQuery(PdfSearchBox.Text);
-        ApplyPdfSearchState(state);
-        if (navigateCurrent)
-            NavigateToPdfSearchMatch(state);
-        return true;
-    }
-
     private void OnPdfSearchTextChanged(object sender, TextChangedEventArgs e)
-    {
-        if (_suppressPdfSearchTextChanged)
-            return;
-
-        PdfTextSearchState state = _pdfTextController.SetSearchQuery(PdfSearchBox.Text);
-        ApplyPdfSearchState(state);
-        NavigateToPdfSearchMatch(state);
-    }
+        => _search.OnPdfSearchTextChanged();
 
     private void OnPdfSearchPreviousClick(object sender, RoutedEventArgs e)
-        => MovePdfSearch(-1);
+        => _search.MovePdfSearch(-1);
 
     private void OnPdfSearchNextClick(object sender, RoutedEventArgs e)
-        => MovePdfSearch(1);
-
-    private void MovePdfSearch(int delta)
-    {
-        PdfTextSearchState state = _pdfTextController.MoveSearch(delta);
-        ApplyPdfSearchState(state);
-        NavigateToPdfSearchMatch(state);
-    }
-
-    private void NavigateToPdfSearchMatch(PdfTextSearchState state)
-    {
-        if (state.PageIndex >= 0)
-            _pdfPresenter?.GoToPage(state.PageIndex);
-    }
+        => _search.MovePdfSearch(1);
 
     private async void OnPdfCopyPageTextClick(object sender, RoutedEventArgs e)
-    {
-        try
-        {
-            if (!await EnsurePdfSearchLoadedAsync(navigateCurrent: false))
-                return;
-            int pageIndex = _pdfPresenter?.CurrentPageIndex ?? -1;
-            string? text = _pdfTextController.GetPageText(pageIndex);
-            if (text is null)
-            {
-                PdfSearchStatusText.Text = UiStrings.PdfPageTextUnavailable;
-                PdfSearchStatusText.Visibility = Visibility.Visible;
-                return;
-            }
-
-            var package = new DataPackage();
-            package.SetText(text);
-            Clipboard.SetContent(package);
-            PdfSearchStatusText.Text = UiStrings.PdfPageTextCopied;
-            PdfSearchStatusText.Visibility = Visibility.Visible;
-            AnnouncePreviewLifecycle(
-                PdfSearchBar,
-                UiStrings.PdfPageTextCopied,
-                AutomationNotificationKind.ActionCompleted,
-                AutomationNotificationProcessing.ImportantMostRecent);
-        }
-        catch (OperationCanceledException) { }
-        catch (Exception ex)
-        {
-            DiagLog.Write("App", "PDF page text copy failed: " + ex.Message);
-            PdfSearchStatusText.Text = UiStrings.PdfSearchFailed;
-            PdfSearchStatusText.Visibility = Visibility.Visible;
-        }
-    }
+        => await _search.CopyPdfPageTextAsync();
 
     private void OnPdfSearchCloseClick(object sender, RoutedEventArgs e)
-        => ClosePdfSearch();
+        => _search.ClosePdfSearch();
 
     private void OnPdfSearchBoxKeyDown(object sender, Microsoft.UI.Xaml.Input.KeyRoutedEventArgs e)
-    {
-        bool shiftDown = IsVirtualKeyDown(Windows.System.VirtualKey.Shift);
-        if (e.Key == Windows.System.VirtualKey.Enter)
-        {
-            MovePdfSearch(shiftDown ? -1 : 1);
-            e.Handled = true;
-        }
-        else if (e.Key == Windows.System.VirtualKey.Escape)
-        {
-            ClosePdfSearch();
-            e.Handled = true;
-        }
-    }
-
-    private void ClosePdfSearch()
-    {
-        PdfSearchBar.Visibility = Visibility.Collapsed;
-        _suppressPdfSearchTextChanged = true;
-        try
-        {
-            PdfSearchBox.Text = "";
-        }
-        finally
-        {
-            _suppressPdfSearchTextChanged = false;
-        }
-        ApplyPdfSearchState(_pdfTextController.ClearSearch());
-        PdfScrollViewer.Focus(FocusState.Programmatic);
-    }
-
-    private void ResetPdfSearchUi()
-    {
-        PdfSearchBar.Visibility = Visibility.Collapsed;
-        _suppressPdfSearchTextChanged = true;
-        try
-        {
-            PdfSearchBox.Text = "";
-        }
-        finally
-        {
-            _suppressPdfSearchTextChanged = false;
-        }
-        _pdfTextController.Clear();
-        ApplyPdfSearchState(_pdfTextController.State);
-    }
-
-    private void ApplyPdfSearchState(PdfTextSearchState state)
-    {
-        PdfSearchCountText.Text = UiStrings.Format(
-            UiStrings.TextSearchCountFormat,
-            state.Current,
-            state.Count);
-        bool hasMatches = state.Count > 0;
-        PdfSearchPreviousButton.IsEnabled = hasMatches;
-        PdfSearchNextButton.IsEnabled = hasMatches;
-        PdfSearchProgressRing.IsActive = state.LoadStatus == PdfTextLoadStatus.Loading;
-        PdfSearchProgressRing.Visibility = PdfSearchProgressRing.IsActive
-            ? Visibility.Visible
-            : Visibility.Collapsed;
-        PdfCopyPageTextButton.IsEnabled = _pdfPresenter is { } presenter
-            && _pdfTextController.GetPageText(presenter.CurrentPageIndex) is not null;
-
-        string status = state.LoadStatus switch
-        {
-            PdfTextLoadStatus.Unavailable => UiStrings.PdfSearchUnavailable,
-            PdfTextLoadStatus.Loading => UiStrings.PdfSearchLoading,
-            PdfTextLoadStatus.Ready when state.Truncated => UiStrings.PdfSearchTruncated,
-            PdfTextLoadStatus.Partial => UiStrings.Format(UiStrings.PdfSearchPartialFormat, state.FailedPages),
-            PdfTextLoadStatus.NoText => UiStrings.PdfSearchNoText,
-            PdfTextLoadStatus.Encrypted => UiStrings.PdfSearchEncrypted,
-            PdfTextLoadStatus.Failed => UiStrings.PdfSearchFailed,
-            _ => "",
-        };
-        PdfSearchStatusText.Text = status;
-        PdfSearchStatusText.Visibility = string.IsNullOrEmpty(status)
-            ? Visibility.Collapsed
-            : Visibility.Visible;
-    }
-
-    private void OpenTextSearch()
-    {
-        if (TextPreviewContainer.Visibility != Visibility.Visible || _textPresenter is not { } textPresenter)
-            return;
-
-        TextSearchBar.Visibility = Visibility.Visible;
-        TextSearchBox.Focus(FocusState.Programmatic);
-        TextSearchBox.SelectAll();
-        ApplyTextSearchState(textPresenter.SetSearchQuery(TextSearchBox.Text));
-    }
+        => _search.OnPdfSearchBoxKeyDown(e, IsVirtualKeyDown(Windows.System.VirtualKey.Shift));
 
     private void OnTextSearchTextChanged(object sender, TextChangedEventArgs e)
-    {
-        if (_suppressTextSearchTextChanged || _textPresenter is not { } textPresenter)
-            return;
-
-        ApplyTextSearchState(textPresenter.SetSearchQuery(TextSearchBox.Text));
-    }
+        => _search.OnTextSearchTextChanged();
 
     private void OnTextSearchPreviousClick(object sender, RoutedEventArgs e)
-        => MoveTextSearch(-1);
+        => _search.MoveTextSearch(-1);
 
     private void OnTextSearchNextClick(object sender, RoutedEventArgs e)
-        => MoveTextSearch(1);
-
-    private void MoveTextSearch(int delta)
-    {
-        if (_textPresenter is { } textPresenter)
-            ApplyTextSearchState(textPresenter.MoveSearch(delta));
-    }
+        => _search.MoveTextSearch(1);
 
     private void OnTextSearchCloseClick(object sender, RoutedEventArgs e)
-        => CloseTextSearch();
+        => _search.CloseTextSearch();
 
     private void OnTextSearchBoxKeyDown(object sender, Microsoft.UI.Xaml.Input.KeyRoutedEventArgs e)
-    {
-        bool shiftDown = (Microsoft.UI.Input.InputKeyboardSource
-            .GetKeyStateForCurrentThread(Windows.System.VirtualKey.Shift)
-            & Windows.UI.Core.CoreVirtualKeyStates.Down) != 0;
-        if (e.Key == Windows.System.VirtualKey.Enter)
-        {
-            MoveTextSearch(shiftDown ? -1 : 1);
-            e.Handled = true;
-        }
-        else if (e.Key == Windows.System.VirtualKey.Escape)
-        {
-            CloseTextSearch();
-            e.Handled = true;
-        }
-    }
-
-    private void CloseTextSearch()
-    {
-        TextSearchBar.Visibility = Visibility.Collapsed;
-        _suppressTextSearchTextChanged = true;
-        try
-        {
-            TextSearchBox.Text = "";
-        }
-        finally
-        {
-            _suppressTextSearchTextChanged = false;
-        }
-
-        ApplyTextSearchState(_textPresenter?.ClearSearch() ?? default);
-        FocusTextPreviewContent();
-    }
-
-    private void ResetTextSearchUi()
-    {
-        TextSearchBar.Visibility = Visibility.Collapsed;
-        _suppressTextSearchTextChanged = true;
-        try
-        {
-            TextSearchBox.Text = "";
-        }
-        finally
-        {
-            _suppressTextSearchTextChanged = false;
-        }
-        ApplyTextSearchState(default);
-    }
-
-    private void ApplyTextSearchState(TextSearchState state)
-    {
-        TextSearchCountText.Text = UiStrings.Format(UiStrings.TextSearchCountFormat, state.Current, state.Count);
-        bool hasMatches = state.Count > 0;
-        TextSearchPreviousButton.IsEnabled = hasMatches;
-        TextSearchNextButton.IsEnabled = hasMatches;
-    }
-
-    private void FocusTextPreviewContent()
-    {
-        FrameworkElement focusTarget = MarkdownListView.Visibility == Visibility.Visible
-            ? MarkdownListView
-            : TextListView.Visibility == Visibility.Visible
-                ? TextListView
-                : TextPreviewBlock;
-        focusTarget.Focus(FocusState.Programmatic);
-    }
+        => _search.OnTextSearchBoxKeyDown(e, IsVirtualKeyDown(Windows.System.VirtualKey.Shift));
 
     private bool TryHandlePreviewWindowEscape()
     {
         if (!IsPreviewActiveForClose() || _dialogs.IsOpen)
             return false;
         if (TextPreviewContainer.Visibility == Visibility.Visible && TextSearchBar.Visibility == Visibility.Visible)
-            CloseTextSearch();
+            _search.CloseTextSearch();
         else if (PdfScrollViewer.Visibility == Visibility.Visible && PdfSearchBar.Visibility == Visibility.Visible)
-            ClosePdfSearch();
+            _search.ClosePdfSearch();
         else if (FocusManager.GetFocusedElement() is TextBox or PasswordBox or AutoSuggestBox)
             return false; // The focused editor/filter owns its dismissal.
         else
@@ -2694,18 +1992,7 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
         => await _files.DeleteAsync();
 
     internal static string FormatBytes(long bytes)
-    {
-        double value = bytes;
-        int unit = 0;
-        while (value >= 1024 && unit < ByteSizeFormatResourceKeys.Length - 1)
-        {
-            value /= 1024;
-            unit++;
-        }
-        return UiStrings.Format(
-            UiStrings.Get(ByteSizeFormatResourceKeys[unit]),
-            unit == 0 ? bytes : value);
-    }
+        => PreviewMetadataFormatter.FormatBytes(bytes);
 
     private void EnsureCompositor()
     {
@@ -2860,7 +2147,7 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
     {
         using var trace = DiagLog.TraceScope("App", $"window hide visible={_previewVisible}; request={_previewSession.CurrentRequestId}", 100);
         _previewDisplayTracker.Stop();
-        CancelSwitchDebounce();
+        _switchDebouncer.Cancel();
         _keyboardCloseQueued = false;
         _previewRevealPending = false;
         _layout.EndTransition();

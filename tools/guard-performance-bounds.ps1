@@ -470,7 +470,10 @@ Require-Pattern $mainWindow 'ApplyAccessibilityVisuals\(\)[\s\S]*?TrySetBackdrop
     "Image letterboxing must refresh when transparency or high-contrast settings change."
 Require-Pattern $mainWindow '(?s)^(?!.*PreviewRoot\.Background\s*=\s*new\s+SolidColorBrush\([^)]*(?:Colors\.)?Black)(?!.*AnimatedImagePreviewRoot\.Background\s*=\s*new\s+SolidColorBrush\([^)]*(?:Colors\.)?Black).*$' `
     "Image preview roots must not restore an opaque black letterbox at runtime."
-Require-Pattern $mainWindow 'PrewarmHostAsync\("RasterHost"[\s\S]*Task\.Delay\(500,[\s\S]*PrewarmHostAsync\("ParserHost"' `
+$hostPrewarmer = Join-Path $Root "src/QuickLook.Next.App/PreviewHostPrewarmer.cs"
+Require-Pattern $mainWindow 'PreviewHostPrewarmer\.RunAsync\(' `
+    "MainWindow must route idle host prewarming through PreviewHostPrewarmer."
+Require-Pattern $hostPrewarmer 'PrewarmHostAsync\("RasterHost"[\s\S]*delay\(500,[\s\S]*PrewarmHostAsync\("ParserHost"' `
     "ParserHost and RasterHost idle prewarming must remain staggered to avoid a startup resource burst."
 Require-Pattern $mainWindow '_officePresenter\?\.Clear\(\)' `
     "Preview reset must release retained Office layout state."
@@ -555,7 +558,8 @@ Require-Pattern $mainWindow 'route == PreviewRoute\.NativeThenRaster[\s\S]{0,300
     "Native previews must use the content loader for the authoritative probe."
 Require-Pattern (Join-Path $Root "src/QuickLook.Next.App/PreviewContentLoader.cs") 'nativeReady is null\s*&&\s*probe\.Kind\.Equals\("database"[\s\S]*DatabasePreviewUnavailable' `
     "Database parser failures must remain text previews instead of becoming Shell thumbnails."
-Require-Pattern $mainWindow 'BuildDimensionsText\(PreviewReady ready\)[\s\S]*ready\.Kind\s*==\s*"database"[\s\S]*UiStrings\.EmptyValue' `
+$metadataFormatter = Join-Path $Root "src/QuickLook.Next.App/PreviewMetadataFormatter.cs"
+Require-Pattern $metadataFormatter 'BuildDimensionsText\(PreviewReady ready\)[\s\S]*ready\.Kind\s*==\s*"database"[\s\S]*UiStrings\.EmptyValue' `
     "Database previews must not expose preferred window dimensions as file dimensions."
 $parserPolicy = Join-Path $Root "src/QuickLook.Next.Core/PreviewFormatPolicy.cs"
 $routePlanner = Join-Path $Root "src/QuickLook.Next.Core/PreviewRoutePlanner.cs"
@@ -958,7 +962,10 @@ Require-Pattern $pdfTextController 'MaxQueryChars\s*=\s*256[\s\S]*MaxMatches\s*=
     "PDF text search must retain its 256-character query and 10,000-match global bounds."
 Require-Pattern $pdfTextController 'SetSource\(SafeFileHandle source,[\s\S]*sourceLength\s+is\s*<\s*0\s+or\s*>\s*NativeAbi\.MaxPdfTextInputBytes[\s\S]*LoadCoreAsync\([\s\S]*ReopenReadOnlyFile\(source,\s*sourceLength\)' `
     "PDF text extraction must retain its input-size cap and reopen only the exact retained HANDLE."
-Require-Pattern $mainWindow 'OpenPdfSearch\(\)[\s\S]{0,600}?EnsurePdfSearchLoadedAsync\(navigateCurrent:\s*true\)' `
+$searchController = Join-Path $Root "src/QuickLook.Next.App/PreviewSearchController.cs"
+Require-Pattern $mainWindow '_search\.OpenPdfSearch\(\)' `
+    "MainWindow must open PDF search through PreviewSearchController."
+Require-Pattern $searchController 'OpenPdfSearch\(\)[\s\S]{0,600}?EnsurePdfSearchLoadedAsync\(navigateCurrent:\s*true\)' `
     "PDF text extraction must remain lazy and start only from the explicit search UI."
 $showPdfDocument = [regex]::Match(
     $mainWindowText,

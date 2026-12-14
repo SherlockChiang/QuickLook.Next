@@ -74,7 +74,10 @@ Require-Pattern $presenter 'public\s+void\s+Clear\(\)[\s\S]{0,600}?HideCoverage\
     "Closing or reopening Office content must clear its visible coverage state."
 Require-Pattern $presenter 'BuildImageDecodeTargets\([\s\S]{0,500}?layout\.Pages\.Take\(MaxPresentedPages\)' `
     "Lazy Office image discovery must remain aligned with the displayed page limit."
-Require-Pattern $mainWindow 'BuildDimensionsText\(PreviewReady ready\)[\s\S]{0,700}?Math\.Max\(layout\.Pages\.Length,\s*layout\.TotalPageCount\)' `
+$metadataFormatter = Read-RequiredFile "src/QuickLook.Next.App/PreviewMetadataFormatter.cs"
+Require-Pattern $mainWindow 'PreviewMetadataFormatter\.BuildDimensionsText\(ready\)' `
+    "MainWindow must format preview dimensions via PreviewMetadataFormatter."
+Require-Pattern $metadataFormatter 'BuildDimensionsText\(PreviewReady ready\)[\s\S]{0,700}?Math\.Max\(layout\.Pages\.Length,\s*layout\.TotalPageCount\)' `
     "Preview details must report the source total rather than only retained Office pages."
 
 $resourceKeys = @(

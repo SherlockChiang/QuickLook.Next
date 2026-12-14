@@ -2632,7 +2632,10 @@ if (Test-Path $mainWindowPath) {
         $mainWindowText -notmatch 'LoadOfficeLayoutImageAsync\([\s\S]*_previewSession\.IsCurrentRequest\(parentPreviewRequestId\)[\s\S]*ExtractOfficeImageAsync\(') {
         Add-Failure "MainWindow must bind lazy Office layout images to the current retained ParserHost preview"
     }
-    if ($mainWindowText -notmatch 'LoadImageMetadataAsync\([\s\S]*_supervisor!\.GetImageMetadataAsync\(\s*previewRequestId,[\s\S]*IsPreviewGenerationCurrent\(generation,\s*token\)[\s\S]*_previewSession\.IsCurrentPath\(path\)' -or
+    $sidecarSchedulerPath = Join-Path $Root "src/QuickLook.Next.App/ImageSidecarScheduler.cs"
+    $sidecarSchedulerText = if (Test-Path $sidecarSchedulerPath) { Get-Content -LiteralPath $sidecarSchedulerPath -Raw } else { "" }
+    if ($mainWindowText -notmatch '_imageSidecarScheduler\.Schedule\(ready\)' -or
+        $sidecarSchedulerText -notmatch 'LoadImageMetadataAsync\([\s\S]*GetImageMetadataAsync\(\s*previewRequestId,[\s\S]*session\.IsCurrent\(generation,\s*token\)[\s\S]*session\.IsCurrentPath\(path\)' -or
         $mainWindowText -match 'GetImagePropertiesAsync\(' -or
         $mainWindowText -match 'RetrieveImagePropertiesAsync\(' -or
         $mainWindowText -match 'ShouldSupplementNativeImageMetadata\(' -or

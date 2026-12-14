@@ -33,6 +33,7 @@ Write-Host "root: $Root"
 
 $xaml = Read-RequiredFile "src/QuickLook.Next.App/MainWindow.xaml"
 $mainWindow = Read-RequiredFile "src/QuickLook.Next.App/MainWindow.xaml.cs"
+$search = Read-RequiredFile "src/QuickLook.Next.App/PreviewSearchController.cs"
 $presenter = Read-RequiredFile "src/QuickLook.Next.App/TextPreviewPresenter.cs"
 $uiStrings = Read-RequiredFile "src/QuickLook.Next.App/UiStrings.cs"
 $native = Read-RequiredFile "native/quicklook_next_native/src/lib.rs"
@@ -46,7 +47,7 @@ Require-Pattern $keyboardHook 'VK_ESCAPE = 0x1B[\s\S]*_onEscape = onEscape[\s\S]
 $previewDialogs = Read-RequiredFile 'src/QuickLook.Next.App/PreviewDialogs.cs'
 Require-Pattern $previewDialogs 'IsOpen\s*=\s*true;[\s\S]{0,200}dialog\.ShowAsync\(\)[\s\S]{0,600}await showOperation;[\s\S]{0,200}finally\s*\{\s*IsOpen\s*=\s*false;' `
     'Modal dialog tracking must stay active while ContentDialog is open and always clear in finally.'
-Require-Pattern $mainWindow 'private bool TryHandlePreviewWindowEscape\(\)[\s\S]{0,900}?_dialogs\.IsOpen[\s\S]{0,900}?CloseTextSearch\(\)[\s\S]{0,900}?ClosePdfSearch\(\)[\s\S]{0,900}?TextBox or PasswordBox or AutoSuggestBox[\s\S]{0,300}?ClosePreviewFromKeyboard\(\)' `
+Require-Pattern $mainWindow 'private bool TryHandlePreviewWindowEscape\(\)[\s\S]{0,900}?_dialogs\.IsOpen[\s\S]{0,900}?_search\.CloseTextSearch\(\)[\s\S]{0,900}?_search\.ClosePdfSearch\(\)[\s\S]{0,900}?TextBox or PasswordBox or AutoSuggestBox[\s\S]{0,300}?ClosePreviewFromKeyboard\(\)' `
     'The window Escape fallback must preserve modal, search, and focused editor ownership.'
 
 if ($xaml.Length -gt 0) {
@@ -69,31 +70,43 @@ if ($xaml.Length -gt 0) {
         "Text-search match counts must remain a polite live region."
 }
 
-if ($mainWindow.Length -gt 0) {
-    $requirements = @(
-        @('TextPreviewContainer\.Visibility\s*==\s*Visibility\.Visible[\s\S]{0,180}?controlDown[\s\S]{0,120}?VirtualKey\.F[\s\S]{0,120}?OpenTextSearch\(\)',
+if ($mainWindow.Length -gt 0 -and $search.Length -gt 0) {
+    $mainWindowRequirements = @(
+        @('TextPreviewContainer\.Visibility\s*==\s*Visibility\.Visible[\s\S]{0,180}?controlDown[\s\S]{0,120}?VirtualKey\.F[\s\S]{0,120}?_search\.OpenTextSearch\(\)',
             "Ctrl+F must open search only for a visible text preview."),
-        @('TextSearchBar\.Visibility\s*==\s*Visibility\.Visible[\s\S]{0,180}?VirtualKey\.F3[\s\S]{0,180}?MoveSearch\(shiftDown\s*\?\s*-1\s*:\s*1\)',
+        @('TextSearchBar\.Visibility\s*==\s*Visibility\.Visible[\s\S]{0,180}?VirtualKey\.F3[\s\S]{0,180}?_search\.MoveTextSearch\(shiftDown\s*\?\s*-1\s*:\s*1\)',
             "F3 and Shift+F3 must navigate only while text search is open."),
-        @('OnTextSearchBoxKeyDown[\s\S]{0,500}?VirtualKey\.Enter[\s\S]{0,160}?MoveTextSearch\(shiftDown\s*\?\s*-1\s*:\s*1\)',
-            "Enter and Shift+Enter must navigate search matches in both directions."),
-        @('OnTextSearchBoxKeyDown[\s\S]{0,800}?VirtualKey\.Escape[\s\S]{0,120}?CloseTextSearch\(\)',
-            "Escape must close text search from the query box."),
-        @('TextSearchBar\.Visibility\s*==\s*Visibility\.Visible[\s\S]{0,160}?VirtualKey\.Escape[\s\S]{0,120}?CloseTextSearch\(\)',
+        @('OnTextSearchTextChanged\([^\r\n]*\)\s*=>\s*_search\.OnTextSearchTextChanged\(\)',
+            "Text search box changes must forward to PreviewSearchController."),
+        @('OnTextSearchBoxKeyDown\([^\r\n]*\)\s*=>\s*_search\.OnTextSearchBoxKeyDown\(e,\s*IsVirtualKeyDown\(Windows\.System\.VirtualKey\.Shift\)\)',
+            "Text search box keys must forward to PreviewSearchController."),
+        @('TextSearchBar\.Visibility\s*==\s*Visibility\.Visible[\s\S]{0,160}?VirtualKey\.Escape[\s\S]{0,120}?_search\.CloseTextSearch\(\)',
             "Escape must close text search when another search control has focus."),
+        @('ResetPreview\(\)[\s\S]{0,260}?_search\.ResetTextSearchUi\(\)[\s\S]{0,120}?_search\.ResetPdfSearchUi\(\)[\s\S]{0,420}?_textPresenter\?\.Clear\(\)',
+            "Preview reset must hide and clear text/PDF search before releasing presenter state.")
+    )
+    foreach ($requirement in $mainWindowRequirements) {
+        Require-Pattern $mainWindow $requirement[0] $requirement[1]
+    }
+
+    $searchRequirements = @(
+        @('MoveTextSearch\(int delta\)[\s\S]{0,180}?MoveSearch\(delta\)',
+            "F3 and search buttons must navigate text matches in both directions."),
+        @('OnTextSearchBoxKeyDown\([^\r\n]*\)[\s\S]{0,300}?VirtualKey\.Enter[\s\S]{0,160}?MoveTextSearch\(shiftDown\s*\?\s*-1\s*:\s*1\)',
+            "Enter and Shift+Enter must navigate search matches in both directions."),
+        @('OnTextSearchBoxKeyDown\([^\r\n]*\)[\s\S]{0,500}?VirtualKey\.Escape[\s\S]{0,120}?CloseTextSearch\(\)',
+            "Escape must close text search from the query box."),
         @('OpenTextSearch\(\)[\s\S]{0,500}?TextSearchBar\.Visibility\s*=\s*Visibility\.Visible[\s\S]{0,260}?SetSearchQuery\(TextSearchBox\.Text\)',
             "Opening search must reveal the stable row and apply its current query."),
-        @('OnTextSearchTextChanged[\s\S]{0,360}?SetSearchQuery\(TextSearchBox\.Text\)',
+        @('OnTextSearchTextChanged\(\)[\s\S]{0,360}?SetSearchQuery\(TextSearchBox\.Text\)',
             "Text changes must update the existing TextPreviewPresenter search index."),
         @('CloseTextSearch\(\)[\s\S]{0,650}?ClearSearch\(\)[\s\S]{0,160}?FocusTextPreviewContent\(\)',
             "Closing search must clear highlights and return focus to preview content."),
         @('FocusTextPreviewContent\(\)[\s\S]{0,420}?MarkdownListView\.Visibility[\s\S]{0,180}?TextListView\.Visibility[\s\S]{0,180}?TextPreviewBlock[\s\S]{0,100}?Focus\(FocusState\.Programmatic\)',
-            "Focus restoration must cover Markdown, virtual text rows, and rich text."),
-        @('ResetPreview\(\)[\s\S]{0,260}?ResetTextSearchUi\(\)[\s\S]{0,120}?ResetPdfSearchUi\(\)[\s\S]{0,420}?_textPresenter\?\.Clear\(\)',
-            "Preview reset must hide and clear text/PDF search before releasing presenter state.")
+            "Focus restoration must cover Markdown, virtual text rows, and rich text.")
     )
-    foreach ($requirement in $requirements) {
-        Require-Pattern $mainWindow $requirement[0] $requirement[1]
+    foreach ($requirement in $searchRequirements) {
+        Require-Pattern $search $requirement[0] $requirement[1]
     }
 }
 

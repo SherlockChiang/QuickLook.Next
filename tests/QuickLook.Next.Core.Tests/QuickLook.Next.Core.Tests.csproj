@@ -40,6 +40,12 @@
              Link="AppModel\FilmstripDrag.cs" />
     <Compile Include="..\..\src\QuickLook.Next.App\PreviewFileActionWorkflow.cs"
              Link="AppModel\PreviewFileActionWorkflow.cs" />
+    <Compile Include="..\..\src\QuickLook.Next.App\PreviewHeroPolicy.cs"
+             Link="AppModel\PreviewHeroPolicy.cs" />
+    <Compile Include="..\..\src\QuickLook.Next.App\SwitchIntentDebouncer.cs"
+             Link="AppModel\SwitchIntentDebouncer.cs" />
+    <Compile Include="..\..\src\QuickLook.Next.App\PreviewHostPrewarmer.cs"
+             Link="AppModel\PreviewHostPrewarmer.cs" />
     <Compile Include="..\..\src\QuickLook.Next.App\PreviewInputPreparer.cs"
              Link="AppModel\PreviewInputPreparer.cs" />
     <Compile Include="..\..\src\QuickLook.Next.App\CloudHydrationReader.cs"
