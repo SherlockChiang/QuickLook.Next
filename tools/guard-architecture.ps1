@@ -3082,17 +3082,26 @@ if ((Test-Path $englishResources) -and (Test-Path $chineseResources)) {
     }
 
     $mainWindowCode = Join-Path $Root "src\QuickLook.Next.App\MainWindow.xaml.cs"
-    if (Test-Path $mainWindowCode) {
+    $revealControllerCode = Join-Path $Root "src\QuickLook.Next.App\PreviewRevealController.cs"
+    $revealPolicyCode = Join-Path $Root "src\QuickLook.Next.App\PreviewRevealPolicy.cs"
+    if ((Test-Path $mainWindowCode) -and (Test-Path $revealControllerCode) -and (Test-Path $revealPolicyCode)) {
         $mainWindowCodeText = Get-Content -LiteralPath $mainWindowCode -Raw
-        if ($mainWindowCodeText -notmatch 'void AnnouncePreviewLifecycle\(' -or
-            $mainWindowCodeText -notmatch 'RaiseNotificationEvent\(' -or
-            $mainWindowCodeText -notmatch '"preview\.lifecycle"' -or
-            $mainWindowCodeText -notmatch 'AutomationNotificationKind\.Other' -or
-            $mainWindowCodeText -notmatch 'AutomationNotificationKind\.ActionCompleted' -or
-            $mainWindowCodeText -notmatch 'AutomationNotificationKind\.ActionAborted' -or
-            $mainWindowCodeText -notmatch '_previewSession\.Generation != generation' -or
-            $mainWindowCodeText -notmatch 'isError \? ErrorText : PreviewContentHost' -or
-            $mainWindowCodeText -notmatch 'AutomationNotificationProcessing\.ImportantMostRecent') {
+        $revealControllerText = Get-Content -LiteralPath $revealControllerCode -Raw
+        $revealPolicyText = Get-Content -LiteralPath $revealPolicyCode -Raw
+        if ($mainWindowCodeText -notmatch '_reveal\s*=\s*new\s+PreviewRevealController\(' -or
+            $mainWindowCodeText -notmatch '_reveal\?\.AnnounceLifecycle\(' -or
+            $revealControllerText -notmatch 'void AnnounceLifecycle\(' -or
+            $revealControllerText -notmatch 'RaiseNotificationEvent\(' -or
+            $revealControllerText -notmatch '"preview\.lifecycle"' -or
+            $revealControllerText -notmatch 'AutomationNotificationKind\.Other' -or
+            $revealControllerText -notmatch 'AutomationNotificationKind\.ActionCompleted' -or
+            $revealControllerText -notmatch 'AutomationNotificationKind\.ActionAborted' -or
+            $revealControllerText -notmatch 'Session\.Generation != generation' -or
+            $revealControllerText -notmatch 'PreviewRevealPolicy\.ResolveAnnouncement\(' -or
+            $revealControllerText -notmatch 'AnnounceLifecycle\(\s*ErrorText,' -or
+            $revealControllerText -notmatch 'AnnounceLifecycle\(\s*PreviewContentHost,' -or
+            $revealControllerText -notmatch 'AutomationNotificationProcessing\.ImportantMostRecent' -or
+            $revealPolicyText -notmatch 'PreviewRevealAnnouncement ResolveAnnouncement\(') {
             Add-Failure "Preview loading, success, and failure must raise explicit accessibility notifications"
         }
     }

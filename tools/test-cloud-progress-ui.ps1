@@ -51,7 +51,7 @@ if ($mainWindow.Length -gt 0) {
     $requirements = @(
         @('AutomationProperties\.SetName\(CloudProgressPanel,\s*UiStrings\.CloudProgressAccessibleName\)[\s\S]{0,180}?AutomationProperties\.SetName\(CloudProgressBar,\s*UiStrings\.CloudProgressAccessibleName\)',
             "CloudProgress panel and bar must expose their localized accessible name."),
-        @('new CloudPreviewController\([\s\S]{0,160}?RevealPreviewWindow\(activate:\s*false,\s*finalContent:\s*false\)',
+        @('new CloudPreviewController\([\s\S]{0,160}?_reveal\?\.Reveal\(activate:\s*false,\s*finalContent:\s*false\)',
             "Cloud progress must reveal the window without activation or finalizing content."),
         @('ResetPreview\(\)[\s\S]{0,260}?_cloudPreview\.ResetCloudProgressUi\(\)',
             "Preview reset must clear visible CloudProgress state.")

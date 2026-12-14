@@ -33,13 +33,15 @@ Write-Host "root: $Root"
 
 $xaml = Read-RequiredFile "src/QuickLook.Next.App/MainWindow.xaml"
 $mainWindow = Read-RequiredFile "src/QuickLook.Next.App/MainWindow.xaml.cs"
+$keyboardRouter = Read-RequiredFile "src/QuickLook.Next.App/PreviewKeyboardRouter.cs"
+$keyboardPolicy = Read-RequiredFile "src/QuickLook.Next.App/PreviewKeyboardPolicy.cs"
 $search = Read-RequiredFile "src/QuickLook.Next.App/PreviewSearchController.cs"
 $presenter = Read-RequiredFile "src/QuickLook.Next.App/TextPreviewPresenter.cs"
 $uiStrings = Read-RequiredFile "src/QuickLook.Next.App/UiStrings.cs"
 $native = Read-RequiredFile "native/quicklook_next_native/src/lib.rs"
 Require-Pattern $native 'explorer_foreground && preview_visible && !foreground_text_input' `
     "Native Esc must be restricted to Explorer; Win32 focus classes cannot identify XAML search boxes."
-Require-Pattern $mainWindow 'VirtualKey\.Escape && TryHandlePreviewWindowEscape\(\)' `
+Require-Pattern $keyboardRouter 'PreviewKeyCommand\.HandleEscape[\s\S]{0,260}TryHandleWindowEscape\(\)' `
     "Unhandled preview-window Escape must close the preview after search controls have first refusal."
 $keyboardHook = Read-RequiredFile 'src/QuickLook.Next.App/PreviewKeyboardHook.cs'
 Require-Pattern $keyboardHook 'VK_ESCAPE = 0x1B[\s\S]*_onEscape = onEscape[\s\S]*if \(!repeat\)[\s\S]{0,100}?_escapeDownHandled = _onEscape\(\)[\s\S]{0,100}?return 0' `
@@ -47,7 +49,9 @@ Require-Pattern $keyboardHook 'VK_ESCAPE = 0x1B[\s\S]*_onEscape = onEscape[\s\S]
 $previewDialogs = Read-RequiredFile 'src/QuickLook.Next.App/PreviewDialogs.cs'
 Require-Pattern $previewDialogs 'IsOpen\s*=\s*true;[\s\S]{0,200}dialog\.ShowAsync\(\)[\s\S]{0,600}await showOperation;[\s\S]{0,200}finally\s*\{\s*IsOpen\s*=\s*false;' `
     'Modal dialog tracking must stay active while ContentDialog is open and always clear in finally.'
-Require-Pattern $mainWindow 'private bool TryHandlePreviewWindowEscape\(\)[\s\S]{0,900}?_dialogs\.IsOpen[\s\S]{0,900}?_search\.CloseTextSearch\(\)[\s\S]{0,900}?_search\.ClosePdfSearch\(\)[\s\S]{0,900}?TextBox or PasswordBox or AutoSuggestBox[\s\S]{0,300}?ClosePreviewFromKeyboard\(\)' `
+Require-Pattern $keyboardPolicy 'ResolveEscape\([\s\S]{0,360}?if \(!previewActive \|\| modalDialogOpen\)[\s\S]{0,160}?CloseTextSearch[\s\S]{0,160}?ClosePdfSearch[\s\S]{0,120}?focusedEditor[\s\S]{0,120}?ClosePreview' `
+    'The Escape policy must preserve modal, search, and focused editor ownership.'
+Require-Pattern $keyboardRouter 'public bool TryHandleWindowEscape\(\)[\s\S]{0,360}?PreviewKeyboardPolicy\.ResolveEscape\([\s\S]{0,260}?dialogs\.IsOpen[\s\S]{0,500}?TextBox or PasswordBox or AutoSuggestBox[\s\S]{0,300}?search\.CloseTextSearch\(\)[\s\S]{0,200}?search\.ClosePdfSearch\(\)[\s\S]{0,200}?CloseFromKeyboard\(\)' `
     'The window Escape fallback must preserve modal, search, and focused editor ownership.'
 
 if ($xaml.Length -gt 0) {
@@ -70,23 +74,43 @@ if ($xaml.Length -gt 0) {
         "Text-search match counts must remain a polite live region."
 }
 
-if ($mainWindow.Length -gt 0 -and $search.Length -gt 0) {
+if ($mainWindow.Length -gt 0 -and $keyboardRouter.Length -gt 0 -and $keyboardPolicy.Length -gt 0 -and $search.Length -gt 0) {
     $mainWindowRequirements = @(
-        @('TextPreviewContainer\.Visibility\s*==\s*Visibility\.Visible[\s\S]{0,180}?controlDown[\s\S]{0,120}?VirtualKey\.F[\s\S]{0,120}?_search\.OpenTextSearch\(\)',
-            "Ctrl+F must open search only for a visible text preview."),
-        @('TextSearchBar\.Visibility\s*==\s*Visibility\.Visible[\s\S]{0,180}?VirtualKey\.F3[\s\S]{0,180}?_search\.MoveTextSearch\(shiftDown\s*\?\s*-1\s*:\s*1\)',
-            "F3 and Shift+F3 must navigate only while text search is open."),
+        @('RootGrid\.KeyDown \+= _keyboard\.OnRootGridKeyDown;',
+            "MainWindow must wire RootGrid key routing through PreviewKeyboardRouter."),
         @('OnTextSearchTextChanged\([^\r\n]*\)\s*=>\s*_search\.OnTextSearchTextChanged\(\)',
             "Text search box changes must forward to PreviewSearchController."),
-        @('OnTextSearchBoxKeyDown\([^\r\n]*\)\s*=>\s*_search\.OnTextSearchBoxKeyDown\(e,\s*IsVirtualKeyDown\(Windows\.System\.VirtualKey\.Shift\)\)',
+        @('OnTextSearchBoxKeyDown\([^\r\n]*\)\s*=>\s*_search\.OnTextSearchBoxKeyDown\(e,\s*PreviewKeyboardRouter\.IsVirtualKeyDown\(Windows\.System\.VirtualKey\.Shift\)\)',
             "Text search box keys must forward to PreviewSearchController."),
-        @('TextSearchBar\.Visibility\s*==\s*Visibility\.Visible[\s\S]{0,160}?VirtualKey\.Escape[\s\S]{0,120}?_search\.CloseTextSearch\(\)',
-            "Escape must close text search when another search control has focus."),
         @('ResetPreview\(\)[\s\S]{0,260}?_search\.ResetTextSearchUi\(\)[\s\S]{0,120}?_search\.ResetPdfSearchUi\(\)[\s\S]{0,420}?_textPresenter\?\.Clear\(\)',
             "Preview reset must hide and clear text/PDF search before releasing presenter state.")
     )
     foreach ($requirement in $mainWindowRequirements) {
         Require-Pattern $mainWindow $requirement[0] $requirement[1]
+    }
+
+    $keyboardPolicyRequirements = @(
+        @('context\.TextPreviewVisible[\s\S]{0,180}?PreviewKeyKind\.F[\s\S]{0,120}?OpenTextSearch',
+            "Ctrl+F must open search only for a visible text preview."),
+        @('context\.TextSearchOpen[\s\S]{0,180}?PreviewKeyKind\.F3[\s\S]{0,180}?MoveTextSearchPrevious[\s\S]{0,120}?MoveTextSearchNext',
+            "F3 and Shift+F3 must navigate only while text search is open."),
+        @('context\.TextSearchOpen[\s\S]{0,160}?PreviewKeyKind\.Escape[\s\S]{0,120}?CloseTextSearch',
+            "Escape must close text search when another search control has focus.")
+    )
+    foreach ($requirement in $keyboardPolicyRequirements) {
+        Require-Pattern $keyboardPolicy $requirement[0] $requirement[1]
+    }
+
+    $keyboardRouterRequirements = @(
+        @('PreviewKeyCommand\.OpenTextSearch:\s*search\.OpenTextSearch\(\)',
+            "Router must open text search through PreviewSearchController."),
+        @('PreviewKeyCommand\.MoveTextSearchNext:\s*search\.MoveTextSearch\(1\)[\s\S]{0,160}?PreviewKeyCommand\.MoveTextSearchPrevious:\s*search\.MoveTextSearch\(-1\)',
+            "Router must navigate text matches forward and backward."),
+        @('PreviewKeyCommand\.CloseTextSearch:\s*search\.CloseTextSearch\(\)',
+            "Router must close text search through PreviewSearchController.")
+    )
+    foreach ($requirement in $keyboardRouterRequirements) {
+        Require-Pattern $keyboardRouter $requirement[0] $requirement[1]
     }
 
     $searchRequirements = @(

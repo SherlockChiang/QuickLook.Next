@@ -483,7 +483,10 @@ Require-Pattern $hostPrewarmer 'PrewarmHostAsync\("RasterHost"[\s\S]*delay\(500,
 Require-Pattern $mainWindow '_officePresenter\?\.Clear\(\)' `
     "Preview reset must release retained Office layout state."
 $imageInput = Join-Path $Root "src/QuickLook.Next.App/PreviewImageInput.cs"
-Require-Pattern $mainWindow '_imageInput\.Attach\(\)[\s\S]*_imageInput\.OnWindowMouseWheel[\s\S]*TryHandlePreviewNavigation\(e\.Key, modifierDown\)[\s\S]{0,200}_imageInput\.TryHandleKey\(e\.Key, controlDown, shiftDown\)' `
+$keyboardRouter = Join-Path $Root "src/QuickLook.Next.App/PreviewKeyboardRouter.cs"
+Require-Pattern $mainWindow '_imageInput\.Attach\(\)[\s\S]*_imageInput\.OnWindowMouseWheel[\s\S]*RootGrid\.KeyDown \+= _keyboard\.OnRootGridKeyDown' `
+    "MainWindow must wire image wheel handling and global keyboard routing."
+Require-Pattern $keyboardRouter 'TryHandleNavigation\(e\.Key, modifierDown\)[\s\S]{0,200}imageInput\.TryHandleKey\(e\.Key, controlDown, shiftDown\)' `
     "Image pointer and keyboard routing must preserve navigation priority."
 Require-Pattern $imageInput 'AttachTarget\(PreviewRoot, raster\)[\s\S]*root\.PointerCanceled\s*\+=[^\r\n]*target\.OnPointerCaptureLost' `
     "Static image drag must recover from pointer cancellation."
@@ -968,8 +971,10 @@ Require-Pattern $pdfTextController 'MaxQueryChars\s*=\s*256[\s\S]*MaxMatches\s*=
 Require-Pattern $pdfTextController 'SetSource\(SafeFileHandle source,[\s\S]*sourceLength\s+is\s*<\s*0\s+or\s*>\s*NativeAbi\.MaxPdfTextInputBytes[\s\S]*LoadCoreAsync\([\s\S]*ReopenReadOnlyFile\(source,\s*sourceLength\)' `
     "PDF text extraction must retain its input-size cap and reopen only the exact retained HANDLE."
 $searchController = Join-Path $Root "src/QuickLook.Next.App/PreviewSearchController.cs"
-Require-Pattern $mainWindow '_search\.OpenPdfSearch\(\)' `
-    "MainWindow must open PDF search through PreviewSearchController."
+Require-Pattern $mainWindow 'new PreviewKeyboardRouter\([\s\S]{0,80}?_search,' `
+    "MainWindow must wire PreviewKeyboardRouter to PreviewSearchController."
+Require-Pattern $keyboardRouter 'PreviewKeyCommand\.OpenPdfSearch:\s*search\.OpenPdfSearch\(\)' `
+    "PreviewKeyboardRouter must open PDF search through PreviewSearchController."
 Require-Pattern $searchController 'OpenPdfSearch\(\)[\s\S]{0,600}?EnsurePdfSearchLoadedAsync\(navigateCurrent:\s*true\)' `
     "PDF text extraction must remain lazy and start only from the explicit search UI."
 $showPdfDocument = [regex]::Match(

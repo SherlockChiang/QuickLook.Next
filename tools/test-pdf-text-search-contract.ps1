@@ -33,6 +33,8 @@ Write-Host "root: $Root"
 
 $xaml = Read-RequiredFile "src/QuickLook.Next.App/MainWindow.xaml"
 $mainWindow = Read-RequiredFile "src/QuickLook.Next.App/MainWindow.xaml.cs"
+$keyboardRouter = Read-RequiredFile "src/QuickLook.Next.App/PreviewKeyboardRouter.cs"
+$keyboardPolicy = Read-RequiredFile "src/QuickLook.Next.App/PreviewKeyboardPolicy.cs"
 $search = Read-RequiredFile "src/QuickLook.Next.App/PreviewSearchController.cs"
 $controller = Read-RequiredFile "src/QuickLook.Next.App/PdfTextController.cs"
 $presenter = Read-RequiredFile "src/QuickLook.Next.App/PdfPreviewPresenter.cs"
@@ -61,23 +63,43 @@ if ($xaml.Length -gt 0) {
         "PDF search match counts must remain a polite accessibility live region."
 }
 
-if ($mainWindow.Length -gt 0 -and $search.Length -gt 0) {
+if ($mainWindow.Length -gt 0 -and $keyboardRouter.Length -gt 0 -and $keyboardPolicy.Length -gt 0 -and $search.Length -gt 0) {
     $mainWindowRequirements = @(
-        @('PdfScrollViewer\.Visibility\s*==\s*Visibility\.Visible[\s\S]{0,180}?controlDown[\s\S]{0,120}?VirtualKey\.F[\s\S]{0,120}?_search\.OpenPdfSearch\(\)',
-            "Ctrl+F must open PDF search only for a visible PDF preview."),
-        @('PdfSearchBar\.Visibility\s*==\s*Visibility\.Visible[\s\S]{0,180}?VirtualKey\.F3[\s\S]{0,160}?_search\.MovePdfSearch\(shiftDown\s*\?\s*-1\s*:\s*1\)',
-            "F3 and Shift+F3 must navigate PDF matches while search is open."),
-        @('OnPdfSearchBoxKeyDown\([^\r\n]*\)\s*=>\s*_search\.OnPdfSearchBoxKeyDown\(e,\s*IsVirtualKeyDown\(Windows\.System\.VirtualKey\.Shift\)\)',
+        @('RootGrid\.KeyDown \+= _keyboard\.OnRootGridKeyDown;',
+            "MainWindow must wire RootGrid key routing through PreviewKeyboardRouter."),
+        @('OnPdfSearchBoxKeyDown\([^\r\n]*\)\s*=>\s*_search\.OnPdfSearchBoxKeyDown\(e,\s*PreviewKeyboardRouter\.IsVirtualKeyDown\(Windows\.System\.VirtualKey\.Shift\)\)',
             "PDF search box keys must forward to PreviewSearchController."),
         @('OnPdfCopyPageTextClick\([^\r\n]*\)\s*=>\s*await\s+_search\.CopyPdfPageTextAsync\(\)',
             "PDF page-text copy must forward to PreviewSearchController."),
-        @('PdfSearchBar\.Visibility\s*==\s*Visibility\.Visible[\s\S]{0,160}?VirtualKey\.Escape[\s\S]{0,100}?_search\.ClosePdfSearch\(\)',
-            "Escape must close PDF search when another search control has focus."),
         @('_presentation\.Prepare\(input, ready, decision\.Route\)[\s\S]{0,160}PreviewRenderer\.Pdf => ShowPdfDocument\(ready\.RequestId, ready\)',
             "PDF presentation must prepare the retained source before showing the document.")
     )
     foreach ($requirement in $mainWindowRequirements) {
         Require-Pattern $mainWindow $requirement[0] $requirement[1]
+    }
+
+    $keyboardPolicyRequirements = @(
+        @('context\.PdfPreviewVisible[\s\S]{0,180}?PreviewKeyKind\.F[\s\S]{0,120}?OpenPdfSearch',
+            "Ctrl+F must open PDF search only for a visible PDF preview."),
+        @('context\.PdfSearchOpen[\s\S]{0,180}?PreviewKeyKind\.F3[\s\S]{0,180}?MovePdfSearchPrevious[\s\S]{0,120}?MovePdfSearchNext',
+            "F3 and Shift+F3 must navigate PDF matches while search is open."),
+        @('context\.PdfSearchOpen[\s\S]{0,160}?PreviewKeyKind\.Escape[\s\S]{0,120}?ClosePdfSearch',
+            "Escape must close PDF search when another search control has focus.")
+    )
+    foreach ($requirement in $keyboardPolicyRequirements) {
+        Require-Pattern $keyboardPolicy $requirement[0] $requirement[1]
+    }
+
+    $keyboardRouterRequirements = @(
+        @('PreviewKeyCommand\.OpenPdfSearch:\s*search\.OpenPdfSearch\(\)',
+            "Router must open PDF search through PreviewSearchController."),
+        @('PreviewKeyCommand\.MovePdfSearchNext:\s*search\.MovePdfSearch\(1\)[\s\S]{0,160}?PreviewKeyCommand\.MovePdfSearchPrevious:\s*search\.MovePdfSearch\(-1\)',
+            "Router must navigate PDF matches forward and backward."),
+        @('PreviewKeyCommand\.ClosePdfSearch:\s*search\.ClosePdfSearch\(\)',
+            "Router must close PDF search through PreviewSearchController.")
+    )
+    foreach ($requirement in $keyboardRouterRequirements) {
+        Require-Pattern $keyboardRouter $requirement[0] $requirement[1]
     }
 
     $searchRequirements = @(

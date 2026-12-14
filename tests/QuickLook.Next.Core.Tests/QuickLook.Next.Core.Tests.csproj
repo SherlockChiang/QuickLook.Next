@@ -52,6 +52,10 @@
              Link="AppModel\PreviewSurfaceWorkflow.cs" />
     <Compile Include="..\..\src\QuickLook.Next.App\PreviewChildResourceWorkflow.cs"
              Link="AppModel\PreviewChildResourceWorkflow.cs" />
+    <Compile Include="..\..\src\QuickLook.Next.App\PreviewKeyboardPolicy.cs"
+             Link="AppModel\PreviewKeyboardPolicy.cs" />
+    <Compile Include="..\..\src\QuickLook.Next.App\PreviewRevealPolicy.cs"
+             Link="AppModel\PreviewRevealPolicy.cs" />
     <Compile Include="..\..\src\QuickLook.Next.App\PreviewInputPreparer.cs"
              Link="AppModel\PreviewInputPreparer.cs" />
     <Compile Include="..\..\src\QuickLook.Next.App\CloudHydrationReader.cs"
