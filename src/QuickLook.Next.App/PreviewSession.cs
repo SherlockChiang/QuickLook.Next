@@ -151,7 +151,8 @@ internal sealed class PreviewSession
     {
         if (!previewVisible)
             return false;
-        if (IsCurrentPath(path))
+        // While B is opening, CurrentPath may still be A. Selecting A again must supersede B.
+        if (string.Equals(ActivePath, path, StringComparison.OrdinalIgnoreCase))
             return false;
 
         return Source != PreviewNavigationSource.WindowNavigation

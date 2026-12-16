@@ -488,8 +488,11 @@ Require-Pattern $mainWindow '(?s)^(?!.*PreviewRoot\.Background\s*=\s*new\s+Solid
 Require-Pattern $appearanceController '(?s)^(?!.*PreviewRoot\.Background\s*=\s*new\s+SolidColorBrush\([^)]*(?:Colors\.)?Black)(?!.*AnimatedImagePreviewRoot\.Background\s*=\s*new\s+SolidColorBrush\([^)]*(?:Colors\.)?Black).*$' `
     "PreviewAppearanceController must not restore an opaque black letterbox at runtime."
 $hostPrewarmer = Join-Path $Root "src/QuickLook.Next.App/PreviewHostPrewarmer.cs"
-Require-Pattern $mainWindow 'PreviewHostPrewarmer\.RunAsync\(' `
-    "MainWindow must route idle host prewarming through PreviewHostPrewarmer."
+$hostServices = Join-Path $Root "src/QuickLook.Next.App/PreviewHostServices.cs"
+Require-Pattern $mainWindow '_hosts\.PrewarmAsync\(_lifetimeCts\.Token\)' `
+    "MainWindow must cancel host prewarming with its lifetime."
+Require-Pattern $hostServices 'PreviewHostPrewarmer\.RunAsync\(Raster\.EnsureStartedAsync, EnsureParserStartedAsync, token\)' `
+    "Host services must route idle host prewarming through PreviewHostPrewarmer."
 Require-Pattern $hostPrewarmer 'PrewarmHostAsync\("RasterHost"[\s\S]*delay\(500,[\s\S]*PrewarmHostAsync\("ParserHost"' `
     "ParserHost and RasterHost idle prewarming must remain staggered to avoid a startup resource burst."
 Require-Pattern $mainWindow '_officePresenter\?\.Clear\(\)' `
@@ -574,7 +577,9 @@ Require-Pattern $appSettings 'SchemaVersion\s*<\s*4[\s\S]*PreviewWindowPolicy\.S
 $nativeBridge = Join-Path $Root "src/QuickLook.Next.App/NativeBridge.cs"
 Require-Pattern $nativeBridge 'CallInfoPreview[\s\S]*while\s*\(cap\s*<=\s*MaxNativePreviewJsonBytes\)[\s\S]*needed\s*=\s*-n' `
     "Native database summaries must honor the required output size instead of falling back to file icons."
-Require-Pattern $mainWindow 'route == PreviewRoute\.NativeThenRaster[\s\S]{0,300}return await _contentLoader\.LoadNativeAsync\(session, probe\)' `
+Require-Pattern $mainWindow '_contentLoader\.LoadAsync\(session, probe, route, _previewCoordinator\.Availability\)' `
+    "The window must delegate content loading with the active session, probe and availability."
+Require-Pattern (Join-Path $Root "src/QuickLook.Next.App/PreviewContentLoader.cs") 'route == PreviewRoute\.NativeThenRaster\)\s*return await LoadNativeAsync\(session, probe\)' `
     "Native previews must use the content loader for the authoritative probe."
 Require-Pattern (Join-Path $Root "src/QuickLook.Next.App/PreviewContentLoader.cs") 'nativeReady is null\s*&&\s*probe\.Kind\.Equals\("database"[\s\S]*DatabasePreviewUnavailable' `
     "Database parser failures must remain text previews instead of becoming Shell thumbnails."

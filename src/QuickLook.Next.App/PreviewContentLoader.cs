@@ -6,7 +6,43 @@ namespace QuickLook.Next.App;
 // Only the media and native routes may use these path-based preview providers.
 internal sealed class PreviewContentLoader(NativeBridge native)
 {
-    public async Task<PreviewReady> LoadMediaAsync(PreviewSessionSnapshot session, FileProbe probe)
+    public async Task<PreviewReady?> LoadAsync(
+        PreviewSessionSnapshot session, FileProbe probe, PreviewRoute route, CloudFileAvailability availability)
+    {
+        if (route == PreviewRoute.NativeThenRaster)
+            return await LoadNativeAsync(session, probe);
+        if (route == PreviewRoute.Media)
+            return await LoadMediaAsync(session, probe);
+
+        bool media = PreviewRoutePlanner.IsMedia(probe.Kind);
+        bool unknown = probe.Kind.Equals("unknown", StringComparison.OrdinalIgnoreCase);
+        bool needsDownload = availability == CloudFileAvailability.RequiresHydration;
+        string status = media
+            ? needsDownload ? UiStrings.CloudMediaDeferred : UiStrings.CloudMediaAvailabilityUnknownDeferred
+            : unknown && needsDownload ? UiStrings.CloudUnknownDeferred : UiStrings.CloudAvailabilityUnknownDeferred;
+        string reason = media ? "media" : unknown ? "unknown" : "deferred";
+        return CreateCloudMetadataPreview($"cloud-{reason}-{session.Generation}", session.Path, probe, status);
+    }
+
+    public static PreviewReady CreateCloudMetadataPreview(string requestId, string path, FileProbe probe, string status)
+    {
+        string fileName = System.IO.Path.GetFileName(path);
+        string modified = PreviewMetadataFormatter.ModifiedText(path, probe);
+        return new PreviewReady(requestId, probe.Kind, fileName, 680, 420)
+        {
+            TextContent = UiStrings.Format(
+                UiStrings.CloudMetadataPreviewFormat,
+                fileName,
+                UiStrings.LocalizePreviewKind(probe.Kind),
+                PreviewMetadataFormatter.FormatBytes(probe.Size),
+                modified,
+                status),
+            TextFormat = "plain",
+            TextLanguage = "text",
+        };
+    }
+
+    private async Task<PreviewReady> LoadMediaAsync(PreviewSessionSnapshot session, FileProbe probe)
     {
         var (generation, previewToken, path, _) = session;
         PreviewReady? mediaInfo = await Task.Run(() => native.TryPreview($"media-info-{generation}", path, probe, previewToken), previewToken);
@@ -26,7 +62,7 @@ internal sealed class PreviewContentLoader(NativeBridge native)
         };
     }
 
-    public async Task<PreviewReady?> LoadNativeAsync(PreviewSessionSnapshot session, FileProbe probe)
+    private async Task<PreviewReady?> LoadNativeAsync(PreviewSessionSnapshot session, FileProbe probe)
     {
         var (generation, previewToken, path, _) = session;
         PreviewReady? nativeReady = await Task.Run(() => native.TryPreview($"native-{generation}", path, probe, previewToken), previewToken);

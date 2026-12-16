@@ -66,7 +66,10 @@ if ($presenter.Length -gt 0) {
 }
 
 if ($mainWindow.Length -gt 0 -and $surfaceReceiver.Length -gt 0) {
-    Require-Pattern $mainWindow '_supervisor\.PageErrorReceived\s*\+=\s*_surfaceReceiver\.OnPdfPageErrorReceived' `
+    $hosts = Read-RequiredFile "src/QuickLook.Next.App/PreviewHostServices.cs"
+    Require-Pattern $mainWindow '_hosts\.Attach\(surfaceReceiver, _imageRefresh\);' `
+        "MainWindow must connect the preview surface receiver to its supervisors."
+    Require-Pattern $hosts 'Raster\.PageErrorReceived\s*\+=\s*receiver\.OnPdfPageErrorReceived' `
         "MainWindow must route RasterHost PDF page errors through PreviewSurfaceReceiver."
     Require-Pattern $surfaceReceiver 'OnPdfPageErrorReceived\(PreviewPageError error\)[\s\S]{0,700}?Session\.IsCurrentRequest\(error\.RequestId\)[\s\S]{0,180}?HandlePageError\(error\)\s*!=\s*true[\s\S]{0,320}?PdfPageTimedOutStatusFormat[\s\S]{0,220}?PdfPageFailedStatusFormat[\s\S]{0,300}?announceLifecycle' `
         "PreviewSurfaceReceiver must announce only presenter-accepted current PDF page failures."

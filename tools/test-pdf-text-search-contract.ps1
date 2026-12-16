@@ -41,8 +41,10 @@ Require-Pattern $mainWindow 'new\(PdfSearchBar, PdfSearchBox, PdfSearchCountText
     "Pdf search must bind its own bar, query, count and navigation controls."
 Require-Pattern $bar 'void Open\(\)\s*\{\s*root\.Visibility = Visibility\.Visible;\s*queryBox\.Focus\(FocusState\.Programmatic\);\s*queryBox\.SelectAll\(\);' `
     "Opening search must show the search row and focus its query box."
-Require-Pattern $mainWindow '_search = new PreviewSearchController\([^;]*_pdfPresenter,[^;]*\);\s*_search\.Attach\(\);' `
+Require-Pattern $mainWindow '_search = new PreviewSearchController\([^;]*_pdfPresenter,[^;]*\);[\s\S]{0,2400}?AttachPreviewEvents\(\);' `
     "MainWindow must attach search after creating its presenters."
+Require-Pattern $mainWindow 'void AttachPreviewEvents\(\)\s*\{[^{}]*_search\.Attach\(\);' `
+    "Preview initialization must attach the shared search controller."
 Require-Pattern $search 'void Attach\(\)\s*\{\s*ApplyTextSearchState\(default\);\s*ApplyPdfSearchState\(pdfTextController\.State\);\s*pdfPresenter\.CurrentPageChanged \+= _ => ApplyPdfSearchState\(pdfTextController\.State\);' `
     "Search must initialize both bars and refresh copy availability when the PDF page changes."
 $controller = Read-RequiredFile "src/QuickLook.Next.App/PdfTextController.cs"

@@ -2553,7 +2553,10 @@ if (Test-Path $mainWindowPath) {
     $inputText = Get-Content -LiteralPath (Join-Path $Root "src/QuickLook.Next.App/PreviewInputPreparer.cs") -Raw
     $hostOpenerText = Get-Content -LiteralPath (Join-Path $Root "src/QuickLook.Next.App/PreviewHostOpener.cs") -Raw
     $coordinatorText = Get-Content -LiteralPath (Join-Path $Root "src/QuickLook.Next.App/PreviewCoordinator.cs") -Raw
-    $openingText = $mainWindowText + $inputText + $hostOpenerText + $coordinatorText
+    $navigationText = Get-Content -LiteralPath (Join-Path $Root "src/QuickLook.Next.App/PreviewNavigationWorkflow.cs") -Raw
+    $hostServicesText = Get-Content -LiteralPath (Join-Path $Root "src/QuickLook.Next.App/PreviewHostServices.cs") -Raw
+    $contentLoaderText = Get-Content -LiteralPath (Join-Path $Root "src/QuickLook.Next.App/PreviewContentLoader.cs") -Raw
+    $openingText = $mainWindowText + $inputText + $hostOpenerText + $coordinatorText + $navigationText + $hostServicesText + $contentLoaderText
     $preparePreviewProbe = [regex]::Match(
         $inputText,
         'public\s+PreparedPreviewInput\s+Prepare\([\s\S]*?(?=\r?\n\s*private static FileProbe BuildProbe\()').Value
@@ -2571,15 +2574,19 @@ if (Test-Path $mainWindowPath) {
     }
     if (([regex]::Matches($openingText, '\.ProbeFileHandle\(')).Count -ne 1 -or
         ([regex]::Matches($openingText, 'WindowsHandleTransfer\.OpenPinnedReadOnlyFile\(path\)')).Count -ne 1 -or
-        $mainWindowText -notmatch '_previewCoordinator\.OpenAsync\(this, path, source,' -or
+        $mainWindowText -notmatch 'new PreviewNavigationWorkflow\(\s*_previewCoordinator, this,' -or
+        $mainWindowText -notmatch '_native\.Start\(_navigation\.Post\)' -or
+        $navigationText -notmatch 'coordinator\.OpenAsync\(target, path, source, receivedAt: receivedAt\)' -or
+        $navigationText -notmatch 'coordinator\.OpenAsync\(target, path, PreviewNavigationSource\.WindowNavigation, archiveEntry\)' -or
         $coordinatorText -notmatch 'using var input = await Task\.Run\(\(\) => inputs\.Prepare\(path, mayRequireHydration\), session\.Token\);\s*if \(!Session\.IsCurrent\(session\)\) return;' -or
         $inputText -notmatch 'TakeSource\(\)\s*=> Interlocked\.Exchange\(ref _handle, null\)' -or
         $inputText -notmatch 'void Dispose\(\)\s*\{\s*_pdfText\?\.Dispose\(\);\s*_pdfText = null;\s*Interlocked\.Exchange\(ref _handle, null\)\?\.Dispose\(\);') {
         Add-Failure "App preview routing must consume one authoritative early HANDLE probe and release any source not transferred to a host"
     }
     if ($coordinatorText -notmatch 'target\.BeginHost\(input, decision\)' -or
-        $mainWindowText -notmatch 'PreviewHostOpener\.BeginParser\(_parserSupervisor!, input, timeout\)' -or
-        $mainWindowText -notmatch 'PreviewHostOpener\.BeginRaster\(\s*raster, input, timeout, target\.Width, target\.Height, decision\.PrepareAnimation\)' -or
+        $mainWindowText -notmatch 'IPreviewOpenTarget\.BeginHost\([^)]*\)\s*=> _hosts\.BeginHost\(input, decision, _hdrDisplayCapability\.Capability, _imageRefresh\);' -or
+        $hostServicesText -notmatch 'PreviewHostOpener\.BeginParser\(_parser!, input, timeout\)' -or
+        $hostServicesText -notmatch 'PreviewHostOpener\.BeginRaster\(\s*Raster, input, timeout, target\.Width, target\.Height, decision\.PrepareAnimation\)' -or
         $hostOpenerText -notmatch 'BeginPinnedParserOpen\(parser, input\.Path, input\.Probe, input\.TakeSource\(\), input\.Length\)' -or
         $hostOpenerText -notmatch 'BeginPinnedRasterOpen\(\s*raster, input\.Path, input\.Probe, input\.TakeSource\(\), input\.Length,') {
         Add-Failure "ParserHost and RasterHost must receive the same pinned identity used by the authoritative HANDLE probe"
@@ -2945,7 +2952,8 @@ $mainWindowShellPath = Join-Path $Root "src/QuickLook.Next.App/MainWindow.xaml.c
 if (Test-Path $mainWindowShellPath) {
     $mainWindowShellText = Get-Content -LiteralPath $mainWindowShellPath -Raw
     if ($coordinatorText -notmatch 'result is PreviewError error\)\s*\{\s*if \(!parser && MayRequireHydration && !input\.IsPinned\s*&& probe\.Kind\.Equals\("image"[\s\S]{0,140}target\.TryCloudThumbnailAsync\(session, request\.RequestId\)' -or
-        $mainWindowShellText -notmatch 'IPreviewOpenTarget\.TryCloudThumbnailAsync[\s\S]{0,400}ShellBrokerSupervisor[\s\S]{0,400}GetThumbnailAsync[\s\S]{0,180}_previewSession\.IsCurrentRequest\(requestId\)') {
+        $mainWindowShellText -notmatch 'IPreviewOpenTarget\.TryCloudThumbnailAsync[\s\S]{0,400}_hosts\.GetCloudThumbnailAsync\(session, requestId\);\s*if \(!_previewSession\.IsCurrent\(session\) \|\| !_previewSession\.IsCurrentRequest\(requestId\)\)' -or
+        $hostServicesText -notmatch 'GetCloudThumbnailAsync\([\s\S]{0,200}new ShellBrokerSupervisor[\s\S]{0,200}EnsureStartedAsync\(session\.Token\);\s*if \(!coordinator\.Session\.IsCurrent\(session\) \|\| !coordinator\.Session\.IsCurrentRequest\(requestId\)\)\s*return null;\s*return await _shellBroker\.GetThumbnailAsync\(session\.Path, 512, session\.Token\)') {
         Add-Failure "ShellBroker fallback must be limited to explicit cloud/legacy path image failures"
     }
     $cloudControllerText = Get-Content -LiteralPath (Join-Path $Root "src/QuickLook.Next.App/CloudPreviewController.cs") -Raw

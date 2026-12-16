@@ -64,7 +64,7 @@ if (Test-Path $mainWindowPath) {
     }
     $heroPresenterText = if (Test-Path $heroPresenterPath) { Get-Content -LiteralPath $heroPresenterPath -Raw } else { "" }
     $heroPolicyText = if (Test-Path $heroPolicyPath) { Get-Content -LiteralPath $heroPolicyPath -Raw } else { "" }
-    if ($mainWindowText -notmatch '_heroPresenter\s*=\s*new\s+PreviewHeroPresenter\([\s\S]{0,200}_thumbnailScheduler' -or
+    if ($mainWindowText -notmatch '_heroPresenter\s*=\s*new\s+PreviewHeroPresenter\([\s\S]{0,200}thumbnailScheduler' -or
         $heroPresenterText -match '_native\.TryGetThumbnail\(' -or
         $heroPresenterText -notmatch 'case\s+PreviewHeroKind\.Package:[\s\S]{0,600}NativeThumbnailPriority\.Foreground,\s*cacheOnly:\s*false' -or
         $heroPresenterText -notmatch 'case\s+PreviewHeroKind\.Executable:\s*case\s+PreviewHeroKind\.Certificate:[\s\S]{0,200}NativeThumbnailPriority\.Foreground,\s*cacheOnly:\s*false' -or
@@ -144,9 +144,11 @@ if ($protocolText -notmatch 'MaxEdge = 96' -or
     $builderText -match '\bFile\.|\bDirectory\.|TryDecode') {
     Add-Failure 'Current-image thumbnails must sample bounded existing pixels without opening or decoding another file.'
 }
+$hostServicesText = Get-Content -LiteralPath (Join-Path $appRoot "PreviewHostServices.cs") -Raw
 $surfaceReceiverText = if (Test-Path $surfaceReceiverPath) { Get-Content -LiteralPath $surfaceReceiverPath -Raw } else { "" }
 if ($rasterText -notmatch '(?s)surfacePublishGate.Release\(\);.*ImageThumbnailBuilder.Create.*sessions\.IsCurrent\(parent\).*SendAsync\(thumbnail, cancellationToken\)' -or
-    $mainWindowText -notmatch '_supervisor\.ImageThumbnailReceived\s*\+=\s*_surfaceReceiver\.OnImageThumbnailReceived' -or
+    $mainWindowText -notmatch '_hosts\.Attach\(surfaceReceiver, _imageRefresh\);' -or
+    $hostServicesText -notmatch 'Raster\.ImageThumbnailReceived\s*\+=\s*receiver\.OnImageThumbnailReceived' -or
     $surfaceReceiverText -notmatch 'void OnImageThumbnailReceived[\s\S]{0,240}?IsCurrentRequest\(message\.RequestId\)[\s\S]{0,180}?HasValidPixels\(\)') {
     Add-Failure 'Thumbnail sidecars must follow surface publication and retain cancellation/current-request validation.'
 }

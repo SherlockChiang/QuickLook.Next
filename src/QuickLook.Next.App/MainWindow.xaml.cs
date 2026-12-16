@@ -15,22 +15,20 @@ using QuickLook.Next.Core;
 
 namespace QuickLook.Next.App;
 
-public sealed partial class MainWindow : Window, IPreviewOpenTarget
+public sealed partial class MainWindow : Window, IPreviewNavigationTarget
 {
     private const double MaxImageWindowWidth = 1320;
     private const double MaxImageWindowHeight = 900;
     private const double MaxPdfWindowWidth = 1040;
     private const double MaxPdfWindowHeight = 900;
     private const double MinRasterChromeContentWidth = 760;
-    private const int SwitchDebounceMs = 30;
-    private const int DuplicateOpenCloseGuardMs = 750;
+    private readonly PreviewNavigationWorkflow _navigation;
     private readonly CloudPreviewController _cloudPreview;
     private readonly PreviewPresentationController _presentation;
 
     private readonly NativeBridge _native = new();
     private readonly PreviewContentLoader _contentLoader;
     private readonly PreviewInputPreparer _inputs;
-    private readonly NativeThumbnailScheduler _thumbnailScheduler;
     private readonly FolderListingCache _folderListingCache;
     private readonly PreviewWindowController _windowController;
     private readonly PreviewDisplayTracker _previewDisplayTracker;
@@ -46,11 +44,9 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
     private ImageSidecarController? _imageSidecarController;
     private ExifPreviewPresenter? _exifPresenter;
     private readonly PdfPreviewPresenter _pdfPresenter;
-    private MediaPreviewPresenter? _mediaPresenter;
+    private readonly MediaPreviewPresenter _mediaPresenter;
     private Compositor? _compositor;
-    private RasterHostSupervisor? _supervisor;
-    private ParserHostSupervisor? _parserSupervisor;
-    private ShellBrokerSupervisor? _shellBroker;
+    private readonly PreviewHostServices _hosts;
     private readonly PreviewCoordinator _previewCoordinator = new();
     private PreviewKeyboardHook? _previewKeyboardHook;
     private readonly ShellNavigationController _shellNavigation;
@@ -61,8 +57,6 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
     private bool _currentPreviewWasCloudPlaceholder => _previewCoordinator.MayRequireHydration;
     private readonly PreviewPanelController _panelController;
     private bool _isStarted;
-    private bool? _backgroundEfficiencyEnabled;
-    private readonly SwitchIntentDebouncer<(NativeIntent Intent, long ReceivedAt)> _switchDebouncer;
     private readonly PreviewSearchController _search;
     private readonly PreviewHeroPresenter _heroPresenter;
     private readonly ImageSidecarScheduler _imageSidecarScheduler;
@@ -71,10 +65,8 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
     private readonly PreviewDialogs _dialogs;
     private readonly PreviewFileActions _files;
     private readonly PreviewErrorController _errors;
-    private readonly DuplicateOpenCloseGuard _duplicateOpenCloseGuard = new(DuplicateOpenCloseGuardMs);
     private readonly PreviewAppearanceController _appearance;
     private readonly PreviewChildResourceLoader _childResources;
-    private readonly PreviewSurfaceReceiver _surfaceReceiver;
     private readonly PreviewRevealView _revealView;
     private readonly PreviewRevealController _reveal;
     private readonly PreviewKeyboardRouter _keyboard;
@@ -92,10 +84,10 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
         _contentLoader = new PreviewContentLoader(_native);
         _inputs = new PreviewInputPreparer(_native);
         InitializeComponent();
-        _switchDebouncer = new SwitchIntentDebouncer<(NativeIntent Intent, long ReceivedAt)>(
-            SwitchDebounceMs,
-            action => DispatcherQueue.TryEnqueue(() => action()));
-        var pdfTextController = new PdfTextController(LoadPdfTextDocumentAsync);
+        _navigation = new PreviewNavigationWorkflow(
+            _previewCoordinator, this, action => DispatcherQueue.TryEnqueue(() => action()));
+        _hosts = new PreviewHostServices(DispatcherQueue, _previewCoordinator, GetRasterDecodeTargetSize);
+        var pdfTextController = new PdfTextController(_hosts.LoadPdfTextDocumentAsync);
         _presentation = new PreviewPresentationController(_previewCoordinator, pdfTextController);
         _errors = new PreviewErrorController(_previewCoordinator);
         _dialogs = new PreviewDialogs(RootGrid);
@@ -103,39 +95,15 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
             _previewSession, _dialogs.ConfirmCloudHydrationAsync,
             () => _reveal?.Reveal(activate: false, finalContent: false), ShowCloudMetadataPreview,
             StatusText, CloudProgressPanel, CloudProgressText, CloudProgressBar);
-        TextSearchBox.PlaceholderText = UiStrings.TextSearchPlaceholder;
-        AutomationProperties.SetName(CloudProgressPanel, UiStrings.CloudProgressAccessibleName);
-        AutomationProperties.SetName(CloudProgressBar, UiStrings.CloudProgressAccessibleName);
-        AutomationProperties.SetName(TextSearchBox, UiStrings.TextSearchAccessibleName);
-        AutomationProperties.SetName(TextSearchPreviousButton, UiStrings.TextSearchPreviousMatch);
-        AutomationProperties.SetName(TextSearchNextButton, UiStrings.TextSearchNextMatch);
-        AutomationProperties.SetName(TextSearchCloseButton, UiStrings.TextSearchClose);
-        ToolTipService.SetToolTip(TextSearchPreviousButton, UiStrings.TextSearchPreviousMatch);
-        ToolTipService.SetToolTip(TextSearchNextButton, UiStrings.TextSearchNextMatch);
-        ToolTipService.SetToolTip(TextSearchCloseButton, UiStrings.TextSearchClose);
-        PdfSearchBox.PlaceholderText = UiStrings.PdfSearchPlaceholder;
-        AutomationProperties.SetName(PdfSearchBox, UiStrings.PdfSearchAccessibleName);
-        AutomationProperties.SetName(PdfSearchPreviousButton, UiStrings.PdfSearchPreviousMatch);
-        AutomationProperties.SetName(PdfSearchNextButton, UiStrings.PdfSearchNextMatch);
-        AutomationProperties.SetName(PdfCopyPageTextButton, UiStrings.PdfCopyPageText);
-        AutomationProperties.SetName(PdfSearchCloseButton, UiStrings.PdfSearchClose);
-        ToolTipService.SetToolTip(PdfSearchPreviousButton, UiStrings.PdfSearchPreviousMatch);
-        ToolTipService.SetToolTip(PdfSearchNextButton, UiStrings.PdfSearchNextMatch);
-        ToolTipService.SetToolTip(PdfCopyPageTextButton, UiStrings.PdfCopyPageText);
-        ToolTipService.SetToolTip(PdfSearchCloseButton, UiStrings.PdfSearchClose);
-        ErrorCopyDiagnosticsText.Text = UiStrings.CopyDiagnostics;
-        AutomationProperties.SetName(ErrorCopyDiagnosticsButton, UiStrings.CopyDiagnostics);
-        ToolTipService.SetToolTip(ErrorCopyDiagnosticsButton, UiStrings.CopyDiagnostics);
-        ListingFilterBox.PlaceholderText = UiStrings.ListingFilterPlaceholder;
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(ListingFilterBox, UiStrings.ListingFilterAccessibleName);
-        _thumbnailScheduler = new NativeThumbnailScheduler(_native);
+        ConfigureControlLabels();
+        var thumbnailScheduler = new NativeThumbnailScheduler(_native);
         _heroPresenter = new PreviewHeroPresenter(
             DispatcherQueue,
             _previewSession,
-            _thumbnailScheduler,
+            thumbnailScheduler,
             () => _currentPreviewWasCloudPlaceholder,
-            () => EnsureParserHostStartedAsync(),
-            () => _parserSupervisor,
+            () => _hosts.EnsureParserStartedAsync(),
+            () => _hosts.Parser,
             ListingPanel,
             ListingHeroFrame,
             ListingHeroImage,
@@ -148,29 +116,9 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
             TextHeroTitle,
             TextHeroSubtitle);
         _folderListingCache = new FolderListingCache(_native.TryPreviewFolderListing);
-        _panelController = new PreviewPanelController(
-            PreviewRoot,
-            AnimatedImagePreviewRoot,
-            PdfScrollViewer,
-            PdfPagerBar,
-            PdfSearchBar,
-            PdfDocumentStatePanel,
-            TextPreviewContainer,
-            TablePreviewContainer,
-            OfficeScrollViewer,
-            OfficeCoveragePanel,
-            MediaPreviewElement,
-            ListingPanel,
-            ErrorPanel,
-            PreviewInfoRail,
-            ImagePreviewToolbar,
-            ImageFilmstrip,
-            OfficePagesPanel);
-        _infoRail = new PreviewInfoRailPresenter(
-            _panelController, PreviewContentHost, CompactInfoRailToggle, InfoOpenFileLocationButton,
-            new(InfoTabButton, InfoTabUnderline, InfoDetailsPanel),
-            new(ExifTabButton, ExifTabUnderline, ExifDetailsPanel),
-            new(MoreTabButton, MoreTabUnderline, MoreActionsPanel));
+        _panelController = CreatePreviewPanelController();
+        _infoRail = CreatePreviewInfoRailPresenter();
+
         _windowController = new PreviewWindowController(
             this,
             () => WinRT.Interop.WindowNative.GetWindowHandle(this),
@@ -199,42 +147,18 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
                 _trayShell?.RefreshTrayIcon();
             });
         _childResources = new PreviewChildResourceLoader(
-            _previewCoordinator,
-            _thumbnailScheduler,
-            EnsureParserHostStartedAsync,
-            () => _parserSupervisor,
-            (path, handoff) => PreviewWindowPathAsync(path, handoff));
+            _previewCoordinator, thumbnailScheduler, _hosts.EnsureParserStartedAsync,
+            () => _hosts.Parser, _navigation.OpenWindowAsync);
         _previewDisplayTracker = new PreviewDisplayTracker(
             DispatcherQueue, _layout.GetAppWindow, () => _layout.IsFullscreen, OnPreviewDisplayChanged);
-        _textPresenter = new TextPreviewPresenter(
-            TextPreviewBlock,
-            TextScrollViewer,
-            TextListView,
-            MarkdownListView,
-            TextPreviewContainer,
-            MarkdownOutlinePanel,
-            MarkdownOutlineList,
-            () => RootGrid.ActualTheme,
-            _appearance.GetHighContrastPalette);
-        _tablePresenter = new TablePreviewPresenter(
-            TableScrollViewer,
-            TableTitleText,
-            TableSummaryText,
-            TableGrid,
-            TableSheetTabsScroller,
-            TableSheetTabsPanel,
-            () => RootGrid.ActualTheme,
-            _appearance.GetHighContrastPalette);
-        _officePresenter = new OfficePreviewPresenter(
-            OfficeScrollViewer,
-            OfficePagesPanel,
-            OfficeCoveragePanel,
-            OfficeCoverageText,
-            _appearance.GetHighContrastPalette,
-            _childResources.LoadOfficeLayoutImageAsync);
+
+        _textPresenter = CreateTextPreviewPresenter();
+        _tablePresenter = CreateTablePreviewPresenter();
+        _officePresenter = CreateOfficePreviewPresenter();
+
         _rasterPresenter = new RasterPreviewPresenter(PreviewRoot, RasterFallbackImage, ImageZoomText);
         _imageRefresh = new ImageRefreshController(
-            _previewSession, _lifetimeCts.Token, () => _supervisor,
+            _previewSession, _lifetimeCts.Token, () => _hosts.Raster,
             () => _reveal?.IsVisible == true && _reveal?.IsRevealPending != true && PreviewRoot.Visibility == Visibility.Visible
                 && _rasterPresenter.HasSurface && string.Equals(_currentProbe?.Kind, "image", StringComparison.OrdinalIgnoreCase),
             () => _rasterPresenter.LargerDecodeTarget(_layout.WindowDpiScale));
@@ -250,12 +174,11 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
         _imageInput = new PreviewImageInput(
             RootGrid, PreviewContentHost, PreviewRoot, AnimatedImagePreviewRoot, ImageFilmstrip, ImageFilmstripList,
             _rasterPresenter, _animatedImagePresenter, _layout);
-        _imageInput.Attach();
         _imageSidecarScheduler = new ImageSidecarScheduler(
             DispatcherQueue,
             _previewSession,
             () => _currentPreviewWasCloudPlaceholder,
-            () => _supervisor,
+            () => _hosts.Raster,
             () => _imageSidecarController,
             () => _exifPresenter);
         _imageSidecarController = new ImageSidecarController(
@@ -265,11 +188,11 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
             _folderListingCache.Get,
             ShellNavigationController.IsImagePath,
             _imageSidecarScheduler.IsFilmstripLoadCurrent,
-            (path, size, token) => _thumbnailScheduler.LoadAsync(path, size, NativeThumbnailPriority.Background, cacheOnly: true, token),
+            (path, size, token) => thumbnailScheduler.LoadAsync(path, size, NativeThumbnailPriority.Background, cacheOnly: true, token),
             PreviewHeroPresenter.CreateBitmapSource);
         _files = new PreviewFileActions(
             _previewSession, _dialogs, _imageSidecarController,
-            path => PreviewWindowPathAsync(path), ClosePreviewImmediatelyAsync,
+            path => _navigation.OpenWindowAsync(path), _navigation.CloseAsync,
             status =>
             {
                 StatusText.Text = status;
@@ -278,8 +201,150 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
         _shellNavigation = new ShellNavigationController(
             _previewCoordinator, _native, _folderListingCache.Get, _imageSidecarController,
             () => WinRT.Interop.WindowNative.GetWindowHandle(this),
-            path => PreviewWindowPathAsync(path));
-        _exifPresenter = new ExifPreviewPresenter(
+            path => _navigation.OpenWindowAsync(path));
+        _exifPresenter = CreateExifPreviewPresenter();
+
+        _pdfPresenter = CreatePdfPreviewPresenter();
+        _revealView = new PreviewRevealView(
+            _previewSession, _appearance, PreviewContentHost, ErrorPanel, ErrorText, LoadingRing, StatusText);
+        _search = new PreviewSearchController(
+            _previewSession, pdfTextController, _textPresenter, _pdfPresenter,
+            _revealView.AnnounceLifecycle,
+            new(TextSearchBar, TextSearchBox, TextSearchCountText, TextSearchPreviousButton, TextSearchNextButton),
+            new(PdfSearchBar, PdfSearchBox, PdfSearchCountText, PdfSearchPreviousButton, PdfSearchNextButton),
+            PdfSearchProgressRing, PdfSearchStatusText, PdfCopyPageTextButton);
+        _mediaPresenter = new MediaPreviewPresenter(MediaPreviewElement);
+        _listingPresenter = CreateListingPreviewPresenter();
+
+        _reveal = new PreviewRevealController(
+            _previewCoordinator, _native, _windowController, _layout,
+            _navigation.ToggleGuard, _shellNavigation, _textPresenter, _revealView,
+            EnsureCompositor, _hosts.SetBackgroundEfficiency, () => _keyboard?.ResetCloseQueue(), TryShowErrorPreview);
+        _keyboard = new PreviewKeyboardRouter(
+            _dialogs,
+            _search,
+            _imageInput,
+            _shellNavigation,
+            () => _reveal.IsActiveForClose,
+            () => PreviewKeyboardPolicy.IsImagePreviewActive(
+                _imageInput.Active is not null,
+                _search.PdfPreviewVisible,
+                _currentProbe?.Kind,
+                ShellNavigationController.IsImagePath(_previewSession.ActivePath)),
+            _pdfPresenter, _listingPresenter, _navigation.QueueCloseIntent, ListingPanel);
+        _trayShell = new PreviewTrayShellController(
+            RootGrid,
+            () => WinRT.Interop.WindowNative.GetWindowHandle(this),
+            _layout,
+            _windowController,
+            _native,
+            () => _reveal.IsVisible,
+            () => _reveal.ShowWindow(activate: true),
+            message => StatusText.Text = message,
+            _previewDisplayTracker.Stop,
+            StopPreviewServices,
+            ApplyPreviewSettings,
+            _navigation.Post);
+
+        // Subscribe only after the presenters and their navigation callbacks are ready.
+        AttachPreviewEvents();
+        ExtendsContentIntoTitleBar = true;
+        SetTitleBar(AppTitleBar);
+        _titleBarInsetController = new TitleBarInsetController(this, AppTitleBar);
+        Title = UiStrings.AppName;
+        _appearance.Attach();
+        AttachWindowEvents();
+        _listingPresenter.UpdateSortHeaders();
+    }
+
+    private void ConfigureControlLabels()
+    {
+        static void LabelButton(Button button, string name)
+        {
+            AutomationProperties.SetName(button, name);
+            ToolTipService.SetToolTip(button, name);
+        }
+
+        TextSearchBox.PlaceholderText = UiStrings.TextSearchPlaceholder;
+        AutomationProperties.SetName(CloudProgressPanel, UiStrings.CloudProgressAccessibleName);
+        AutomationProperties.SetName(CloudProgressBar, UiStrings.CloudProgressAccessibleName);
+        AutomationProperties.SetName(TextSearchBox, UiStrings.TextSearchAccessibleName);
+        LabelButton(TextSearchPreviousButton, UiStrings.TextSearchPreviousMatch);
+        LabelButton(TextSearchNextButton, UiStrings.TextSearchNextMatch);
+        LabelButton(TextSearchCloseButton, UiStrings.TextSearchClose);
+        PdfSearchBox.PlaceholderText = UiStrings.PdfSearchPlaceholder;
+        AutomationProperties.SetName(PdfSearchBox, UiStrings.PdfSearchAccessibleName);
+        LabelButton(PdfSearchPreviousButton, UiStrings.PdfSearchPreviousMatch);
+        LabelButton(PdfSearchNextButton, UiStrings.PdfSearchNextMatch);
+        LabelButton(PdfCopyPageTextButton, UiStrings.PdfCopyPageText);
+        LabelButton(PdfSearchCloseButton, UiStrings.PdfSearchClose);
+        ErrorCopyDiagnosticsText.Text = UiStrings.CopyDiagnostics;
+        LabelButton(ErrorCopyDiagnosticsButton, UiStrings.CopyDiagnostics);
+        ListingFilterBox.PlaceholderText = UiStrings.ListingFilterPlaceholder;
+        AutomationProperties.SetName(ListingFilterBox, UiStrings.ListingFilterAccessibleName);
+    }
+
+    private PreviewPanelController CreatePreviewPanelController()
+        => new PreviewPanelController(
+            PreviewRoot,
+            AnimatedImagePreviewRoot,
+            PdfScrollViewer,
+            PdfPagerBar,
+            PdfSearchBar,
+            PdfDocumentStatePanel,
+            TextPreviewContainer,
+            TablePreviewContainer,
+            OfficeScrollViewer,
+            OfficeCoveragePanel,
+            MediaPreviewElement,
+            ListingPanel,
+            ErrorPanel,
+            PreviewInfoRail,
+            ImagePreviewToolbar,
+            ImageFilmstrip,
+            OfficePagesPanel);
+
+    private PreviewInfoRailPresenter CreatePreviewInfoRailPresenter()
+        => new PreviewInfoRailPresenter(
+            _panelController, PreviewContentHost, CompactInfoRailToggle, InfoOpenFileLocationButton,
+            new(InfoTabButton, InfoTabUnderline, InfoDetailsPanel),
+            new(ExifTabButton, ExifTabUnderline, ExifDetailsPanel),
+            new(MoreTabButton, MoreTabUnderline, MoreActionsPanel));
+
+    private TextPreviewPresenter CreateTextPreviewPresenter()
+        => new TextPreviewPresenter(
+            TextPreviewBlock,
+            TextScrollViewer,
+            TextListView,
+            MarkdownListView,
+            TextPreviewContainer,
+            MarkdownOutlinePanel,
+            MarkdownOutlineList,
+            () => RootGrid.ActualTheme,
+            _appearance.GetHighContrastPalette);
+
+    private TablePreviewPresenter CreateTablePreviewPresenter()
+        => new TablePreviewPresenter(
+            TableScrollViewer,
+            TableTitleText,
+            TableSummaryText,
+            TableGrid,
+            TableSheetTabsScroller,
+            TableSheetTabsPanel,
+            () => RootGrid.ActualTheme,
+            _appearance.GetHighContrastPalette);
+
+    private OfficePreviewPresenter CreateOfficePreviewPresenter()
+        => new OfficePreviewPresenter(
+            OfficeScrollViewer,
+            OfficePagesPanel,
+            OfficeCoveragePanel,
+            OfficeCoverageText,
+            _appearance.GetHighContrastPalette,
+            _childResources.LoadOfficeLayoutImageAsync);
+
+    private ExifPreviewPresenter CreateExifPreviewPresenter()
+        => new ExifPreviewPresenter(
             ExifDetailsList,
             ExifScrollViewer,
             ExifEmptyPanel,
@@ -287,7 +352,9 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
             ExifGoogleMapsButton,
             StatusText,
             StatusBar);
-        _pdfPresenter = new PdfPreviewPresenter(
+
+    private PdfPreviewPresenter CreatePdfPreviewPresenter()
+        => new PdfPreviewPresenter(
             PdfScrollViewer,
             PdfPagesPanel,
             PdfPagerBar,
@@ -298,35 +365,10 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
             PdfDocumentStateText,
             DispatcherQueue,
             () => _compositor,
-            () => _supervisor);
-        _revealView = new PreviewRevealView(
-            _previewSession, _appearance, PreviewContentHost, ErrorPanel, ErrorText, LoadingRing, StatusText);
-        _search = new PreviewSearchController(
-            _previewSession, pdfTextController, _textPresenter, _pdfPresenter,
-            _revealView.AnnounceLifecycle,
-            new(TextSearchBar, TextSearchBox, TextSearchCountText, TextSearchPreviousButton, TextSearchNextButton),
-            new(PdfSearchBar, PdfSearchBox, PdfSearchCountText, PdfSearchPreviousButton, PdfSearchNextButton),
-            PdfSearchProgressRing, PdfSearchStatusText, PdfCopyPageTextButton);
-        _search.Attach();
-        _mediaPresenter = new MediaPreviewPresenter(MediaPreviewElement);
-        _mediaPresenter.MediaFailed += OnMediaPreviewFailed;
-        _surfaceReceiver = new PreviewSurfaceReceiver(
-            _previewCoordinator,
-            _imageRefresh,
-            () =>
-            {
-                EnsureCompositor();
-                return _compositor;
-            },
-            () => _pdfPresenter,
-            () => _rasterPresenter,
-            () => _imageWaveformPresenter,
-            () => _imageSidecarController,
-            StatusText,
-            PreviewContentHost,
-            TryShowErrorPreview,
-            _revealView.AnnounceLifecycle);
-        _listingPresenter = new ListingPreviewPresenter(
+            () => _hosts.Raster);
+
+    private ListingPreviewPresenter CreateListingPreviewPresenter()
+        => new ListingPreviewPresenter(
             ListingTitle,
             ListingSummary,
             ListingBreadcrumbPanel,
@@ -342,40 +384,33 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
             IsPreviewGenerationCurrent,
             _childResources.PreviewListingItemAsync,
             _childResources.LoadListingIconAsync);
-        _reveal = new PreviewRevealController(
-            _previewCoordinator, _native, _windowController, _layout,
-            _duplicateOpenCloseGuard, _shellNavigation, _textPresenter, _revealView,
-            EnsureCompositor, SetBackgroundEfficiency, () => _keyboard?.ResetCloseQueue(), TryShowErrorPreview);
-        _keyboard = new PreviewKeyboardRouter(
-            _dialogs,
-            _search,
-            _imageInput,
-            _shellNavigation,
-            () => _reveal.IsActiveForClose,
-            () => PreviewKeyboardPolicy.IsImagePreviewActive(
-                _imageInput.Active is not null,
-                _search.PdfPreviewVisible,
-                _currentProbe?.Kind,
-                ShellNavigationController.IsImagePath(_previewSession.ActivePath)),
-            _pdfPresenter, _listingPresenter, QueueCloseIntent, ListingPanel);
-        _trayShell = new PreviewTrayShellController(
-            RootGrid,
-            () => WinRT.Interop.WindowNative.GetWindowHandle(this),
-            _layout,
-            _windowController,
-            _native,
-            () => _reveal.IsVisible,
-            () => _reveal.ShowWindow(activate: true),
-            message => StatusText.Text = message,
-            _previewDisplayTracker.Stop,
-            StopPreviewServices,
-            ApplyPreviewSettings,
-            OnNativeIntent);
-        ExtendsContentIntoTitleBar = true;
-        SetTitleBar(AppTitleBar);
-        _titleBarInsetController = new TitleBarInsetController(this, AppTitleBar);
-        Title = UiStrings.AppName;
-        _appearance.Attach();
+
+    private void AttachPreviewEvents()
+    {
+        _imageInput.Attach();
+        _search.Attach();
+        _mediaPresenter.MediaFailed += OnMediaPreviewFailed;
+        var surfaceReceiver = new PreviewSurfaceReceiver(
+            _previewCoordinator,
+            _imageRefresh,
+            () =>
+            {
+                EnsureCompositor();
+                return _compositor;
+            },
+            () => _pdfPresenter,
+            () => _rasterPresenter,
+            () => _imageWaveformPresenter,
+            () => _imageSidecarController,
+            StatusText,
+            PreviewContentHost,
+            TryShowErrorPreview,
+            _revealView.AnnounceLifecycle);
+        _hosts.Attach(surfaceReceiver, _imageRefresh);
+    }
+
+    private void AttachWindowEvents()
+    {
         _previewKeyboardHook = new PreviewKeyboardHook(
             WinRT.Interop.WindowNative.GetWindowHandle(this),
             _keyboard.ShouldHandleSpaceAsClose,
@@ -392,12 +427,12 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
             UIElement.KeyDownEvent,
             new Microsoft.UI.Xaml.Input.KeyEventHandler(_keyboard.OnPdfScrollViewerKeyDown),
             handledEventsToo: true);
-        _layout.GetAppWindow().Closing += (appWindow, args) =>
+        var appWindow = _layout.GetAppWindow();
+        appWindow.Closing += (sender, args) =>
         {
-            // Intercept the close (X button / Alt+F4 / taskbar close): hide the window instead of
-            // destroying it. The app stays alive in the tray; Escape or tray "Exit" truly quits.
+            // A window close dismisses the preview. Tray Exit stops the background app.
             args.Cancel = true;
-            _ = ClosePreviewImmediatelyAsync();
+            _ = _navigation.CloseAsync();
         };
         var focusLoss = new PreviewFocusLossController(
             _previewSession,
@@ -405,9 +440,9 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
             () => new PreviewFocusState(
                 AppSettings.Current.ClosePreviewOnFocusLoss, _reveal.IsVisible,
                 _dialogs.IsOpen, _trayShell.IsSettingsWindowOpen),
-            QueueCloseIntent);
+            _navigation.QueueCloseIntent);
         Activated += (_, args) => focusLoss.OnActivationChanged(args.WindowActivationState != WindowActivationState.Deactivated);
-        _layout.GetAppWindow().Changed += (_, args) =>
+        appWindow.Changed += (_, args) =>
         {
             if (args.DidPositionChange && !_lifetimeCts.IsCancellationRequested)
                 RefreshHdrDisplayCapability();
@@ -433,17 +468,13 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
             _trayShell.RemoveTrayIcon();
             StopPreviewServices();
         };
-
-        _listingPresenter.UpdateSortHeaders();
     }
 
     private void StopPreviewServices()
     {
         _previewKeyboardHook?.Dispose();
         _native.Stop();
-        _supervisor?.Stop();
-        _parserSupervisor?.Stop();
-        _shellBroker?.Stop();
+        _hosts.Stop();
     }
 
     private void ApplyPreviewSettings()
@@ -457,9 +488,6 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
             AppSettings.Current.TextLineNumbers);
     }
 
-    private void QueueCloseIntent()
-        => _ = HandleNativeIntentSafelyAsync(new NativeIntent(PreviewIntent.Close, []));
-
     public async Task StartBackgroundAsync()
     {
         if (_isStarted) return;
@@ -467,7 +495,7 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
 
         DiagLog.Write("App", $"background start; pid={Environment.ProcessId}");
         _uiWatchdog ??= new UiThreadWatchdog(DispatcherQueue);
-        SetBackgroundEfficiency(enabled: true);
+        _hosts.SetBackgroundEfficiency(enabled: true);
         StatusBar.Visibility = ShowStatusBar ? Visibility.Visible : Visibility.Collapsed;
         _trayShell.ApplyWindowIcon();
         _trayShell.EnsureTrayIcon();
@@ -475,13 +503,12 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
 
         try
         {
-            EnsureRasterSupervisor();
-            _native.Start(OnNativeIntent);
+            _native.Start(_navigation.Post);
             AppStartupTiming.Mark("native-hook-ready");
             StatusText.Text = UiStrings.Ready;
             DiagLog.Write("App", "native hook installed; RasterHost is lazy");
             _ = PreviewTrayShellController.RepairAutoStartAsync(_lifetimeCts.Token);
-            _ = PrewarmPreviewHostsAsync(_lifetimeCts.Token);
+            _ = _hosts.PrewarmAsync(_lifetimeCts.Token);
         }
         catch (Exception ex)
         {
@@ -501,178 +528,25 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
         }
     }
 
-    private Task PrewarmPreviewHostsAsync(CancellationToken cancellationToken)
-        => PreviewHostPrewarmer.RunAsync(EnsureRasterHostStartedAsync, EnsureParserHostStartedAsync, cancellationToken);
+    bool IPreviewNavigationTarget.IsVisible => _reveal.IsVisible;
+    bool IPreviewNavigationTarget.IsActiveForClose => _reveal.IsActiveForClose;
+    void IPreviewNavigationTarget.ZoomBy(double factor) => _imageInput.Active?.ZoomBy(factor);
+    void IPreviewNavigationTarget.ToggleFullscreen() => _layout.ToggleFullscreen();
 
-    private void OnNativeIntent(NativeIntent intent)
+    void IPreviewNavigationTarget.FollowExplorer(nint window, nint view, bool usePrimaryFallback)
     {
-        long receivedAt = Stopwatch.GetTimestamp();
-        DispatcherQueue.TryEnqueue(() =>
-        {
-            double queueDelayMs = Stopwatch.GetElapsedTime(receivedAt).TotalMilliseconds;
-            DiagLog.Write("App", $"native intent={intent.Intent}; path={intent.PrimaryPath ?? "<none>"}; visible={_reveal.IsVisible}; uiQueue={queueDelayMs:0.0}ms");
-            if (intent.Intent == PreviewIntent.Switch)
-            {
-                if (_reveal.IsVisible)
-                {
-                    _switchDebouncer.Schedule(
-                        (intent, receivedAt),
-                        pending => _ = HandleNativeIntentSafelyAsync(pending.Intent, pending.ReceivedAt));
-                }
-            }
-            else
-            {
-                _switchDebouncer.Cancel();
-                _ = HandleNativeIntentSafelyAsync(intent, receivedAt);
-            }
-        });
+        _shellNavigation.SetSource(window, view);
+        _previewDisplayTracker.Track(window, usePrimaryFallback);
     }
 
-    private async Task HandleNativeIntentSafelyAsync(NativeIntent intent, long receivedAt = 0)
-    {
-        try
-        {
-            await HandleNativeIntentAsync(intent, receivedAt);
-        }
-        catch (OperationCanceledException)
-        {
-            DiagLog.Write("App", "preview operation canceled");
-        }
-        catch (Exception ex)
-        {
-            DiagLog.Write("App", "intent handler FAILED: " + ex);
-            DiagLog.Write("App", "intent error: " + ex.Message);
-        }
-    }
+    void IPreviewNavigationTarget.CancelFrameCallbacks() => _reveal.CancelFrameCallbacks();
+    void IPreviewNavigationTarget.ResetPreview() => ResetPreview();
 
-    private async Task ClosePreviewImmediatelyAsync()
-    {
-        _reveal.CancelFrameCallbacks();
-        _duplicateOpenCloseGuard.Clear();
-        await _previewCoordinator.ClosePreviewAsync(ResetPreview, HidePreviewWindow);
-    }
-
-    private void HidePreviewWindow()
+    void IPreviewNavigationTarget.HidePreviewWindow()
     {
         _previewDisplayTracker.Stop();
-        _switchDebouncer.Cancel();
         _reveal.HideWindow();
     }
-
-    private RasterHostSupervisor EnsureRasterSupervisor()
-    {
-        if (_supervisor is null)
-        {
-            _supervisor = new RasterHostSupervisor(ResolveHostExePath(), DispatcherQueue);
-            _supervisor.SetBackgroundEfficiency(_backgroundEfficiencyEnabled ?? true);
-            _supervisor.SurfaceReceived += _surfaceReceiver.OnSurfaceReceived;
-            _supervisor.PageErrorReceived += _surfaceReceiver.OnPdfPageErrorReceived;
-            _supervisor.ImageWaveformReceived += _surfaceReceiver.OnImageWaveformReceived;
-            _supervisor.ImageThumbnailReceived += _surfaceReceiver.OnImageThumbnailReceived;
-            _supervisor.ImageRefreshFailed += _imageRefresh.OnFailed;
-        }
-
-        return _supervisor;
-    }
-
-    private Task EnsureRasterHostStartedAsync(CancellationToken cancellationToken = default)
-        => EnsureRasterSupervisor().EnsureStartedAsync(cancellationToken);
-
-    private async Task EnsureParserHostStartedAsync(CancellationToken cancellationToken = default)
-    {
-        if (_parserSupervisor is null)
-        {
-            _parserSupervisor = new ParserHostSupervisor(ResolveParserHostExePath());
-            _parserSupervisor.SetBackgroundEfficiency(_backgroundEfficiencyEnabled ?? true);
-        }
-
-        await _parserSupervisor.EnsureStartedAsync(cancellationToken);
-    }
-
-    private async Task<PdfTextDocument?> LoadPdfTextDocumentAsync(
-        Microsoft.Win32.SafeHandles.SafeFileHandle sourceHandle,
-        long sourceLength,
-        string logicalPath,
-        CancellationToken cancellationToken)
-    {
-        await EnsureParserHostStartedAsync(cancellationToken);
-        cancellationToken.ThrowIfCancellationRequested();
-        return await _parserSupervisor!.ExtractPdfTextAsync(
-            sourceHandle,
-            sourceLength,
-            logicalPath,
-            cancellationToken);
-    }
-
-    private async Task HandleNativeIntentAsync(NativeIntent intent, long receivedAt)
-    {
-        // +/- zoom the image preview (only when one is showing; the global key isn't swallowed elsewhere).
-        if (intent.Intent is PreviewIntent.ZoomIn or PreviewIntent.ZoomOut)
-        {
-            _imageInput.Active?.ZoomBy(intent.Intent == PreviewIntent.ZoomIn ? 1.15 : 1.0 / 1.15);
-            return;
-        }
-
-        if (intent.Intent == PreviewIntent.Close)
-        {
-            _switchDebouncer.Cancel();
-            await ClosePreviewImmediatelyAsync();
-            return;
-        }
-
-        if (intent.Intent == PreviewIntent.Reload)
-        {
-            string? reloadPath = _previewSession.PendingPath ?? _previewSession.CurrentPath;
-            if (_reveal.IsActiveForClose && !string.IsNullOrWhiteSpace(reloadPath))
-                await PreviewPathAsync(reloadPath, _previewSession.Source, receivedAt: receivedAt);
-            return;
-        }
-
-        if (intent.Intent == PreviewIntent.Fullscreen)
-        {
-            if (_reveal.IsActiveForClose)
-                _layout.ToggleFullscreen();
-            return;
-        }
-
-        if (intent.Intent is PreviewIntent.Open or PreviewIntent.Switch && intent.PrimaryPath is { } path)
-        {
-            bool isExplorerSwitch = intent.Intent == PreviewIntent.Switch;
-            if (isExplorerSwitch && !_previewSession.ShouldAcceptExplorerSwitch(path, _reveal.IsVisible))
-                return;
-
-            if (intent.Intent == PreviewIntent.Open
-                && _reveal.IsVisible
-                && _previewSession.IsCurrentPath(path))
-            {
-                if (_duplicateOpenCloseGuard.ShouldIgnoreToggleClose(path, Environment.TickCount64))
-                {
-                    DiagLog.Write("App", $"duplicate open ignored after reveal; path={path}");
-                    return;
-                }
-
-                await ClosePreviewImmediatelyAsync();
-                return;
-            }
-
-            PreviewNavigationSource source = intent.Intent == PreviewIntent.Open
-                ? PreviewNavigationSource.ExplorerOpen
-                : PreviewNavigationSource.ExplorerSwitch;
-            _shellNavigation.SetSource(intent.SourceWindowHandle, intent.SourceViewHandle);
-            _previewDisplayTracker.Track(intent.SourceWindowHandle, usePrimaryFallback: !isExplorerSwitch);
-            await PreviewPathAsync(path, source, receivedAt: receivedAt);
-        }
-    }
-
-    private Task PreviewWindowPathAsync(string path, ArchiveEntryHandoff? archiveHandoff = null)
-        => PreviewPathAsync(path, PreviewNavigationSource.WindowNavigation, archiveHandoff);
-
-    private Task PreviewPathAsync(
-        string path,
-        PreviewNavigationSource source,
-        ArchiveEntryHandoff? archiveHandoff = null,
-        long receivedAt = 0)
-        => _previewCoordinator.OpenAsync(this, path, source, archiveHandoff, receivedAt);
 
     bool IPreviewOpenTarget.ReducedMotion => PrefersReducedMotion;
     PreviewInputPreparer IPreviewOpenTarget.Inputs => _inputs;
@@ -691,54 +565,22 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
         PreviewSessionSnapshot session, CloudFileAvailability availability)
         => _cloudPreview.EnsureAvailableAsync(session, availability);
 
-    async Task<PreviewReady?> IPreviewOpenTarget.LoadContentAsync(
+    Task<PreviewReady?> IPreviewOpenTarget.LoadContentAsync(
         PreviewSessionSnapshot session, FileProbe probe, PreviewRoute route)
-    {
-        if (route == PreviewRoute.NativeThenRaster)
-            return await _contentLoader.LoadNativeAsync(session, probe);
-        if (route == PreviewRoute.Media)
-            return await _contentLoader.LoadMediaAsync(session, probe);
-
-        bool media = PreviewRoutePlanner.IsMedia(probe.Kind);
-        bool unknown = probe.Kind.Equals("unknown", StringComparison.OrdinalIgnoreCase);
-        bool needsDownload = _previewCoordinator.Availability == CloudFileAvailability.RequiresHydration;
-        string status = media
-            ? needsDownload ? UiStrings.CloudMediaDeferred : UiStrings.CloudMediaAvailabilityUnknownDeferred
-            : unknown && needsDownload ? UiStrings.CloudUnknownDeferred : UiStrings.CloudAvailabilityUnknownDeferred;
-        string reason = media ? "media" : unknown ? "unknown" : "deferred";
-        return CreateCloudMetadataPreview($"cloud-{reason}-{session.Generation}", session.Path, probe, status);
-    }
+        => _contentLoader.LoadAsync(session, probe, route, _previewCoordinator.Availability);
 
     Task IPreviewOpenTarget.EnsureHostAsync(PreviewRoute route, CancellationToken token)
-        => route == PreviewRoute.ParserHost
-            ? EnsureParserHostStartedAsync(token)
-            : EnsureRasterHostStartedAsync(token);
+        => _hosts.EnsureStartedAsync(route, token);
 
     PreviewHostOpen IPreviewOpenTarget.BeginHost(PreparedPreviewInput input, PreviewRouteDecision decision)
-    {
-        TimeSpan? timeout = _currentPreviewWasCloudPlaceholder ? CloudPreviewController.CloudPreviewTimeout : null;
-        if (decision.Route == PreviewRoute.ParserHost)
-            return PreviewHostOpener.BeginParser(_parserSupervisor!, input, timeout);
-
-        var raster = _supervisor!;
-        raster.HdrDisplayEnabled = _hdrDisplayCapability.Capability == DisplayColorCapability.HighDynamicRange;
-        var target = GetRasterDecodeTargetSize();
-        var request = PreviewHostOpener.BeginRaster(
-            raster, input, timeout, target.Width, target.Height, decision.PrepareAnimation);
-        if (input.Probe.Kind.Equals("image", StringComparison.OrdinalIgnoreCase) && !decision.PrepareAnimation)
-            _imageRefresh.Begin(request.RequestId, raster.HdrDisplayEnabled);
-        return request;
-    }
+        => _hosts.BeginHost(input, decision, _hdrDisplayCapability.Capability, _imageRefresh);
 
     async Task<bool> IPreviewOpenTarget.TryCloudThumbnailAsync(PreviewSessionSnapshot session, string requestId)
     {
         var (generation, previewToken, path, _) = session;
         try
         {
-            _shellBroker ??= new ShellBrokerSupervisor(ResolveShellBrokerExePath());
-            await _shellBroker.EnsureStartedAsync(previewToken);
-            if (!_previewSession.IsCurrent(session) || !_previewSession.IsCurrentRequest(requestId)) return false;
-            NativeRasterImage? shellRaster = await _shellBroker.GetThumbnailAsync(path, 512, previewToken);
+            NativeRasterImage? shellRaster = await _hosts.GetCloudThumbnailAsync(session, requestId);
             if (!_previewSession.IsCurrent(session) || !_previewSession.IsCurrentRequest(requestId)) return false;
             if (shellRaster is not null)
             {
@@ -793,13 +635,7 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
         };
         _reveal.Reveal(decision.Route != PreviewRoute.CloudMetadata && _presentation.ShouldActivateWindow(ready));
         if (decision.PrepareAnimation)
-            _ = _presentation.TryUpgradeAsync(session, ready.RequestId, ExtractAnimationAsync, ShowNativeAnimatedImagePreview);
-    }
-
-    private Task<NativeAnimationFrames?> ExtractAnimationAsync(string requestId, CancellationToken token)
-    {
-        var size = GetRasterDecodeTargetSize();
-        return _supervisor!.ExtractAnimationFramesAsync(requestId, size.Width, size.Height, token);
+            _ = _presentation.TryUpgradeAsync(session, ready.RequestId, _hosts.ExtractAnimationAsync, ShowNativeAnimatedImagePreview);
     }
 
     private CancellationToken CurrentPreviewToken => _previewSession.Token;
@@ -886,9 +722,8 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
         void ApplyCapabilityChange()
         {
             bool enabled = capability == DisplayColorCapability.HighDynamicRange;
-            bool changed = _supervisor is not null && _supervisor.HdrDisplayEnabled != enabled;
-            if (_supervisor is not null)
-                _supervisor.HdrDisplayEnabled = enabled;
+            bool changed = _hosts.Raster.HdrDisplayEnabled != enabled;
+            _hosts.Raster.HdrDisplayEnabled = enabled;
             DiagLog.Write("App", $"display advanced-color capability={capability}; hdrEnabled={enabled}");
             if (changed)
                 _ = _imageRefresh.ScheduleDisplayAsync();
@@ -902,28 +737,10 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
 
     private void ShowCloudMetadataPreview(string requestId, string path, FileProbe probe, string status)
     {
-        var ready = CreateCloudMetadataPreview(requestId, path, probe, status);
+        var ready = PreviewContentLoader.CreateCloudMetadataPreview(requestId, path, probe, status);
         _previewSession.CommitPath(path);
         StatusText.Text = ShowTextPreview(ready);
         _reveal.Reveal(activate: false);
-    }
-
-    private static PreviewReady CreateCloudMetadataPreview(string requestId, string path, FileProbe probe, string status)
-    {
-        string fileName = System.IO.Path.GetFileName(path);
-        string modified = PreviewMetadataFormatter.ModifiedText(path, probe);
-        return new PreviewReady(requestId, probe.Kind, fileName, 680, 420)
-        {
-            TextContent = UiStrings.Format(
-                UiStrings.CloudMetadataPreviewFormat,
-                fileName,
-                UiStrings.LocalizePreviewKind(probe.Kind),
-                PreviewMetadataFormatter.FormatBytes(probe.Size),
-                modified,
-                status),
-            TextFormat = "plain",
-            TextLanguage = "text",
-        };
     }
 
     private bool TryShowErrorPreview(
@@ -1112,7 +929,7 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
         _panelController.ShowMedia();
         _rasterPresenter?.Clear();
 
-        MediaPreviewResult result = _mediaPresenter!.Render(ready, _layout.GetMaxContentSize(MaxImageWindowWidth, MaxImageWindowHeight));
+        MediaPreviewResult result = _mediaPresenter.Render(ready, _layout.GetMaxContentSize(MaxImageWindowWidth, MaxImageWindowHeight));
         _layout.ResizeWindowForContent(result.Width, result.Height, MaxImageWindowWidth, MaxImageWindowHeight);
         return result.Status;
     }
@@ -1278,7 +1095,7 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
     private async void OnRetryPreviewClick(object sender, RoutedEventArgs e)
     {
         if (_errors.RetryPath is { } path)
-            await PreviewWindowPathAsync(path);
+            await _navigation.OpenWindowAsync(path);
     }
 
     private void OnCopyErrorDiagnosticsClick(object sender, RoutedEventArgs e)
@@ -1316,24 +1133,4 @@ public sealed partial class MainWindow : Window, IPreviewOpenTarget
     }
 
     private bool PrefersReducedMotion => _appearance.PrefersReducedMotion;
-
-    private void SetBackgroundEfficiency(bool enabled)
-    {
-        if (_backgroundEfficiencyEnabled == enabled)
-            return;
-
-        _backgroundEfficiencyEnabled = enabled;
-        ProcessPowerMode.SetCurrentBackgroundEfficiency(enabled, "App");
-        _supervisor?.SetBackgroundEfficiency(enabled);
-        _parserSupervisor?.SetBackgroundEfficiency(enabled);
-    }
-
-    private static string ResolveHostExePath()
-        => HostExecutablePath.Resolve(PreviewHostKind.Raster, AppContext.BaseDirectory);
-
-    private static string ResolveParserHostExePath()
-        => HostExecutablePath.Resolve(PreviewHostKind.Parser, AppContext.BaseDirectory);
-
-    private static string ResolveShellBrokerExePath()
-        => HostExecutablePath.Resolve(PreviewHostKind.ShellBroker, AppContext.BaseDirectory);
 }

@@ -174,14 +174,19 @@ if ($mainWindow.Length -gt 0 -and $reveal.Length -gt 0 -and $trayShell.Length -g
     $focusLoss = Read-RequiredFile "src/QuickLook.Next.App/PreviewFocusLossController.cs"
     Require-Pattern $mainWindow 'new PreviewFocusLossController\(\s*_previewSession,\s*action => DispatcherQueue\.TryEnqueue\(DispatcherQueuePriority\.Low, \(\) => action\(\)\),' `
         "Focus-loss checks must run at low priority on the preview dispatcher."
-    Require-Pattern $mainWindow '\(\) => new PreviewFocusState\(\s*AppSettings\.Current\.ClosePreviewOnFocusLoss, _reveal\.IsVisible,\s*_dialogs\.IsOpen, _trayShell\.IsSettingsWindowOpen\),\s*QueueCloseIntent\);' `
+    Require-Pattern $mainWindow '\(\) => new PreviewFocusState\(\s*AppSettings\.Current\.ClosePreviewOnFocusLoss, _reveal\.IsVisible,\s*_dialogs\.IsOpen, _trayShell\.IsSettingsWindowOpen\),\s*_navigation\.QueueCloseIntent\);' `
         "Focus-loss checks must read current visibility, dialogs and settings at confirmation time."
     Require-Pattern $mainWindow 'Activated \+= [^\r\n]*focusLoss\.OnActivationChanged\(args\.WindowActivationState != WindowActivationState\.Deactivated\)' `
         "Window activation and deactivation must both reach the focus-loss controller."
     Require-Pattern $focusLoss 'enqueueLowPriority\(\(\) => ConfirmFocusLoss\(generation\)\)[\s\S]*?session\.Generation != generation[\s\S]*?readState\(\)[\s\S]*?PreviewWindowPolicy\.ShouldCloseAfterDeactivation\([\s\S]*?queueCloseIntent\(\);' `
         "Focus-loss close must be confirmed for the same preview after transient activation changes settle."
-    Require-Pattern $mainWindow 'ClosePreviewAsync\(ResetPreview,\s*HidePreviewWindow\)[\s\S]*?void HidePreviewWindow\(\)\s*\{\s*_previewDisplayTracker\.Stop\(\);\s*_switchDebouncer\.Cancel\(\);\s*_reveal\.HideWindow\(\);' `
-        "Hiding a preview must stop display tracking and cancel pending Explorer switches first."
+    $navigation = Read-RequiredFile "src/QuickLook.Next.App/PreviewNavigationWorkflow.cs"
+    Require-Pattern $mainWindow 'appWindow\.Closing\s*\+=\s*[^{}]*\{[^{}]*args\.Cancel = true;\s*_ = _navigation\.CloseAsync\(\);' `
+        "Closing the preview window must dismiss the current session through navigation."
+    Require-Pattern $navigation 'Task CloseAsync\(\)\s*\{\s*_switchDebouncer\.Cancel\(\);\s*target\.CancelFrameCallbacks\(\);\s*ToggleGuard\.Clear\(\);\s*return coordinator\.ClosePreviewAsync\(target\.ResetPreview, target\.HidePreviewWindow\);' `
+        "Closing a preview must cancel switches and rendering callbacks before resetting and hiding."
+    Require-Pattern $mainWindow 'void IPreviewNavigationTarget\.HidePreviewWindow\(\)\s*\{\s*_previewDisplayTracker\.Stop\(\);\s*_reveal\.HideWindow\(\);' `
+        "Hiding a preview must stop display tracking first."
     Require-Pattern $trayShell 'windowController\.ApplyConfiguredLevel\(isPreviewVisible\(\)\)' `
         "Window-level setting changes must apply immediately to a visible preview."
 }

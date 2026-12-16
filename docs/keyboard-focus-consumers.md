@@ -24,16 +24,29 @@ so new keys can be added against the same contract instead of reverse-engineerin
    activation changes can settle. It is suppressed while QuickLook Next settings or modal UI owns
    the interaction and never changes the initial `ExplorerOpen` focus-transfer contract.
 
+## Navigation lifecycle
+
+`PreviewNavigationWorkflow` dispatches native intents on the window thread. During a switch,
+it compares the Explorer selection with the pending destination before consulting the last
+committed path. Selecting A while B is still opening returns to A. In-window navigation and
+close both cancel a queued Explorer switch. The original Explorer selection remains the
+anchor for in-window navigation until Explorer selects a different item.
+
+`PreviewCoordinator` owns the active request and archive handoff. Closing cancels frame
+callbacks, resets the presenters, detaches the request and hides the window before waiting
+for host cleanup. A late reply or cleanup from that request cannot replace newer content.
+`PreviewNavigationLifecycleTests` exercises these transitions with controlled host replies.
+
 ## Consumer matrix
 
 | Input | Explorer owns keyboard focus | Preview window owns keyboard focus |
 | --- | --- | --- |
-| Space | Hook toggles the preview: close when visible, open otherwise (`WM_QL_PREVIEW` / `WM_QL_CLOSE`) | `ClosePreviewFromKeyboard` unless the focused element uses Space |
+| Space | Hook toggles the preview: close when visible, open otherwise (`WM_QL_PREVIEW` / `WM_QL_CLOSE`) | `PreviewKeyboardRouter.CloseFromKeyboard` unless the focused element uses Space |
 | Arrow keys | Delayed selection switch: generation-checked 80 ms timer re-reads the active Explorer tab or desktop selection (`WM_QL_SWITCH_DELAYED`) | PDF Left/Up and Right/Down move by whole pages; bare Left/Right during image preview tunnel at `RootGrid.PreviewKeyDown` (unless modal, search, or text input is active) so filmstrip/rail controls cannot swallow image switching; other arrow keys navigate neighboring images or files when unhandled by the focused control |
 | Page Up / Page Down | — | PDF previous/next page |
 | Mouse click on an Explorer item | Delayed selection switch (`mouse_proc`) | Ownership transfer to the preview window |
-| Esc | Close a visible preview (`WM_QL_CLOSE`) unless an Explorer text input has focus | WinUI controls/search bars dismiss themselves first; the root event or HWND-only focus fallback calls `TryHandlePreviewWindowEscape` |
-| Ctrl+F | — (the hook ignores chords) | Text search (`OpenTextSearch`) or listing filter (`FocusFilter`) |
+| Esc | Close a visible preview (`WM_QL_CLOSE`) unless an Explorer text input has focus | WinUI controls/search bars dismiss themselves first; the root event or HWND-only focus fallback calls `PreviewKeyboardRouter.TryHandleWindowEscape` |
+| Ctrl+F | — (the hook ignores chords) | Text or PDF search (`OpenTextSearch` or `OpenPdfSearch`) or listing filter (`FocusFilter`) |
 | F3 / Shift+F3 | — | Search next/previous |
 | + / - (OEM or numpad) | Zoom in/out (`WM_QL_ZOOM_IN` / `WM_QL_ZOOM_OUT`) | — |
 | F5 | Reload preview (bare key; works for either owner) | Same |
