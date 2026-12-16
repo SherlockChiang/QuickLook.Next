@@ -81,6 +81,95 @@ public sealed class PreviewPresentationControllerTests
         Assert.Null(_coordinator.Session.CurrentRequestId);
     }
 
+    [Theory]
+    [InlineData("before")]
+    [InlineData("render")]
+    [InlineData("reveal")]
+    [InlineData("current")]
+    public void Raster_presentation_stops_at_the_first_superseded_UI_handoff(string changeAt)
+    {
+        var session = BeginRaster("raster", []);
+        using var input = new PreparedPreviewInput(session.Path, new FileProbe(session.Path, ".gif", []), null, 0, "test");
+        var ready = new PreviewReady("raster", "image", "image", 1, 1);
+        var view = new View();
+        void Replace() => _coordinator.Session.SetRequestId("new");
+        if (changeAt == "before") Replace();
+        if (changeAt == "render") view.OnRender = Replace;
+        if (changeAt == "reveal") view.OnReveal = Replace;
+
+        _controller.Present(view, session, input, ready, new(PreviewRoute.RasterHost, true), (id, token) =>
+        {
+            view.Events.Add($"extract:{id}");
+            return Task.FromResult<NativeAnimationFrames?>(null);
+        });
+
+        string[] expected = changeAt switch
+        {
+            "before" => [],
+            "render" => ["render:Raster"],
+            "reveal" => ["render:Raster", "reveal:True"],
+            _ => ["render:Raster", "reveal:True", "extract:raster"],
+        };
+        Assert.Equal(expected, view.Events);
+    }
+
+    [Fact]
+    public void Cloud_metadata_only_commits_the_pending_generation_once_without_activation()
+    {
+        var state = _coordinator.Session;
+        var view = new View();
+        var ready = new PreviewReady("cloud", "unknown", "cloud", 1, 1) { TextContent = "metadata" };
+        var old = state.Begin("cloud.dat", PreviewNavigationSource.ExplorerOpen);
+        var current = state.Begin(old.Path, PreviewNavigationSource.ExplorerOpen);
+
+        _controller.PresentCloudMetadata(view, old, ready);
+        Assert.Empty(view.Events);
+        Assert.Null(state.CurrentPath);
+        Assert.Equal(current.Path, state.PendingPath);
+
+        _controller.PresentCloudMetadata(view, current, ready);
+        _controller.PresentCloudMetadata(view, current, ready);
+        Assert.Equal(["render:Text", "reveal:False"], view.Events);
+        Assert.Equal(current.Path, state.CurrentPath);
+        Assert.Null(state.PendingPath);
+    }
+
+    [Fact]
+    public void A_new_navigation_during_metadata_render_suppresses_the_previous_reveal()
+    {
+        var state = _coordinator.Session;
+        var session = state.Begin("cloud.dat", PreviewNavigationSource.ExplorerOpen);
+        var view = new View { OnRender = () => state.Begin("next.txt", PreviewNavigationSource.ExplorerSwitch) };
+        var ready = new PreviewReady("cloud", "unknown", "cloud", 1, 1) { TextContent = "metadata" };
+
+        _controller.PresentCloudMetadata(view, session, ready);
+
+        Assert.Equal(["render:Text"], view.Events);
+        Assert.Equal("next.txt", state.PendingPath);
+    }
+
+    private sealed class View : IPreviewPresentationView
+    {
+        public List<string> Events { get; } = [];
+        public Action? OnRender { get; set; }
+        public Action? OnReveal { get; set; }
+
+        public void Render(PreviewRenderer renderer, PreviewReady ready)
+        {
+            Events.Add($"render:{renderer}");
+            OnRender?.Invoke();
+        }
+
+        public void Reveal(bool activate)
+        {
+            Events.Add($"reveal:{activate}");
+            OnReveal?.Invoke();
+        }
+
+        public void RenderAnimation(PreviewReady ready, string path, NativeAnimationFrames frames, long elapsed)
+            => throw new NotSupportedException();
+    }
+
     private PreviewSessionSnapshot BeginRaster(string id, List<string> closed)
     {
         var session = _coordinator.Session.Begin("same.gif", PreviewNavigationSource.ExplorerOpen);

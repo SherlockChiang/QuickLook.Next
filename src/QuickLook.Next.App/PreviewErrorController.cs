@@ -16,6 +16,9 @@ internal sealed class PreviewErrorController(PreviewCoordinator coordinator)
         return Session.TryBindError(session, failure.CanRetry, diagnostics, out context);
     }
 
+    public bool CanFocus(PreviewErrorContext context)
+        => Session.IsCurrentError(context) && Session.ShouldFocusContent();
+
     public string? RetryPath => Session.ErrorContext is { CanRetry: true } context && Session.IsCurrentError(context)
         ? context.Path
         : null;

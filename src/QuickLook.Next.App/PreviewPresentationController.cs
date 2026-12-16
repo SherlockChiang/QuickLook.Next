@@ -5,8 +5,46 @@ namespace QuickLook.Next.App;
 
 internal enum PreviewRenderer { Pdf, Office, Table, Listing, Text, Media, Raster, Status }
 
+internal interface IPreviewPresentationView
+{
+    void Render(PreviewRenderer renderer, PreviewReady ready);
+    void Reveal(bool activate);
+    void RenderAnimation(PreviewReady ready, string path, NativeAnimationFrames frames, long elapsed);
+}
+
 internal sealed class PreviewPresentationController(PreviewCoordinator coordinator, PdfTextController pdfText)
 {
+    public void Present(
+        IPreviewPresentationView view,
+        PreviewSessionSnapshot session,
+        PreparedPreviewInput input,
+        PreviewReady ready,
+        PreviewRouteDecision decision,
+        Func<string, CancellationToken, Task<NativeAnimationFrames?>> extract)
+    {
+        if (!IsCurrent()) return;
+        view.Render(Prepare(input, ready, decision.Route), ready);
+        if (!IsCurrent()) return;
+        view.Reveal(decision.Route != PreviewRoute.CloudMetadata && ShouldActivateWindow(ready));
+        if (decision.PrepareAnimation && IsCurrent())
+            _ = TryUpgradeAsync(session, ready.RequestId, extract, view.RenderAnimation);
+
+        // Rendering and revealing can synchronously trigger window events.
+        bool IsCurrent() => coordinator.Session.IsCurrentContent(session)
+            && (decision.Route is not (PreviewRoute.ParserHost or PreviewRoute.RasterHost)
+                || coordinator.Session.IsCurrentRequest(ready.RequestId));
+    }
+
+    public void PresentCloudMetadata(IPreviewPresentationView view, PreviewSessionSnapshot session, PreviewReady ready)
+    {
+        var state = coordinator.Session;
+        if (!state.IsCurrent(session) || state.PendingPath != session.Path) return;
+        state.CommitPath(session.Path);
+        view.Render(PreviewRenderer.Text, ready);
+        if (state.IsCurrentContent(session))
+            view.Reveal(activate: false);
+    }
+
     public PreviewRenderer Prepare(PreparedPreviewInput input, PreviewReady ready, PreviewRoute route)
     {
         bool raster = route == PreviewRoute.RasterHost;

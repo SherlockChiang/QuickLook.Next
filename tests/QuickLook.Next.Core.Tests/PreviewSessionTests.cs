@@ -115,27 +115,27 @@ public sealed class PreviewSessionTests
         session.CommitPath("A.png");
         Assert.True(session.TryBeginFileAction(out PreviewSessionSnapshot bound));
         Assert.Equal(first, bound);
-        Assert.True(session.IsCurrentFileAction(bound));
+        Assert.True(session.IsCurrentContent(bound));
 
         session.Begin("B.png", PreviewNavigationSource.ExplorerSwitch);
-        Assert.False(session.IsCurrentFileAction(bound));
+        Assert.False(session.IsCurrentContent(bound));
         Assert.False(session.TryBeginFileAction(out _));
 
         session.CommitPath("B.png");
         Assert.True(session.TryBeginFileAction(out PreviewSessionSnapshot secondBound));
-        Assert.False(session.IsCurrentFileAction(bound));
-        Assert.True(session.IsCurrentFileAction(secondBound));
+        Assert.False(session.IsCurrentContent(bound));
+        Assert.True(session.IsCurrentContent(secondBound));
 
         session.Begin("B.png", PreviewNavigationSource.ExplorerOpen);
         session.CommitPath("B.png");
-        Assert.False(session.IsCurrentFileAction(secondBound));
+        Assert.False(session.IsCurrentContent(secondBound));
 
         Assert.True(session.TryBeginFileAction(out PreviewSessionSnapshot thirdBound));
         session.BeginClose();
-        Assert.False(session.IsCurrentFileAction(thirdBound));
+        Assert.False(session.IsCurrentContent(thirdBound));
 
         session.Clear();
-        Assert.False(session.IsCurrentFileAction(thirdBound));
+        Assert.False(session.IsCurrentContent(thirdBound));
         Assert.False(session.TryBeginFileAction(out _));
     }
 

@@ -66,6 +66,10 @@
              Link="AppModel\CloudHydrationReader.cs" />
     <Compile Include="..\..\src\QuickLook.Next.App\NativeAnimationFrames.cs"
              Link="AppModel\NativeAnimationFrames.cs" />
+    <Compile Include="..\..\src\QuickLook.Next.App\NativeRasterImage.cs"
+             Link="AppModel\NativeRasterImage.cs" />
+    <Compile Include="..\..\src\QuickLook.Next.App\CloudThumbnailWorkflow.cs"
+             Link="AppModel\CloudThumbnailWorkflow.cs" />
     <Compile Include="..\..\src\QuickLook.Next.App\PreviewPresentationController.cs"
              Link="AppModel\PreviewPresentationController.cs" />
     <Compile Include="..\..\src\QuickLook.Next.App\PreviewSession.cs"

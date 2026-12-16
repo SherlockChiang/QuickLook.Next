@@ -22,7 +22,7 @@ internal static class PreviewFileActionWorkflow
             TPayload payload = file
                 ? await prepareFile(snapshot.Path, snapshot.Token)
                 : prepareText(snapshot.Path);
-            if (!session.IsCurrentFileAction(snapshot))
+            if (!session.IsCurrentContent(snapshot))
                 return false;
             setClipboard(payload);
             showStatus(file ? fileCopiedStatus : pathCopiedStatus);
@@ -59,12 +59,12 @@ internal static class PreviewFileActionWorkflow
         try
         {
             if (!await confirmDelete(snapshot.Path, snapshot.Token)
-                || !session.IsCurrentFileAction(snapshot))
+                || !session.IsCurrentContent(snapshot))
                 return false;
 
             string? next = nextPathAfterDelete(snapshot.Path);
             deleteFile(snapshot.Path);
-            if (!session.IsCurrentFileAction(snapshot))
+            if (!session.IsCurrentContent(snapshot))
                 return false;
             removePath(snapshot.Path);
             showStatus(deletedStatus);
@@ -81,7 +81,7 @@ internal static class PreviewFileActionWorkflow
         catch (Exception ex)
         {
             onError(ex);
-            if (session.IsCurrentFileAction(snapshot))
+            if (session.IsCurrentContent(snapshot))
                 showStatus(failedStatus);
             return false;
         }

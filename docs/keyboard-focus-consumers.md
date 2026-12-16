@@ -37,6 +37,17 @@ callbacks, resets the presenters, detaches the request and hides the window befo
 for host cleanup. A late reply or cleanup from that request cannot replace newer content.
 `PreviewNavigationLifecycleTests` exercises these transitions with controlled host replies.
 
+`PreviewPresentationController` checks the committed generation, path and host request
+before rendering and again before revealing the window. If rendering starts a new
+navigation, the previous preview cannot activate the window or start an animation upgrade.
+Declined or deferred cloud downloads can commit metadata only for the pending selection.
+That reveal never requests activation. `CloudThumbnailWorkflow` rechecks the raster request
+after retrieving the thumbnail and after computing its waveform.
+
+`PreviewErrorPresenter` queues focus for Retry or Open File after showing the error.
+When the callback runs, `PreviewErrorController` checks both the bound error and the
+session's focus policy. A replacement error or an Explorer switch invalidates the move.
+
 ## Consumer matrix
 
 | Input | Explorer owns keyboard focus | Preview window owns keyboard focus |

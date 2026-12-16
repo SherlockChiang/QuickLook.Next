@@ -1,4 +1,3 @@
-using System.IO;
 using System.Diagnostics;
 using Microsoft.UI.Composition;
 using Microsoft.UI.Dispatching;
@@ -15,7 +14,7 @@ using QuickLook.Next.Core;
 
 namespace QuickLook.Next.App;
 
-public sealed partial class MainWindow : Window, IPreviewNavigationTarget
+public sealed partial class MainWindow : Window, IPreviewNavigationTarget, IPreviewPresentationView
 {
     private const double MaxImageWindowWidth = 1320;
     private const double MaxImageWindowHeight = 900;
@@ -24,6 +23,8 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
     private const double MinRasterChromeContentWidth = 760;
     private readonly PreviewNavigationWorkflow _navigation;
     private readonly CloudPreviewController _cloudPreview;
+    private readonly CloudThumbnailWorkflow _cloudThumbnail;
+    private readonly PreviewErrorPresenter _errorPresenter;
     private readonly PreviewPresentationController _presentation;
 
     private readonly NativeBridge _native = new();
@@ -93,8 +94,13 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
         _dialogs = new PreviewDialogs(RootGrid);
         _cloudPreview = new CloudPreviewController(
             _previewSession, _dialogs.ConfirmCloudHydrationAsync,
-            () => _reveal?.Reveal(activate: false, finalContent: false), ShowCloudMetadataPreview,
+            () => _reveal?.Reveal(activate: false, finalContent: false),
+            (session, ready) => _presentation.PresentCloudMetadata(this, session, ready),
             StatusText, CloudProgressPanel, CloudProgressText, CloudProgressBar);
+        _cloudThumbnail = new CloudThumbnailWorkflow(
+            _previewSession, _hosts.GetCloudThumbnailAsync, AttachCloudThumbnail, RevealCloudThumbnail);
+        _errorPresenter = new PreviewErrorPresenter(
+            _errors, ShowErrorChrome, ErrorText, ErrorActionsPanel, ErrorRetryButton, ErrorOpenFileButton);
         ConfigureControlLabels();
         var thumbnailScheduler = new NativeThumbnailScheduler(_native);
         _heroPresenter = new PreviewHeroPresenter(
@@ -380,8 +386,8 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
             ListingSizeHeader,
             _folderListingCache.Get,
             () => _previewSession.Generation,
-            () => CurrentPreviewToken,
-            IsPreviewGenerationCurrent,
+            () => _previewSession.Token,
+            generation => _previewSession.IsCurrent(generation, _previewSession.Token),
             _childResources.PreviewListingItemAsync,
             _childResources.LoadListingIconAsync);
 
@@ -575,45 +581,19 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
     PreviewHostOpen IPreviewOpenTarget.BeginHost(PreparedPreviewInput input, PreviewRouteDecision decision)
         => _hosts.BeginHost(input, decision, _hdrDisplayCapability.Capability, _imageRefresh);
 
-    async Task<bool> IPreviewOpenTarget.TryCloudThumbnailAsync(PreviewSessionSnapshot session, string requestId)
+    Task<bool> IPreviewOpenTarget.TryCloudThumbnailAsync(PreviewSessionSnapshot session, string requestId)
+        => _cloudThumbnail.TryShowAsync(session, requestId);
+
+    private bool AttachCloudThumbnail(PreviewReady ready, NativeRasterImage image)
     {
-        var (generation, previewToken, path, _) = session;
-        try
-        {
-            NativeRasterImage? shellRaster = await _hosts.GetCloudThumbnailAsync(session, requestId);
-            if (!_previewSession.IsCurrent(session) || !_previewSession.IsCurrentRequest(requestId)) return false;
-            if (shellRaster is not null)
-            {
-                var shellReady = new PreviewReady(
-                    requestId,
-                    "thumbnail",
-                    System.IO.Path.GetFileName(path),
-                    shellRaster.Width,
-                    shellRaster.Height);
-                StatusText.Text = ShowRasterPreview(shellReady);
-                if (!_rasterPresenter!.AttachBitmap(shellRaster))
-                    throw new InvalidDataException("ShellBroker returned an invalid raster packet.");
-                if (!Path.GetExtension(path).Equals(".gif", StringComparison.OrdinalIgnoreCase))
-                {
-                    ImageWaveform waveform = await Task.Run(
-                        () => ImageWaveformBuilder.Create(shellRaster.Bgra, shellRaster.Width, shellRaster.Height),
-                        previewToken);
-                    if (!IsPreviewGenerationCurrent(generation, previewToken)
-                        || !_previewSession.IsCurrentRequest(requestId))
-                        return true;
-                    _imageWaveformPresenter!.Show(waveform);
-                }
-                else
-                {
-                    _imageWaveformPresenter!.Clear();
-                }
-                _reveal.Reveal(_presentation.ShouldActivateWindow(shellReady));
-                return true;
-            }
-        }
-        catch (OperationCanceledException) { throw; }
-        catch (Exception ex) { DiagLog.Write("App", "ShellBroker fallback failed: " + ex); }
-        return false;
+        StatusText.Text = ShowRasterPreview(ready);
+        return _rasterPresenter!.AttachBitmap(image);
+    }
+
+    private void RevealCloudThumbnail(PreviewReady ready, ImageWaveform? waveform)
+    {
+        _imageWaveformPresenter!.Show(waveform);
+        _reveal.Reveal(_presentation.ShouldActivateWindow(ready));
     }
 
     void IPreviewOpenTarget.ShowFailure(PreviewSessionSnapshot session, PreviewFailure failure)
@@ -621,8 +601,13 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
 
     void IPreviewOpenTarget.Present(
         PreviewSessionSnapshot session, PreparedPreviewInput input, PreviewReady ready, PreviewRouteDecision decision)
+        => _presentation.Present(this, session, input, ready, decision, _hosts.ExtractAnimationAsync);
+
+    void IPreviewPresentationView.Reveal(bool activate) => _reveal.Reveal(activate);
+
+    void IPreviewPresentationView.Render(PreviewRenderer renderer, PreviewReady ready)
     {
-        StatusText.Text = _presentation.Prepare(input, ready, decision.Route) switch
+        StatusText.Text = renderer switch
         {
             PreviewRenderer.Pdf => ShowPdfDocument(ready.RequestId, ready),
             PreviewRenderer.Office => ShowOfficeLayoutPreview(ready),
@@ -633,17 +618,7 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
             PreviewRenderer.Raster => ShowRasterPreview(ready),
             _ => UiStrings.BuildPreviewStatus(ready.Kind, ready.Title),
         };
-        _reveal.Reveal(decision.Route != PreviewRoute.CloudMetadata && _presentation.ShouldActivateWindow(ready));
-        if (decision.PrepareAnimation)
-            _ = _presentation.TryUpgradeAsync(session, ready.RequestId, _hosts.ExtractAnimationAsync, ShowNativeAnimatedImagePreview);
     }
-
-    private CancellationToken CurrentPreviewToken => _previewSession.Token;
-
-    private bool IsPreviewGenerationCurrent(int generation) => IsPreviewGenerationCurrent(generation, CurrentPreviewToken);
-
-    private bool IsPreviewGenerationCurrent(int generation, CancellationToken cancellationToken)
-        => _previewSession.IsCurrent(generation, cancellationToken);
 
     private void UpdatePreviewChrome(PreviewReady ready, bool showRasterTools = false)
     {
@@ -735,47 +710,18 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
             DispatcherQueue.TryEnqueue(ApplyCapabilityChange);
     }
 
-    private void ShowCloudMetadataPreview(string requestId, string path, FileProbe probe, string status)
-    {
-        var ready = PreviewContentLoader.CreateCloudMetadataPreview(requestId, path, probe, status);
-        _previewSession.CommitPath(path);
-        StatusText.Text = ShowTextPreview(ready);
-        _reveal.Reveal(activate: false);
-    }
+    private bool TryShowErrorPreview(PreviewSessionSnapshot session, PreviewFailure failure, string? phase = null)
+        => _errorPresenter.TryShow(session, failure, phase);
 
-    private bool TryShowErrorPreview(
-        PreviewSessionSnapshot session,
-        PreviewFailure failure,
-        string? phase = null)
+    private void ShowErrorChrome(string title, string message)
     {
-        if (!_errors.TryBind(session, failure, phase, out PreviewErrorContext context))
-            return false;
-
-        var (title, message) = UiStrings.PreviewFailureText(failure);
         _panelController.ShowError();
-        ErrorText.Text = message;
         PreviewTitleText.Text = title;
-        PreviewMetaText.Text = ErrorText.Text;
+        PreviewMetaText.Text = message;
         PreviewKindPillText.Text = UiStrings.ErrorKind;
-        ErrorActionsPanel.Visibility = Visibility.Visible;
-        ErrorRetryButton.Visibility = failure.CanRetry ? Visibility.Visible : Visibility.Collapsed;
         _layout.ResizeForTextContent(520, 352);
-        StatusText.Text = UiStrings.Format(UiStrings.Get("PreviewErrorStatusFormat"), ErrorText.Text);
+        StatusText.Text = UiStrings.Format(UiStrings.Get("PreviewErrorStatusFormat"), message);
         _reveal.Reveal(activate: false);
-        DispatcherQueue.TryEnqueue(() =>
-        {
-            if (!_previewSession.IsCurrentError(context))
-                return;
-            // Initial Space-open sessions own focus so error actions are keyboard reachable; later
-            // Explorer switches keep shell focus and leave the actions available by mouse.
-            if (!_previewSession.ShouldFocusContent())
-                return;
-            if (ErrorRetryButton.Visibility == Visibility.Visible)
-                ErrorRetryButton.Focus(FocusState.Programmatic);
-            else if (ErrorActionsPanel.Visibility == Visibility.Visible)
-                ErrorOpenFileButton.Focus(FocusState.Programmatic);
-        });
-        return true;
     }
 
     private void OnMediaPreviewFailed(string path)
@@ -831,7 +777,7 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
         return ((uint)Math.Ceiling(width), (uint)Math.Ceiling(height));
     }
 
-    private void ShowNativeAnimatedImagePreview(
+    void IPreviewPresentationView.RenderAnimation(
         PreviewReady ready,
         string path,
         NativeAnimationFrames frames,
@@ -846,10 +792,7 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
                 ready,
                 frames,
                 _layout.GetMaxContentSize(MaxImageWindowWidth, MaxImageWindowHeight),
-                enableWaveform: !string.Equals(
-                    Path.GetExtension(path),
-                    ".gif",
-                    StringComparison.OrdinalIgnoreCase),
+                enableWaveform: !PreviewSurfaceWorkflow.IsGifPath(path),
                 initialElapsedMilliseconds: initialElapsedMilliseconds);
             presenterOwnsFrames = true;
             // Populate the first animation bitmap while the static surface remains visible.

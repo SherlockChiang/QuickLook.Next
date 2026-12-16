@@ -2950,9 +2950,18 @@ if (-not (Test-Path -LiteralPath $shellProtocolPath)) {
 }
 $mainWindowShellPath = Join-Path $Root "src/QuickLook.Next.App/MainWindow.xaml.cs"
 if (Test-Path $mainWindowShellPath) {
+    $previewSessionState = Get-Content -LiteralPath (Join-Path $Root "src/QuickLook.Next.App/PreviewSession.cs") -Raw
+    if ($previewSessionState -notmatch 'IsCurrentContent\(PreviewSessionSnapshot snapshot\)\s*=> PendingPath is null && IsCurrent\(snapshot\) && IsCurrentPath\(snapshot\.Path\)') {
+        Add-Failure "Deferred content updates must match the current committed generation and path."
+    }
+    $thumbnailWorkflow = Get-Content -LiteralPath (Join-Path $Root "src/QuickLook.Next.App/CloudThumbnailWorkflow.cs") -Raw
     $mainWindowShellText = Get-Content -LiteralPath $mainWindowShellPath -Raw
     if ($coordinatorText -notmatch 'result is PreviewError error\)\s*\{\s*if \(!parser && MayRequireHydration && !input\.IsPinned\s*&& probe\.Kind\.Equals\("image"[\s\S]{0,140}target\.TryCloudThumbnailAsync\(session, request\.RequestId\)' -or
-        $mainWindowShellText -notmatch 'IPreviewOpenTarget\.TryCloudThumbnailAsync[\s\S]{0,400}_hosts\.GetCloudThumbnailAsync\(session, requestId\);\s*if \(!_previewSession\.IsCurrent\(session\) \|\| !_previewSession\.IsCurrentRequest\(requestId\)\)' -or
+        $mainWindowShellText -notmatch 'IPreviewOpenTarget\.TryCloudThumbnailAsync[\s\S]{0,120}=> _cloudThumbnail\.TryShowAsync\(session, requestId\)' -or
+        $mainWindowShellText -notmatch 'new CloudThumbnailWorkflow\(\s*_previewSession, _hosts\.GetCloudThumbnailAsync, AttachCloudThumbnail, RevealCloudThumbnail\)' -or
+        $thumbnailWorkflow -notmatch 'bool IsCurrent\(\) => state\.IsCurrentContent\(session\) && state\.IsCurrentRequest\(requestId\)' -or
+        $thumbnailWorkflow -notmatch 'await fetch\(session, requestId\);\s*if \(!IsCurrent\(\) \|\| image is null\) return false;[\s\S]{0,220}if \(!attach\(ready, image\)\)' -or
+        $thumbnailWorkflow -notmatch 'await \(buildWaveform \?\? BuildWaveformAsync\)\(image, session\.Token\);\s*if \(!IsCurrent\(\)\) return false;\s*reveal\(ready, waveform\)' -or
         $hostServicesText -notmatch 'GetCloudThumbnailAsync\([\s\S]{0,200}new ShellBrokerSupervisor[\s\S]{0,200}EnsureStartedAsync\(session\.Token\);\s*if \(!coordinator\.Session\.IsCurrent\(session\) \|\| !coordinator\.Session\.IsCurrentRequest\(requestId\)\)\s*return null;\s*return await _shellBroker\.GetThumbnailAsync\(session\.Path, 512, session\.Token\)') {
         Add-Failure "ShellBroker fallback must be limited to explicit cloud/legacy path image failures"
     }
@@ -2969,7 +2978,7 @@ if (Test-Path $mainWindowShellPath) {
         $dialogsText -notmatch '_modalDialogGate\.WaitAsync\(cancellationToken\)[\s\S]*new ContentDialog[\s\S]*dialog\.ShowAsync\(\)[\s\S]*cancellationToken\.Register\([\s\S]*dialog\.Hide[\s\S]*finally[\s\S]*_modalDialogGate\.Release\(\)' -or
         $mainWindowShellText -notmatch 'OnDeletePreviewFileClick[\s\S]{0,100}_files\.DeleteAsync\(\)' -or
         $fileActionsText -notmatch 'PreviewFileActionWorkflow\.DeleteAsync\([\s\S]{0,200}dialogs\.ConfirmDeleteAsync[\s\S]{0,200}FileSystem\.DeleteFile\(path, UIOption\.OnlyErrorDialogs, RecycleOption\.SendToRecycleBin\)' -or
-        $fileWorkflowText -notmatch 'await confirmDelete\(snapshot\.Path, snapshot\.Token\)[\s\S]{0,100}!session\.IsCurrentFileAction\(snapshot\)[\s\S]{0,160}deleteFile\(snapshot\.Path\)') {
+        $fileWorkflowText -notmatch 'await confirmDelete\(snapshot\.Path, snapshot\.Token\)[\s\S]{0,100}!session\.IsCurrentContent\(snapshot\)[\s\S]{0,160}deleteFile\(snapshot\.Path\)') {
         Add-Failure "Cloud hydration must require one serialized, cancellable, localized consent dialog"
     }
 }

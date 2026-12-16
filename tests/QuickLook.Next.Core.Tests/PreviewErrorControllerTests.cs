@@ -8,6 +8,27 @@ namespace QuickLook.Next.App;
 public sealed class PreviewErrorControllerTests
 {
     [Fact]
+    public void Queued_focus_requires_the_current_error_and_a_focus_owning_session()
+    {
+        var coordinator = new PreviewCoordinator();
+        var errors = new PreviewErrorController(coordinator);
+        var session = coordinator.Session.Begin("same.png", PreviewNavigationSource.ExplorerOpen);
+        var failure = new PreviewFailure(PreviewFailureKind.Service, true);
+        Assert.True(errors.TryBind(session, failure, null, out var first));
+        Assert.True(errors.CanFocus(first));
+
+        Assert.True(errors.TryBind(session, failure with { CanRetry = false }, null, out var replacement));
+        Assert.False(errors.CanFocus(first));
+        Assert.True(errors.CanFocus(replacement));
+
+        var follow = coordinator.Session.Begin(session.Path, PreviewNavigationSource.ExplorerSwitch);
+        Assert.False(errors.CanFocus(replacement));
+        Assert.True(errors.TryBind(follow, failure, null, out var current));
+        Assert.False(errors.CanFocus(current));
+        Assert.Equal(session.Path, errors.RetryPath);
+    }
+
+    [Fact]
     public async Task TryBindUsesMatchingProbeAndTimingAndMasksSensitivePaths()
     {
         var coordinator = new PreviewCoordinator();

@@ -192,7 +192,7 @@ public sealed class PreviewNavigationLifecycleTests
         public void Dispose() => Disposals++;
     }
 
-    private sealed class WindowTarget(PreviewCoordinator coordinator) : IPreviewNavigationTarget, IPreviewFileProbe
+    private sealed class WindowTarget(PreviewCoordinator coordinator) : IPreviewNavigationTarget, IPreviewFileProbe, IPreviewPresentationView
     {
         private int _requests;
         private readonly PreviewPresentationController _presentation =
@@ -250,12 +250,19 @@ public sealed class PreviewNavigationLifecycleTests
         }
 
         public void Present(PreviewSessionSnapshot session, PreparedPreviewInput input, PreviewReady ready, PreviewRouteDecision decision)
+            => _presentation.Present(this, session, input, ready, decision, (_, _) => throw new NotSupportedException());
+
+        public void Render(PreviewRenderer renderer, PreviewReady ready)
         {
-            if (_presentation.Prepare(input, ready, decision.Route) != PreviewRenderer.Text)
+            if (renderer != PreviewRenderer.Text)
                 throw new InvalidOperationException("Unexpected renderer.");
-            Presented.Add(session.Path);
-            Activations.Add(_presentation.ShouldActivateWindow(ready));
+            Presented.Add(coordinator.Session.CurrentPath!);
         }
+
+        public void Reveal(bool activate) => Activations.Add(activate);
+
+        public void RenderAnimation(PreviewReady ready, string path, NativeAnimationFrames frames, long elapsed)
+            => throw new NotSupportedException();
 
         public void ShowFailure(PreviewSessionSnapshot session, PreviewFailure failure)
             => Errors.TryBind(session, failure, null, out _);

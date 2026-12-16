@@ -573,5 +573,3 @@ internal sealed class NativeBridge : IDisposable, IShellNavigation, IPreviewFile
     }
 
 }
-
-internal sealed record NativeRasterImage(byte[] Bgra, int Width, int Height);

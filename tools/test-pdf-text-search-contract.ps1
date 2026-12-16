@@ -82,7 +82,9 @@ if ($mainWindow.Length -gt 0 -and $keyboardRouter.Length -gt 0 -and $keyboardPol
             "PDF search box keys must forward to PreviewSearchController."),
         @('OnPdfCopyPageTextClick\([^\r\n]*\)\s*=>\s*await\s+_search\.CopyPdfPageTextAsync\(\)',
             "PDF page-text copy must forward to PreviewSearchController."),
-        @('_presentation\.Prepare\(input, ready, decision\.Route\)[\s\S]{0,160}PreviewRenderer\.Pdf => ShowPdfDocument\(ready\.RequestId, ready\)',
+        @('IPreviewOpenTarget\.Present\([\s\S]{0,220}=> _presentation\.Present\(this, session, input, ready, decision, _hosts\.ExtractAnimationAsync\)',
+            "MainWindow must delegate preview preparation and reveal to the presentation controller."),
+        @('IPreviewPresentationView\.Render\([\s\S]{0,160}PreviewRenderer\.Pdf => ShowPdfDocument\(ready\.RequestId, ready\)',
             "PDF presentation must prepare the retained source before showing the document.")
     )
     foreach ($requirement in $mainWindowRequirements) {
@@ -138,6 +140,7 @@ if ($mainWindow.Length -gt 0 -and $keyboardRouter.Length -gt 0 -and $keyboardPol
     }
 
     $presentation = Read-RequiredFile "src/QuickLook.Next.App/PreviewPresentationController.cs"
+    Require-Pattern $presentation 'view\.Render\(Prepare\(input, ready, decision\.Route\), ready\);[\s\S]{0,120}view\.Reveal\(' "Rendering must use the prepared PDF source before revealing the document."
     Require-Pattern $presentation 'bool raster = route == PreviewRoute\.RasterHost;\s*if \(raster && ready\.Kind == "pdf"\)\s*input\.TransferPdfTextSource\(pdfText\)' "Only a successful PDF preview may transfer the retained sidecar HANDLE to the text controller."
     $inputText = Read-RequiredFile "src/QuickLook.Next.App/PreviewInputPreparer.cs"
     $opener = Read-RequiredFile "src/QuickLook.Next.App/PreviewHostOpener.cs"

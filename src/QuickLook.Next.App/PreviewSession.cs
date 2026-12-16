@@ -111,7 +111,7 @@ internal sealed class PreviewSession
             && TryGetActiveSnapshot(path, out snapshot);
     }
 
-    public bool IsCurrentFileAction(PreviewSessionSnapshot snapshot)
+    public bool IsCurrentContent(PreviewSessionSnapshot snapshot)
         => PendingPath is null && IsCurrent(snapshot) && IsCurrentPath(snapshot.Path);
 
     public bool TryBindError(

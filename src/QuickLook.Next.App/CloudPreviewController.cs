@@ -15,7 +15,7 @@ internal sealed class CloudPreviewController(
     PreviewSession sessionState,
     Func<string, CancellationToken, Task<bool>> confirmHydration,
     Action revealProgress,
-    Action<string, string, FileProbe, string> showMetadata,
+    Action<PreviewSessionSnapshot, PreviewReady> showMetadata,
     TextBlock StatusText,
     Border CloudProgressPanel,
     TextBlock CloudProgressText,
@@ -32,12 +32,7 @@ internal sealed class CloudPreviewController(
             if (!await confirmHydration(path, previewToken))
             {
                 if (!sessionState.IsCurrent(generation, previewToken)) return null;
-                FileProbe declinedProbe = FallbackFileProbe.CreateMetadataOnlyProbe(path);
-                showMetadata(
-                    $"cloud-declined-{generation}",
-                    path,
-                    declinedProbe,
-                    UiStrings.CloudDownloadDeclined);
+                ShowMetadata(session, "declined", UiStrings.CloudDownloadDeclined);
                 return null;
             }
             if (!sessionState.IsCurrent(generation, previewToken)) return null;
@@ -49,11 +44,7 @@ internal sealed class CloudPreviewController(
             if (!sessionState.IsCurrent(generation, previewToken)) return null;
             if (hydration != CloudHydrationResult.Completed)
             {
-                FileProbe deferredProbe = FallbackFileProbe.CreateMetadataOnlyProbe(path);
-                showMetadata(
-                    $"cloud-deferred-{generation}",
-                    path,
-                    deferredProbe,
+                ShowMetadata(session, "deferred",
                     hydration == CloudHydrationResult.LimitExceeded
                         ? UiStrings.Format(
                             UiStrings.CloudDownloadTooLargeFormat,
@@ -65,6 +56,13 @@ internal sealed class CloudPreviewController(
             DiagLog.Write("App", $"cloud hydration completed gen={generation}; path={path}");
         }
         return availability;
+    }
+
+    private void ShowMetadata(PreviewSessionSnapshot session, string reason, string status)
+    {
+        FileProbe probe = FallbackFileProbe.CreateMetadataOnlyProbe(session.Path);
+        showMetadata(session, PreviewContentLoader.CreateCloudMetadataPreview(
+            $"cloud-{reason}-{session.Generation}", session.Path, probe, status));
     }
 
     private async Task<CloudHydrationResult> HydrateCloudFileAsync(
