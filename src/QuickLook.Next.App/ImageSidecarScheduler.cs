@@ -41,11 +41,8 @@ internal sealed class ImageSidecarScheduler(
     public void Clear()
     {
         getSidecars()?.Clear();
-        ResetExif();
+        getExifPresenter()?.Reset();
     }
-
-    public void ResetExif()
-        => getExifPresenter()?.Reset();
 
     public bool IsFilmstripLoadCurrent(string path, int generation, CancellationToken token)
         => session.IsCurrent(generation, token) && session.IsCurrentPath(path);

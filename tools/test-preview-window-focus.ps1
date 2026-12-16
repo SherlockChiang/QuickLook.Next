@@ -163,8 +163,11 @@ if ($mainWindow.Length -gt 0 -and $reveal.Length -gt 0 -and $trayShell.Length -g
     }
 
     $layout = Read-RequiredFile "src/QuickLook.Next.App/PreviewWindowLayout.cs"
-    Require-Pattern $mainWindow 'new PreviewWindowLayout\([\s\S]{0,150}_windowController, \(\) => _reveal\?\.IsVisible == true[\s\S]*_layout\.ResizeWindowForContent\(' `
+    Require-Pattern $mainWindow 'new PreviewWindowLayout\([\s\S]{0,150}_windowController, \(\) => _reveal\?\.IsVisible == true[\s\S]*new PreviewContentView\(_chrome, _panelController, _layout, _reveal,' `
         "MainWindow must bind the layout controller to live visibility."
+    $contentView = Read-RequiredFile "src/QuickLook.Next.App/PreviewContentView.cs"
+    Require-Pattern $contentView 'layout\.ResizeForPreview\(bounds, result\)' "Preview sizing must flow through the window layout."
+    Require-Pattern $layout 'ResizeForPreview\([^)]*\)\s*=> ResizeWindowForContent\(' "Preview results must use the shared resize path."
     Require-Pattern $layout 'ResizeWindowForContent\([\s\S]*?bool\s+raiseWindow\s*=\s*true' `
         "ResizeWindowForContent must name its z-order operation separately from Topmost state."
     Require-Pattern $layout 'if\s*\(raiseWindow\s*&&\s*isVisible\(\)\)[\s\S]*?controller\.Raise\(activate:\s*false\)' `

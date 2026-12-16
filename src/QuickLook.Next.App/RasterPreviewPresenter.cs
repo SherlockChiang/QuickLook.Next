@@ -13,8 +13,6 @@ namespace QuickLook.Next.App;
 internal sealed class RasterPreviewPresenter : IImageInputTarget
 {
     private const double MinImageZoom = 0.1;
-    private const double InfoRailWidth = 246;
-    private const double ToolbarHeight = 162;
 
     private readonly Border _previewRoot;
     private readonly Image _fallbackImage;
@@ -45,31 +43,14 @@ internal sealed class RasterPreviewPresenter : IImageInputTarget
     /// <summary>Raised after a user zoom; the owner may request a larger decode.</summary>
     public event Action? ZoomChanged;
 
-    public RasterPreviewResult Render(PreviewReady ready, (double Width, double Height) maxContent)
+    public PreviewRenderResult Render(PreviewReady ready, (double Width, double Height) maxContent)
     {
         ResetView();
         _sourceWidth = ready.SourceWidth;
         _sourceHeight = ready.SourceHeight;
 
-        double w = ready.PreferredWidth;
-        double h = ready.PreferredHeight;
-        double width;
-        double height;
-        if (w > 0 && h > 0)
-        {
-            double imageMaxWidth = Math.Max(1, maxContent.Width - InfoRailWidth);
-            double imageMaxHeight = Math.Max(1, maxContent.Height - ToolbarHeight);
-            double scale = Math.Min(1.0, Math.Min(imageMaxWidth / w, imageMaxHeight / h));
-            width = w * scale + InfoRailWidth;
-            height = h * scale + ToolbarHeight;
-        }
-        else
-        {
-            width = w + InfoRailWidth;
-            height = h + ToolbarHeight;
-        }
-
-        return new RasterPreviewResult(UiStrings.BuildPreviewStatus(ready.Kind, ready.Title), width, height);
+        return PreviewWindowBounds.FitRaster(
+            UiStrings.BuildPreviewStatus(ready.Kind, ready.Title), ready.PreferredWidth, ready.PreferredHeight, maxContent);
     }
 
     public bool AttachSurface(Compositor compositor, PreviewSurface surface, out string? error)
@@ -366,5 +347,3 @@ internal sealed class RasterPreviewPresenter : IImageInputTarget
     private double MaxZoom()
         => RasterZoomPolicy.MaxZoomFor(FitScale(), _surfaceWidth, HasSource() ? _sourceWidth : 0);
 }
-
-internal readonly record struct RasterPreviewResult(string Status, double Width, double Height);

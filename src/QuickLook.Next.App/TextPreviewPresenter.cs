@@ -101,7 +101,7 @@ internal sealed class TextPreviewPresenter
         _markdownListView.SizeChanged += OnMarkdownListViewSizeChanged;
     }
 
-    public TextPreviewResult Render(
+    public PreviewRenderResult Render(
         PreviewReady ready,
         (double Width, double Height) maxContent,
         bool wrap,
@@ -173,7 +173,7 @@ internal sealed class TextPreviewPresenter
         var size = EstimateTextPreviewSize(text, ready.TextFormat, wrap, maxContent);
         if (_outlineItems.Count > 0)
             size = (Math.Min(maxContent.Width, size.Width + OutlineWidth + OutlineGap), size.Height);
-        return new TextPreviewResult(UiStrings.BuildPreviewStatus(ready.Kind, ready.Title), size.Width, size.Height);
+        return new PreviewRenderResult(UiStrings.BuildPreviewStatus(ready.Kind, ready.Title), size.Width, size.Height);
     }
 
     public bool IsVisible => _textPreviewContainer.Visibility == Visibility.Visible;
@@ -2086,5 +2086,3 @@ internal readonly record struct RealizedMarkdownItem(
     ListViewItem Container,
     ContentControl Host,
     IReadOnlyList<VirtualMarkdownSearchTarget> Targets);
-
-internal readonly record struct TextPreviewResult(string Status, double Width, double Height);

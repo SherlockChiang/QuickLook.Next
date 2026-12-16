@@ -88,10 +88,23 @@ internal sealed class PreviewPanelController
         _errorPanel.Visibility = Visibility.Collapsed;
     }
 
-    public void ShowRaster()
+    public void Show(PreviewRenderer renderer)
     {
         HideAllCorePanels();
-        _previewRoot.Visibility = Visibility.Visible;
+        FrameworkElement panel = renderer switch
+        {
+            PreviewRenderer.Raster => _previewRoot,
+            PreviewRenderer.Pdf => _pdfScrollViewer,
+            PreviewRenderer.Text => _textPreviewContainer,
+            PreviewRenderer.Table => _tableScrollViewer,
+            PreviewRenderer.Office => _officeScrollViewer,
+            PreviewRenderer.Media => _mediaPreviewElement,
+            PreviewRenderer.Listing => _listingPanel,
+            _ => throw new ArgumentOutOfRangeException(nameof(renderer)),
+        };
+        panel.Visibility = Visibility.Visible;
+        if (renderer == PreviewRenderer.Pdf)
+            _pdfPagerBar.Visibility = Visibility.Visible;
     }
 
     public void ShowAnimatedImage()
@@ -100,52 +113,13 @@ internal sealed class PreviewPanelController
         _animatedImagePreviewRoot.Visibility = Visibility.Visible;
     }
 
-    public void ShowPdf()
-    {
-        HideAllCorePanels();
-        _pdfScrollViewer.Visibility = Visibility.Visible;
-        _pdfPagerBar.Visibility = Visibility.Visible;
-    }
-
-    public void ShowText()
-    {
-        HideAllCorePanels();
-        _textPreviewContainer.Visibility = Visibility.Visible;
-    }
-
-    public void ShowTable()
-    {
-        HideAllCorePanels();
-        _tableScrollViewer.Visibility = Visibility.Visible;
-    }
-
-    public void ShowOffice()
-    {
-        HideAllCorePanels();
-        _officeScrollViewer.Visibility = Visibility.Visible;
-    }
-
-    public void ShowMedia()
-    {
-        HideAllCorePanels();
-        _mediaPreviewElement.Visibility = Visibility.Visible;
-    }
-
-    public void ShowListing()
-    {
-        HideAllCorePanels();
-        _listingPanel.Visibility = Visibility.Visible;
-    }
-
-    public const double InfoRailWidth = 246;
-    public const double ToolbarHeight = 162;
     private const double ContentMargin = 14;
 
     public void ApplyRasterLayout(bool show, bool compact, bool compactRailOpen)
     {
         bool showPreviewInfoRail = !compact || compactRailOpen;
-        double rightMargin = show && !compact ? InfoRailWidth + ContentMargin : ContentMargin;
-        double bottomMargin = show ? ToolbarHeight : ContentMargin;
+        double rightMargin = show && !compact ? PreviewWindowBounds.InfoRailWidth + ContentMargin : ContentMargin;
+        double bottomMargin = show ? PreviewWindowBounds.ToolbarHeight : ContentMargin;
         _previewRoot.Margin = new Thickness(ContentMargin, 0, rightMargin, bottomMargin);
         _animatedImagePreviewRoot.Margin = _previewRoot.Margin;
         _imagePreviewToolbar.Margin = new Thickness(ContentMargin, 0, rightMargin, ContentMargin);
@@ -160,7 +134,7 @@ internal sealed class PreviewPanelController
 
     public void ResetPreviewState()
     {
-        ShowRaster(); // Default state before content loads
+        Show(PreviewRenderer.Raster); // Default state before content loads
         ResetChromeVisibility();
         HideError();
         _officePagesPanel.Children.Clear();

@@ -82,7 +82,7 @@ internal sealed class ListingPreviewPresenter
         };
     }
 
-    public ListingPreviewResult Render(PreviewReady ready, (double Width, double Height) maxContent)
+    public PreviewRenderResult Render(PreviewReady ready, (double Width, double Height) maxContent)
     {
         _currentListing = ready.Listing;
         _currentPath = "";
@@ -90,7 +90,7 @@ internal sealed class ListingPreviewPresenter
         RenderListing();
         var size = EstimatePreviewSize(maxContent);
         string title = ready.Listing?.RootName ?? ready.Title;
-        return new ListingPreviewResult(UiStrings.BuildPreviewStatus(ready.Kind, title), size.Width, size.Height);
+        return new PreviewRenderResult(UiStrings.BuildPreviewStatus(ready.Kind, title), size.Width, size.Height);
     }
 
     public void Reset()
@@ -537,5 +537,3 @@ internal sealed class ListingPreviewPresenter
         return path.Length > 0 && !path.EndsWith('/') ? path + "/" : path;
     }
 }
-
-internal readonly record struct ListingPreviewResult(string Status, double Width, double Height);

@@ -55,7 +55,7 @@ if ($presenter.Length -gt 0) {
             "Releasing a PDF page must clear its failure child before marking it released."),
         @('public void Clear\(\)[\s\S]{0,600}?foreach \(var host in _pageHosts\.Values\)[\s\S]{0,100}?ClearPageVisualState\(host\)[\s\S]{0,260}?_pageStates\.Clear\(\)[\s\S]{0,100}?_pageGenerations\.Clear\(\)',
             "Closing or reopening a PDF must clear page visuals and all generation-bound state."),
-        @('public PdfPreviewResult Render\([\s\S]{0,180}?Clear\(\)',
+        @('public PreviewRenderResult Render\([\s\S]{0,180}?Clear\(\)',
             "Every PDF reopen must start from the full page-state cleanup path."),
         @('ClearPageVisualState\(Border host\)[\s\S]{0,320}?DisposePageVisual\(host\)[\s\S]{0,100}?host\.Child\s*=\s*null[\s\S]{0,140}?SetHelpText\(host,\s*""\)',
             "PDF page cleanup must remove both composition and accessible failure visuals.")

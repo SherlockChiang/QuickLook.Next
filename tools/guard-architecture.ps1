@@ -2648,13 +2648,20 @@ if (Test-Path $mainWindowPath) {
     }
     $sidecarSchedulerPath = Join-Path $Root "src/QuickLook.Next.App/ImageSidecarScheduler.cs"
     $sidecarSchedulerText = if (Test-Path $sidecarSchedulerPath) { Get-Content -LiteralPath $sidecarSchedulerPath -Raw } else { "" }
-    if ($mainWindowText -notmatch '_imageSidecarScheduler\.Schedule\(ready\)' -or
+    $imageRendererText = Get-Content -LiteralPath (Join-Path $Root "src/QuickLook.Next.App/PreviewImageRenderer.cs") -Raw
+    $contentViewText = Get-Content -LiteralPath (Join-Path $Root "src/QuickLook.Next.App/PreviewContentView.cs") -Raw
+    $chromeText = Get-Content -LiteralPath (Join-Path $Root "src/QuickLook.Next.App/PreviewChromePresenter.cs") -Raw
+    $metadataSources = $mainWindowText + $imageRendererText + $contentViewText + $chromeText
+    if ($mainWindowText -notmatch 'new PreviewImageRenderer\([\s\S]{0,220}_imageSidecarScheduler,' -or
+        $contentViewText -notmatch 'layout\.ResizeForPreview\(bounds, result\);\s*if \(raster\)\s*images\.ScheduleAfterResize\(ready\)' -or
+        $imageRendererText -notmatch 'ScheduleAfterResize\([\s\S]{0,600}sidecars\.Schedule\(ready\)' -or
+        $imageRendererText -notmatch 'dispatcher\.TryEnqueue\([\s\S]{0,100}!session\.IsCurrent\(generation, token\) \|\| !session\.IsCurrentRequest\(ready\.RequestId\)\)\s*return;\s*raster\.UpdateLayout\(\)' -or
         $sidecarSchedulerText -notmatch 'LoadImageMetadataAsync\([\s\S]*GetImageMetadataAsync\(\s*previewRequestId,[\s\S]*session\.IsCurrent\(generation,\s*token\)[\s\S]*session\.IsCurrentPath\(path\)' -or
-        $mainWindowText -match 'GetImagePropertiesAsync\(' -or
-        $mainWindowText -match 'RetrieveImagePropertiesAsync\(' -or
-        $mainWindowText -match 'ShouldSupplementNativeImageMetadata\(' -or
-        $mainWindowText -match 'TryPreviewImageMetadata\(' -or
-        $mainWindowText -match 'System\.(?:Image|Photo|GPS)\.') {
+        $metadataSources -match 'GetImagePropertiesAsync\(' -or
+        $metadataSources -match 'RetrieveImagePropertiesAsync\(' -or
+        $metadataSources -match 'ShouldSupplementNativeImageMetadata\(' -or
+        $metadataSources -match 'TryPreviewImageMetadata\(' -or
+        $metadataSources -match 'System\.(?:Image|Photo|GPS)\.') {
         Add-Failure "App image metadata must come from the retained RasterHost child request, never a path-based Windows Property Handler"
     }
 }

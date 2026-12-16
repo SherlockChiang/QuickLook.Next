@@ -14,8 +14,6 @@ internal sealed class AnimatedImagePreviewPresenter : IImageInputTarget
 {
     private const double MinZoom = 0.1;
     private const double MaxZoom = 12.0;
-    private const double InfoRailWidth = 246;
-    private const double ToolbarHeight = 162;
     private const int WaveformUpdateIntervalMilliseconds = 100;
 
     private readonly Border _previewRoot;
@@ -74,7 +72,7 @@ internal sealed class AnimatedImagePreviewPresenter : IImageInputTarget
     public bool IsPlaybackPaused { get; private set; }
     public Action<ImageWaveform>? WaveformChanged { get; init; }
 
-    public AnimatedImagePreviewResult RenderNativeFrames(
+    public PreviewRenderResult RenderNativeFrames(
         string path,
         PreviewReady ready,
         NativeAnimationFrames frames,
@@ -106,9 +104,6 @@ internal sealed class AnimatedImagePreviewPresenter : IImageInputTarget
             _lastWaveformUpdateMilliseconds = 0;
             _image.Width = frames.Width;
             _image.Height = frames.Height;
-            double imageMaxWidth = Math.Max(1, maxContent.Width - InfoRailWidth);
-            double imageMaxHeight = Math.Max(1, maxContent.Height - ToolbarHeight);
-            double scale = Math.Min(1.0, Math.Min(imageMaxWidth / frames.Width, imageMaxHeight / frames.Height));
             PresentNativeFrame(_nativeFrameIndex);
             ResetView();
             ScheduleLayoutUpdate();
@@ -118,9 +113,8 @@ internal sealed class AnimatedImagePreviewPresenter : IImageInputTarget
                 SubscribeNativeRendering();
             }
 
-            double width = frames.Width * scale + InfoRailWidth;
-            double height = frames.Height * scale + ToolbarHeight;
-            return new AnimatedImagePreviewResult(UiStrings.BuildPreviewStatus(ready.Kind, ready.Title), width, height);
+            return PreviewWindowBounds.FitRaster(
+                UiStrings.BuildPreviewStatus(ready.Kind, ready.Title), frames.Width, frames.Height, maxContent);
         }
         catch
         {
@@ -515,5 +509,3 @@ internal sealed class AnimatedImagePreviewPresenter : IImageInputTarget
     private double ActualScale()
         => FitScale() * _zoom;
 }
-
-internal readonly record struct AnimatedImagePreviewResult(string Status, double Width, double Height);

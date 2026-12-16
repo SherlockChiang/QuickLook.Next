@@ -513,11 +513,15 @@ Require-Pattern $imageInput 'PreviewContentHost\.AddHandler\([\s\S]*PointerWheel
     "Preview wheel routing must receive events already handled by nested scroll viewers."
 Require-Pattern $imageInput 'IsPointInside\(e\.GetCurrentPoint\(ImageFilmstrip\)\.Position,\s*ImageFilmstrip\)' `
     "Mouse wheel input over the image filmstrip must use geometric hit testing."
-Require-Pattern $mainWindow 'MinRasterChromeContentWidth\s*=\s*760' `
-    "Small image windows must remain wide enough for the info rail and complete zoom toolbar."
-if (([regex]::Matches((Get-Content -LiteralPath $mainWindow -Raw), 'Math\.Max\(result\.Width,\s*MinRasterChromeContentWidth\)')).Count -lt 2) {
-    $failures.Add("Static and animated image windows must all retain the minimum raster chrome width.")
-}
+$bounds = Join-Path $Root "src/QuickLook.Next.App/PreviewWindowBounds.cs"
+$contentView = Join-Path $Root "src/QuickLook.Next.App/PreviewContentView.cs"
+$documents = Join-Path $Root "src/QuickLook.Next.App/PreviewDocumentRenderer.cs"
+$windowLayout = Join-Path $Root "src/QuickLook.Next.App/PreviewWindowLayout.cs"
+Require-Pattern $bounds 'MinRasterChromeContentWidth\s*=\s*760;[\s\S]{0,200}Raster => new\(1320, 900, MinRasterChromeContentWidth\);[\s\S]{0,200}PreviewRenderer\.Raster => Raster,' "Small image windows must retain room for the info rail and zoom toolbar."
+Require-Pattern $bounds 'ContentWidth\(double width\) => Math\.Max\(width, MinContentWidth\)' "Content width must respect the selected lower bound."
+Require-Pattern $windowLayout 'ResizeForPreview\([^)]*\)\s*=> ResizeWindowForContent\(bounds\.ContentWidth\(result\.Width\), result\.Height, bounds\)' "The final resize must enforce the minimum content width."
+Require-Pattern $contentView 'var bounds = PreviewWindowBounds\.For\(renderer\);[\s\S]{0,220}images\.Render\(ready, maxContent\)[\s\S]{0,150}layout\.ResizeForPreview\(bounds, result\)' "Static raster output must use the raster window bounds."
+Require-Pattern $contentView 'var bounds = PreviewWindowBounds\.Raster;[\s\S]{0,220}images\.RenderAnimation\([\s\S]{0,350}panels\.ShowAnimatedImage\(\);[\s\S]{0,120}layout\.ResizeForPreview\(bounds, result\)' "Switch to animation only after first render and retain raster window bounds."
 $mainWindowXaml = Join-Path $Root "src/QuickLook.Next.App/MainWindow.xaml"
 $mainWindowXamlText = Get-Content -LiteralPath $mainWindowXaml -Raw
 foreach ($removedControl in @("TextFindPanel", "TextSearchButton", "TextWordWrapButton", "TextLineNumbersButton")) {
@@ -958,15 +962,10 @@ Require-Pattern $textPresenter 'ContentReady\s*=\s*RenderContentAsync\(ready,\s*
     "Text presentation must expose the completion of its actual rendering work."
 Require-Pattern $textPresenter 'paragraph\.Inlines\.Add\(new Run \{ Text = code \}\)' `
     "Plain text must retain the complete bounded payload when syntax highlighting is disabled."
-$mainWindowText = Get-Content -LiteralPath $mainWindow -Raw
-$windowLayoutText = Get-Content -LiteralPath (Join-Path $Root "src/QuickLook.Next.App/PreviewWindowLayout.cs") -Raw
-if ($windowLayoutText -notmatch 'MaxTextWindowWidth\s*=\s*1440' -or
-    $windowLayoutText -notmatch 'MaxTextWindowHeight\s*=\s*1000' -or
-    $windowLayoutText -notmatch 'GetMaxTextContentSize\(\)\s*=>\s*GetMaxContentSize\(MaxTextWindowWidth, MaxTextWindowHeight\)' -or
-    $windowLayoutText -notmatch 'ResizeForTextContent\([^)]*\)\s*=>\s*ResizeWindowForContent\(width, height, MaxTextWindowWidth, MaxTextWindowHeight, raiseWindow\)' -or
-    $mainWindowText -notmatch '_textPresenter\.Render\([^;]*_layout\.GetMaxTextContentSize\(\)[^;]*;[\s\S]{0,350}_layout\.ResizeForTextContent\(result\.Width, result\.Height\)') {
-    $failures.Add("Text previews must retain expanded multi-resolution window bounds.")
-}
+Require-Pattern $bounds 'Text => new\(1440, 1000\);[\s\S]{0,580}PreviewRenderer\.Text or PreviewRenderer\.Office or PreviewRenderer\.Listing or PreviewRenderer\.Table => Text' "Text, Office, listings and tables must retain expanded window bounds."
+Require-Pattern $windowLayout 'GetMaxContentSize\(PreviewWindowBounds bounds\)\s*=> PreviewWindowSizer\.GetMaxContentSize\(GetWindowId\(\), bounds\.MaxWidth, bounds\.MaxHeight, WindowDpiScale\)' "Measure content using the selected bounds and current display DPI."
+Require-Pattern $contentView 'var bounds = PreviewWindowBounds\.For\(renderer\);\s*var maxContent = layout\.GetMaxContentSize\(bounds\);[\s\S]{0,200}documents\.Render\(renderer, ready, maxContent\);\s*layout\.ResizeForPreview\(bounds, result\)' "Use the same document bounds for measurement and resize."
+Require-Pattern $documents 'PreviewRenderer\.Text => RenderText\(ready, maxContent\)[\s\S]{0,800}text\.Render\(\s*ready, maxContent,' "Text rendering must use the measured content size."
 
 $tablePresenter = Join-Path $Root "src/QuickLook.Next.App/TablePreviewPresenter.cs"
 Require-Pattern $tablePresenter 'if\s*\(e\.IsIntermediate\)\s*\r?\n\s*UpdateStickyHeaders\(rebuildColumns:\s*true\)' `
@@ -998,11 +997,9 @@ Require-Pattern $keyboardRouter 'PreviewKeyCommand\.OpenPdfSearch:\s*search\.Ope
     "PreviewKeyboardRouter must open PDF search through PreviewSearchController."
 Require-Pattern $searchController 'OpenPdfSearch\(\)[\s\S]{0,600}?EnsurePdfSearchLoadedAsync\(navigateCurrent:\s*true\)' `
     "PDF text extraction must remain lazy and start only from the explicit search UI."
-$showPdfDocument = [regex]::Match(
-    $mainWindowText,
-    'private\s+string\s+ShowPdfDocument\([\s\S]*?(?=\r?\n\s*private\s+string\s+ShowTextPreview\()').Value
-if ([string]::IsNullOrWhiteSpace($showPdfDocument) -or
-    $showPdfDocument -match 'PdfText|EnsurePdfSearchLoaded|ExtractPdfText|ParserHost') {
+$firstRender = (Get-Content -LiteralPath $contentView -Raw) + (Get-Content -LiteralPath $documents -Raw)
+if ($firstRender -notmatch 'PreviewRenderer\.Pdf => pdf\.Render\(ready\.RequestId, ready, maxContent\)' -or
+    $firstRender -match 'PdfText|EnsurePdfSearchLoaded|ExtractPdfText|ParserHost') {
     $failures.Add("PDF first render must not eagerly extract searchable text.")
 }
 Require-Pattern (Join-Path $Root "src/QuickLook.Next.App/PreviewInputPreparer.cs") 'RetainPdfTextSource\(\)\s*\{\s*if \(!Probe\.Kind\.Equals\("pdf"[\s\S]{0,120}Length > NativeAbi\.MaxPdfTextInputBytes[\s\S]{0,180}source = _handle[\s\S]{0,200}_pdfText = WindowsHandleTransfer\.ReopenReadOnlyFile\(source, Length\)' `

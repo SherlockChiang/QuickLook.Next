@@ -70,6 +70,10 @@
              Link="AppModel\NativeRasterImage.cs" />
     <Compile Include="..\..\src\QuickLook.Next.App\CloudThumbnailWorkflow.cs"
              Link="AppModel\CloudThumbnailWorkflow.cs" />
+    <Compile Include="..\..\src\QuickLook.Next.App\PreviewMetadata.cs"
+             Link="AppModel\PreviewMetadata.cs" />
+    <Compile Include="..\..\src\QuickLook.Next.App\PreviewWindowBounds.cs"
+             Link="AppModel\PreviewWindowBounds.cs" />
     <Compile Include="..\..\src\QuickLook.Next.App\PreviewPresentationController.cs"
              Link="AppModel\PreviewPresentationController.cs" />
     <Compile Include="..\..\src\QuickLook.Next.App\PreviewSession.cs"

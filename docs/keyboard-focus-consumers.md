@@ -44,6 +44,13 @@ Declined or deferred cloud downloads can commit metadata only for the pending se
 That reveal never requests activation. `CloudThumbnailWorkflow` rechecks the raster request
 after retrieving the thumbnail and after computing its waveform.
 
+`PreviewContentView` applies the selected renderer's window bounds for both measurement
+and resize. `PreviewWindowLayout` can raise a visible window during resize without
+activating it. `PreviewDocumentRenderer` checks `ShouldFocusContent` before passing
+focus to the text presenter. `PreviewImageRenderer` checks the generation, cancellation
+token and request ID before updating the image layout on the dispatcher. The header and
+details rail share one metadata snapshot per render through `PreviewChromePresenter`.
+
 `PreviewErrorPresenter` queues focus for Retry or Open File after showing the error.
 When the callback runs, `PreviewErrorController` checks both the bound error and the
 session's focus policy. A replacement error or an Explorer switch invalidates the move.

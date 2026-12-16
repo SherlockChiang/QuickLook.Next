@@ -14,13 +14,10 @@ using QuickLook.Next.Core;
 
 namespace QuickLook.Next.App;
 
-public sealed partial class MainWindow : Window, IPreviewNavigationTarget, IPreviewPresentationView
+public sealed partial class MainWindow : Window, IPreviewNavigationTarget
 {
-    private const double MaxImageWindowWidth = 1320;
-    private const double MaxImageWindowHeight = 900;
-    private const double MaxPdfWindowWidth = 1040;
-    private const double MaxPdfWindowHeight = 900;
-    private const double MinRasterChromeContentWidth = 760;
+    private readonly PreviewContentView _contentView;
+    private readonly PreviewChromePresenter _chrome;
     private readonly PreviewNavigationWorkflow _navigation;
     private readonly CloudPreviewController _cloudPreview;
     private readonly CloudThumbnailWorkflow _cloudThumbnail;
@@ -35,12 +32,12 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget, IPrev
     private readonly PreviewDisplayTracker _previewDisplayTracker;
     private readonly TitleBarInsetController _titleBarInsetController;
     private readonly TextPreviewPresenter _textPresenter;
-    private TablePreviewPresenter? _tablePresenter;
+    private readonly TablePreviewPresenter _tablePresenter;
     private readonly ListingPreviewPresenter _listingPresenter;
-    private OfficePreviewPresenter? _officePresenter;
-    private RasterPreviewPresenter? _rasterPresenter;
-    private AnimatedImagePreviewPresenter? _animatedImagePresenter;
-    private ImageWaveformPresenter? _imageWaveformPresenter;
+    private readonly OfficePreviewPresenter _officePresenter;
+    private readonly RasterPreviewPresenter _rasterPresenter;
+    private readonly AnimatedImagePreviewPresenter _animatedImagePresenter;
+    private readonly ImageWaveformPresenter _imageWaveformPresenter;
     private readonly PreviewInfoRailPresenter _infoRail;
     private ImageSidecarController? _imageSidecarController;
     private ExifPreviewPresenter? _exifPresenter;
@@ -87,20 +84,19 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget, IPrev
         InitializeComponent();
         _navigation = new PreviewNavigationWorkflow(
             _previewCoordinator, this, action => DispatcherQueue.TryEnqueue(() => action()));
-        _hosts = new PreviewHostServices(DispatcherQueue, _previewCoordinator, GetRasterDecodeTargetSize);
+        _windowController = new PreviewWindowController(
+            this,
+            () => WinRT.Interop.WindowNative.GetWindowHandle(this),
+            () => _trayShell is null || !_trayShell.IsSettingsWindowOpen
+                ? PreviewWindowPolicy.ParseLevel(AppSettings.Current.PreviewWindowLevel)
+                : PreviewWindowLevel.Standard);
+        _layout = new PreviewWindowLayout(
+            this, RootGrid, AppTitleBar, _windowController, () => _reveal?.IsVisible == true, () => _reveal?.IsRevealPending == true);
+        _hosts = new PreviewHostServices(DispatcherQueue, _previewCoordinator, _layout.GetRasterDecodeTargetSize);
         var pdfTextController = new PdfTextController(_hosts.LoadPdfTextDocumentAsync);
         _presentation = new PreviewPresentationController(_previewCoordinator, pdfTextController);
         _errors = new PreviewErrorController(_previewCoordinator);
         _dialogs = new PreviewDialogs(RootGrid);
-        _cloudPreview = new CloudPreviewController(
-            _previewSession, _dialogs.ConfirmCloudHydrationAsync,
-            () => _reveal?.Reveal(activate: false, finalContent: false),
-            (session, ready) => _presentation.PresentCloudMetadata(this, session, ready),
-            StatusText, CloudProgressPanel, CloudProgressText, CloudProgressBar);
-        _cloudThumbnail = new CloudThumbnailWorkflow(
-            _previewSession, _hosts.GetCloudThumbnailAsync, AttachCloudThumbnail, RevealCloudThumbnail);
-        _errorPresenter = new PreviewErrorPresenter(
-            _errors, ShowErrorChrome, ErrorText, ErrorActionsPanel, ErrorRetryButton, ErrorOpenFileButton);
         ConfigureControlLabels();
         var thumbnailScheduler = new NativeThumbnailScheduler(_native);
         _heroPresenter = new PreviewHeroPresenter(
@@ -125,14 +121,6 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget, IPrev
         _panelController = CreatePreviewPanelController();
         _infoRail = CreatePreviewInfoRailPresenter();
 
-        _windowController = new PreviewWindowController(
-            this,
-            () => WinRT.Interop.WindowNative.GetWindowHandle(this),
-            () => _trayShell is null || !_trayShell.IsSettingsWindowOpen
-                ? PreviewWindowPolicy.ParseLevel(AppSettings.Current.PreviewWindowLevel)
-                : PreviewWindowLevel.Standard);
-        _layout = new PreviewWindowLayout(
-            this, RootGrid, AppTitleBar, _windowController, () => _reveal?.IsVisible == true, () => _reveal?.IsRevealPending == true);
         _appearance = new PreviewAppearanceController(
             this,
             RootGrid,
@@ -226,6 +214,21 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget, IPrev
             _previewCoordinator, _native, _windowController, _layout,
             _navigation.ToggleGuard, _shellNavigation, _textPresenter, _revealView,
             EnsureCompositor, _hosts.SetBackgroundEfficiency, () => _keyboard?.ResetCloseQueue(), TryShowErrorPreview);
+        _chrome = new PreviewChromePresenter(
+            this, _previewCoordinator, _infoRail,
+            new(PreviewTitleText, PreviewMetaText, PreviewKindPillText, StatusText),
+            new(PreviewDimensionsText, PreviewSizeText, PreviewTypeText, PreviewModifiedText, PreviewPathText),
+            ImageZoomText);
+        _contentView = CreateContentView();
+        _cloudPreview = new CloudPreviewController(
+            _previewSession, _dialogs.ConfirmCloudHydrationAsync,
+            () => _reveal?.Reveal(activate: false, finalContent: false),
+            (session, ready) => _presentation.PresentCloudMetadata(_contentView, session, ready),
+            StatusText, CloudProgressPanel, CloudProgressText, CloudProgressBar);
+        _cloudThumbnail = new CloudThumbnailWorkflow(
+            _previewSession, _hosts.GetCloudThumbnailAsync, AttachCloudThumbnail, RevealCloudThumbnail);
+        _errorPresenter = new PreviewErrorPresenter(
+            _errors, _contentView.ShowError, ErrorText, ErrorActionsPanel, ErrorRetryButton, ErrorOpenFileButton);
         _keyboard = new PreviewKeyboardRouter(
             _dialogs,
             _search,
@@ -261,6 +264,17 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget, IPrev
         _appearance.Attach();
         AttachWindowEvents();
         _listingPresenter.UpdateSortHeaders();
+    }
+
+    private PreviewContentView CreateContentView()
+    {
+        var documents = new PreviewDocumentRenderer(
+            _previewSession, _reveal, _pdfPresenter, _textPresenter, _tablePresenter, _officePresenter,
+            _listingPresenter, _heroPresenter, _mediaPresenter);
+        var images = new PreviewImageRenderer(
+            _previewSession, DispatcherQueue, _rasterPresenter, _animatedImagePresenter, _imageWaveformPresenter,
+            _imageRefresh, _imageSidecarScheduler, UpdateImageAnimationPlaybackButton);
+        return new PreviewContentView(_chrome, _panelController, _layout, _reveal, documents, images);
     }
 
     private void ConfigureControlLabels()
@@ -561,9 +575,7 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget, IPrev
     {
         _reveal.BeginTransition();
         ResetPreview();
-        Title = System.IO.Path.GetFileName(path);
-        PreviewTitleText.Text = Title;
-        StatusText.Text = UiStrings.Format(UiStrings.OpeningFileFormat, Title);
+        _chrome.ShowLoading(path);
         _reveal.ShowLoadingShell();
     }
 
@@ -586,13 +598,13 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget, IPrev
 
     private bool AttachCloudThumbnail(PreviewReady ready, NativeRasterImage image)
     {
-        StatusText.Text = ShowRasterPreview(ready);
-        return _rasterPresenter!.AttachBitmap(image);
+        _contentView.Render(PreviewRenderer.Raster, ready);
+        return _rasterPresenter.AttachBitmap(image);
     }
 
     private void RevealCloudThumbnail(PreviewReady ready, ImageWaveform? waveform)
     {
-        _imageWaveformPresenter!.Show(waveform);
+        _imageWaveformPresenter.Show(waveform);
         _reveal.Reveal(_presentation.ShouldActivateWindow(ready));
     }
 
@@ -601,66 +613,7 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget, IPrev
 
     void IPreviewOpenTarget.Present(
         PreviewSessionSnapshot session, PreparedPreviewInput input, PreviewReady ready, PreviewRouteDecision decision)
-        => _presentation.Present(this, session, input, ready, decision, _hosts.ExtractAnimationAsync);
-
-    void IPreviewPresentationView.Reveal(bool activate) => _reveal.Reveal(activate);
-
-    void IPreviewPresentationView.Render(PreviewRenderer renderer, PreviewReady ready)
-    {
-        StatusText.Text = renderer switch
-        {
-            PreviewRenderer.Pdf => ShowPdfDocument(ready.RequestId, ready),
-            PreviewRenderer.Office => ShowOfficeLayoutPreview(ready),
-            PreviewRenderer.Table => ShowTablePreview(ready),
-            PreviewRenderer.Listing => ShowListingPreview(ready),
-            PreviewRenderer.Text => ShowTextPreview(ready),
-            PreviewRenderer.Media => ShowMediaPreview(ready),
-            PreviewRenderer.Raster => ShowRasterPreview(ready),
-            _ => UiStrings.BuildPreviewStatus(ready.Kind, ready.Title),
-        };
-    }
-
-    private void UpdatePreviewChrome(PreviewReady ready, bool showRasterTools = false)
-    {
-        string? path = _previewSession.CurrentPath ?? ready.MediaPath;
-        string title = !string.IsNullOrWhiteSpace(path)
-            ? System.IO.Path.GetFileName(path)
-            : ready.Title;
-        if (string.IsNullOrWhiteSpace(title))
-            title = UiStrings.AppName;
-
-        Title = title;
-        PreviewTitleText.Text = title;
-        PreviewKindPillText.Text = UiStrings.LocalizePreviewKind(ready.Kind);
-        PreviewMetaText.Text = PreviewMetadataFormatter.BuildMetaLine(ready, path, _currentProbe);
-
-        _infoRail.SetEnabled(showRasterTools);
-        UpdateImageAnimationPlaybackButton();
-
-        PreviewDimensionsText.Text = PreviewMetadataFormatter.BuildDimensionsText(ready);
-        PreviewSizeText.Text = PreviewMetadataFormatter.FileSizeText(path, _currentProbe);
-        PreviewTypeText.Text = PreviewMetadataFormatter.PreviewTypeTextFor(ready, path);
-        PreviewModifiedText.Text = PreviewMetadataFormatter.ModifiedText(path, _currentProbe);
-        PreviewPathText.Text = string.IsNullOrWhiteSpace(path) ? UiStrings.EmptyValue : path;
-        _rasterPresenter?.UpdateZoomLabel();
-    }
-
-    private void ResetPreviewChrome()
-    {
-        Title = UiStrings.AppName;
-        PreviewTitleText.Text = UiStrings.AppName;
-        PreviewMetaText.Text = UiStrings.Ready;
-        PreviewKindPillText.Text = UiStrings.ReadyKind;
-        _infoRail.SetEnabled(false);
-        PreviewDimensionsText.Text = UiStrings.EmptyValue;
-        PreviewSizeText.Text = UiStrings.EmptyValue;
-        PreviewTypeText.Text = UiStrings.EmptyValue;
-        PreviewModifiedText.Text = UiStrings.EmptyValue;
-        PreviewPathText.Text = UiStrings.EmptyValue;
-        ImageZoomText.Text = UiStrings.FitZoom;
-        UpdateImageAnimationPlaybackButton();
-        _imageSidecarScheduler.ResetExif();
-    }
+        => _presentation.Present(_contentView, session, input, ready, decision, _hosts.ExtractAnimationAsync);
 
     private void OnPreviewContentHostSizeChanged(object sender, SizeChangedEventArgs e)
         => _infoRail?.OnSizeChanged(e);
@@ -713,17 +666,6 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget, IPrev
     private bool TryShowErrorPreview(PreviewSessionSnapshot session, PreviewFailure failure, string? phase = null)
         => _errorPresenter.TryShow(session, failure, phase);
 
-    private void ShowErrorChrome(string title, string message)
-    {
-        _panelController.ShowError();
-        PreviewTitleText.Text = title;
-        PreviewMetaText.Text = message;
-        PreviewKindPillText.Text = UiStrings.ErrorKind;
-        _layout.ResizeForTextContent(520, 352);
-        StatusText.Text = UiStrings.Format(UiStrings.Get("PreviewErrorStatusFormat"), message);
-        _reveal.Reveal(activate: false);
-    }
-
     private void OnMediaPreviewFailed(string path)
     {
         if (!_previewSession.TryGetActiveSnapshot(path, out PreviewSessionSnapshot session))
@@ -750,145 +692,6 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget, IPrev
 
     private void OnNextPdfPageClick(object sender, RoutedEventArgs e)
         => _pdfPresenter?.GoToNextPage();
-
-    private string ShowRasterPreview(PreviewReady ready)
-    {
-        UpdatePreviewChrome(ready, showRasterTools: true);
-        _panelController.ShowRaster();
-        RasterPreviewResult result = _rasterPresenter!.Render(ready, _layout.GetMaxContentSize(MaxImageWindowWidth, MaxImageWindowHeight));
-        _layout.ResizeWindowForContent(Math.Max(result.Width, MinRasterChromeContentWidth), result.Height, MaxImageWindowWidth, MaxImageWindowHeight);
-        DispatcherQueue.TryEnqueue(() =>
-        {
-            if (_previewSession.IsCurrentRequest(ready.RequestId))
-            {
-                _rasterPresenter.UpdateLayout();
-                _ = _imageRefresh.ScheduleDisplayAsync();
-            }
-        });
-        _imageSidecarScheduler.Schedule(ready);
-        return result.Status;
-    }
-
-    private (uint Width, uint Height) GetRasterDecodeTargetSize()
-    {
-        var maxContent = _layout.GetMaxContentSize(MaxImageWindowWidth, MaxImageWindowHeight);
-        double width = Math.Max(1, maxContent.Width - PreviewPanelController.InfoRailWidth);
-        double height = Math.Max(1, maxContent.Height - PreviewPanelController.ToolbarHeight);
-        return ((uint)Math.Ceiling(width), (uint)Math.Ceiling(height));
-    }
-
-    void IPreviewPresentationView.RenderAnimation(
-        PreviewReady ready,
-        string path,
-        NativeAnimationFrames frames,
-        long initialElapsedMilliseconds)
-    {
-        bool presenterOwnsFrames = false;
-        try
-        {
-            UpdatePreviewChrome(ready, showRasterTools: true);
-            AnimatedImagePreviewResult result = _animatedImagePresenter!.RenderNativeFrames(
-                path,
-                ready,
-                frames,
-                _layout.GetMaxContentSize(MaxImageWindowWidth, MaxImageWindowHeight),
-                enableWaveform: !PreviewSurfaceWorkflow.IsGifPath(path),
-                initialElapsedMilliseconds: initialElapsedMilliseconds);
-            presenterOwnsFrames = true;
-            // Populate the first animation bitmap while the static surface remains visible.
-            // Swapping panels only after Invalidate avoids a blank upgrade frame.
-            _panelController.ShowAnimatedImage();
-            _rasterPresenter?.Clear();
-            _imageWaveformPresenter?.Clear();
-            UpdateImageAnimationPlaybackButton();
-            _layout.ResizeWindowForContent(Math.Max(result.Width, MinRasterChromeContentWidth), result.Height, MaxImageWindowWidth, MaxImageWindowHeight);
-            StatusText.Text = frames.IsTruncated
-                ? $"{result.Status} - {UiStrings.Get("AnimationFramesTruncated")}"
-                : result.Status;
-        }
-        finally
-        {
-            if (!presenterOwnsFrames)
-                frames.Dispose();
-        }
-    }
-
-    private string ShowPdfDocument(string requestId, PreviewReady ready)
-    {
-        UpdatePreviewChrome(ready);
-        _panelController.ShowPdf();
-        _rasterPresenter?.Clear();
-        PdfPreviewResult result = _pdfPresenter.Render(requestId, ready, _layout.GetMaxContentSize(MaxPdfWindowWidth, MaxPdfWindowHeight));
-        _layout.ResizeWindowForContent(result.Width, result.Height, MaxPdfWindowWidth, MaxPdfWindowHeight);
-        return result.Status;
-    }
-
-    private string ShowTextPreview(PreviewReady ready)
-    {
-        UpdatePreviewChrome(ready);
-        _panelController.ShowText();
-        _rasterPresenter?.Clear();
-
-        bool wrap = TextWrappingPolicy.ShouldWrap(AppSettings.Current.TextWrapping, ready.TextFormat, ready.Markdown is not null);
-        _reveal.MarkPhase(_previewSession.Generation, "text-render-start", $"chars={ready.TextContent?.Length ?? 0}");
-        TextPreviewResult result = _textPresenter.Render(
-            ready,
-            _layout.GetMaxTextContentSize(),
-            wrap,
-            AppSettings.Current.TextSize,
-            AppSettings.Current.TextLineNumbers,
-            _previewSession.ShouldFocusContent());
-        _reveal.MarkPhase(_previewSession.Generation, "text-render-scheduled", $"status={result.Status}");
-        _heroPresenter.StartLoad(ready);
-        _layout.ResizeForTextContent(result.Width, result.Height);
-        return result.Status;
-    }
-
-    private string ShowTablePreview(PreviewReady ready)
-    {
-        UpdatePreviewChrome(ready);
-        _panelController.ShowTable();
-        _rasterPresenter?.Clear();
-
-        TablePreviewResult result = _tablePresenter!.Render(ready, _layout.GetMaxTextContentSize());
-        _layout.ResizeForTextContent(result.Width, result.Height);
-        return result.Status;
-    }
-
-    private string ShowOfficeLayoutPreview(PreviewReady ready)
-    {
-        UpdatePreviewChrome(ready);
-        _panelController.ShowOffice();
-        _rasterPresenter?.Clear();
-
-        OfficePreviewResult result = _officePresenter!.Render(ready, _layout.GetMaxTextContentSize());
-        _layout.ResizeForTextContent(result.Width, result.Height);
-        return result.Status;
-    }
-
-    private string ShowMediaPreview(PreviewReady ready)
-    {
-        UpdatePreviewChrome(ready);
-        _panelController.ShowMedia();
-        _rasterPresenter?.Clear();
-
-        MediaPreviewResult result = _mediaPresenter.Render(ready, _layout.GetMaxContentSize(MaxImageWindowWidth, MaxImageWindowHeight));
-        _layout.ResizeWindowForContent(result.Width, result.Height, MaxImageWindowWidth, MaxImageWindowHeight);
-        return result.Status;
-    }
-
-    private string ShowListingPreview(PreviewReady ready)
-    {
-        UpdatePreviewChrome(ready);
-        _panelController.ShowListing();
-        _rasterPresenter?.Clear();
-
-        ListingPreviewResult result = _listingPresenter.Render(ready, _layout.GetMaxTextContentSize());
-        _heroPresenter.ShowListingFallback(ready);
-        _heroPresenter.StartLoad(ready);
-        _layout.ResizeForTextContent(result.Width, result.Height);
-        return result.Status;
-    }
 
     private void OnListingSortClick(object sender, RoutedEventArgs e)
         => _listingPresenter?.OnSortClick(sender);
@@ -929,7 +732,8 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget, IPrev
 
         _heroPresenter.Clear();
         _imageSidecarScheduler.Clear();
-        ResetPreviewChrome();
+        _chrome.Reset();
+        UpdateImageAnimationPlaybackButton();
     }
 
     private void OnImageZoomOutClick(object sender, RoutedEventArgs e) => _imageInput.Active?.ZoomBy(1.0 / 1.15);

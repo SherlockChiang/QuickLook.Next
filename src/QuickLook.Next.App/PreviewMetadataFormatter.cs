@@ -15,40 +15,21 @@ internal static class PreviewMetadataFormatter
         "ByteSizeTerabytesFormat",
     ];
 
-    public static string BuildMetaLine(PreviewReady ready, string? path, FileProbe? probe)
+    public static PreviewMetadata Build(PreviewReady ready, string? currentPath, FileProbe? probe)
     {
-        var parts = new List<string>();
+        string? path = currentPath ?? ready.MediaPath;
+        string title = PreviewMetadata.ResolveTitle(path, ready.Title, UiStrings.AppName);
         string dimensions = BuildDimensionsText(ready);
-        if (dimensions != UiStrings.EmptyValue)
-            parts.Add(dimensions);
         string size = FileSizeText(path, probe);
-        if (size != UiStrings.EmptyValue)
-            parts.Add(size);
-        string container = ExtractInfoLine(ready.TextContent, "Container");
-        if (!string.IsNullOrWhiteSpace(container))
-            parts.Add(container);
-        parts.Add(PreviewTypeTextFor(ready, path));
+        string kind = UiStrings.LocalizePreviewKind(ready.Kind);
+        string type = PreviewTypeTextFor(kind, path);
         string modified = ModifiedText(path, probe);
-        if (modified != UiStrings.EmptyValue)
-            parts.Add(UiStrings.Format(UiStrings.PreviewModifiedMetadataFormat, modified));
-        return string.Join("  |  ", parts);
+        return new PreviewMetadata(
+            title, kind, string.IsNullOrWhiteSpace(path) ? UiStrings.EmptyValue : path,
+            dimensions, size, type, modified, PreviewMetadata.ExtractContainer(ready.TextContent));
     }
 
-    public static string ExtractInfoLine(string? text, string label)
-    {
-        if (string.IsNullOrWhiteSpace(text))
-            return "";
-
-        string prefix = label + ":";
-        foreach (string line in text.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n'))
-        {
-            if (line.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
-                return line[prefix.Length..].Trim();
-        }
-        return "";
-    }
-
-    public static string BuildDimensionsText(PreviewReady ready)
+    private static string BuildDimensionsText(PreviewReady ready)
     {
         if (ready.Kind == "database")
             return UiStrings.EmptyValue;
@@ -65,19 +46,18 @@ internal static class PreviewMetadataFormatter
         return UiStrings.EmptyValue;
     }
 
-    public static string FormatPageCount(int pageCount)
+    private static string FormatPageCount(int pageCount)
         => UiStrings.Format(pageCount == 1 ? UiStrings.PageCountSingularFormat : UiStrings.PageCountFormat, pageCount);
 
-    public static string PreviewTypeTextFor(PreviewReady ready, string? path)
+    private static string PreviewTypeTextFor(string kind, string? path)
     {
         string ext = string.IsNullOrWhiteSpace(path)
             ? ""
             : Path.GetExtension(path).TrimStart('.').ToUpperInvariant();
-        string kind = UiStrings.LocalizePreviewKind(ready.Kind);
         return string.IsNullOrEmpty(ext) ? kind : $"{ext} {kind}";
     }
 
-    public static string FileSizeText(string? path, FileProbe? probe)
+    private static string FileSizeText(string? path, FileProbe? probe)
     {
         if (ProbeMatchesPath(probe, path) && !probe!.Kind.Equals("folder", StringComparison.OrdinalIgnoreCase))
             return FormatBytes(probe.Size);
@@ -108,7 +88,7 @@ internal static class PreviewMetadataFormatter
         return UiStrings.EmptyValue;
     }
 
-    public static bool ProbeMatchesPath(FileProbe? probe, string? path)
+    private static bool ProbeMatchesPath(FileProbe? probe, string? path)
         => probe is not null
            && !string.IsNullOrWhiteSpace(path)
            && string.Equals(probe.Path, path, StringComparison.OrdinalIgnoreCase);

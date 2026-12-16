@@ -12,22 +12,22 @@ internal sealed class PreviewWindowLayout(
     Window window, FrameworkElement root, FrameworkElement titleBar,
     PreviewWindowController controller, Func<bool> isVisible, Func<bool> isPending)
 {
-    private const double MaxTextWindowWidth = 1440;
-    private const double MaxTextWindowHeight = 1000;
-
-    public (double Width, double Height) GetMaxTextContentSize()
-        => GetMaxContentSize(MaxTextWindowWidth, MaxTextWindowHeight);
+    public (uint Width, uint Height) GetRasterDecodeTargetSize()
+        => PreviewWindowBounds.DecodeTarget(GetMaxContentSize(PreviewWindowBounds.Raster));
 
     public void ResizeForTextContent(double width, double height, bool raiseWindow = true)
-        => ResizeWindowForContent(width, height, MaxTextWindowWidth, MaxTextWindowHeight, raiseWindow);
+        => ResizeWindowForContent(width, height, PreviewWindowBounds.Text, raiseWindow);
+
+    public void ResizeForPreview(PreviewWindowBounds bounds, PreviewRenderResult result)
+        => ResizeWindowForContent(bounds.ContentWidth(result.Width), result.Height, bounds);
 
     public bool IsFullscreen { get; private set; }
     public bool IsTemporarilyHidden { get; private set; }
 
     public void EndTransition() => IsTemporarilyHidden = false;
 
-    public (double Width, double Height) GetMaxContentSize(double preferredMaxWidth, double preferredMaxHeight)
-        => PreviewWindowSizer.GetMaxContentSize(GetWindowId(), preferredMaxWidth, preferredMaxHeight, WindowDpiScale);
+    public (double Width, double Height) GetMaxContentSize(PreviewWindowBounds bounds)
+        => PreviewWindowSizer.GetMaxContentSize(GetWindowId(), bounds.MaxWidth, bounds.MaxHeight, WindowDpiScale);
 
     public double WindowDpiScale
         => PreviewWindowSizer.GetWindowScale(WinRT.Interop.WindowNative.GetWindowHandle(window), RasterizationScale);
@@ -41,11 +41,10 @@ internal sealed class PreviewWindowLayout(
         }
     }
 
-    public void ResizeWindowForContent(
+    private void ResizeWindowForContent(
         double contentWidth,
         double contentHeight,
-        double maxWidth,
-        double maxHeight,
+        PreviewWindowBounds bounds,
         bool raiseWindow = true)
     {
         if (IsFullscreen)
@@ -55,8 +54,8 @@ internal sealed class PreviewWindowLayout(
             GetWindowId(),
             contentWidth,
             contentHeight,
-            maxWidth,
-            maxHeight,
+            bounds.MaxWidth,
+            bounds.MaxHeight,
             WindowDpiScale);
         DiagLog.Write("App", $"window resize content={contentWidth:0}x{contentHeight:0}; target={size.Width}x{size.Height}; visible={isVisible()}; pending={isPending()}; raise={raiseWindow}");
         TemporarilyHideWindowForTransitionResize();
