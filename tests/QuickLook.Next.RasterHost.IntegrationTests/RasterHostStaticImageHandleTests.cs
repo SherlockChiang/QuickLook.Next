@@ -7,10 +7,11 @@ using System.Text.Json;
 using QuickLook.Next.Contracts;
 using QuickLook.Next.Core;
 using Xunit;
+using Xunit.Abstractions;
 
 namespace QuickLook.Next.RasterHost.IntegrationTests;
 
-public sealed class RasterHostStaticImageHandleTests
+public sealed class RasterHostStaticImageHandleTests(ITestOutputHelper output)
 {
     [Theory]
     [InlineData(false)]
@@ -308,6 +309,11 @@ public sealed class RasterHostStaticImageHandleTests
             int baselinePeakThreads = 0;
             int peakThreads = 0;
             int lastMeasuredThreads = 0;
+            // E26-04: separate maxima need not refer to the same cycle. Keep the original
+            // samples paired and defer formatting until after both windows are complete.
+            var samples = new List<(int Cycle, long Ms, int Handles, int Threads)>(
+                baselineWindowCycleCount + measuredCycleCount);
+            var elapsed = Stopwatch.StartNew();
             for (int cycle = 0; cycle <= warmupCycleCount + measuredCycleCount; cycle++)
             {
                 await File.WriteAllBytesAsync(physicalPath, image, timeout.Token);
@@ -358,12 +364,16 @@ public sealed class RasterHostStaticImageHandleTests
                 host.Refresh();
                 int handleCount = host.HandleCount;
                 int threadCount = host.Threads.Count;
-                if (cycle > warmupCycleCount - baselineWindowCycleCount && cycle <= warmupCycleCount)
+                if (cycle <= warmupCycleCount - baselineWindowCycleCount)
+                    continue;
+
+                samples.Add((cycle, elapsed.ElapsedMilliseconds, handleCount, threadCount));
+                if (cycle <= warmupCycleCount)
                 {
                     baselinePeakHandles = Math.Max(baselinePeakHandles, handleCount);
                     baselinePeakThreads = Math.Max(baselinePeakThreads, threadCount);
                 }
-                else if (cycle > warmupCycleCount)
+                else
                 {
                     peakHandles = Math.Max(peakHandles, handleCount);
                     lastMeasuredHandles = handleCount;
@@ -372,6 +382,9 @@ public sealed class RasterHostStaticImageHandleTests
                 }
             }
 
+            Assert.Equal(baselineWindowCycleCount + measuredCycleCount, samples.Count);
+            output.WriteLine($"E26-04 cycle@ms=handles/threads (baseline ends at {warmupCycleCount}): " +
+                string.Join(" ", samples.Select(s => $"{s.Cycle}@{s.Ms}={s.Handles}/{s.Threads}")));
             Assert.True(baselinePeakHandles > 0, "The warmup handle-count window was not sampled.");
             Assert.True(
                 peakHandles <= baselinePeakHandles + handleGrowthBudget,

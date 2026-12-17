@@ -186,6 +186,21 @@ interactive checks also passed: HDR/SDR display after the move, Explorer
 keeping focus during the drag, and content fit across displays with different
 DPI. No automated test covers display tracking yet.
 
+### 2026-12-17 paired RasterHost handle samples
+
+The repeated image HANDLE test now records the handle and thread counts from each
+cycle together, with elapsed milliseconds from the start of the loop. Separate
+maxima can fall in different cycles. Detailed test output includes 40 entries
+in the form `cycle@ms=handles/threads`. Cycles 57–64 form the baseline and 65–96
+form the measured window. The raw peak growth budget remains 12 handles. Thread
+counts do not adjust the budget or trigger a retry.
+
+Ten focused runs before instrumentation passed. With the paired samples, ten
+further runs with the test process tree restricted to four logical processors
+passed. Measured peak growth over the baseline ranged from 0 to 5 handles.
+Both runs with growth of 5 showed one additional thread at the handle peak.
+This sample did not reproduce the previous failures. E26-04 remains open.
+
 ## October external review: host lookup and FFI contracts
 
 ### Hero image FFI behavior
