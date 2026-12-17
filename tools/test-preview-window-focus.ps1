@@ -186,7 +186,8 @@ if ($mainWindow.Length -gt 0 -and $reveal.Length -gt 0 -and $trayShell.Length -g
     $navigation = Read-RequiredFile "src/QuickLook.Next.App/PreviewNavigationWorkflow.cs"
     Require-Pattern $mainWindow 'appWindow\.Closing\s*\+=\s*[^{}]*\{[^{}]*args\.Cancel = true;\s*_ = _navigation\.CloseAsync\(\);' `
         "Closing the preview window must dismiss the current session through navigation."
-    Require-Pattern $navigation 'Task CloseAsync\(\)\s*\{\s*_switchDebouncer\.Cancel\(\);\s*target\.CancelFrameCallbacks\(\);\s*ToggleGuard\.Clear\(\);\s*return coordinator\.ClosePreviewAsync\(target\.ResetPreview, target\.HidePreviewWindow\);' `
+    Require-Pattern $navigation 'Task CloseAsync\(\) => CloseCoreAsync\(stopping: false\);[\s\S]{0,400}Task CloseCoreAsync\(bool stopping\)[\s\S]{0,220}_switchDebouncer\.Cancel\(\);[\s\S]{0,600}_ = CompleteCloseAsync\(completion\);' "Dismissal must cancel pending switches before sharing the close operation."
+    Require-Pattern $navigation 'Task CompleteCloseAsync\([^)]*\)[\s\S]{0,100}target\.CancelFrameCallbacks\(\); \}\s*finally\s*\{\s*ToggleGuard\.Clear\(\);\s*await coordinator\.ClosePreviewAsync\(Reset, Hide\);[\s\S]{0,260}void Reset\(\)[\s\S]{0,100}target\.ResetPreview\(\);[\s\S]{0,100}void Hide\(\)\s*\{\s*if \(!_stopped\) target\.HidePreviewWindow\(\);' `
         "Closing a preview must cancel switches and rendering callbacks before resetting and hiding."
     Require-Pattern $mainWindow 'void IPreviewNavigationTarget\.HidePreviewWindow\(\)\s*\{\s*_previewDisplayTracker\.Stop\(\);\s*_reveal\.HideWindow\(\);' `
         "Hiding a preview must stop display tracking first."

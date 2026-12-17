@@ -58,7 +58,18 @@ internal sealed class PreviewCoordinator
         using var trace = DiagLog.TraceScope("App", $"preview path source={source} gen={session.Generation} path={path}", 250);
         try
         {
-            target.ShowLoading(path);
+            try
+            {
+                target.ShowLoading(path);
+            }
+            catch
+            {
+                // Loading resets the previous presenters before starting a new request.
+                if (Session.IsCurrent(session))
+                    await CloseCurrentAsync();
+                throw;
+            }
+            if (!Session.IsCurrent(session)) return;
             Task close = CloseCurrentAsync();
             Task<CloudFileAvailability> check = Task.Run(() => CloudFileStatus.GetAvailability(path), session.Token);
             await Task.WhenAll(close, check);
@@ -170,15 +181,25 @@ internal sealed class PreviewCoordinator
     public async Task ClosePreviewAsync(Action reset, Action hide)
     {
         Timing?.Cancel("closed");
-        Session.BeginClose();
-        reset();
-        Task closing = CloseCurrentAsync();
-        Session.Clear();
-        Session.CancelOperation();
-        CurrentProbe = null;
-        Availability = CloudFileAvailability.Local;
-        hide();
-        await closing;
+        var closingSession = Session.BeginClose();
+        try
+        {
+            reset();
+        }
+        finally
+        {
+            // A synchronous UI callback may already have opened a replacement.
+            if (Session.IsCurrent(closingSession))
+            {
+                Task closing = CloseCurrentAsync();
+                Session.Clear();
+                Session.CancelOperation();
+                CurrentProbe = null;
+                Availability = CloudFileAvailability.Local;
+                try { hide(); }
+                finally { await closing; }
+            }
+        }
     }
 
     public void AdoptArchiveEntry(IDisposable entry)

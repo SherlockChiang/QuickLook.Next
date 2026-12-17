@@ -16,6 +16,7 @@ namespace QuickLook.Next.App;
 
 public sealed partial class MainWindow : Window, IPreviewNavigationTarget
 {
+    private readonly PreviewCleanup _reset;
     private readonly PreviewContentView _contentView;
     private readonly PreviewChromePresenter _chrome;
     private readonly PreviewNavigationWorkflow _navigation;
@@ -27,20 +28,17 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
     private readonly NativeBridge _native = new();
     private readonly PreviewContentLoader _contentLoader;
     private readonly PreviewInputPreparer _inputs;
-    private readonly FolderListingCache _folderListingCache;
     private readonly PreviewWindowController _windowController;
     private readonly PreviewDisplayTracker _previewDisplayTracker;
     private readonly TitleBarInsetController _titleBarInsetController;
     private readonly TextPreviewPresenter _textPresenter;
-    private readonly TablePreviewPresenter _tablePresenter;
     private readonly ListingPreviewPresenter _listingPresenter;
-    private readonly OfficePreviewPresenter _officePresenter;
     private readonly RasterPreviewPresenter _rasterPresenter;
     private readonly AnimatedImagePreviewPresenter _animatedImagePresenter;
     private readonly ImageWaveformPresenter _imageWaveformPresenter;
     private readonly PreviewInfoRailPresenter _infoRail;
-    private ImageSidecarController? _imageSidecarController;
-    private ExifPreviewPresenter? _exifPresenter;
+    private readonly ImageSidecarController _imageSidecarController;
+    private readonly ExifPreviewPresenter _exifPresenter;
     private readonly PdfPreviewPresenter _pdfPresenter;
     private readonly MediaPreviewPresenter _mediaPresenter;
     private Compositor? _compositor;
@@ -55,16 +53,14 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
     private bool _currentPreviewWasCloudPlaceholder => _previewCoordinator.MayRequireHydration;
     private readonly PreviewPanelController _panelController;
     private bool _isStarted;
+    private readonly PreviewShutdown _shutdown;
     private readonly PreviewSearchController _search;
-    private readonly PreviewHeroPresenter _heroPresenter;
-    private readonly ImageSidecarScheduler _imageSidecarScheduler;
     private readonly PreviewWindowLayout _layout;
     private readonly PreviewImageInput _imageInput;
     private readonly PreviewDialogs _dialogs;
     private readonly PreviewFileActions _files;
     private readonly PreviewErrorController _errors;
     private readonly PreviewAppearanceController _appearance;
-    private readonly PreviewChildResourceLoader _childResources;
     private readonly PreviewRevealView _revealView;
     private readonly PreviewRevealController _reveal;
     private readonly PreviewKeyboardRouter _keyboard;
@@ -99,25 +95,7 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
         _dialogs = new PreviewDialogs(RootGrid);
         ConfigureControlLabels();
         var thumbnailScheduler = new NativeThumbnailScheduler(_native);
-        _heroPresenter = new PreviewHeroPresenter(
-            DispatcherQueue,
-            _previewSession,
-            thumbnailScheduler,
-            () => _currentPreviewWasCloudPlaceholder,
-            () => _hosts.EnsureParserStartedAsync(),
-            () => _hosts.Parser,
-            ListingPanel,
-            ListingHeroFrame,
-            ListingHeroImage,
-            ListingFolderHeroIcon,
-            ListingArchiveHeroIcon,
-            TextPreviewContainer,
-            TextHeroPanel,
-            TextHeroFrame,
-            TextHeroImage,
-            TextHeroTitle,
-            TextHeroSubtitle);
-        _folderListingCache = new FolderListingCache(_native.TryPreviewFolderListing);
+        var folderCache = new FolderListingCache(_native.TryPreviewFolderListing);
         _panelController = CreatePreviewPanelController();
         _infoRail = CreatePreviewInfoRailPresenter();
 
@@ -129,27 +107,19 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
             _layout,
             DispatcherQueue,
             () => AppSettings.Current.Animation,
-            () =>
-            {
-                _tablePresenter?.RefreshPalette();
-                _officePresenter?.RefreshPalette();
-                _textPresenter?.RefreshPalette();
-            },
+            () => _contentView?.RefreshPalette(),
             () =>
             {
                 _trayShell?.ApplyWindowIcon();
                 _trayShell?.RefreshTrayIcon();
             });
-        _childResources = new PreviewChildResourceLoader(
+        var childResources = new PreviewChildResourceLoader(
             _previewCoordinator, thumbnailScheduler, _hosts.EnsureParserStartedAsync,
             () => _hosts.Parser, _navigation.OpenWindowAsync);
         _previewDisplayTracker = new PreviewDisplayTracker(
             DispatcherQueue, _layout.GetAppWindow, () => _layout.IsFullscreen, OnPreviewDisplayChanged);
 
         _textPresenter = CreateTextPreviewPresenter();
-        _tablePresenter = CreateTablePreviewPresenter();
-        _officePresenter = CreateOfficePreviewPresenter();
-
         _rasterPresenter = new RasterPreviewPresenter(PreviewRoot, RasterFallbackImage, ImageZoomText);
         _imageRefresh = new ImageRefreshController(
             _previewSession, _lifetimeCts.Token, () => _hosts.Raster,
@@ -168,20 +138,13 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
         _imageInput = new PreviewImageInput(
             RootGrid, PreviewContentHost, PreviewRoot, AnimatedImagePreviewRoot, ImageFilmstrip, ImageFilmstripList,
             _rasterPresenter, _animatedImagePresenter, _layout);
-        _imageSidecarScheduler = new ImageSidecarScheduler(
-            DispatcherQueue,
-            _previewSession,
-            () => _currentPreviewWasCloudPlaceholder,
-            () => _hosts.Raster,
-            () => _imageSidecarController,
-            () => _exifPresenter);
         _imageSidecarController = new ImageSidecarController(
             ImageFilmstripList,
             ImageFilmstrip,
             DispatcherQueue,
-            _folderListingCache.Get,
+            folderCache.Get,
             ShellNavigationController.IsImagePath,
-            _imageSidecarScheduler.IsFilmstripLoadCurrent,
+            _previewSession.IsCurrentContent,
             (path, size, token) => thumbnailScheduler.LoadAsync(path, size, NativeThumbnailPriority.Background, cacheOnly: true, token),
             PreviewHeroPresenter.CreateBitmapSource);
         _files = new PreviewFileActions(
@@ -193,7 +156,7 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
                 StatusBar.Visibility = Visibility.Visible;
             });
         _shellNavigation = new ShellNavigationController(
-            _previewCoordinator, _native, _folderListingCache.Get, _imageSidecarController,
+            _previewCoordinator, _native, folderCache.Get, _imageSidecarController,
             () => WinRT.Interop.WindowNative.GetWindowHandle(this),
             path => _navigation.OpenWindowAsync(path));
         _exifPresenter = CreateExifPreviewPresenter();
@@ -208,7 +171,7 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
             new(PdfSearchBar, PdfSearchBox, PdfSearchCountText, PdfSearchPreviousButton, PdfSearchNextButton),
             PdfSearchProgressRing, PdfSearchStatusText, PdfCopyPageTextButton);
         _mediaPresenter = new MediaPreviewPresenter(MediaPreviewElement);
-        _listingPresenter = CreateListingPreviewPresenter();
+        _listingPresenter = CreateListingPreviewPresenter(folderCache, childResources);
 
         _reveal = new PreviewRevealController(
             _previewCoordinator, _native, _windowController, _layout,
@@ -219,7 +182,7 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
             new(PreviewTitleText, PreviewMetaText, PreviewKindPillText, StatusText),
             new(PreviewDimensionsText, PreviewSizeText, PreviewTypeText, PreviewModifiedText, PreviewPathText),
             ImageZoomText);
-        _contentView = CreateContentView();
+        _contentView = CreateContentView(thumbnailScheduler, childResources);
         _cloudPreview = new CloudPreviewController(
             _previewSession, _dialogs.ConfirmCloudHydrationAsync,
             () => _reveal?.Reveal(activate: false, finalContent: false),
@@ -229,6 +192,10 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
             _previewSession, _hosts.GetCloudThumbnailAsync, AttachCloudThumbnail, RevealCloudThumbnail);
         _errorPresenter = new PreviewErrorPresenter(
             _errors, _contentView.ShowError, ErrorText, ErrorActionsPanel, ErrorRetryButton, ErrorOpenFileButton);
+        _reset = new PreviewCleanup(
+            _imageRefresh.Clear, _cloudPreview.ResetCloudProgressUi,
+            _search.ResetTextSearchUi, _search.ResetPdfSearchUi, _contentView.Reset,
+            UpdateImageAnimationPlaybackButton);
         _keyboard = new PreviewKeyboardRouter(
             _dialogs,
             _search,
@@ -241,6 +208,10 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
                 _currentProbe?.Kind,
                 ShellNavigationController.IsImagePath(_previewSession.ActivePath)),
             _pdfPresenter, _listingPresenter, _navigation.QueueCloseIntent, ListingPanel);
+        _shutdown = new PreviewShutdown(_lifetimeCts, _navigation.StopAsync, new PreviewCleanup(
+            _previewDisplayTracker.Stop, _hdrDisplayCapability.Dispose,
+            () => _uiWatchdog?.Dispose(), () => _trayShell?.RemoveTrayIcon(),
+            () => _previewKeyboardHook?.Dispose(), _native.Stop, _hosts.Stop));
         _trayShell = new PreviewTrayShellController(
             RootGrid,
             () => WinRT.Interop.WindowNative.GetWindowHandle(this),
@@ -250,8 +221,7 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
             () => _reveal.IsVisible,
             () => _reveal.ShowWindow(activate: true),
             message => StatusText.Text = message,
-            _previewDisplayTracker.Stop,
-            StopPreviewServices,
+            _shutdown.StopAsync,
             ApplyPreviewSettings,
             _navigation.Post);
 
@@ -266,16 +236,41 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
         _listingPresenter.UpdateSortHeaders();
     }
 
-    private PreviewContentView CreateContentView()
+    private PreviewContentView CreateContentView(
+        NativeThumbnailScheduler thumbnailScheduler, PreviewChildResourceLoader childResources)
     {
         var documents = new PreviewDocumentRenderer(
-            _previewSession, _reveal, _pdfPresenter, _textPresenter, _tablePresenter, _officePresenter,
-            _listingPresenter, _heroPresenter, _mediaPresenter);
+            _previewSession, _reveal, _pdfPresenter, _textPresenter,
+            CreateTablePreviewPresenter(), CreateOfficePreviewPresenter(childResources),
+            _listingPresenter, CreateHeroPresenter(thumbnailScheduler), _mediaPresenter);
+        var sidecars = new ImageSidecarScheduler(
+            DispatcherQueue, _previewSession, () => _currentPreviewWasCloudPlaceholder,
+            _hosts.Raster, _imageSidecarController, _exifPresenter);
         var images = new PreviewImageRenderer(
             _previewSession, DispatcherQueue, _rasterPresenter, _animatedImagePresenter, _imageWaveformPresenter,
-            _imageRefresh, _imageSidecarScheduler, UpdateImageAnimationPlaybackButton);
+            _imageRefresh, sidecars, UpdateImageAnimationPlaybackButton);
         return new PreviewContentView(_chrome, _panelController, _layout, _reveal, documents, images);
     }
+
+    private PreviewHeroPresenter CreateHeroPresenter(NativeThumbnailScheduler thumbnailScheduler)
+        => new PreviewHeroPresenter(
+            DispatcherQueue,
+            _previewSession,
+            thumbnailScheduler,
+            () => _currentPreviewWasCloudPlaceholder,
+            () => _hosts.EnsureParserStartedAsync(),
+            () => _hosts.Parser,
+            ListingPanel,
+            ListingHeroFrame,
+            ListingHeroImage,
+            ListingFolderHeroIcon,
+            ListingArchiveHeroIcon,
+            TextPreviewContainer,
+            TextHeroPanel,
+            TextHeroFrame,
+            TextHeroImage,
+            TextHeroTitle,
+            TextHeroSubtitle);
 
     private void ConfigureControlLabels()
     {
@@ -354,14 +349,14 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
             () => RootGrid.ActualTheme,
             _appearance.GetHighContrastPalette);
 
-    private OfficePreviewPresenter CreateOfficePreviewPresenter()
+    private OfficePreviewPresenter CreateOfficePreviewPresenter(PreviewChildResourceLoader childResources)
         => new OfficePreviewPresenter(
             OfficeScrollViewer,
             OfficePagesPanel,
             OfficeCoveragePanel,
             OfficeCoverageText,
             _appearance.GetHighContrastPalette,
-            _childResources.LoadOfficeLayoutImageAsync);
+            childResources.LoadOfficeLayoutImageAsync);
 
     private ExifPreviewPresenter CreateExifPreviewPresenter()
         => new ExifPreviewPresenter(
@@ -387,7 +382,7 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
             () => _compositor,
             () => _hosts.Raster);
 
-    private ListingPreviewPresenter CreateListingPreviewPresenter()
+    private ListingPreviewPresenter CreateListingPreviewPresenter(FolderListingCache folderCache, PreviewChildResourceLoader childResources)
         => new ListingPreviewPresenter(
             ListingTitle,
             ListingSummary,
@@ -398,12 +393,12 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
             ListingModifiedHeader,
             ListingTypeHeader,
             ListingSizeHeader,
-            _folderListingCache.Get,
+            folderCache.Get,
             () => _previewSession.Generation,
             () => _previewSession.Token,
             generation => _previewSession.IsCurrent(generation, _previewSession.Token),
-            _childResources.PreviewListingItemAsync,
-            _childResources.LoadListingIconAsync);
+            childResources.PreviewListingItemAsync,
+            childResources.LoadListingIconAsync);
 
     private void AttachPreviewEvents()
     {
@@ -478,23 +473,7 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
             }
             RefreshHdrDisplayCapability();
         };
-        Closed += (_, _) =>
-        {
-            _previewDisplayTracker.Stop();
-            _imageRefresh.Clear();
-            _hdrDisplayCapability.Dispose();
-            _lifetimeCts.Cancel();
-            _uiWatchdog?.Dispose();
-            _trayShell.RemoveTrayIcon();
-            StopPreviewServices();
-        };
-    }
-
-    private void StopPreviewServices()
-    {
-        _previewKeyboardHook?.Dispose();
-        _native.Stop();
-        _hosts.Stop();
+        Closed += async (_, _) => await _shutdown.StopAsync();
     }
 
     private void ApplyPreviewSettings()
@@ -510,7 +489,7 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
 
     public async Task StartBackgroundAsync()
     {
-        if (_isStarted) return;
+        if (_isStarted || _lifetimeCts.IsCancellationRequested) return;
         _isStarted = true;
 
         DiagLog.Write("App", $"background start; pid={Environment.ProcessId}");
@@ -707,33 +686,8 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
 
     private void ResetPreview()
     {
-        _imageRefresh.Clear();
         DiagLog.Write("App", $"preview reset; visible={_reveal.IsVisible}; request={_previewSession.CurrentRequestId}");
-        _cloudPreview.ResetCloudProgressUi();
-        _search.ResetTextSearchUi();
-        _search.ResetPdfSearchUi();
-        _rasterPresenter?.Clear();
-        _animatedImagePresenter?.Clear();
-        _imageWaveformPresenter?.Clear();
-        _mediaPresenter?.Clear();
-        _pdfPresenter?.Clear();
-        _textPresenter.Clear();
-        _tablePresenter?.Clear();
-        _officePresenter?.Clear();
-        _listingPresenter?.Reset();
-        _panelController.ResetPreviewState();
-
-        if (!_reveal.IsRevealPending)
-        {
-            LoadingRing.IsActive = false;
-            LoadingRing.Visibility = Visibility.Collapsed;
-            PreviewContentHost.Opacity = 1;
-        }
-
-        _heroPresenter.Clear();
-        _imageSidecarScheduler.Clear();
-        _chrome.Reset();
-        UpdateImageAnimationPlaybackButton();
+        _reset.Run();
     }
 
     private void OnImageZoomOutClick(object sender, RoutedEventArgs e) => _imageInput.Active?.ZoomBy(1.0 / 1.15);
@@ -792,7 +746,7 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
         => _infoRail.Select(PreviewInfoRailTab.More);
 
     private void OnOpenExifLocationInMapsClick(object sender, RoutedEventArgs e)
-        => _exifPresenter?.OpenLocationInGoogleMaps();
+        => _exifPresenter.OpenLocationInGoogleMaps();
 
     private void OnPdfSearchTextChanged(object sender, TextChangedEventArgs e)
         => _search.OnPdfSearchTextChanged();

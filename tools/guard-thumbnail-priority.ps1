@@ -58,13 +58,13 @@ if (Test-Path $mainWindowPath) {
     if ($mainWindowText -notmatch 'NativeThumbnailPriority\.Background, cacheOnly: true') {
         Add-Failure "Automatic filmstrip thumbnails must use the Shell cache only"
     }
-    if ($mainWindowText -notmatch 'new\s+ListingPreviewPresenter\([\s\S]{0,600}_childResources\.LoadListingIconAsync\)' -or
+    if ($mainWindowText -notmatch 'new\s+ListingPreviewPresenter\([\s\S]{0,600}childResources\.LoadListingIconAsync\)' -or
         $childLoaderText -notmatch '(?s)LoadAsync\(\s*path,\s*32,\s*NativeThumbnailPriority\.Foreground,\s*cacheOnly:\s*true') {
         Add-Failure "Automatic listing thumbnails must use the Shell cache only"
     }
     $heroPresenterText = if (Test-Path $heroPresenterPath) { Get-Content -LiteralPath $heroPresenterPath -Raw } else { "" }
     $heroPolicyText = if (Test-Path $heroPolicyPath) { Get-Content -LiteralPath $heroPolicyPath -Raw } else { "" }
-    if ($mainWindowText -notmatch '_heroPresenter\s*=\s*new\s+PreviewHeroPresenter\([\s\S]{0,200}thumbnailScheduler' -or
+    if ($mainWindowText -notmatch 'CreateHeroPresenter\(thumbnailScheduler\),[\s\S]{0,800}CreateHeroPresenter\(NativeThumbnailScheduler thumbnailScheduler\)\s*=> new PreviewHeroPresenter\([\s\S]{0,200}thumbnailScheduler' -or
         $heroPresenterText -match '_native\.TryGetThumbnail\(' -or
         $heroPresenterText -notmatch 'case\s+PreviewHeroKind\.Package:[\s\S]{0,600}NativeThumbnailPriority\.Foreground,\s*cacheOnly:\s*false' -or
         $heroPresenterText -notmatch 'case\s+PreviewHeroKind\.Executable:\s*case\s+PreviewHeroKind\.Certificate:[\s\S]{0,200}NativeThumbnailPriority\.Foreground,\s*cacheOnly:\s*false' -or

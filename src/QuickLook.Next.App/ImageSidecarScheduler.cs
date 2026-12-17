@@ -9,9 +9,9 @@ internal sealed class ImageSidecarScheduler(
     DispatcherQueue dispatcherQueue,
     PreviewSession session,
     Func<bool> isCloudOrigin,
-    Func<RasterHostSupervisor?> getSupervisor,
-    Func<ImageSidecarController?> getSidecars,
-    Func<ExifPreviewPresenter?> getExifPresenter)
+    RasterHostSupervisor supervisor,
+    ImageSidecarController sidecars,
+    ExifPreviewPresenter exif)
 {
     public const int LoadDelayMs = 180;
 
@@ -38,14 +38,9 @@ internal sealed class ImageSidecarScheduler(
         });
     }
 
-    public void Clear()
-    {
-        getSidecars()?.Clear();
-        getExifPresenter()?.Reset();
-    }
+    private readonly PreviewCleanup _cleanup = new(sidecars.Clear, exif.Reset);
 
-    public bool IsFilmstripLoadCurrent(string path, int generation, CancellationToken token)
-        => session.IsCurrent(generation, token) && session.IsCurrentPath(path);
+    public void Clear() => _cleanup.Run();
 
     private void StartFilmstripLoad(string imagePath, int generation, CancellationToken token)
     {
@@ -55,7 +50,7 @@ internal sealed class ImageSidecarScheduler(
             return;
         }
 
-        _ = getSidecars()?.LoadFilmstripAsync(imagePath, generation, token);
+        _ = sidecars.LoadFilmstripAsync(imagePath, generation, token);
     }
 
     private async Task StartSidecarLoadsAfterDelayAsync(string path, int generation, CancellationToken token)
@@ -96,7 +91,7 @@ internal sealed class ImageSidecarScheduler(
                 "App",
                 $"HANDLE image metadata load gen={generation}; request={previewRequestId}; path={path}",
                 250);
-            ImageMetadata? metadata = await getSupervisor()!.GetImageMetadataAsync(
+            ImageMetadata? metadata = await supervisor.GetImageMetadataAsync(
                 previewRequestId,
                 token);
             if (metadata is null
@@ -107,7 +102,7 @@ internal sealed class ImageSidecarScheduler(
             {
                 if (!session.IsCurrent(generation, token) || !session.IsCurrentPath(path))
                     return;
-                getExifPresenter()?.Render(metadata);
+                exif.Render(metadata);
             });
         }
         catch (OperationCanceledException)

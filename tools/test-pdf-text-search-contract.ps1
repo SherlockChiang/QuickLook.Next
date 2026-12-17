@@ -41,7 +41,7 @@ Require-Pattern $mainWindow 'new\(PdfSearchBar, PdfSearchBox, PdfSearchCountText
     "Pdf search must bind its own bar, query, count and navigation controls."
 Require-Pattern $bar 'void Open\(\)\s*\{\s*root\.Visibility = Visibility\.Visible;\s*queryBox\.Focus\(FocusState\.Programmatic\);\s*queryBox\.SelectAll\(\);' `
     "Opening search must show the search row and focus its query box."
-Require-Pattern $mainWindow 'public MainWindow\(\)\s*\{(?:(?!AttachPreviewEvents\(\);)[\s\S])*?_search = new PreviewSearchController\([^;]*_pdfPresenter,[^;]*\);[\s\S]*?_contentView = CreateContentView\(\);[\s\S]*?AttachPreviewEvents\(\);' `
+Require-Pattern $mainWindow 'public MainWindow\(\)\s*\{(?:(?!AttachPreviewEvents\(\);)[\s\S])*?_search = new PreviewSearchController\([^;]*_pdfPresenter,[^;]*\);[\s\S]*?_contentView = CreateContentView\(thumbnailScheduler, childResources\);[\s\S]*?AttachPreviewEvents\(\);' `
     "MainWindow must attach search after creating its presenters."
 Require-Pattern $mainWindow 'void AttachPreviewEvents\(\)\s*\{[^{}]*_search\.Attach\(\);' `
     "Preview initialization must attach the shared search controller."
@@ -84,7 +84,7 @@ if ($mainWindow.Length -gt 0 -and $keyboardRouter.Length -gt 0 -and $keyboardPol
             "PDF page-text copy must forward to PreviewSearchController."),
         @('IPreviewOpenTarget\.Present\([\s\S]{0,220}=> _presentation\.Present\(_contentView, session, input, ready, decision, _hosts\.ExtractAnimationAsync\)',
             "MainWindow must delegate preview preparation and reveal to the presentation controller."),
-        @('_contentView = CreateContentView\(\);[\s\S]*?new PreviewDocumentRenderer\(\s*_previewSession, _reveal, _pdfPresenter,[\s\S]{0,420}new PreviewContentView\([^;]*documents, images\)',
+        @('_contentView = CreateContentView\(thumbnailScheduler, childResources\);[\s\S]*?new PreviewDocumentRenderer\(\s*_previewSession, _reveal, _pdfPresenter,[\s\S]{0,250}var sidecars = new ImageSidecarScheduler\([\s\S]{0,420}new PreviewContentView\([^;]*documents, images\)',
             "The content view must dispatch document rendering through the configured PDF presenter.")
     )
     foreach ($requirement in $mainWindowRequirements) {

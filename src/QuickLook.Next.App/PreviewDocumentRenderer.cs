@@ -13,6 +13,18 @@ internal sealed class PreviewDocumentRenderer(
     PreviewHeroPresenter hero,
     MediaPreviewPresenter media)
 {
+    private readonly PreviewCleanup _cleanup = new(
+        media.Clear, pdf.Clear, text.Clear, table.Clear, office.Clear, listing.Reset, hero.Clear);
+
+    public void Clear() => _cleanup.Run();
+
+    public void RefreshPalette()
+    {
+        table.RefreshPalette();
+        office.RefreshPalette();
+        text.RefreshPalette();
+    }
+
     public PreviewRenderResult Render(PreviewRenderer renderer, PreviewReady ready, (double Width, double Height) maxContent)
         => renderer switch
         {

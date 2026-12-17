@@ -74,6 +74,10 @@
              Link="AppModel\PreviewMetadata.cs" />
     <Compile Include="..\..\src\QuickLook.Next.App\PreviewWindowBounds.cs"
              Link="AppModel\PreviewWindowBounds.cs" />
+    <Compile Include="..\..\src\QuickLook.Next.App\PreviewShutdown.cs"
+             Link="AppModel\PreviewShutdown.cs" />
+    <Compile Include="..\..\src\QuickLook.Next.App\PreviewCleanup.cs"
+             Link="AppModel\PreviewCleanup.cs" />
     <Compile Include="..\..\src\QuickLook.Next.App\PreviewPresentationController.cs"
              Link="AppModel\PreviewPresentationController.cs" />
     <Compile Include="..\..\src\QuickLook.Next.App\PreviewSession.cs"

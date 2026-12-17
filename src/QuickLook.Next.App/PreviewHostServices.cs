@@ -114,11 +114,7 @@ internal sealed class PreviewHostServices(
     }
 
     public void Stop()
-    {
-        Raster.Stop();
-        _parser?.Stop();
-        _shellBroker?.Stop();
-    }
+        => new PreviewCleanup(Raster.Stop, () => _parser?.Stop(), () => _shellBroker?.Stop()).Run();
 
     private static string Resolve(PreviewHostKind kind)
         => HostExecutablePath.Resolve(kind, AppContext.BaseDirectory);

@@ -13,11 +13,11 @@ internal sealed class PreviewTrayShellController(
     Func<bool> isPreviewVisible,
     Action showPreview,
     Action<string> setStatus,
-    Action stopDisplayTracker,
-    Action stopPreviewServices,
+    Func<Task> stopPreviewServicesAsync,
     Action applyPreviewSettings,
     Action<NativeIntent> onNativeIntent)
 {
+    private bool _exiting;
     private TrayIconManager? _trayIcon;
     private SettingsWindow? _settingsWindow;
 
@@ -93,12 +93,13 @@ internal sealed class PreviewTrayShellController(
     public void RefreshTrayIcon()
         => _trayIcon?.Refresh();
 
-    public void ExitApp()
+    public async void ExitApp()
     {
-        stopDisplayTracker();
-        RemoveTrayIcon();
-        _settingsWindow?.Close();
-        stopPreviewServices();
+        if (_exiting) return;
+        _exiting = true;
+        try { _settingsWindow?.Close(); }
+        catch (Exception ex) { DiagLog.Write("App", "settings close failed: " + ex); }
+        await stopPreviewServicesAsync();
         try { Application.Current.Exit(); }
         catch (Exception ex) { DiagLog.Write("App", "graceful exit failed: " + ex); }
     }

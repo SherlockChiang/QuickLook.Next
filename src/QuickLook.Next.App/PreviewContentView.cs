@@ -12,6 +12,13 @@ internal sealed class PreviewContentView(
     PreviewDocumentRenderer documents,
     PreviewImageRenderer images) : IPreviewPresentationView
 {
+    private readonly PreviewCleanup _cleanup = new(
+        images.Clear, documents.Clear, panels.ResetPreviewState, chrome.Reset);
+
+    public void Reset() => _cleanup.Run();
+
+    public void RefreshPalette() => documents.RefreshPalette();
+
     public void Reveal(bool activate) => reveal.Reveal(activate);
 
     public void Render(PreviewRenderer renderer, PreviewReady ready)

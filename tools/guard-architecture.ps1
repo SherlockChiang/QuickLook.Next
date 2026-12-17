@@ -2633,7 +2633,7 @@ if (Test-Path $mainWindowPath) {
     $listingPreviewMethod = [regex]::Match(
         $childWorkflowText,
         'public\s+static\s+async\s+Task\s+OpenListingItemAsync<THandoff>\([\s\S]*\z').Value
-    if ($mainWindowText -notmatch 'new\s+ListingPreviewPresenter\([\s\S]{0,600}_childResources\.PreviewListingItemAsync' -or
+    if ($mainWindowText -notmatch 'new\s+ListingPreviewPresenter\([\s\S]{0,600}childResources\.PreviewListingItemAsync' -or
         $listingPreviewMethod -notmatch 'int\s+generation\s*=\s*session\.Generation' -or
         $listingPreviewMethod -notmatch 'CancellationToken\s+token\s*=\s*session\.Token' -or
         ([regex]::Matches($listingPreviewMethod, 'session\.IsCurrent\(generation,\s*token\)')).Count -lt 3 -or
@@ -2641,7 +2641,7 @@ if (Test-Path $mainWindowPath) {
         $childLoaderText -notmatch 'ReleaseArchiveEntryAsync\(handoff\)') {
         Add-Failure "Archive listing clicks must retain their generation/token and release stale handoffs"
     }
-    if ($mainWindowText -notmatch 'new\s+OfficePreviewPresenter\([\s\S]{0,500}_childResources\.LoadOfficeLayoutImageAsync\)' -or
+    if ($mainWindowText -notmatch 'new\s+OfficePreviewPresenter\([\s\S]{0,500}childResources\.LoadOfficeLayoutImageAsync\)' -or
         $childWorkflowText -notmatch 'LoadOfficeImageAsync<TResult>\([\s\S]*session\.IsCurrentRequest\(parentPreviewRequestId\)' -or
         $childLoaderText -notmatch 'LoadOfficeLayoutImageAsync\([\s\S]*PreviewChildResourceWorkflow\.LoadOfficeImageAsync\([\s\S]*ExtractOfficeImageAsync\(') {
         Add-Failure "MainWindow must bind lazy Office layout images to the current retained ParserHost preview"
@@ -2652,7 +2652,8 @@ if (Test-Path $mainWindowPath) {
     $contentViewText = Get-Content -LiteralPath (Join-Path $Root "src/QuickLook.Next.App/PreviewContentView.cs") -Raw
     $chromeText = Get-Content -LiteralPath (Join-Path $Root "src/QuickLook.Next.App/PreviewChromePresenter.cs") -Raw
     $metadataSources = $mainWindowText + $imageRendererText + $contentViewText + $chromeText
-    if ($mainWindowText -notmatch 'new PreviewImageRenderer\([\s\S]{0,220}_imageSidecarScheduler,' -or
+    if ($mainWindowText -notmatch 'var sidecars = new ImageSidecarScheduler\([\s\S]{0,180}_hosts\.Raster, _imageSidecarController, _exifPresenter\);' -or
+        $mainWindowText -notmatch 'new PreviewImageRenderer\([\s\S]{0,220}_imageRefresh, sidecars,' -or
         $contentViewText -notmatch 'layout\.ResizeForPreview\(bounds, result\);\s*if \(raster\)\s*images\.ScheduleAfterResize\(ready\)' -or
         $imageRendererText -notmatch 'ScheduleAfterResize\([\s\S]{0,600}sidecars\.Schedule\(ready\)' -or
         $imageRendererText -notmatch 'dispatcher\.TryEnqueue\([\s\S]{0,100}!session\.IsCurrent\(generation, token\) \|\| !session\.IsCurrentRequest\(ready\.RequestId\)\)\s*return;\s*raster\.UpdateLayout\(\)' -or
@@ -2958,7 +2959,8 @@ if (-not (Test-Path -LiteralPath $shellProtocolPath)) {
 $mainWindowShellPath = Join-Path $Root "src/QuickLook.Next.App/MainWindow.xaml.cs"
 if (Test-Path $mainWindowShellPath) {
     $previewSessionState = Get-Content -LiteralPath (Join-Path $Root "src/QuickLook.Next.App/PreviewSession.cs") -Raw
-    if ($previewSessionState -notmatch 'IsCurrentContent\(PreviewSessionSnapshot snapshot\)\s*=> PendingPath is null && IsCurrent\(snapshot\) && IsCurrentPath\(snapshot\.Path\)') {
+    if ($previewSessionState -notmatch 'IsCurrentContent\(PreviewSessionSnapshot snapshot\)\s*=> IsCurrentContent\(snapshot\.Path, snapshot\.Generation, snapshot\.Token\)' -or
+        $previewSessionState -notmatch 'IsCurrentContent\(string path, int generation, CancellationToken token\)\s*=> PendingPath is null && IsCurrent\(generation, token\) && IsCurrentPath\(path\)') {
         Add-Failure "Deferred content updates must match the current committed generation and path."
     }
     $thumbnailWorkflow = Get-Content -LiteralPath (Join-Path $Root "src/QuickLook.Next.App/CloudThumbnailWorkflow.cs") -Raw

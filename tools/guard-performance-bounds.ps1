@@ -495,7 +495,7 @@ Require-Pattern $hostServices 'PreviewHostPrewarmer\.RunAsync\(Raster\.EnsureSta
     "Host services must route idle host prewarming through PreviewHostPrewarmer."
 Require-Pattern $hostPrewarmer 'PrewarmHostAsync\("RasterHost"[\s\S]*delay\(500,[\s\S]*PrewarmHostAsync\("ParserHost"' `
     "ParserHost and RasterHost idle prewarming must remain staggered to avoid a startup resource burst."
-Require-Pattern $mainWindow '_officePresenter\?\.Clear\(\)' `
+Require-Pattern (Join-Path $Root 'src/QuickLook.Next.App/PreviewDocumentRenderer.cs') '_cleanup = new\([^;]*office\.Clear,[^;]*\);[\s\S]{0,90}Clear\(\) => _cleanup\.Run\(\)' `
     "Preview reset must release retained Office layout state."
 $imageInput = Join-Path $Root "src/QuickLook.Next.App/PreviewImageInput.cs"
 $keyboardRouter = Join-Path $Root "src/QuickLook.Next.App/PreviewKeyboardRouter.cs"

@@ -84,6 +84,10 @@ if ($xaml.Length -gt 0) {
 }
 
 if ($mainWindow.Length -gt 0 -and $keyboardRouter.Length -gt 0 -and $keyboardPolicy.Length -gt 0 -and $search.Length -gt 0) {
+    $contentView = Read-RequiredFile "src/QuickLook.Next.App/PreviewContentView.cs"
+    $documents = Read-RequiredFile "src/QuickLook.Next.App/PreviewDocumentRenderer.cs"
+    Require-Pattern $contentView '_cleanup = new\(\s*images\.Clear, documents\.Clear, panels\.ResetPreviewState, chrome\.Reset\);[\s\S]{0,100}Reset\(\) => _cleanup\.Run\(\)' "Content reset must release both renderer groups."
+    Require-Pattern $documents '_cleanup = new\(\s*media\.Clear, pdf\.Clear, text\.Clear,[\s\S]{0,140}Clear\(\) => _cleanup\.Run\(\)' "Document reset must clear PDF and text presenters."
     $mainWindowRequirements = @(
         @('RootGrid\.KeyDown \+= _keyboard\.OnRootGridKeyDown;',
             "MainWindow must wire RootGrid key routing through PreviewKeyboardRouter."),
@@ -91,7 +95,7 @@ if ($mainWindow.Length -gt 0 -and $keyboardRouter.Length -gt 0 -and $keyboardPol
             "Text search box changes must forward to PreviewSearchController."),
         @('OnTextSearchBoxKeyDown\([^\r\n]*\)\s*=>\s*_search\.OnTextSearchBoxKeyDown\(e,\s*PreviewKeyboardRouter\.IsVirtualKeyDown\(Windows\.System\.VirtualKey\.Shift\)\)',
             "Text search box keys must forward to PreviewSearchController."),
-        @('ResetPreview\(\)[\s\S]{0,260}?_search\.ResetTextSearchUi\(\)[\s\S]{0,120}?_search\.ResetPdfSearchUi\(\)[\s\S]{0,420}?_textPresenter\.Clear\(\)',
+        @('_reset = new PreviewCleanup\([\s\S]{0,130}_search\.ResetTextSearchUi, _search\.ResetPdfSearchUi, _contentView\.Reset,[\s\S]*private void ResetPreview\(\)[\s\S]{0,200}_reset\.Run\(\)',
             "Preview reset must hide and clear text/PDF search before releasing presenter state.")
     )
     foreach ($requirement in $mainWindowRequirements) {

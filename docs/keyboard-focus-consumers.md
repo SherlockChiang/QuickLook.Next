@@ -34,7 +34,15 @@ anchor for in-window navigation until Explorer selects a different item.
 
 `PreviewCoordinator` owns the active request and archive handoff. Closing cancels frame
 callbacks, resets the presenters, detaches the request and hides the window before waiting
-for host cleanup. A late reply or cleanup from that request cannot replace newer content.
+for host cleanup. Multiple close requests for the same generation share that work, including
+a close raised synchronously by a control during reset. Each renderer clears its own
+presenters. If a control fails, cleanup still attempts the remaining steps and waits for
+the detached request before releasing its archive entry. A new navigation during reset
+keeps its own request and window visibility.
+
+Tray Exit and window destruction stop navigation permanently. Queued opens are ignored
+and rejected archive handoffs are disposed. Shutdown waits for the active close before
+stopping the host services and skips focus restoration on a destroyed window.
 `PreviewNavigationLifecycleTests` exercises these transitions with controlled host replies.
 
 `PreviewPresentationController` checks the committed generation, path and host request

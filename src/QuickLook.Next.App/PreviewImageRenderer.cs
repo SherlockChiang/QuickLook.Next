@@ -13,6 +13,10 @@ internal sealed class PreviewImageRenderer(
     ImageSidecarScheduler sidecars,
     Action updatePlayback)
 {
+    private readonly PreviewCleanup _cleanup = new(raster.Clear, animated.Clear, waveform.Clear, sidecars.Clear);
+
+    public void Clear() => _cleanup.Run();
+
     public void UpdateTools()
     {
         updatePlayback();

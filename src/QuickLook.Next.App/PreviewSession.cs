@@ -83,6 +83,9 @@ internal sealed class PreviewSession
     public bool IsCurrent(int generation, CancellationToken token)
         => generation == Generation && !token.IsCancellationRequested;
 
+    public bool IsCurrentContent(string path, int generation, CancellationToken token)
+        => PendingPath is null && IsCurrent(generation, token) && IsCurrentPath(path);
+
     public bool IsCurrent(PreviewSessionSnapshot snapshot)
         => IsCurrent(snapshot.Generation, snapshot.Token);
 
@@ -112,7 +115,7 @@ internal sealed class PreviewSession
     }
 
     public bool IsCurrentContent(PreviewSessionSnapshot snapshot)
-        => PendingPath is null && IsCurrent(snapshot) && IsCurrentPath(snapshot.Path);
+        => IsCurrentContent(snapshot.Path, snapshot.Generation, snapshot.Token);
 
     public bool TryBindError(
         PreviewSessionSnapshot snapshot,

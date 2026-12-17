@@ -180,6 +180,179 @@ public sealed class PreviewNavigationLifecycleTests
         Assert.Null(_coordinator.Session.ActivePath);
     }
 
+    [Fact]
+    public async Task Reset_failure_does_not_skip_later_presenters_or_release_the_archive_before_host_close()
+    {
+        var entry = new Entry();
+        await _navigation.OpenWindowAsync("entry.txt", entry);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _window.CloseCompletion = release.Task;
+        var error = new InvalidOperationException("failed control");
+        var images = new PreviewCleanup(() => throw error, () => _window.Events.Add("waveform"));
+        _window.ResetSteps = new PreviewCleanup(images.Run, () => _window.Events.Add("documents"));
+
+        Task closing = _navigation.CloseAsync();
+        Assert.False(closing.IsCompleted);
+        Assert.Equal(["cancel-frames", "reset:request-1", "waveform", "documents", "close:request-1", "hide:empty"],
+            _window.Events);
+        Assert.Null(_coordinator.Session.ActivePath);
+        Assert.Null(_coordinator.Session.CurrentRequestId);
+        Assert.Equal(0, entry.Disposals);
+        release.SetResult();
+
+        Assert.Same(error, await Assert.ThrowsAsync<InvalidOperationException>(() => closing));
+        Assert.Equal(1, entry.Disposals);
+        _window.ResetSteps = null;
+        await _navigation.OpenWindowAsync("next.txt");
+        Assert.Equal("request-2", _coordinator.ParserRequestId);
+    }
+
+    [Fact]
+    public async Task Failed_loading_releases_both_previous_and_unadopted_archive_entries()
+    {
+        var old = new Entry();
+        var next = new Entry();
+        await _navigation.OpenWindowAsync("old.txt", old);
+        _window.ResetSteps = new PreviewCleanup(() => throw new InvalidOperationException("reset"));
+
+        await _navigation.OpenWindowAsync("next.txt", next);
+
+        Assert.Equal(1, old.Disposals);
+        Assert.Equal(1, next.Disposals);
+        Assert.Equal(["request-1"], _window.Closed);
+        Assert.Equal(["old.txt"], _window.Presented);
+        Assert.False(_coordinator.HasArchiveEntry);
+        Assert.Null(_coordinator.Session.CurrentRequestId);
+        Assert.Equal("next.txt", _window.Errors.RetryPath);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Shutdown_drains_one_close_and_rejects_queued_and_manual_opens(bool dismissFirst)
+    {
+        var entry = new Entry();
+        await _navigation.OpenWindowAsync("entry.txt", entry);
+        var token = _coordinator.Session.Token;
+        _navigation.Post(new(PreviewIntent.Open, ["late.txt"]));
+        var posted = await NextCallbackAsync();
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _window.CloseCompletion = release.Task;
+        Task closing = dismissFirst ? _navigation.CloseAsync() : _navigation.StopAsync();
+        Assert.Same(closing, _navigation.StopAsync());
+        Assert.Same(closing, _navigation.CloseAsync());
+        Assert.True(token.IsCancellationRequested);
+        Assert.Equal(0, entry.Disposals);
+
+        posted();
+        var rejected = new Entry();
+        await _navigation.OpenWindowAsync("ignored.txt", rejected);
+        await _navigation.HandleAsync(new(PreviewIntent.Open, ["also-ignored.txt"]));
+        release.SetResult();
+        await closing.WaitAsync(Deadline);
+        await _navigation.StopAsync();
+
+        Assert.Equal(1, rejected.Disposals);
+        Assert.Equal(1, entry.Disposals);
+        Assert.Equal(["entry.txt"], _window.Presented);
+        Assert.Equal(["request-1"], _window.Closed);
+        Assert.Equal(dismissFirst, _window.Events.Contains("hide:empty"));
+        Assert.Single(_window.Events, item => item.StartsWith("reset:", StringComparison.Ordinal));
+        Assert.Null(_coordinator.Session.ActivePath);
+    }
+
+    [Fact]
+    public async Task Reentrant_dismissal_joins_the_close_before_the_first_await()
+    {
+        await _navigation.OpenWindowAsync("visible.txt");
+        Task? nested = null;
+        _window.ResetSteps = new PreviewCleanup(() =>
+        {
+            _window.ResetSteps = null;
+            nested = _navigation.CloseAsync();
+        });
+
+        Task closing = _navigation.CloseAsync();
+        Assert.Same(closing, nested);
+        await closing.WaitAsync(Deadline);
+        Assert.Equal(["cancel-frames", "reset:request-1", "close:request-1", "hide:empty"], _window.Events);
+    }
+
+    [Fact]
+    public async Task Reentrant_open_during_reset_owns_the_next_session_and_is_not_hidden()
+    {
+        await _navigation.OpenWindowAsync("previous.txt");
+        Task? next = null;
+        _window.ResetSteps = new PreviewCleanup(() =>
+        {
+            _window.ResetSteps = null;
+            next = _navigation.OpenWindowAsync("next.txt");
+        });
+
+        await _navigation.CloseAsync();
+        await next!.WaitAsync(Deadline);
+
+        Assert.Equal(["request-1"], _window.Closed);
+        Assert.Equal("request-2", _coordinator.ParserRequestId);
+        Assert.Equal("next.txt", _coordinator.Session.CurrentPath);
+        Assert.True(_window.IsVisible);
+        Assert.DoesNotContain("hide:empty", _window.Events);
+    }
+
+    [Fact]
+    public async Task Reentrant_shutdown_stops_services_once_after_the_archive_is_released_even_if_reset_fails()
+    {
+        using var lifetime = new CancellationTokenSource();
+        var entry = new Entry();
+        await _navigation.OpenWindowAsync("entry.txt", entry);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _window.CloseCompletion = release.Task;
+        _window.ResetSteps = new PreviewCleanup(() => throw new InvalidOperationException("reset"));
+        var events = new List<string>();
+        var services = new PreviewCleanup(
+            () => events.Add($"stop:{entry.Disposals}"),
+            () => throw new IOException("host"),
+            () => events.Add("last"));
+        var shutdown = new PreviewShutdown(lifetime, _navigation.StopAsync, services);
+        Task? reentrant = null;
+        using var registration = lifetime.Token.Register(() =>
+        {
+            reentrant = shutdown.StopAsync();
+            throw new InvalidOperationException("cancellation callback");
+        });
+
+        Task stopping = shutdown.StopAsync();
+        Assert.NotNull(reentrant);
+        Assert.False(reentrant.IsCompleted);
+        Assert.False(stopping.IsCompleted);
+        Assert.Empty(events);
+        release.SetResult();
+        await Task.WhenAll(stopping, reentrant).WaitAsync(Deadline);
+        await shutdown.StopAsync();
+
+        Assert.Equal(["stop:1", "last"], events);
+        Assert.Equal(["request-1"], _window.Closed);
+        Assert.Equal(1, entry.Disposals);
+    }
+
+    [Fact]
+    public void Cleanup_reports_all_failures_and_reuses_the_same_order_on_the_next_reset()
+    {
+        var events = new List<string>();
+        var reset = new PreviewCleanup(
+            () => throw new InvalidOperationException("first"),
+            () => events.Add("middle"),
+            () => throw new IOException("second"),
+            () => events.Add("last"));
+
+        for (int i = 0; i < 2; i++)
+        {
+            var errors = Assert.Throws<AggregateException>(reset.Run);
+            Assert.Equal(["first", "second"], errors.InnerExceptions.Select(error => error.Message));
+        }
+        Assert.Equal(["middle", "last", "middle", "last"], events);
+    }
+
     private Task<Action> NextCallbackAsync()
         => _dispatcher.Reader.ReadAsync().AsTask().WaitAsync(Deadline);
 
@@ -217,9 +390,19 @@ public sealed class PreviewNavigationLifecycleTests
             => throw new NotSupportedException();
 
         public void FollowExplorer(nint window, nint view, bool usePrimaryFallback) { }
-        public void ShowLoading(string path) => IsVisible = true;
+        public PreviewCleanup? ResetSteps { get; set; }
+        public void ShowLoading(string path)
+        {
+            ResetSteps?.Run();
+            IsVisible = true;
+        }
+
         public void CancelFrameCallbacks() => Events.Add("cancel-frames");
-        public void ResetPreview() => Events.Add("reset:" + coordinator.Session.CurrentRequestId);
+        public void ResetPreview()
+        {
+            Events.Add("reset:" + coordinator.Session.CurrentRequestId);
+            ResetSteps?.Run();
+        }
 
         public void HidePreviewWindow()
         {
