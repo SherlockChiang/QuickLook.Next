@@ -1,16 +1,14 @@
 # Microsoft Store listing draft
 
-Status: Partner Center-ready draft. Nothing in this file has been entered into
-or submitted through Partner Center. The text and image constraints below were
-rechecked against Microsoft Learn on 2026-08-18; the live Partner Center form
-remains authoritative if its schema changes.
+Use this copy for the Lumpeek update. The live Partner Center form is
+authoritative. Refresh screenshots from the packaged app before submission.
 
 ## Product facts
 
-- Product: QuickLook Next
+- Product: Lumpeek
 - Store product ID: `9PM0XKBFJC6R`
 - Package identity: `Uranus92.QuickLookNext`
-- Candidate version: `1.0.0.0`
+- Candidate version: `1.0.7.0`
 - Architecture: x64
 - Support: <https://github.com/SherlockChiang/QuickLook.Next/issues>
 - Privacy policy: <https://sherlockchiang.github.io/QuickLook.Next/privacy.html>
@@ -39,11 +37,11 @@ Sources: [Store listing fields](https://learn.microsoft.com/en-us/windows/apps/p
 ## Proposed Partner Center classification
 
 - Primary category: **Utilities + tools**.
-- Subcategory: leave unset unless the live form requires one; QuickLook Next
+- Subcategory: leave unset unless the live form requires one; Lumpeek
   previews files but is not a file manager.
 - Optional secondary category: **Productivity**.
 - Base price: free.
-- Publishing hold: do not publish automatically. Keep the first submission on
+- Publishing hold: do not publish automatically. Keep the update on
   manual hold until Store-signed acquisition, upgrade, rollback, and uninstall
   evidence is recorded.
 
@@ -55,23 +53,19 @@ Short description:
 
 Long description:
 
-> QuickLook Next is a fast, native Windows file previewer. Select a file in
-> Explorer, press Space, and see useful context without leaving your workflow.
+> Select a file in Windows File Explorer and press Space to preview it with Lumpeek. Press Space again to close the preview.
 >
-> Preview images, documents, source code, structured data, archives, media,
-> fonts, certificates, executables, ebooks, mail, and folders. Images support
-> zooming, panning, nearby-file browsing, EXIF details, and color information.
-> Specialist or potentially risky formats receive bounded, honest previews
-> instead of pretending to be full editors.
+> Review a folder of photos without opening each one separately. Browse nearby images in the filmstrip, zoom in to check focus, and inspect EXIF data, color information and the RGB waveform when available.
 >
-> The WinUI 3 shell stays focused on presentation and Windows integration. A
-> Rust-first native core handles file probing, metadata extraction, bounded
-> parsing, and safe format detection. Raster and complex-content work is kept
-> in cancellable helper processes so a difficult file is less likely to take
-> down the interface.
+> You can also preview documents, source code, structured data, archives, media, fonts, certificates, executables, ebooks, mail and folders. Some formats show a summary or a partial preview.
 >
-> QuickLook Next does not require an account, show advertisements, or upload
-> the files you preview to the project. See the privacy policy for details.
+> Lumpeek uses Rust to identify file formats and extract metadata with limits on how much data it reads. Separate helper processes handle complex parsing and image decoding so you can move on to the next file while a preview is being cancelled.
+>
+> Lumpeek requires no account, shows no ads and does not upload your files to the project. See the privacy policy for details.
+
+What's new
+
+> The app is now called Lumpeek. Select a file in File Explorer and press Space as before.
 
 Feature highlights:
 
@@ -90,20 +84,19 @@ Feature highlights:
 
 详细描述：
 
-> QuickLook Next 是快速、原生的 Windows 文件预览工具。在资源管理器中
-> 选中文件，按下空格键即可查看内容，不打断当前工作流。
+> 在 Windows 文件资源管理器中选中文件，按空格键用 Lumpeek 预览，再按一次即可关闭。
 >
-> 支持预览图片、文档、源代码、结构化数据、压缩包、音视频、字体、证书、
-> 可执行文件、电子书、邮件和文件夹。图片支持缩放、平移、浏览相邻文件，
-> 并可查看 EXIF 和色彩信息。专业或潜在高风险格式会显示有边界、诚实的预览，
-> 不冒充完整编辑器。
+> 挑选照片时，可以沿着胶片栏浏览同一文件夹里的图片，放大检查对焦，还能在同一个窗口查看可用的 EXIF、色彩信息和 RGB 波形。
 >
-> WinUI 3 外壳负责界面展示和 Windows 集成；Rust 优先的原生核心负责文件探测、
-> 元数据提取、有边界解析和安全格式识别。光栅化和复杂内容处理在可取消的辅助
-> 进程中运行，降低异常文件影响界面的风险。
+> 也支持预览文档、源代码、结构化数据、压缩包、音视频、字体、证书、可执行文件、电子书、邮件和文件夹。部分格式仅显示摘要或部分内容。
 >
-> QuickLook Next 不要求账号、不展示广告，也不会把你预览的文件上传给项目。
-> 详情请参阅隐私政策。
+> Lumpeek 用 Rust 识别文件格式、提取元数据，并限制读取的数据量。复杂文件解析和图片解码在独立进程中运行。切换文件时，应用可以取消上一次预览。
+>
+> Lumpeek 无需账号，不展示广告，也不会把文件上传给项目方。详情请参阅隐私政策。
+
+此版本的新增功能
+
+> 应用现已更名为 Lumpeek。和以前一样，在文件资源管理器中选中文件，按空格键即可预览。
 
 功能亮点：
 
@@ -121,20 +114,19 @@ Feature highlights:
 
 詳細描述：
 
-> QuickLook Next 是快速、原生的 Windows 檔案預覽工具。在檔案總管選取檔案，
-> 按下空白鍵即可查看內容，不必離開目前的工作流程。
+> 在 Windows 檔案總管中選取檔案，按空白鍵以 Lumpeek 預覽，再按一次即可關閉。
 >
-> 支援預覽圖片、文件、原始碼、結構化資料、壓縮檔、音訊與影片、字型、憑證、
-> 可執行檔、電子書、郵件和資料夾。圖片支援縮放、平移、瀏覽相鄰檔案，並可查看
-> EXIF 與色彩資訊。專業或可能有風險的格式會提供有界限、誠實的預覽，不假裝是
-> 完整編輯器。
+> 挑選相片時，可以透過縮圖列瀏覽同一資料夾裡的圖片，放大檢查對焦，還能在同一個視窗查看可用的 EXIF、色彩資訊和 RGB 波形。
 >
-> WinUI 3 外殼負責介面呈現與 Windows 整合；Rust 優先的原生核心負責檔案探測、
-> 中繼資料擷取、有界限解析和安全格式辨識。光柵化與複雜內容處理會在可取消的
-> 輔助程序中執行，降低異常檔案影響介面的風險。
+> 也支援預覽文件、原始程式碼、結構化資料、壓縮檔、影音、字型、憑證、可執行檔、電子書、郵件和資料夾。部分格式只會顯示摘要或部分內容。
 >
-> QuickLook Next 不要求帳戶、不顯示廣告，也不會將你預覽的檔案上傳給專案。
-> 詳情請參閱隱私權政策。
+> Lumpeek 使用 Rust 辨識檔案格式、擷取中繼資料，並限制讀取的資料量。複雜檔案的剖析和圖片解碼由獨立的處理程序負責。切換檔案時，應用程式可以取消上一次預覽。
+>
+> Lumpeek 不需要帳戶，不顯示廣告，也不會將檔案上傳給專案團隊。詳情請參閱隱私權政策。
+
+此版本的新增功能
+
+> 應用程式已更名為 Lumpeek。和以前一樣，在檔案總管中選取檔案，按空白鍵即可預覽。
 
 功能亮點：
 
@@ -149,7 +141,7 @@ Feature highlights:
 Use these as review notes, not as a substitute for the Partner Center
 questionnaire:
 
-- `runFullTrust`: QuickLook Next is a packaged desktop application. The
+- `runFullTrust`: Lumpeek is a packaged desktop application. The
   capability allows the WinUI shell and its Rust-first ParserHost, RasterHost,
   and ShellBroker helper processes to perform the local preview and Explorer
   integration they are designed for. The app does not execute embedded scripts
@@ -166,7 +158,7 @@ questionnaire:
 Use these facts while answering the live IARC questionnaire; do not infer an
 answer solely from this draft because IARC can change its questions:
 
-- QuickLook Next is a general-purpose utility, not a game and not directed to
+- Lumpeek is a general-purpose utility, not a game and not directed to
   children.
 - It has no account system, advertising, telemetry backend, in-app purchases,
   chat, social feed, matchmaking, or developer-operated content catalog.
@@ -184,7 +176,7 @@ address are shared with IARC as part of that process. See
 
 ## Certification notes draft
 
-> QuickLook Next is a local Windows file-preview utility and requires no test
+> Lumpeek is a local Windows file-preview utility and requires no test
 > account. In File Explorer, select a supported file and press Space to open or
 > close the preview. The optional startup task keeps the tray/hotkey integration
 > available and can be disabled in Settings.

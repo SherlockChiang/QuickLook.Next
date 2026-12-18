@@ -130,7 +130,7 @@ $displayVersion = if ($VersionSuffix) {
     $resolvedVersion
 }
 Write-Host ""
-Write-Host "Local build ready: QuickLook Next $displayVersion" -ForegroundColor Green
+Write-Host "Local build ready: Lumpeek $displayVersion" -ForegroundColor Green
 Write-Host "App: $appPath" -ForegroundColor Green
 if ($Install) {
     Write-Host "Installed MSIX: $localPackageVersion" -ForegroundColor Green

@@ -1,4 +1,4 @@
-# QuickLook Next
+# Lumpeek
 
 [Project website](https://sherlockchiang.github.io/QuickLook.Next/) · [简体中文](README_CN.md)
 
@@ -7,19 +7,21 @@
 [![Latest release](https://img.shields.io/github/v/release/SherlockChiang/QuickLook.Next?display_name=tag&sort=semver)](https://github.com/SherlockChiang/QuickLook.Next/releases/latest)
 ![Windows 10 and 11](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4?logo=windows)
 ![Architecture](https://img.shields.io/badge/architecture-x64-555555)
-[![Microsoft Store](https://img.shields.io/badge/Microsoft%20Store-certified-107C10?logo=microsoft)](https://apps.microsoft.com/detail/9PM0XKBFJC6R)
+[![Microsoft Store](https://img.shields.io/badge/Microsoft%20Store-listing-107C10?logo=microsoft)](https://apps.microsoft.com/detail/9PM0XKBFJC6R)
 
 The Microsoft Store listing uses Microsoft's Store identity and signing. The
 GitHub release channel below provides signed sideload packages and direct
 downloads.
 
 <a href="https://apps.microsoft.com/detail/9PM0XKBFJC6R?hl=en-us&amp;gl=US">
-  <img src="https://get.microsoft.com/images/en-us%20dark.svg" width="200" alt="Get QuickLook Next from the Microsoft Store" />
+  <img src="https://get.microsoft.com/images/en-us%20dark.svg" width="200" alt="Get Lumpeek from the Microsoft Store" />
 </a>
 
-![QuickLook Next previewing its own app artwork](docs/images/quicklook-next-hero.png)
+![Lumpeek illustration showing the Space key and a file preview](website/public/hero.png)
 
-QuickLook Next is a fast, native file previewer for Windows Explorer. Its WinUI 3 interface, Rust-powered parsing, GPU-composited image surfaces, and isolated helper processes keep previews responsive without sacrificing safety.
+Lumpeek is an independent Windows file previewer. Press Space on a photo, browse the filmstrip, zoom in to check focus, and inspect EXIF data and the RGB waveform in the same window. The Rust core identifies file formats and extracts metadata. Separate helper processes handle complex files, and Windows composites the image on the GPU.
+
+Earlier builds were named QuickLook Next. The repository, package identities, and installer filenames stay the same so existing installations can update in place.
 
 [Explore the immersive project website →](https://sherlockchiang.github.io/QuickLook.Next/)
 
@@ -27,12 +29,12 @@ QuickLook Next is a fast, native file previewer for Windows Explorer. Its WinUI 
 
 1. Download `QuickLook.Next-Installer-*-win-x64.zip` from the [latest release](https://github.com/SherlockChiang/QuickLook.Next/releases/latest).
 2. Extract the ZIP and run `Install.cmd` (`Install-ZH-CN.cmd` provides Chinese instructions).
-3. Approve the administrator prompt, finish installation, and launch **QuickLook Next** from Start.
+3. Approve the administrator prompt, finish installation, and launch **Lumpeek** from Start.
 4. Select a file in Windows Explorer and press **Space**.
 
 The installer contains a signed MSIX and its project development certificate. Windows needs administrator approval to trust this certificate for sideloading. This is development signing rather than commercial Authenticode trust, so Windows may still warn about the installer script.
 
-## Why QuickLook Next?
+## Why Lumpeek?
 
 - **One-key previews:** open or close the preview with `Space`, then follow Explorer selections with the arrow keys.
 - **Rich image viewing:** zoom and pan, inspect EXIF and color details, view waveforms, and browse neighboring images in a filmstrip.
@@ -57,7 +59,7 @@ The installer contains a signed MSIX and its project development certificate. Wi
 | Browse neighboring images | `Left` / `Right` while the image preview is focused |
 | Move between PDF pages | `Left` / `Up` / `Page Up` and `Right` / `Down` / `Page Down` |
 
-Space keeps its normal behavior when focus is inside a text field, button, list item, toggle, or slider. Closing a preview hides the window; QuickLook Next remains available from the system tray.
+Space keeps its normal behavior when focus is inside a text field, button, list item, toggle, or slider. Closing a preview hides the window; Lumpeek remains available from the system tray.
 
 ## Supported Content
 
@@ -76,11 +78,11 @@ Legacy binary Office files (`.doc`, `.xls`, and `.ppt`) show file information. F
 
 ## Cloud Files
 
-QuickLook Next distinguishes already-downloaded cloud files from online-only placeholders:
+Lumpeek distinguishes already-downloaded cloud files from online-only placeholders:
 
 - Hydrated OneDrive and other cloud files receive the same full preview as local files.
 - Online-only files first show a visible download state.
-- After hydration, QuickLook Next probes the real content and opens the correct preview.
+- After hydration, Lumpeek probes the real content and opens the correct preview.
 - Downloads are cancellable and time out instead of leaving a hidden background read running.
 - If availability cannot be verified safely, non-image formats stay in a metadata view instead of falling back to a Shell icon.
 
@@ -109,10 +111,10 @@ The package includes the required Windows App SDK runtime components. Optional i
 
 ### Space does nothing
 
-- Confirm QuickLook Next is running and its tray icon is present.
+- Confirm Lumpeek is running and its tray icon is present.
 - Bring Windows Explorer to the foreground and select a file.
-- Finish renaming files or typing in an Explorer text field; QuickLook Next intentionally leaves Space alone there.
-- Exit older QuickLook or QuickLook Next instances that may also be listening for Space.
+- Finish renaming files or typing in an Explorer text field; Lumpeek intentionally leaves Space alone there.
+- Exit other preview tools that may also be listening for Space.
 
 ### A preview shows metadata or a partial result
 
@@ -123,7 +125,7 @@ The package includes the required Windows App SDK runtime components. Optional i
 
 ### Report a problem
 
-[Open an issue](https://github.com/SherlockChiang/QuickLook.Next/issues) with your Windows and QuickLook Next versions, file type and approximate size, expected and actual behavior, reproduction steps, and relevant logs. Do not upload private sample files. See [`CONTRIBUTING.md`](CONTRIBUTING.md) for the current contribution status and maintainer engineering process.
+[Open an issue](https://github.com/SherlockChiang/QuickLook.Next/issues) with your Windows and Lumpeek versions, file type and approximate size, expected and actual behavior, reproduction steps, and relevant logs. Do not upload private sample files. See [`CONTRIBUTING.md`](CONTRIBUTING.md) for the current contribution status and maintainer engineering process.
 
 <details>
 <summary><strong>Build from source</strong></summary>
@@ -177,5 +179,5 @@ Do not file a public issue for an undisclosed vulnerability. Follow [`SECURITY.m
 
 ## License
 
-QuickLook Next's original source code and assets are available under the [MIT License](LICENSE).
+Lumpeek's original source code and assets are available under the [MIT License](LICENSE).
 Bundled third-party components remain subject to their respective licenses and notices.

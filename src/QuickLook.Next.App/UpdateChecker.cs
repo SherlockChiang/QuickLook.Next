@@ -20,7 +20,7 @@ internal static class UpdateChecker
         deadline.CancelAfter(timeout);
         CancellationToken token = deadline.Token;
         using var request = new HttpRequestMessage(HttpMethod.Get, FeedUri);
-        request.Headers.UserAgent.ParseAdd("QuickLook-Next-Update-Check");
+        request.Headers.UserAgent.ParseAdd("Lumpeek-Update-Check");
         request.Headers.CacheControl = new System.Net.Http.Headers.CacheControlHeaderValue { NoCache = true };
         using HttpResponseMessage response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
         response.EnsureSuccessStatusCode();
