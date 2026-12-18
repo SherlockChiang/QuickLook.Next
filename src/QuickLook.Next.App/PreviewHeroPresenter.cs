@@ -106,24 +106,24 @@ internal sealed class PreviewHeroPresenter(
         switch (kind)
         {
             case PreviewHeroKind.Package:
-            {
-                await ensureParserHostStartedAsync();
-                if (!session.IsCurrent(generation, token)
-                    || !string.Equals(session.CurrentRequestId, parentPreviewRequestId, StringComparison.Ordinal))
-                    return null;
-                NativeRasterImage? icon = await getParserSupervisor()!.ExtractHeroRasterAsync(
-                    path, "package", parentPreviewRequestId, token);
-                return icon ?? await thumbnailScheduler.LoadAsync(path, size, NativeThumbnailPriority.Foreground, cacheOnly: false, token);
-            }
+                {
+                    await ensureParserHostStartedAsync();
+                    if (!session.IsCurrent(generation, token)
+                        || !string.Equals(session.CurrentRequestId, parentPreviewRequestId, StringComparison.Ordinal))
+                        return null;
+                    NativeRasterImage? icon = await getParserSupervisor()!.ExtractHeroRasterAsync(
+                        path, "package", parentPreviewRequestId, token);
+                    return icon ?? await thumbnailScheduler.LoadAsync(path, size, NativeThumbnailPriority.Foreground, cacheOnly: false, token);
+                }
             case PreviewHeroKind.Office:
-            {
-                await ensureParserHostStartedAsync();
-                if (!session.IsCurrent(generation, token)
-                    || !string.Equals(session.CurrentRequestId, parentPreviewRequestId, StringComparison.Ordinal))
-                    return null;
-                return await getParserSupervisor()!.ExtractHeroRasterAsync(
-                    path, "office", parentPreviewRequestId, token);
-            }
+                {
+                    await ensureParserHostStartedAsync();
+                    if (!session.IsCurrent(generation, token)
+                        || !string.Equals(session.CurrentRequestId, parentPreviewRequestId, StringComparison.Ordinal))
+                        return null;
+                    return await getParserSupervisor()!.ExtractHeroRasterAsync(
+                        path, "office", parentPreviewRequestId, token);
+                }
             case PreviewHeroKind.Executable:
             case PreviewHeroKind.Certificate:
                 return await thumbnailScheduler.LoadAsync(path, size, NativeThumbnailPriority.Foreground, cacheOnly: false, token);
