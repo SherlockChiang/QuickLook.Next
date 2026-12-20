@@ -49,7 +49,8 @@ public sealed class PreviewPresentationControllerTests
         var session = BeginRaster("old", closed);
         var pending = new TaskCompletionSource<NativeAnimationFrames?>(TaskCreationOptions.RunContinuationsAsynchronously);
         bool rendered = false;
-        Task upgrade = _controller.TryUpgradeAsync(session, "old", (_, _) => pending.Task, (_, _, _, _) => rendered = true);
+        var raster = new PreviewReady("old", "image", session.Path, 1, 1);
+        Task upgrade = _controller.TryUpgradeAsync(session, raster, (_, _) => pending.Task, (_, _, _, _) => rendered = true);
         await _coordinator.CloseCurrentAsync("old");
         BeginRaster("next", closed);
         using var frames = CreateFrames();
@@ -69,13 +70,23 @@ public sealed class PreviewPresentationControllerTests
         var session = BeginRaster("raster", closed);
         using var frames = CreateFrames();
         NativeAnimationFrames? received = null;
-        await _controller.TryUpgradeAsync(session, "raster", (_, _) => Task.FromResult<NativeAnimationFrames?>(frames),
-            (_, _, mapping, _) =>
+        var raster = new PreviewReady("raster", "image", session.Path, 128, 96)
+        {
+            SourceWidth = 2048,
+            SourceHeight = 1536,
+        };
+        PreviewReady? animated = null;
+        await _controller.TryUpgradeAsync(session, raster, (_, _) => Task.FromResult<NativeAnimationFrames?>(frames),
+            (ready, _, mapping, _) =>
             {
                 closed.Add("render");
+                animated = ready;
                 received = mapping;
             });
         Assert.Equal(["render", "raster"], closed);
+        Assert.NotNull(animated);
+        Assert.Equal((2048, 1536), (animated.SourceWidth, animated.SourceHeight));
+        Assert.Equal((1d, 1d), (animated.PreferredWidth, animated.PreferredHeight));
         Assert.Same(frames, received);
         Assert.True(frames.TryWriteFrame(1, Stream.Null));
         Assert.Null(_coordinator.Session.CurrentRequestId);

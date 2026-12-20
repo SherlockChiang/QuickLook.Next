@@ -1,9 +1,42 @@
+using QuickLook.Next.Core;
 using Xunit;
 
 namespace QuickLook.Next.App;
 
 public sealed class PreviewMetadataTests
 {
+    [Fact]
+    public void Image_dimensions_follow_the_source_across_preview_sizes_and_file_changes()
+    {
+        const string format = "{0:N0} × {1:N0}";
+        var lake = new PreviewReady("first", "image", "lake.jpg", 1026, 577)
+        {
+            SourceWidth = 4001,
+            SourceHeight = 2251,
+        };
+        var larger = lake with { PreferredWidth = 2052, PreferredHeight = 1154 };
+        var portrait = lake with { RequestId = "next", SourceWidth = 200, SourceHeight = 9000 };
+
+        string expected = $"{4001:N0} × {2251:N0}";
+        Assert.Equal(expected, PreviewMetadata.FormatImageDimensions(lake, format));
+        Assert.Equal(expected, PreviewMetadata.FormatImageDimensions(larger, format));
+        Assert.Equal($"{200:N0} × {9000:N0}", PreviewMetadata.FormatImageDimensions(portrait, format));
+    }
+
+    [Theory]
+    [InlineData(0, 0)]
+    [InlineData(4001, 0)]
+    [InlineData(-1, 2251)]
+    public void Missing_source_dimensions_never_expose_the_preview_size(int width, int height)
+    {
+        var ready = new PreviewReady("preview", "image", "photo.jpg", 1026, 577)
+        {
+            SourceWidth = width,
+            SourceHeight = height,
+        };
+        Assert.Null(PreviewMetadata.FormatImageDimensions(ready, "{0:N0} × {1:N0}"));
+    }
+
     [Theory]
     [InlineData("dir/photo.png", "other", "photo.png")]
     [InlineData(null, "Media", "Media")]

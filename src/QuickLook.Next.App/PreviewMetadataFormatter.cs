@@ -33,6 +33,9 @@ internal static class PreviewMetadataFormatter
     {
         if (ready.Kind == "database")
             return UiStrings.EmptyValue;
+        if (ready.Kind == "image")
+            return PreviewMetadata.FormatImageDimensions(ready, UiStrings.Get("ImageMetadataDimensionsFormat"))
+                ?? UiStrings.EmptyValue;
         if (ready.Kind == "pdf" && ready.PageCount > 0)
             return FormatPageCount(ready.PageCount);
         if (ready.PreferredWidth > 0 && ready.PreferredHeight > 0)

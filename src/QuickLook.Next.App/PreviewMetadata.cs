@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.IO;
+using QuickLook.Next.Core;
 
 namespace QuickLook.Next.App;
 
@@ -14,6 +15,12 @@ internal sealed record PreviewMetadata(
         string title = string.IsNullOrWhiteSpace(path) ? fallback : Path.GetFileName(path);
         return string.IsNullOrWhiteSpace(title) ? appName : title;
     }
+
+    // Preferred dimensions describe the decoded surface, which can be downsampled.
+    public static string? FormatImageDimensions(PreviewReady ready, string format)
+        => ready.SourceWidth > 0 && ready.SourceHeight > 0
+            ? string.Format(CultureInfo.CurrentCulture, format, ready.SourceWidth, ready.SourceHeight)
+            : null;
 
     public string BuildSummary(string emptyValue, string modifiedFormat)
     {

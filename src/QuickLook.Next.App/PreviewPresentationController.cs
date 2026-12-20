@@ -27,7 +27,7 @@ internal sealed class PreviewPresentationController(PreviewCoordinator coordinat
         if (!IsCurrent()) return;
         view.Reveal(decision.Route != PreviewRoute.CloudMetadata && ShouldActivateWindow(ready));
         if (decision.PrepareAnimation && IsCurrent())
-            _ = TryUpgradeAsync(session, ready.RequestId, extract, view.RenderAnimation);
+            _ = TryUpgradeAsync(session, ready, extract, view.RenderAnimation);
 
         // Rendering and revealing can synchronously trigger window events.
         bool IsCurrent() => coordinator.Session.IsCurrentContent(session)
@@ -84,11 +84,12 @@ internal sealed class PreviewPresentationController(PreviewCoordinator coordinat
     // The renderer consumes the mapping on every path, including a failed render.
     public async Task TryUpgradeAsync(
         PreviewSessionSnapshot session,
-        string rasterRequestId,
+        PreviewReady raster,
         Func<string, CancellationToken, Task<NativeAnimationFrames?>> extract,
         Action<PreviewReady, string, NativeAnimationFrames, long> render)
     {
         var (generation, cancellationToken, path, _) = session;
+        string rasterRequestId = raster.RequestId;
         NativeAnimationFrames? frames = null;
         bool framesOwnershipTransferred = false;
         long handoffStarted = Stopwatch.GetTimestamp();
@@ -110,7 +111,11 @@ internal sealed class PreviewPresentationController(PreviewCoordinator coordinat
                 "image",
                 System.IO.Path.GetFileName(path),
                 frames.Width,
-                frames.Height);
+                frames.Height)
+            {
+                SourceWidth = raster.SourceWidth,
+                SourceHeight = raster.SourceHeight,
+            };
             coordinator.Session.SetRequestId(null);
             try
             {
