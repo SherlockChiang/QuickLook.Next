@@ -8,9 +8,8 @@ namespace QuickLook.Next.RasterHost;
 
 internal static class SystemImageDecoder
 {
-    private const uint MaxPreviewRasterDimension = 2048;
-    private const int MaxDecodedImageBytes = (int)(MaxPreviewRasterDimension * MaxPreviewRasterDimension * 4);
-    private const int MaxDecodedHdrImageBytes = (int)(MaxPreviewRasterDimension * MaxPreviewRasterDimension * 8);
+    private const int MaxDecodedImageBytes = PreviewRasterBudget.MaxBgraBytes;
+    private const int MaxDecodedHdrImageBytes = (int)(PreviewRasterBudget.MaxPixels * 8);
     private const long MaxInputImageBytes = 512L * 1024 * 1024;
 
     public static async Task<NativeDecodedImage?> TryDecodeAsync(
@@ -310,21 +309,11 @@ internal static class SystemImageDecoder
         uint targetHeight)
     {
         var transform = new BitmapTransform();
-        uint decodeTargetWidth = targetWidth > 0
-            ? Math.Min(targetWidth, MaxPreviewRasterDimension)
-            : MaxPreviewRasterDimension;
-        uint decodeTargetHeight = targetHeight > 0
-            ? Math.Min(targetHeight, MaxPreviewRasterDimension)
-            : MaxPreviewRasterDimension;
-        double scale = Math.Min(
-            1.0,
-            Math.Min(
-                decodeTargetWidth / (double)originalWidth,
-                decodeTargetHeight / (double)originalHeight));
-        if (scale < 1.0)
+        (int width, int height) = PreviewRasterBudget.Fit(originalWidth, originalHeight, targetWidth, targetHeight);
+        if (width != originalWidth || height != originalHeight)
         {
-            transform.ScaledWidth = Math.Max(1, (uint)Math.Round(originalWidth * scale));
-            transform.ScaledHeight = Math.Max(1, (uint)Math.Round(originalHeight * scale));
+            transform.ScaledWidth = (uint)width;
+            transform.ScaledHeight = (uint)height;
             transform.InterpolationMode = BitmapInterpolationMode.Fant;
         }
         return transform;

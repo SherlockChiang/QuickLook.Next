@@ -268,6 +268,15 @@ public sealed class RasterHostPdfTests
             await File.WriteAllBytesAsync(physicalPath, CreateOnePagePdf(), timeout.Token);
             string secondRequestId = await OpenPinnedPdfAsync(
                 channel, host, physicalPath, logicalPath, timeout.Token);
+            // A delayed request for the closed document cannot render against its replacement.
+            await channel.SendAsync(new PreviewPageOpen(firstRequestId, 0, 2, 1), timeout.Token);
+            var stale = Assert.IsType<PreviewPageError>(await channel.ReceiveAsync(timeout.Token));
+            Assert.Equal((firstRequestId, 0, 2L), (stale.RequestId, stale.PageIndex, stale.PageGeneration));
+            Assert.False(stale.TimedOut);
+
+            await channel.SendAsync(new PreviewPageOpen(secondRequestId, 0, 1, 1), timeout.Token);
+            PreviewSurface current = await ReceiveSurfaceAsync(channel, secondRequestId, 1, host, timeout.Token);
+            await channel.SendAsync(new PreviewSurfaceRelease(current.TransferId), timeout.Token);
             await channel.SendAsync(new PreviewClose(secondRequestId), timeout.Token);
             await WaitUntilAsync(() => TryOverwriteFile(physicalPath), timeout.Token);
             Assert.False(host.HasExited);

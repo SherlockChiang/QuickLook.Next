@@ -509,7 +509,7 @@ public sealed partial class SettingsWindow : Window
         {
             var picker = new FileSavePicker
             {
-                SuggestedFileName = $"QuickLook-Next-Diagnostics-{ApplicationVersion.Current}-{DateTime.UtcNow:yyyyMMdd}",
+                SuggestedFileName = $"{UiStrings.AppName}-Diagnostics-{ApplicationVersion.Current}-{DateTime.UtcNow:yyyyMMdd}",
             };
             picker.FileTypeChoices.Add(UiStrings.DiagnosticsZipType, [".zip"]);
             WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(this));

@@ -135,40 +135,63 @@ if ($controller.Length -gt 0) {
 }
 
 $mainWindow = Read-RequiredFile "src/QuickLook.Next.App/MainWindow.xaml.cs"
-if ($mainWindow.Length -gt 0) {
+$reveal = Read-RequiredFile "src/QuickLook.Next.App/PreviewRevealController.cs"
+$trayShell = Read-RequiredFile "src/QuickLook.Next.App/PreviewTrayShellController.cs"
+if ($mainWindow.Length -gt 0 -and $reveal.Length -gt 0 -and $trayShell.Length -gt 0) {
     $showMatch = [regex]::Match(
-        $mainWindow,
-        'private\s+void\s+ShowPreviewWindow\s*\([\s\S]*?\)([\s\S]*?)(?=\r?\n\s*private\s+void\s+HidePreviewWindow)')
+        $reveal,
+        'public\s+void\s+ShowWindow\s*\([\s\S]*?\)([\s\S]*?)(?=\r?\n\s*public\s+void\s+HideWindow)')
     if ($showMatch.Success -and $showMatch.Groups[1].Value -match
             'if\s*\(activate\)[\s\S]{0,120}?SetNoActivateStyle[\s\S]{0,120}?else') {
-        Add-Failure "ShowPreviewWindow must not keep duplicate activate/non-activate style branches."
+        Add-Failure "ShowWindow must not keep duplicate activate/non-activate style branches."
     }
     if ($showMatch.Success) {
         $showBody = $showMatch.Groups[1].Value
         Require-Pattern $showBody 'bool\s+fallbackShown\s*=\s*false' `
-            "ShowPreviewWindow must track whether its AppWindow fallback already performed the z-order operation."
-        Require-Pattern $showBody 'catch\s*\{[\s\S]{0,160}?_windowController\.ShowNoActivate\(\)[\s\S]{0,80}?fallbackShown\s*=\s*true' `
-            "ShowPreviewWindow fallback must use the non-activating controller path exactly once."
-        Require-Pattern $showBody 'if\s*\(fallbackShown\)[\s\S]{0,180}?if\s*\(activate\)[\s\S]{0,80}?_windowController\.Activate\(\)[\s\S]{0,180}?else\s*\{[\s\S]{0,80}?_windowController\.Raise\(activate\)' `
-            "ShowPreviewWindow must activate or raise after the fallback, but never perform both paths."
+            "ShowWindow must track whether its AppWindow fallback already performed the z-order operation."
+        Require-Pattern $showBody 'catch\s*\{[\s\S]{0,160}?windowController\.ShowNoActivate\(\)[\s\S]{0,80}?fallbackShown\s*=\s*true' `
+            "ShowWindow fallback must use the non-activating controller path exactly once."
+        Require-Pattern $showBody 'if\s*\(fallbackShown\)[\s\S]{0,180}?if\s*\(activate\)[\s\S]{0,80}?windowController\.Activate\(\)[\s\S]{0,180}?else\s*\{[\s\S]{0,80}?windowController\.Raise\(activate\)' `
+            "ShowWindow must activate or raise after the fallback, but never perform both paths."
     }
 
     $revealMatch = [regex]::Match(
-        $mainWindow,
-        'private\s+void\s+RevealPreviewWindow\s*\([\s\S]*?\)([\s\S]*?)(?=\r?\n\s*private\s+void\s+OnPreviewFinalFirstFrame)')
+        $reveal,
+        'public\s+void\s+Reveal\s*\([\s\S]*?\)([\s\S]*?)(?=\r?\n\s*public\s+void\s+ShowWindow)')
     if ($revealMatch.Success -and $revealMatch.Groups[1].Value -match '(?<![\w.])Activate\s*\(') {
-        Add-Failure "RevealPreviewWindow must route activation through PreviewWindowController.Raise."
+        Add-Failure "Reveal must route activation through PreviewWindowController.Raise."
     }
 
-    Require-Pattern $mainWindow 'ResizeWindowForContent\([\s\S]*?bool\s+raiseWindow\s*=\s*true' `
+    $layout = Read-RequiredFile "src/QuickLook.Next.App/PreviewWindowLayout.cs"
+    Require-Pattern $mainWindow 'new PreviewWindowLayout\([\s\S]{0,150}_windowController, \(\) => _reveal\?\.IsVisible == true[\s\S]*new PreviewContentView\(_chrome, _panelController, _layout, _reveal,' `
+        "MainWindow must bind the layout controller to live visibility."
+    $contentView = Read-RequiredFile "src/QuickLook.Next.App/PreviewContentView.cs"
+    Require-Pattern $contentView 'layout\.ResizeForPreview\(bounds, result\)' "Preview sizing must flow through the window layout."
+    Require-Pattern $layout 'ResizeForPreview\([^)]*\)\s*=> ResizeWindowForContent\(' "Preview results must use the shared resize path."
+    Require-Pattern $layout 'ResizeWindowForContent\([\s\S]*?bool\s+raiseWindow\s*=\s*true' `
         "ResizeWindowForContent must name its z-order operation separately from Topmost state."
-    Require-Pattern $mainWindow 'if\s*\(raiseWindow\s*&&\s*_previewVisible\)[\s\S]*?_windowController\.Raise\(activate:\s*false\)' `
+    Require-Pattern $layout 'if\s*\(raiseWindow\s*&&\s*isVisible\(\)\)[\s\S]*?controller\.Raise\(activate:\s*false\)' `
         "Visible content resize must raise without activating the preview."
     Require-Pattern $mainWindow 'PreviewWindowPolicy\.ParseLevel\(AppSettings\.Current\.PreviewWindowLevel\)' `
         "MainWindow must supply the validated window-level policy to PreviewWindowController."
-    Require-Pattern $mainWindow 'OnPreviewWindowActivated[\s\S]*DispatcherQueuePriority\.Low[\s\S]*PreviewWindowPolicy\.ShouldCloseAfterDeactivation' `
-        "Focus-loss close must be confirmed after transient activation changes settle."
-    Require-Pattern $mainWindow '_windowController\.ApplyConfiguredLevel\(_previewVisible\)' `
+    $focusLoss = Read-RequiredFile "src/QuickLook.Next.App/PreviewFocusLossController.cs"
+    Require-Pattern $mainWindow 'new PreviewFocusLossController\(\s*_previewSession,\s*action => DispatcherQueue\.TryEnqueue\(DispatcherQueuePriority\.Low, \(\) => action\(\)\),' `
+        "Focus-loss checks must run at low priority on the preview dispatcher."
+    Require-Pattern $mainWindow '\(\) => new PreviewFocusState\(\s*AppSettings\.Current\.ClosePreviewOnFocusLoss, _reveal\.IsVisible,\s*_dialogs\.IsOpen, _trayShell\.IsSettingsWindowOpen\),\s*_navigation\.QueueCloseIntent\);' `
+        "Focus-loss checks must read current visibility, dialogs and settings at confirmation time."
+    Require-Pattern $mainWindow 'Activated \+= [^\r\n]*focusLoss\.OnActivationChanged\(args\.WindowActivationState != WindowActivationState\.Deactivated\)' `
+        "Window activation and deactivation must both reach the focus-loss controller."
+    Require-Pattern $focusLoss 'enqueueLowPriority\(\(\) => ConfirmFocusLoss\(generation\)\)[\s\S]*?session\.Generation != generation[\s\S]*?readState\(\)[\s\S]*?PreviewWindowPolicy\.ShouldCloseAfterDeactivation\([\s\S]*?queueCloseIntent\(\);' `
+        "Focus-loss close must be confirmed for the same preview after transient activation changes settle."
+    $navigation = Read-RequiredFile "src/QuickLook.Next.App/PreviewNavigationWorkflow.cs"
+    Require-Pattern $mainWindow 'appWindow\.Closing\s*\+=\s*[^{}]*\{[^{}]*args\.Cancel = true;\s*_ = _navigation\.CloseAsync\(\);' `
+        "Closing the preview window must dismiss the current session through navigation."
+    Require-Pattern $navigation 'Task CloseAsync\(\) => CloseCoreAsync\(stopping: false\);[\s\S]{0,400}Task CloseCoreAsync\(bool stopping\)[\s\S]{0,220}_switchDebouncer\.Cancel\(\);[\s\S]{0,600}_ = CompleteCloseAsync\(completion\);' "Dismissal must cancel pending switches before sharing the close operation."
+    Require-Pattern $navigation 'Task CompleteCloseAsync\([^)]*\)[\s\S]{0,100}target\.CancelFrameCallbacks\(\); \}\s*finally\s*\{\s*ToggleGuard\.Clear\(\);\s*await coordinator\.ClosePreviewAsync\(Reset, Hide\);[\s\S]{0,260}void Reset\(\)[\s\S]{0,100}target\.ResetPreview\(\);[\s\S]{0,100}void Hide\(\)\s*\{\s*if \(!_stopped\) target\.HidePreviewWindow\(\);' `
+        "Closing a preview must cancel switches and rendering callbacks before resetting and hiding."
+    Require-Pattern $mainWindow 'void IPreviewNavigationTarget\.HidePreviewWindow\(\)\s*\{\s*_previewDisplayTracker\.Stop\(\);\s*_reveal\.HideWindow\(\);' `
+        "Hiding a preview must stop display tracking first."
+    Require-Pattern $trayShell 'windowController\.ApplyConfiguredLevel\(isPreviewVisible\(\)\)' `
         "Window-level setting changes must apply immediately to a visible preview."
 }
 

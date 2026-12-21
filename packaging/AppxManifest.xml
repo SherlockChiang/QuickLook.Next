@@ -8,7 +8,7 @@
   <Identity Name="SherlockChiang.QuickLookNext" Publisher="CN=QuickLook Next Development" Version="0.0.0.0" ProcessorArchitecture="x64" />
   <Properties>
     <DisplayName>ms-resource:AppName</DisplayName>
-    <PublisherDisplayName>QuickLook Next</PublisherDisplayName>
+    <PublisherDisplayName>Lumpeek</PublisherDisplayName>
     <Logo>Assets\StoreLogo.png</Logo>
   </Properties>
   <Resources>

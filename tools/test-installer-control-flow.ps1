@@ -322,7 +322,7 @@ try {
         $archive.Dispose()
     }
 
-    $sameVersionChineseMessage = "QuickLook Next " +
+    $sameVersionChineseMessage = "Lumpeek " +
         (-join (@(0x5DF2, 0x662F, 0x5F53, 0x524D, 0x7248, 0x672C, 0x3002) |
             ForEach-Object { [char]$_ }))
 
@@ -336,7 +336,7 @@ try {
         -ExpectedTrust $true `
         -ExpectedRegistered $true `
         -ExpectFailure $false `
-        -ExpectedMessages @("QuickLook Next was installed successfully.")
+        -ExpectedMessages @("Lumpeek was installed successfully.")
 
     Assert-Scenario `
         -Name "RegistrationFailure" `
@@ -372,7 +372,7 @@ try {
         -ExpectedTrust $true `
         -ExpectedRegistered $true `
         -ExpectFailure $false `
-        -ExpectedMessages @("QuickLook Next was installed successfully.")
+        -ExpectedMessages @("Lumpeek was installed successfully.")
 
     Assert-Scenario `
         -Name "SameVersionAlreadyCurrent" `
@@ -382,7 +382,7 @@ try {
         -ExpectedTrust $false `
         -ExpectedRegistered $false `
         -ExpectFailure $false `
-        -ExpectedMessages @("QuickLook Next is already installed at this version.")
+        -ExpectedMessages @("Lumpeek is already installed at this version.")
 
     Assert-Scenario `
         -Name "SameVersionAlreadyCurrentChinese" `
@@ -403,7 +403,7 @@ try {
         -ExpectedTrust $false `
         -ExpectedRegistered $false `
         -ExpectFailure $true `
-        -ExpectedError "newer version of QuickLook Next"
+        -ExpectedError "newer version of Lumpeek"
 
     Assert-Scenario `
         -Name "AmbiguousInstalledFailFast" `
@@ -413,7 +413,7 @@ try {
         -ExpectedTrust $false `
         -ExpectedRegistered $false `
         -ExpectFailure $true `
-        -ExpectedError "installed QuickLook Next package identity is invalid"
+        -ExpectedError "installed Lumpeek package identity is invalid"
 }
 finally {
     if (Test-Path -LiteralPath $tempRoot -PathType Container) {

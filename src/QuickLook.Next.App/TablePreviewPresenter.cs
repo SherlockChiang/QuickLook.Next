@@ -61,7 +61,7 @@ internal sealed class TablePreviewPresenter
         _scrollViewer.SizeChanged += OnScrollViewerSizeChanged;
     }
 
-    public TablePreviewResult Render(PreviewReady ready, (double Width, double Height) maxContent)
+    public PreviewRenderResult Render(PreviewReady ready, (double Width, double Height) maxContent)
     {
         _titleText.Text = ready.Title;
         _sheets = ready.Table!.Sheets.Take(8).ToArray();
@@ -73,7 +73,7 @@ internal sealed class TablePreviewPresenter
         double tableHeight = HeaderHeight + _table!.Rows.Length * RowHeight;
         double widthTarget = Math.Clamp(Math.Min(tableWidth + 72, maxContent.Width), 560, maxContent.Width);
         double heightTarget = Math.Clamp(Math.Min(tableHeight + 132, maxContent.Height), 320, maxContent.Height);
-        return new TablePreviewResult(UiStrings.BuildPreviewStatus(ready.Kind, ready.Title), widthTarget, heightTarget);
+        return new PreviewRenderResult(UiStrings.BuildPreviewStatus(ready.Kind, ready.Title), widthTarget, heightTarget);
     }
 
     private void ApplyTable(PreviewTable source)
@@ -431,5 +431,3 @@ internal sealed class TablePreviewPresenter
         Text,
     }
 }
-
-internal readonly record struct TablePreviewResult(string Status, double Width, double Height);

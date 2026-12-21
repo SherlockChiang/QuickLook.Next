@@ -1,5 +1,4 @@
 using Microsoft.UI.Xaml.Controls;
-using QuickLook.Next.Contracts;
 using QuickLook.Next.Core;
 
 namespace QuickLook.Next.App;
@@ -17,7 +16,7 @@ internal sealed class MediaPreviewPresenter
         _mediaElement.MediaPlayer.MediaFailed += OnMediaFailed;
     }
 
-    public MediaPreviewResult Render(PreviewReady ready, (double Width, double Height) maxContent)
+    public PreviewRenderResult Render(PreviewReady ready, (double Width, double Height) maxContent)
     {
         Clear();
         _currentPath = ready.MediaPath;
@@ -38,7 +37,7 @@ internal sealed class MediaPreviewPresenter
         double scale = width > 0 && height > 0
             ? Math.Min(1.0, Math.Min(maxContent.Width / width, maxContent.Height / height))
             : 1.0;
-        return new MediaPreviewResult(UiStrings.BuildPreviewStatus(ready.Kind, ready.Title), width * scale, height * scale);
+        return new PreviewRenderResult(UiStrings.BuildPreviewStatus(ready.Kind, ready.Title), width * scale, height * scale);
     }
 
     public void Clear()
@@ -62,9 +61,4 @@ internal sealed class MediaPreviewPresenter
         if (!string.IsNullOrWhiteSpace(_currentPath))
             MediaFailed?.Invoke(_currentPath);
     }
-
-    public static bool IsMediaProbe(FileProbe probe)
-        => PreviewRoutePlanner.IsMedia(probe.Kind);
 }
-
-internal readonly record struct MediaPreviewResult(string Status, double Width, double Height);

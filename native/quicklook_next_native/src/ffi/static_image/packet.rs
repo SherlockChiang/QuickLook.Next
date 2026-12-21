@@ -1,8 +1,8 @@
 //! Direct writers for bounded static-image HANDLE packets.
 
 use crate::{
-    IMAGE_PACKET_HEADER_BYTES, MAX_IMAGE_RASTER_DIMENSION, QL_ERROR_BUFFER_TOO_SMALL,
-    QL_ERROR_INTERNAL, QL_ERROR_INVALID_ARGUMENT, QL_OK,
+    raster_dimensions_within_budget, IMAGE_PACKET_HEADER_BYTES, MAX_IMAGE_RASTER_DIMENSION,
+    QL_ERROR_BUFFER_TOO_SMALL, QL_ERROR_INTERNAL, QL_ERROR_INVALID_ARGUMENT, QL_OK,
 };
 
 pub(crate) struct ImagePacket<'a> {
@@ -39,10 +39,7 @@ pub(crate) unsafe fn write_image_packet(
     };
     let total = match IMAGE_PACKET_HEADER_BYTES.checked_add(raster_bytes) {
         Some(total)
-            if packet.width > 0
-                && packet.height > 0
-                && packet.width <= MAX_IMAGE_RASTER_DIMENSION
-                && packet.height <= MAX_IMAGE_RASTER_DIMENSION
+            if raster_dimensions_within_budget(packet.width, packet.height)
                 && packet.bgra.len() == raster_bytes
                 && total
                     <= IMAGE_PACKET_HEADER_BYTES

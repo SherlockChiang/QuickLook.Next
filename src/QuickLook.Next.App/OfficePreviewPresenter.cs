@@ -61,7 +61,7 @@ internal sealed class OfficePreviewPresenter
         _scrollViewer.SizeChanged += (_, _) => QueueVirtualPageUpdate();
     }
 
-    public OfficePreviewResult Render(PreviewReady ready, (double Width, double Height) maxContent)
+    public PreviewRenderResult Render(PreviewReady ready, (double Width, double Height) maxContent)
     {
         CancelImageLoads();
         _lastReady = ready;
@@ -111,7 +111,7 @@ internal sealed class OfficePreviewPresenter
         double headerHeight = isWorkbook ? 24 : 0;
         double contentWidth = Math.Min(maxContent.Width, firstWidth * scale + headerWidth + 64);
         double contentHeight = Math.Min(maxContent.Height, firstHeight * scale + headerHeight + 112);
-        return new OfficePreviewResult(UiStrings.BuildPreviewStatus(ready.Kind, ready.Title), contentWidth, contentHeight);
+        return new PreviewRenderResult(UiStrings.BuildPreviewStatus(ready.Kind, ready.Title), contentWidth, contentHeight);
     }
 
     public void RefreshPalette()
@@ -1020,5 +1020,3 @@ internal sealed class OfficePreviewPresenter
         return true;
     }
 }
-
-internal readonly record struct OfficePreviewResult(string Status, double Width, double Height);

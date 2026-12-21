@@ -11,9 +11,9 @@ use super::packet::{write_image_packet, ImagePacket};
 use crate::{
     cancel_requested, decode_image_bgra_reader, decode_image_bgra_reader_with_waveform,
     decode_svg_bgra_bytes, decode_svg_bgra_bytes_with_waveform,
-    preflight_native_image_packet_length, CancelCallback, IMAGE_WAVEFORM_DENSITY_BYTES,
-    IMAGE_WAVEFORM_HEIGHT, IMAGE_WAVEFORM_PACKET_HEADER_BYTES, IMAGE_WAVEFORM_WIDTH,
-    MAX_IMAGE_RASTER_DIMENSION, MAX_IMAGE_WAVEFORM_PACKET_BYTES, MAX_NATIVE_IMAGE_DECODE_PIXELS,
+    preflight_native_image_packet_length, raster_dimensions_within_budget, CancelCallback,
+    IMAGE_WAVEFORM_DENSITY_BYTES, IMAGE_WAVEFORM_HEIGHT, IMAGE_WAVEFORM_PACKET_HEADER_BYTES,
+    IMAGE_WAVEFORM_WIDTH, MAX_IMAGE_WAVEFORM_PACKET_BYTES, MAX_NATIVE_IMAGE_DECODE_PIXELS,
     MAX_SVG_INPUT_BYTES, QL_ERROR_BUFFER_TOO_SMALL, QL_ERROR_CANCELLED, QL_ERROR_INTERNAL,
     QL_ERROR_INVALID_ARGUMENT, QL_ERROR_IO, QL_ERROR_LENGTH_MISMATCH, QL_ERROR_LIMIT_EXCEEDED,
     QL_ERROR_MALFORMED, QL_OK,
@@ -344,10 +344,7 @@ unsafe fn write_image_waveform_packet(
         Some(bytes) => bytes,
         None => return QL_ERROR_INTERNAL,
     };
-    if packet.width == 0
-        || packet.height == 0
-        || packet.width > MAX_IMAGE_RASTER_DIMENSION
-        || packet.height > MAX_IMAGE_RASTER_DIMENSION
+    if !raster_dimensions_within_budget(packet.width, packet.height)
         || packet.bgra.len() != raster_bytes
         || packet.density.len() != IMAGE_WAVEFORM_DENSITY_BYTES
     {
