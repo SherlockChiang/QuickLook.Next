@@ -3,14 +3,137 @@ using System.Diagnostics;
 using System.IO.Pipes;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
+using System.Text.Json;
 using QuickLook.Next.Contracts;
 using QuickLook.Next.Core;
 using Xunit;
+using Xunit.Abstractions;
 
 namespace QuickLook.Next.RasterHost.IntegrationTests;
 
-public sealed class RasterHostStaticImageHandleTests
+public sealed class RasterHostStaticImageHandleTests(ITestOutputHelper output)
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Mixed_format_reopens_release_sources_and_ignore_previous_request_close(bool cancelBeforeReceiving)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+        string pipeName = $"quicklook_next_raster_mixed_test_{Environment.ProcessId}_{RandomNumberGenerator.GetHexString(16)}";
+        string token = RandomNumberGenerator.GetHexString(32);
+        await using var pipe = new NamedPipeServerStream(
+            pipeName, PipeDirection.InOut, 1, PipeTransmissionMode.Byte,
+            PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+        string hostPath = Path.Combine(AppContext.BaseDirectory, "RasterHost", "QuickLook.Next.RasterHost.exe");
+        string physicalPath = Path.Combine(Path.GetTempPath(), $"quicklook-next-mixed-{Guid.NewGuid():N}.bin");
+        string logicalStem = Path.Combine(Path.GetTempPath(), $"missing-mixed-{Guid.NewGuid():N}");
+        (string Extension, byte[] Bytes)[] corpus =
+        [
+            ("png", Convert.FromBase64String(
+                "iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAAEElEQVR42mP4z8DwH4QZGBgAAL8BA/2t7mQAAAAASUVORK5CYII=")),
+            ("ico", await File.ReadAllBytesAsync(Path.Combine(AppContext.BaseDirectory, "Fixtures", "static.ico"), timeout.Token)),
+            ("jpg", await File.ReadAllBytesAsync(Path.Combine(AppContext.BaseDirectory, "Fixtures", "static.jpg"), timeout.Token)),
+            ("jpg", await File.ReadAllBytesAsync(Path.Combine(AppContext.BaseDirectory, "Fixtures", "cmyk.jpg"), timeout.Token)),
+            ("bmp", CreateOnePixelBmp()),
+        ];
+        using Process host = Process.Start(new ProcessStartInfo(hostPath)
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            ArgumentList = { "--pipe", pipeName, "--session-token", token },
+        }) ?? throw new InvalidOperationException("RasterHost did not start");
+        bool hostExited = false;
+        var latencySamples = new List<MixedPreviewLatencySample>();
+        try
+        {
+            await pipe.WaitForConnectionAsync(timeout.Token);
+            using var channel = new PipeChannel(pipe);
+            await channel.SendAsync(new Hello(Environment.ProcessId, token), timeout.Token);
+            Assert.IsType<HostReady>(await channel.ReceiveAsync(timeout.Token));
+            string? previousRequestId = null;
+            for (int round = 0; round < 3; round++)
+            {
+                foreach (var sample in corpus)
+                {
+                    await File.WriteAllBytesAsync(physicalPath, sample.Bytes, timeout.Token);
+                    string logicalPath = logicalStem + "." + sample.Extension;
+                    Assert.False(File.Exists(logicalPath));
+                    string requestId = RandomNumberGenerator.GetHexString(32).ToLowerInvariant();
+                    string? canceledRequestId = cancelBeforeReceiving
+                        ? RandomNumberGenerator.GetHexString(32).ToLowerInvariant()
+                        : null;
+                    long? cancelSentTimestamp = null;
+                    var openToComplete = Stopwatch.StartNew();
+                    var pinned = WindowsHandleTransfer.OpenPinnedReadOnlyFile(physicalPath);
+                    try
+                    {
+                        var probe = new FileProbe(logicalPath, "." + sample.Extension,
+                            sample.Bytes[..Math.Min(sample.Bytes.Length, 64)])
+                        {
+                            Kind = "image",
+                            Size = pinned.Length,
+                        };
+                        if (canceledRequestId is not null)
+                        {
+                            long canceledHandle = WindowsHandleTransfer.DuplicateFileToProcess(pinned.Handle, host.SafeHandle);
+                            await channel.SendAsync(new PreviewOpenHandle(
+                                canceledRequestId, canceledHandle, pinned.Length, logicalPath, probe)
+                            {
+                                TargetWidth = 64,
+                                TargetHeight = 64,
+                            }, timeout.Token);
+                            // Cancel without awaiting any preview output, then reopen the same
+                            // exact file object with a distinct request and receiver-owned HANDLE.
+                            await channel.SendAsync(new PreviewClose(canceledRequestId), timeout.Token);
+                            cancelSentTimestamp = Stopwatch.GetTimestamp();
+                        }
+                        long handle = WindowsHandleTransfer.DuplicateFileToProcess(pinned.Handle, host.SafeHandle);
+                        await channel.SendAsync(new PreviewOpenHandle(
+                            requestId, handle, pinned.Length, logicalPath, probe)
+                        {
+                            TargetWidth = 64,
+                            TargetHeight = 64,
+                        }, timeout.Token);
+                    }
+                    finally
+                    {
+                        pinned.Handle.Dispose();
+                    }
+
+                    // Pipe ordering places this stale close after the new open.
+                    if (previousRequestId is not null)
+                        await channel.SendAsync(new PreviewClose(previousRequestId), timeout.Token);
+                    await ReceiveStaticImagePreviewAsync(channel, host, requestId, timeout.Token, canceledRequestId);
+                    openToComplete.Stop();
+                    Assert.False(TryOverwriteFile(physicalPath));
+                    double? cancelToReadyMs = cancelSentTimestamp is long cancelTimestamp
+                        ? Stopwatch.GetElapsedTime(cancelTimestamp).TotalMilliseconds
+                        : null;
+                    await channel.SendAsync(new PreviewClose(requestId), timeout.Token);
+                    var closeToWritable = Stopwatch.StartNew();
+                    await WaitUntilAsync(() => TryOverwriteFile(physicalPath), timeout.Token);
+                    closeToWritable.Stop();
+                    latencySamples.Add(new MixedPreviewLatencySample(
+                        sample.Extension,
+                        round,
+                        cancelBeforeReceiving,
+                        openToComplete.Elapsed.TotalMilliseconds,
+                        cancelToReadyMs,
+                        closeToWritable.Elapsed.TotalMilliseconds));
+                    Assert.False(host.HasExited);
+                    previousRequestId = requestId;
+                }
+            }
+        }
+        finally
+        {
+            try { hostExited = await RasterHostProcessTestHelper.CompleteAsync(pipe, host); }
+            finally { try { File.Delete(physicalPath); } catch { } }
+        }
+        RasterHostProcessTestHelper.AssertCleanExit(host, hostExited);
+        WriteMixedPreviewLatencyReport(latencySamples, cancelBeforeReceiving);
+    }
+
     [Fact]
     public async Task Repeated_system_codec_previews_return_resources_after_idle_trim()
     {
@@ -83,7 +206,7 @@ public sealed class RasterHostStaticImageHandleTests
                 while (surface is null || ready is null || waveform is null)
                 {
                     ControlMessage message = await channel.ReceiveAsync(timeout.Token)
-                        ?? throw new EndOfStreamException("RasterHost closed during system-codec cycle preview");
+                        ?? throw RasterHostProcessTestHelper.HostClosed(host, "RasterHost closed during system-codec cycle preview");
                     if (message is PreviewError error)
                         throw new Xunit.Sdk.XunitException(error.Message);
                     if (message is PreviewSurface receivedSurface)
@@ -181,6 +304,16 @@ public sealed class RasterHostStaticImageHandleTests
             int baselinePeakHandles = 0;
             int peakHandles = 0;
             int lastMeasuredHandles = 0;
+            // Thread counts are diagnostics only: each runtime thread owns handles, so they show
+            // whether a budget failure follows thread growth or a per-preview resource.
+            int baselinePeakThreads = 0;
+            int peakThreads = 0;
+            int lastMeasuredThreads = 0;
+            // E26-04: separate maxima need not refer to the same cycle. Keep the original
+            // samples paired and defer formatting until after both windows are complete.
+            var samples = new List<(int Cycle, long Ms, int Handles, int Threads)>(
+                baselineWindowCycleCount + measuredCycleCount);
+            var elapsed = Stopwatch.StartNew();
             for (int cycle = 0; cycle <= warmupCycleCount + measuredCycleCount; cycle++)
             {
                 await File.WriteAllBytesAsync(physicalPath, image, timeout.Token);
@@ -210,7 +343,7 @@ public sealed class RasterHostStaticImageHandleTests
                 while (surface is null || ready is null || waveform is null)
                 {
                     ControlMessage message = await channel.ReceiveAsync(timeout.Token)
-                        ?? throw new EndOfStreamException("RasterHost closed during cycle preview");
+                        ?? throw RasterHostProcessTestHelper.HostClosed(host, "RasterHost closed during cycle preview");
                     if (message is PreviewError error)
                         throw new Xunit.Sdk.XunitException(error.Message);
                     if (message is PreviewSurface receivedSurface)
@@ -230,20 +363,35 @@ public sealed class RasterHostStaticImageHandleTests
                 await WaitUntilAsync(() => TryOverwriteFile(physicalPath), timeout.Token);
                 host.Refresh();
                 int handleCount = host.HandleCount;
-                if (cycle > warmupCycleCount - baselineWindowCycleCount && cycle <= warmupCycleCount)
+                int threadCount = host.Threads.Count;
+                if (cycle <= warmupCycleCount - baselineWindowCycleCount)
+                    continue;
+
+                samples.Add((cycle, elapsed.ElapsedMilliseconds, handleCount, threadCount));
+                if (cycle <= warmupCycleCount)
+                {
                     baselinePeakHandles = Math.Max(baselinePeakHandles, handleCount);
-                else if (cycle > warmupCycleCount)
+                    baselinePeakThreads = Math.Max(baselinePeakThreads, threadCount);
+                }
+                else
                 {
                     peakHandles = Math.Max(peakHandles, handleCount);
                     lastMeasuredHandles = handleCount;
+                    peakThreads = Math.Max(peakThreads, threadCount);
+                    lastMeasuredThreads = threadCount;
                 }
             }
 
+            Assert.Equal(baselineWindowCycleCount + measuredCycleCount, samples.Count);
+            output.WriteLine($"E26-04 cycle@ms=handles/threads (baseline ends at {warmupCycleCount}): " +
+                string.Join(" ", samples.Select(s => $"{s.Cycle}@{s.Ms}={s.Handles}/{s.Threads}")));
             Assert.True(baselinePeakHandles > 0, "The warmup handle-count window was not sampled.");
             Assert.True(
                 peakHandles <= baselinePeakHandles + handleGrowthBudget,
                 $"RasterHost handle growth exceeded the bounded budget: warmupPeak={baselinePeakHandles}, " +
-                $"measuredPeak={peakHandles}, measuredLast={lastMeasuredHandles}, budget={handleGrowthBudget}.");
+                $"measuredPeak={peakHandles}, measuredLast={lastMeasuredHandles}, budget={handleGrowthBudget}; " +
+                $"threads warmupPeak={baselinePeakThreads}, measuredPeak={peakThreads}, " +
+                $"measuredLast={lastMeasuredThreads}.");
             Assert.False(File.Exists(logicalPath));
         }
         finally
@@ -334,7 +482,7 @@ public sealed class RasterHostStaticImageHandleTests
             while (surface is null || ready is null || waveform is null)
             {
                 ControlMessage message = await channel.ReceiveAsync(timeout.Token)
-                    ?? throw new EndOfStreamException("RasterHost closed before completing the image preview");
+                    ?? throw RasterHostProcessTestHelper.HostClosed(host, "RasterHost closed before completing the image preview");
                 messageOrder.Add(message.GetType());
                 if (message is PreviewError error)
                     throw new Xunit.Sdk.XunitException(error.Message);
@@ -372,6 +520,120 @@ public sealed class RasterHostStaticImageHandleTests
                 "input-" + requestId);
             Assert.False(Directory.Exists(inputDirectory));
             Assert.False(TryOverwriteFile(physicalPath));
+            await channel.SendAsync(new PreviewClose(requestId), timeout.Token);
+            await WaitUntilAsync(() => TryOverwriteFile(physicalPath), timeout.Token);
+        }
+        finally
+        {
+            try
+            {
+                hostExited = await RasterHostProcessTestHelper.CompleteAsync(pipe, host);
+            }
+            finally
+            {
+                try { File.Delete(physicalPath); } catch { }
+            }
+        }
+        RasterHostProcessTestHelper.AssertCleanExit(host, hostExited);
+    }
+
+    [Fact]
+    public async Task Zoom_refresh_decodes_a_long_image_past_the_window_box_within_the_pixel_budget()
+    {
+        const int SourceWidth = 200;
+        const int SourceHeight = 9000;
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        string pipeName = $"quicklook_next_raster_long_test_{Environment.ProcessId}_{RandomNumberGenerator.GetHexString(16)}";
+        string token = RandomNumberGenerator.GetHexString(32);
+        await using var pipe = new NamedPipeServerStream(
+            pipeName,
+            PipeDirection.InOut,
+            1,
+            PipeTransmissionMode.Byte,
+            PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+        string hostPath = Path.Combine(AppContext.BaseDirectory, "RasterHost", "QuickLook.Next.RasterHost.exe");
+        using Process host = Process.Start(new ProcessStartInfo(hostPath)
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            ArgumentList = { "--pipe", pipeName, "--session-token", token },
+        }) ?? throw new InvalidOperationException("RasterHost did not start");
+        string physicalPath = Path.Combine(Path.GetTempPath(), $"quicklook-next-long-{Guid.NewGuid():N}.bmp");
+        bool hostExited = false;
+
+        try
+        {
+            await File.WriteAllBytesAsync(physicalPath, CreateGradientBmp(SourceWidth, SourceHeight), timeout.Token);
+            await pipe.WaitForConnectionAsync(timeout.Token);
+            using var channel = new PipeChannel(pipe);
+            await channel.SendAsync(new Hello(Environment.ProcessId, token), timeout.Token);
+            Assert.IsType<HostReady>(await channel.ReceiveAsync(timeout.Token));
+
+            string requestId = RandomNumberGenerator.GetHexString(32).ToLowerInvariant();
+            var pinned = WindowsHandleTransfer.OpenPinnedReadOnlyFile(physicalPath);
+            long hostHandle = WindowsHandleTransfer.DuplicateFileToProcess(pinned.Handle, host.SafeHandle);
+            var probe = new FileProbe(physicalPath, ".bmp", [(byte)'B', (byte)'M'])
+            {
+                Kind = "image",
+                Size = pinned.Length,
+            };
+            // A window-sized box turns the tall image into a thin strip.
+            await channel.SendAsync(new PreviewOpenHandle(requestId, hostHandle, pinned.Length, physicalPath, probe)
+            {
+                TargetWidth = 640,
+                TargetHeight = 480,
+            }, timeout.Token);
+            pinned.Handle.Dispose();
+
+            PreviewSurface? initial = null;
+            PreviewReady? ready = null;
+            while (initial is null || ready is null)
+            {
+                ControlMessage message = await channel.ReceiveAsync(timeout.Token)
+                    ?? throw RasterHostProcessTestHelper.HostClosed(host, "RasterHost closed before the long image preview");
+                if (message is PreviewError error)
+                    throw new Xunit.Sdk.XunitException(error.Message);
+                if (message is PreviewSurface surface)
+                {
+                    initial = surface;
+                    await channel.SendAsync(new PreviewSurfaceRelease(surface.TransferId), timeout.Token);
+                }
+                ready = message as PreviewReady ?? ready;
+            }
+            Assert.Equal((SourceWidth, SourceHeight), (ready.SourceWidth, ready.SourceHeight));
+            Assert.True(initial.Height <= 480 && initial.Width < 20, $"{initial.Width}x{initial.Height}");
+
+            (int expectedWidth, int expectedHeight) = PreviewRasterBudget.Fit(
+                SourceWidth, SourceHeight, PreviewRasterBudget.MaxEdge, PreviewRasterBudget.MaxEdge);
+            await channel.SendAsync(new PreviewImageRefresh(requestId, 1, HdrDisplayEnabled: false)
+            {
+                TargetWidth = (uint)expectedWidth,
+                TargetHeight = (uint)expectedHeight,
+            }, timeout.Token);
+
+            PreviewSurface? refreshed = null;
+            while (refreshed is null)
+            {
+                ControlMessage message = await channel.ReceiveAsync(timeout.Token)
+                    ?? throw RasterHostProcessTestHelper.HostClosed(host, "RasterHost closed before the zoom refresh");
+                if (message is PreviewImageRefreshError)
+                    throw new Xunit.Sdk.XunitException("zoom refresh was rejected");
+                if (message is PreviewSurface surface)
+                {
+                    await channel.SendAsync(new PreviewSurfaceRelease(surface.TransferId), timeout.Token);
+                    if (surface.ImageGeneration == 1)
+                        refreshed = surface;
+                }
+            }
+
+            // The long edge passes the old 2048 cap while the pixel budget still holds. The host fits
+            // the source into the requested box, so rounding can trim a pixel or two.
+            Assert.InRange(refreshed.Width, (uint)expectedWidth - 2, (uint)expectedWidth);
+            Assert.InRange(refreshed.Height, (uint)expectedHeight - 2, (uint)expectedHeight);
+            Assert.True(refreshed.Height > 2048);
+            Assert.True(PreviewRasterBudget.IsValid((int)refreshed.Width, (int)refreshed.Height));
+
+            await channel.SendAsync(new PreviewImageRefreshClose(requestId, 1), timeout.Token);
             await channel.SendAsync(new PreviewClose(requestId), timeout.Token);
             await WaitUntilAsync(() => TryOverwriteFile(physicalPath), timeout.Token);
         }
@@ -471,7 +733,7 @@ public sealed class RasterHostStaticImageHandleTests
             while (metadataReady is null)
             {
                 ControlMessage message = await channel.ReceiveAsync(timeout.Token)
-                    ?? throw new EndOfStreamException("RasterHost closed before returning HANDLE image metadata.");
+                    ?? throw RasterHostProcessTestHelper.HostClosed(host, "RasterHost closed before returning HANDLE image metadata.");
                 if (message is PreviewError error && error.RequestId == metadataRequestId)
                     throw new Xunit.Sdk.XunitException(error.Message);
                 if (message is PreviewImageMetadataReady ready
@@ -584,7 +846,7 @@ public sealed class RasterHostStaticImageHandleTests
             while (metadataReady is null)
             {
                 ControlMessage message = await channel.ReceiveAsync(timeout.Token)
-                    ?? throw new EndOfStreamException("RasterHost closed before returning WIC HANDLE image metadata.");
+                    ?? throw RasterHostProcessTestHelper.HostClosed(host, "RasterHost closed before returning WIC HANDLE image metadata.");
                 if (message is PreviewError error && error.RequestId == metadataRequestId)
                     throw new Xunit.Sdk.XunitException(error.Message);
                 if (message is PreviewImageMetadataReady ready
@@ -772,6 +1034,7 @@ public sealed class RasterHostStaticImageHandleTests
             Format = "PNG",
             Title = "native",
             Width = 10,
+            HdrTransferFunction = "PQ",
         };
         var propertyHandler = new ImageMetadata
         {
@@ -780,6 +1043,7 @@ public sealed class RasterHostStaticImageHandleTests
             Width = 20,
             Height = 21,
             VerticalResolution = 72,
+            HdrColorPrimaries = "BT.2020",
         };
         var wic = new ImageMetadata
         {
@@ -788,6 +1052,7 @@ public sealed class RasterHostStaticImageHandleTests
             Height = 31,
             HorizontalResolution = 96,
             VerticalResolution = 97,
+            HdrMetadataComplete = true,
         };
 
         ImageMetadata? merged = SystemImageMetadataReader.Merge(
@@ -801,6 +1066,9 @@ public sealed class RasterHostStaticImageHandleTests
         Assert.Equal((uint)21, merged.Height);
         Assert.Equal(96, merged.HorizontalResolution);
         Assert.Equal(72, merged.VerticalResolution);
+        Assert.Equal("PQ", merged.HdrTransferFunction);
+        Assert.Equal("BT.2020", merged.HdrColorPrimaries);
+        Assert.True(merged.HdrMetadataComplete);
     }
 
     [Fact]
@@ -856,15 +1124,38 @@ public sealed class RasterHostStaticImageHandleTests
         PipeChannel channel,
         Process host,
         string requestId,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string? canceledRequestId = null)
     {
         PreviewSurface? surface = null;
         PreviewReady? ready = null;
         PreviewImageWaveform? waveform = null;
-        while (surface is null || ready is null || waveform is null)
+        PreviewImageThumbnail? thumbnail = null;
+        // Match RasterHostSupervisor: keep draining sidecars while release writes are
+        // pending. A stale close can wait behind the host's thumbnail publication.
+        Task? canceledRelease = null;
+        Task? currentRelease = null;
+        while (surface is null || ready is null || waveform is null || thumbnail is null)
         {
             ControlMessage message = await channel.ReceiveAsync(cancellationToken)
-                ?? throw new EndOfStreamException("RasterHost closed before completing the parent image preview.");
+                ?? throw RasterHostProcessTestHelper.HostClosed(host, "RasterHost closed before completing the parent image preview.");
+            // Output may have been queued before the host processed close. Dispose its transfer
+            // without letting it satisfy the replacement request's completion conditions.
+            if (canceledRequestId is not null)
+            {
+                switch (message)
+                {
+                    case PreviewSurface canceledSurface when canceledSurface.RequestId == canceledRequestId:
+                        Assert.Null(canceledRelease);
+                        canceledRelease = channel.SendAsync(new PreviewSurfaceRelease(canceledSurface.TransferId), cancellationToken);
+                        continue;
+                    case PreviewReady canceledReady when canceledReady.RequestId == canceledRequestId:
+                    case PreviewImageWaveform canceledWaveform when canceledWaveform.RequestId == canceledRequestId:
+                    case PreviewImageThumbnail canceledThumbnail when canceledThumbnail.RequestId == canceledRequestId:
+                    case PreviewError canceledError when canceledError.RequestId == canceledRequestId:
+                        continue;
+                }
+            }
             if (message is PreviewError error)
                 throw new Xunit.Sdk.XunitException(error.Message);
             if (message is PreviewSurface receivedSurface)
@@ -874,17 +1165,29 @@ public sealed class RasterHostStaticImageHandleTests
                     WindowsHandleTransfer.DuplicateHandleFromProcess(host.SafeHandle, surface.SharedHandle),
                     ownsHandle: true);
                 Assert.False(localSurfaceHandle.IsInvalid);
-                await channel.SendAsync(
+                Assert.Null(currentRelease);
+                currentRelease = channel.SendAsync(
                     new PreviewSurfaceRelease(surface.TransferId),
                     cancellationToken);
             }
             ready = message as PreviewReady ?? ready;
             waveform = message as PreviewImageWaveform ?? waveform;
+            if (message is PreviewImageThumbnail receivedThumbnail)
+            {
+                Assert.NotNull(ready); // Optional sidecars must follow readiness, never delay it.
+                thumbnail = receivedThumbnail;
+            }
         }
 
+        Assert.NotNull(currentRelease);
+        await Task.WhenAll(currentRelease, canceledRelease ?? Task.CompletedTask);
         Assert.Equal(requestId, ready.RequestId);
         Assert.Equal(requestId, surface.RequestId);
         Assert.Equal(requestId, waveform.RequestId);
+        Assert.Equal(requestId, thumbnail.RequestId);
+        Assert.True(thumbnail.HasValidPixels());
+        Assert.Contains(Enumerable.Range(0, thumbnail.Width * thumbnail.Height),
+            pixel => thumbnail.Bgra[pixel * 4 + 3] > 0);
     }
 
     private static bool TryOverwriteFile(string path)
@@ -899,6 +1202,39 @@ public sealed class RasterHostStaticImageHandleTests
             return false;
         }
     }
+
+    private static void WriteMixedPreviewLatencyReport(
+        IReadOnlyCollection<MixedPreviewLatencySample> samples,
+        bool cancelBeforeReceiving)
+    {
+        string? directory = Environment.GetEnvironmentVariable("QL_RASTER_LATENCY_REPORT_DIR");
+        if (string.IsNullOrWhiteSpace(directory))
+            return;
+
+        Directory.CreateDirectory(directory);
+        string suffix = cancelBeforeReceiving ? "cancel-before-receiving" : "normal";
+        string path = Path.Combine(directory, $"mixed-format-{suffix}.json");
+        var report = new MixedPreviewLatencyReport(
+            "quicklook-next.raster-mixed-latency.v1",
+            DateTimeOffset.UtcNow,
+            cancelBeforeReceiving,
+            samples);
+        File.WriteAllText(path, JsonSerializer.Serialize(report, new JsonSerializerOptions { WriteIndented = true }) + Environment.NewLine);
+    }
+
+    private sealed record MixedPreviewLatencyReport(
+        string Schema,
+        DateTimeOffset GeneratedUtc,
+        bool CancelBeforeReceiving,
+        IReadOnlyCollection<MixedPreviewLatencySample> Samples);
+
+    private sealed record MixedPreviewLatencySample(
+        string Format,
+        int Round,
+        bool CancelBeforeReceiving,
+        double OpenToCompleteMs,
+        double? CancelToReadyMs,
+        double CloseToWritableMs);
 
     private static byte[] CreateOnePixelBmp()
     {
@@ -916,6 +1252,31 @@ public sealed class RasterHostStaticImageHandleTests
         BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(38), 3780);
         BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(42), 3780);
         bytes[56] = 0xFF;
+        return bytes;
+    }
+
+    /// <summary>24-bit bottom-up BMP with a vertical gradient; width must keep rows 4-byte aligned.</summary>
+    private static byte[] CreateGradientBmp(int width, int height)
+    {
+        int rowBytes = width * 3;
+        Assert.Equal(0, rowBytes % 4);
+        const int pixelOffset = 54;
+        byte[] bytes = new byte[pixelOffset + rowBytes * height];
+        bytes[0] = (byte)'B';
+        bytes[1] = (byte)'M';
+        BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(2), bytes.Length);
+        BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(10), pixelOffset);
+        BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(14), 40);
+        BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(18), width);
+        BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(22), height);
+        BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(26), 1);
+        BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(28), 24);
+        BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(34), rowBytes * height);
+        for (int y = 0; y < height; y++)
+        {
+            byte shade = (byte)(y * 255 / height);
+            bytes.AsSpan(pixelOffset + y * rowBytes, rowBytes).Fill(shade);
+        }
         return bytes;
     }
 

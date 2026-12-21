@@ -18,7 +18,7 @@ public sealed class ListingRow : INotifyPropertyChanged
         IsArchive = !item.IsFolder && IsArchiveName(item.Name);
         Glyph = ChooseGlyph(item);
         TypeDisplay = BuildTypeDisplay(item);
-        SizeDisplay = item.IsFolder ? "" : MainWindow.FormatBytes(item.Size);
+        SizeDisplay = item.IsFolder ? "" : PreviewMetadataFormatter.FormatBytes(item.Size);
         ModifiedDisplay = item.ModifiedUnix > 0
             ? DateTimeOffset.FromUnixTimeSeconds(item.ModifiedUnix).LocalDateTime.ToString("g")
             : "";

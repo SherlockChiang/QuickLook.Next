@@ -5,7 +5,7 @@
     <SupervisedHostCrashProbeOutput>$(MSBuildThisFileDirectory)..\QuickLook.Next.SupervisedHostCrashProbe\bin\$(Configuration)\net10.0\win-x64\</SupervisedHostCrashProbeOutput>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.0.0" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.12.0" />
     <PackageReference Include="xunit" Version="2.9.3" />
     <PackageReference Include="xunit.runner.visualstudio" Version="3.1.4">
       <PrivateAssets>all</PrivateAssets>
@@ -18,12 +18,100 @@
                       Private="false" />
   </ItemGroup>
   <ItemGroup>
+    <Compile Include="..\..\src\QuickLook.Next.App\ThumbnailFileSnapshot.cs"
+             Link="AppModel\ThumbnailFileSnapshot.cs" />
+    <Compile Include="..\..\src\QuickLook.Next.App\ImageThumbnailCache.cs"
+             Link="AppModel\ImageThumbnailCache.cs" />
+    <Compile Include="..\..\src\QuickLook.Next.App\PreviewContentCompletion.cs"
+             Link="AppModel\PreviewContentCompletion.cs" />
+    <Compile Include="..\..\src\QuickLook.Next.App\DispatcherHeartbeat.cs"
+             Link="AppModel\DispatcherHeartbeat.cs" />
+    <Compile Include="..\..\src\QuickLook.Next.App\UpdateChecker.cs"
+             Link="AppModel\UpdateChecker.cs" />
+    <Compile Include="..\..\src\QuickLook.Next.App\PreviewNavigationWorkflow.cs"
+             Link="AppModel\PreviewNavigationWorkflow.cs" />
+    <Compile Include="..\..\src\QuickLook.Next.App\PreviewCoordinator.cs"
+             Link="AppModel\PreviewCoordinator.cs" />
+    <Compile Include="..\..\src\QuickLook.Next.App\PreviewFailure.cs"
+             Link="AppModel\PreviewFailure.cs" />
+    <Compile Include="..\..\src\QuickLook.Next.App\PreviewErrorController.cs"
+             Link="AppModel\PreviewErrorController.cs" />
+    <Compile Include="..\..\src\QuickLook.Next.App\ApplicationVersion.cs"
+             Link="AppModel\ApplicationVersion.cs" />
+    <Compile Include="..\..\src\QuickLook.Next.App\FilmstripDrag.cs"
+             Link="AppModel\FilmstripDrag.cs" />
+    <Compile Include="..\..\src\QuickLook.Next.App\PreviewFileActionWorkflow.cs"
+             Link="AppModel\PreviewFileActionWorkflow.cs" />
+    <Compile Include="..\..\src\QuickLook.Next.App\PreviewHeroPolicy.cs"
+             Link="AppModel\PreviewHeroPolicy.cs" />
+    <Compile Include="..\..\src\QuickLook.Next.App\SwitchIntentDebouncer.cs"
+             Link="AppModel\SwitchIntentDebouncer.cs" />
+    <Compile Include="..\..\src\QuickLook.Next.App\PreviewHostPrewarmer.cs"
+             Link="AppModel\PreviewHostPrewarmer.cs" />
+    <Compile Include="..\..\src\QuickLook.Next.App\PreviewAppearancePolicy.cs"
+             Link="AppModel\PreviewAppearancePolicy.cs" />
+    <Compile Include="..\..\src\QuickLook.Next.App\PreviewSurfaceWorkflow.cs"
+             Link="AppModel\PreviewSurfaceWorkflow.cs" />
+    <Compile Include="..\..\src\QuickLook.Next.App\PreviewChildResourceWorkflow.cs"
+             Link="AppModel\PreviewChildResourceWorkflow.cs" />
+    <Compile Include="..\..\src\QuickLook.Next.App\PreviewKeyboardPolicy.cs"
+             Link="AppModel\PreviewKeyboardPolicy.cs" />
+    <Compile Include="..\..\src\QuickLook.Next.App\PreviewFocusLossController.cs"
+             Link="AppModel\PreviewFocusLossController.cs" />
+    <Compile Include="..\..\src\QuickLook.Next.App\PreviewRevealPolicy.cs"
+             Link="AppModel\PreviewRevealPolicy.cs" />
+    <Compile Include="..\..\src\QuickLook.Next.App\PreviewInputPreparer.cs"
+             Link="AppModel\PreviewInputPreparer.cs" />
+    <Compile Include="..\..\src\QuickLook.Next.App\CloudHydrationReader.cs"
+             Link="AppModel\CloudHydrationReader.cs" />
+    <Compile Include="..\..\src\QuickLook.Next.App\NativeAnimationFrames.cs"
+             Link="AppModel\NativeAnimationFrames.cs" />
+    <Compile Include="..\..\src\QuickLook.Next.App\NativeRasterImage.cs"
+             Link="AppModel\NativeRasterImage.cs" />
+    <Compile Include="..\..\src\QuickLook.Next.App\CloudThumbnailWorkflow.cs"
+             Link="AppModel\CloudThumbnailWorkflow.cs" />
+    <Compile Include="..\..\src\QuickLook.Next.App\PreviewMetadata.cs"
+             Link="AppModel\PreviewMetadata.cs" />
+    <Compile Include="..\..\src\QuickLook.Next.App\PreviewWindowBounds.cs"
+             Link="AppModel\PreviewWindowBounds.cs" />
+    <Compile Include="..\..\src\QuickLook.Next.App\PreviewShutdown.cs"
+             Link="AppModel\PreviewShutdown.cs" />
+    <Compile Include="..\..\src\QuickLook.Next.App\PreviewCleanup.cs"
+             Link="AppModel\PreviewCleanup.cs" />
+    <Compile Include="..\..\src\QuickLook.Next.App\PreviewPresentationController.cs"
+             Link="AppModel\PreviewPresentationController.cs" />
     <Compile Include="..\..\src\QuickLook.Next.App\PreviewSession.cs"
              Link="AppModel\PreviewSession.cs" />
+    <Compile Include="..\..\src\QuickLook.Next.App\ImageRefreshController.cs"
+             Link="AppModel\ImageRefreshController.cs" />
+    <Compile Include="..\..\src\QuickLook.Next.App\ImageDisplayRefreshState.cs"
+             Link="AppModel\ImageDisplayRefreshState.cs" />
+    <Compile Include="..\..\src\QuickLook.Next.App\PreviewLifecycleTiming.cs"
+             Link="AppModel\PreviewLifecycleTiming.cs" />
     <Compile Include="..\..\src\QuickLook.Next.App\SyntaxHighlighter.cs"
              Link="AppModel\SyntaxHighlighter.cs" />
     <Compile Include="..\..\src\QuickLook.Next.App\DuplicateOpenCloseGuard.cs"
              Link="AppModel\DuplicateOpenCloseGuard.cs" />
+    <Compile Include="..\..\src\QuickLook.Next.App\PreviewNavigationPolicy.cs"
+             Link="AppModel\PreviewNavigationPolicy.cs" />
+    <Compile Include="..\..\src\QuickLook.Next.App\ImageFilmstripPlanner.cs"
+             Link="AppModel\ImageFilmstripPlanner.cs" />
+    <Compile Include="..\..\src\QuickLook.Next.App\ShellNavigationController.cs"
+             Link="AppModel\ShellNavigationController.cs" />
+    <Compile Include="..\..\src\QuickLook.Next.App\ShellNeighborResult.cs"
+             Link="AppModel\ShellNeighborResult.cs" />
+    <Compile Include="..\..\src\QuickLook.Next.App\RasterZoomPolicy.cs"
+             Link="AppModel\RasterZoomPolicy.cs" />
+    <Compile Include="..\..\src\QuickLook.Next.App\PreviewWindowPolicy.cs"
+             Link="AppModel\PreviewWindowPolicy.cs" />
+    <Compile Include="..\..\src\QuickLook.Next.App\PdfTextController.cs"
+             Link="AppModel\PdfTextController.cs" />
+    <Compile Include="..\..\src\QuickLook.Next.App\PdfDocumentStatePolicy.cs"
+             Link="AppModel\PdfDocumentStatePolicy.cs" />
+    <Compile Include="..\..\src\QuickLook.Next.App\PdfViewportUpdateScheduler.cs"
+             Link="AppModel\PdfViewportUpdateScheduler.cs" />
+    <Compile Include="..\..\src\QuickLook.Next.App\OfficeCoveragePolicy.cs"
+             Link="AppModel\OfficeCoveragePolicy.cs" />
   </ItemGroup>
   <Target Name="StageSupervisedHostCrashProbe" AfterTargets="Build">
     <Error Condition="!Exists('$(SupervisedHostCrashProbeOutput)QuickLook.Next.SupervisedHostCrashProbe.exe')"

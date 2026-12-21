@@ -33,6 +33,7 @@ Write-Host "root: $Root"
 
 $presenter = Read-RequiredFile "src/QuickLook.Next.App/PdfPreviewPresenter.cs"
 $mainWindow = Read-RequiredFile "src/QuickLook.Next.App/MainWindow.xaml.cs"
+$surfaceReceiver = Read-RequiredFile "src/QuickLook.Next.App/PreviewSurfaceReceiver.cs"
 $protocol = Read-RequiredFile "src/QuickLook.Next.Core/Protocol.cs"
 $uiStrings = Read-RequiredFile "src/QuickLook.Next.App/UiStrings.cs"
 
@@ -42,11 +43,11 @@ if ($presenter.Length -gt 0) {
             "Late PDF surfaces must be rejected unless the exact page generation is still requested or rendering."),
         @('AttachSurface\(PreviewSurface surface[\s\S]{0,1900}?SetPageState\(surface\.PageIndex,\s*PdfPageState\.Rendered\)[\s\S]{0,100}?ClearPageVisualState\(pageHost\)[\s\S]{0,520}?SetElementChildVisual\(pageHost,\s*sprite\)',
             "A rendered PDF surface must clear any stale page message before attaching its visual."),
-        @('CreateSurfaceForHandle[\s\S]{0,420}?hr\s*<\s*0\s*\|\|\s*compSurface\s+is\s+null[\s\S]{0,220}?SetPageState\(surface\.PageIndex,\s*PdfPageState\.Failed\)[\s\S]{0,120}?ShowPageFailure\(pageHost,\s*surface\.PageIndex,\s*timedOut:\s*false\)',
+        @('CreateSurfaceForHandle[\s\S]{0,420}?hr\s*<\s*0\s*\|\|\s*compSurface\s+is\s+null[\s\S]{0,220}?MarkPageFailed\(pageHost,\s*surface\.PageIndex,\s*timedOut:\s*false\)',
             "A current composition attach failure must render the same page-local failed state."),
         @('HandlePageError\(PreviewPageError error\)[\s\S]{0,900}?_requestId,\s*error\.RequestId[\s\S]{0,220}?currentGeneration\s*!=\s*error\.PageGeneration[\s\S]{0,220}?state is not \(PdfPageState\.Requested or PdfPageState\.Rendering\)[\s\S]{0,180}?_pageHosts\.TryGetValue\(error\.PageIndex,\s*out Border\? pageHost\)',
             "PDF page errors must be bound to the current request, page generation, active state, and live page host."),
-        @('HandlePageError\(PreviewPageError error\)[\s\S]{0,1200}?SetPageState\(error\.PageIndex,\s*PdfPageState\.Failed\)[\s\S]{0,120}?ShowPageFailure\(pageHost,\s*error\.PageIndex,\s*error\.TimedOut\)',
+        @('HandlePageError\(PreviewPageError error\)[\s\S]{0,1200}?MarkPageFailed\(pageHost,\s*error\.PageIndex,\s*error\.TimedOut\)',
             "An accepted PDF page error must transition to Failed and render the page-local failure state."),
         @('ShowPageFailure\(Border host,\s*int pageIndex,\s*bool timedOut\)[\s\S]{0,1000}?timedOut[\s\S]{0,160}?PdfPageTimedOutStatusFormat[\s\S]{0,180}?PdfPageFailedStatusFormat[\s\S]{0,500}?TextWrapping\s*=\s*TextWrapping\.Wrap[\s\S]{0,300}?SetLiveSetting\(label,\s*AutomationLiveSetting\.Polite\)[\s\S]{0,180}?SetHelpText\(host,\s*message\)[\s\S]{0,100}?host\.Child\s*=\s*label',
             "The page-local state must visibly distinguish timeout/failure with localized, wrapped, polite accessible text."),
@@ -54,7 +55,7 @@ if ($presenter.Length -gt 0) {
             "Releasing a PDF page must clear its failure child before marking it released."),
         @('public void Clear\(\)[\s\S]{0,600}?foreach \(var host in _pageHosts\.Values\)[\s\S]{0,100}?ClearPageVisualState\(host\)[\s\S]{0,260}?_pageStates\.Clear\(\)[\s\S]{0,100}?_pageGenerations\.Clear\(\)',
             "Closing or reopening a PDF must clear page visuals and all generation-bound state."),
-        @('public PdfPreviewResult Render\([\s\S]{0,180}?Clear\(\)',
+        @('public PreviewRenderResult Render\([\s\S]{0,180}?Clear\(\)',
             "Every PDF reopen must start from the full page-state cleanup path."),
         @('ClearPageVisualState\(Border host\)[\s\S]{0,320}?DisposePageVisual\(host\)[\s\S]{0,100}?host\.Child\s*=\s*null[\s\S]{0,140}?SetHelpText\(host,\s*""\)',
             "PDF page cleanup must remove both composition and accessible failure visuals.")
@@ -64,9 +65,14 @@ if ($presenter.Length -gt 0) {
     }
 }
 
-if ($mainWindow.Length -gt 0) {
-    Require-Pattern $mainWindow 'OnPdfPageErrorReceived\(PreviewPageError error\)[\s\S]{0,700}?_previewSession\.IsCurrentRequest\(error\.RequestId\)[\s\S]{0,180}?HandlePageError\(error\)\s*!=\s*true[\s\S]{0,320}?PdfPageTimedOutStatusFormat[\s\S]{0,220}?PdfPageFailedStatusFormat[\s\S]{0,300}?AnnouncePreviewLifecycle' `
-        "MainWindow must announce only presenter-accepted current PDF page failures."
+if ($mainWindow.Length -gt 0 -and $surfaceReceiver.Length -gt 0) {
+    $hosts = Read-RequiredFile "src/QuickLook.Next.App/PreviewHostServices.cs"
+    Require-Pattern $mainWindow '_hosts\.Attach\(surfaceReceiver, _imageRefresh\);' `
+        "MainWindow must connect the preview surface receiver to its supervisors."
+    Require-Pattern $hosts 'Raster\.PageErrorReceived\s*\+=\s*receiver\.OnPdfPageErrorReceived' `
+        "MainWindow must route RasterHost PDF page errors through PreviewSurfaceReceiver."
+    Require-Pattern $surfaceReceiver 'OnPdfPageErrorReceived\(PreviewPageError error\)[\s\S]{0,700}?Session\.IsCurrentRequest\(error\.RequestId\)[\s\S]{0,180}?HandlePageError\(error\)\s*!=\s*true[\s\S]{0,320}?PdfPageTimedOutStatusFormat[\s\S]{0,220}?PdfPageFailedStatusFormat[\s\S]{0,300}?announceLifecycle' `
+        "PreviewSurfaceReceiver must announce only presenter-accepted current PDF page failures."
 }
 
 if ($protocol.Length -gt 0) {

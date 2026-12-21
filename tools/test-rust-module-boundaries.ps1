@@ -3,17 +3,43 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+. (Join-Path $PSScriptRoot 'checked-invocation.ps1')
+Invoke-CheckedScript -Path (Join-Path $PSScriptRoot 'test-native-abi-contract.ps1') `
+    -Arguments @{ Root = $Root } -FailureMessage 'Native ABI compiler/schema contracts failed'
 
 $libPath = Join-Path $Root "native\quicklook_next_native\src\lib.rs"
+$abiGeneratedPath = Join-Path $Root "native\quicklook_next_native\src\abi_generated.rs"
 $ffiModulePath = Join-Path $Root "native\quicklook_next_native\src\ffi\mod.rs"
+$ffiArchiveEntryPath = Join-Path $Root "native\quicklook_next_native\src\ffi\archive_entry.rs"
+$ffiArchiveEntryTestsPath = Join-Path $Root "native\quicklook_next_native\src\ffi\archive_entry\tests.rs"
 $ffiCommonPath = Join-Path $Root "native\quicklook_next_native\src\ffi\common.rs"
+$ffiCommonTestsPath = Join-Path $Root "native\quicklook_next_native\src\ffi\common\tests.rs"
+$ffiContractPath = Join-Path $Root "native\quicklook_next_native\src\ffi\contract.rs"
+$ffiDatabasePath = Join-Path $Root "native\quicklook_next_native\src\ffi\database.rs"
+$ffiFileProbePath = Join-Path $Root "native\quicklook_next_native\src\ffi\file_probe.rs"
+$ffiHandleContainerPath = Join-Path $Root "native\quicklook_next_native\src\ffi\handle_container.rs"
+$ffiHeroImagePath = Join-Path $Root "native\quicklook_next_native\src\ffi\hero_image.rs"
+$ffiHeroImageTestsPath = Join-Path $Root "native\quicklook_next_native\src\ffi\hero_image\tests.rs"
+$ffiHandlePreviewPath = Join-Path $Root "native\quicklook_next_native\src\ffi\handle_preview.rs"
+$ffiHandleStructuredPath = Join-Path $Root "native\quicklook_next_native\src\ffi\handle_structured.rs"
 $ffiPathPreviewPath = Join-Path $Root "native\quicklook_next_native\src\ffi\path_preview.rs"
+$ffiPathPreviewTestsPath = Join-Path $Root "native\quicklook_next_native\src\ffi\path_preview\tests.rs"
+$ffiRasterPacketPath = Join-Path $Root "native\quicklook_next_native\src\ffi\raster_packet.rs"
 $ffiRoutingPath = Join-Path $Root "native\quicklook_next_native\src\ffi\routing.rs"
+$ffiStaticImagePath = Join-Path $Root "native\quicklook_next_native\src\ffi\static_image.rs"
+$ffiStaticImageHandlePath =
+    Join-Path $Root "native\quicklook_next_native\src\ffi\static_image\handle.rs"
+$ffiStaticImagePacketPath =
+    Join-Path $Root "native\quicklook_next_native\src\ffi\static_image\packet.rs"
+$ffiThumbnailPath = Join-Path $Root "native\quicklook_next_native\src\ffi\thumbnail.rs"
 $win32ModulePath = Join-Path $Root "native\quicklook_next_native\src\win32\mod.rs"
 $shellThumbnailPath = Join-Path (
     $Root) "native\quicklook_next_native\src\win32\shell_thumbnail.rs"
 $previewPath = Join-Path $Root "native\quicklook_next_native\src\preview.rs"
 $previewCommonPath = Join-Path $Root "native\quicklook_next_native\src\preview\common.rs"
+$previewFileProbePath = Join-Path $Root "native\quicklook_next_native\src\preview\file_probe.rs"
+$previewFileProbeTestsPath = Join-Path $Root "native\quicklook_next_native\src\preview\file_probe\tests.rs"
+$previewPdfTextPath = Join-Path $Root "native\quicklook_next_native\src\preview\pdf_text.rs"
 $previewBoundedPath = Join-Path $Root "native\quicklook_next_native\src\preview\bounded.rs"
 $previewBoundedTestsPath = Join-Path $Root "native\quicklook_next_native\src\preview\bounded\tests.rs"
 $fontPath = Join-Path $Root "native\quicklook_next_native\src\preview\font.rs"
@@ -62,14 +88,35 @@ $failures = [Collections.Generic.List[string]]::new()
 
 foreach ($path in @(
         $libPath,
+        $abiGeneratedPath,
         $ffiModulePath,
+        $ffiArchiveEntryPath,
+        $ffiArchiveEntryTestsPath,
         $ffiCommonPath,
+        $ffiCommonTestsPath,
+        $ffiContractPath,
+        $ffiDatabasePath,
+        $ffiFileProbePath,
+        $ffiHandleContainerPath,
+        $ffiHeroImagePath,
+        $ffiHeroImageTestsPath,
+        $ffiHandlePreviewPath,
+        $ffiHandleStructuredPath,
         $ffiPathPreviewPath,
+        $ffiPathPreviewTestsPath,
+        $ffiRasterPacketPath,
         $ffiRoutingPath,
+        $ffiStaticImagePath,
+        $ffiStaticImageHandlePath,
+        $ffiStaticImagePacketPath,
+        $ffiThumbnailPath,
         $win32ModulePath,
         $shellThumbnailPath,
         $previewPath,
         $previewCommonPath,
+        $previewFileProbePath,
+        $previewFileProbeTestsPath,
+        $previewPdfTextPath,
         $previewBoundedPath,
         $previewBoundedTestsPath,
         $fontPath,
@@ -120,14 +167,34 @@ foreach ($path in @(
 
 if ($failures.Count -eq 0) {
     $libText = Get-Content -LiteralPath $libPath -Raw
+    $abiGeneratedText = Get-Content -LiteralPath $abiGeneratedPath -Raw
     $ffiModuleText = Get-Content -LiteralPath $ffiModulePath -Raw
+    $ffiArchiveEntryText = Get-Content -LiteralPath $ffiArchiveEntryPath -Raw
+    $ffiArchiveEntryTestsText = Get-Content -LiteralPath $ffiArchiveEntryTestsPath -Raw
     $ffiCommonText = Get-Content -LiteralPath $ffiCommonPath -Raw
+    $ffiCommonTestsText = Get-Content -LiteralPath $ffiCommonTestsPath -Raw
+    $ffiContractText = Get-Content -LiteralPath $ffiContractPath -Raw
+    $ffiDatabaseText = Get-Content -LiteralPath $ffiDatabasePath -Raw
+    $ffiFileProbeText = Get-Content -LiteralPath $ffiFileProbePath -Raw
+    $ffiHandleContainerText = Get-Content -LiteralPath $ffiHandleContainerPath -Raw
+    $ffiHeroImageText = Get-Content -LiteralPath $ffiHeroImagePath -Raw
+    $ffiHeroImageTestsText = Get-Content -LiteralPath $ffiHeroImageTestsPath -Raw
+    $ffiHandlePreviewText = Get-Content -LiteralPath $ffiHandlePreviewPath -Raw
+    $ffiHandleStructuredText = Get-Content -LiteralPath $ffiHandleStructuredPath -Raw
     $ffiPathPreviewText = Get-Content -LiteralPath $ffiPathPreviewPath -Raw
+    $ffiRasterPacketText = Get-Content -LiteralPath $ffiRasterPacketPath -Raw
     $ffiRoutingText = Get-Content -LiteralPath $ffiRoutingPath -Raw
+    $ffiStaticImageText = Get-Content -LiteralPath $ffiStaticImagePath -Raw
+    $ffiStaticImageHandleText = Get-Content -LiteralPath $ffiStaticImageHandlePath -Raw
+    $ffiStaticImagePacketText = Get-Content -LiteralPath $ffiStaticImagePacketPath -Raw
+    $ffiThumbnailText = Get-Content -LiteralPath $ffiThumbnailPath -Raw
     $win32ModuleText = Get-Content -LiteralPath $win32ModulePath -Raw
     $shellText = Get-Content -LiteralPath $shellThumbnailPath -Raw
     $previewText = Get-Content -LiteralPath $previewPath -Raw
     $previewCommonText = Get-Content -LiteralPath $previewCommonPath -Raw
+    $previewFileProbeText = Get-Content -LiteralPath $previewFileProbePath -Raw
+    $previewFileProbeTestsText = Get-Content -LiteralPath $previewFileProbeTestsPath -Raw
+    $previewPdfText = Get-Content -LiteralPath $previewPdfTextPath -Raw
     $previewBoundedText = Get-Content -LiteralPath $previewBoundedPath -Raw
     $previewBoundedTestsText = Get-Content -LiteralPath $previewBoundedTestsPath -Raw
     $fontText = Get-Content -LiteralPath $fontPath -Raw
@@ -176,13 +243,76 @@ if ($failures.Count -eq 0) {
         $failures.Add("lib.rs must compose the explicit win32::shell_thumbnail module.")
     }
 
+    if ($libText -notmatch '(?m)^include!\("abi_generated\.rs"\);\s*$' -or
+        $libText -match '(?m)^const\s+QL_(?:NATIVE_ABI_VERSION|FEATURE_|OK|ERROR_)' -or
+        $abiGeneratedText -notmatch '(?m)^const\s+QL_NATIVE_ABI_VERSION:\s*u32\s*=\s*3;\s*$' -or
+        ([regex]::Matches($abiGeneratedText, '(?m)^const\s+QL_FEATURE_[A-Z0-9_]+:\s*u64\s*=')).Count -ne 23 -or
+        ([regex]::Matches($abiGeneratedText, '(?m)^const\s+QL_(?:OK|ERROR_[A-Z0-9_]+):\s*i32\s*=')).Count -ne 10 -or
+        $abiGeneratedText -match '#\[no_mangle\]' -or
+        $abiGeneratedText -match 'pub(?:\([^)]+\))?\s+(?:unsafe\s+)?extern\s+"C"') {
+        $failures.Add(
+            "lib.rs must include the bounded generated ABI constants without handwritten duplicates or exports.")
+    }
+    if (@(Get-Content -LiteralPath $abiGeneratedPath).Count -gt 60) {
+        $failures.Add("The generated Rust ABI constant file grew beyond 60 lines.")
+    }
+
     if ($libText -notmatch '(?m)^mod ffi;\s*$' -or
+        $ffiModuleText -notmatch '(?m)^pub\(crate\) mod archive_entry;\s*$' -or
         $ffiModuleText -notmatch '(?m)^pub\(crate\) mod common;\s*$' -or
+        $ffiModuleText -notmatch '(?m)^pub\(crate\) mod contract;\s*$' -or
+        $ffiModuleText -notmatch '(?m)^pub\(crate\) mod database;\s*$' -or
+        $ffiModuleText -notmatch '(?m)^pub\(crate\) mod file_probe;\s*$' -or
+        $ffiModuleText -notmatch '(?m)^pub\(crate\) mod handle_container;\s*$' -or
+        $ffiModuleText -notmatch '(?m)^pub\(crate\) mod hero_image;\s*$' -or
+        $ffiModuleText -notmatch '(?m)^pub\(crate\) mod handle_preview;\s*$' -or
+        $ffiModuleText -notmatch '(?m)^pub\(crate\) mod handle_structured;\s*$' -or
         $ffiModuleText -notmatch '(?m)^pub\(crate\) mod path_preview;\s*$' -or
+        $ffiModuleText -notmatch '(?m)^pub\(crate\) mod raster_packet;\s*$' -or
         $ffiModuleText -notmatch '(?m)^pub\(crate\) mod routing;\s*$' -or
+        $ffiModuleText -notmatch '(?m)^pub\(crate\) mod static_image;\s*$' -or
+        $ffiModuleText -notmatch '(?m)^pub\(crate\) mod thumbnail;\s*$' -or
+        $libText -notmatch '(?m)^pub\(crate\) use ffi::contract::\{ql_abi_version,\s*ql_capabilities,\s*ql_probe\};\s*$' -or
         $libText -notmatch '(?m)^pub\(crate\) use ffi::routing::\{ql_is_archive,\s*ql_is_text,\s*ql_preview_folder\};\s*$') {
         $failures.Add(
-            "lib.rs must compose ffi::common/ffi::path_preview/ffi::routing and retain crate-private re-exports.")
+            "lib.rs must compose the focused FFI modules and retain crate-private re-exports.")
+    }
+
+    if ($previewText -notmatch '(?m)^pub\(crate\) mod file_probe;\s*$' -or
+        $previewText -notmatch '(?m)^mod pdf_text;\s*$' -or
+        $previewText -notmatch '(?m)^pub\(crate\) use pdf_text::render_pdf_text_reader;\s*$') {
+        $failures.Add("preview.rs must compose the focused file-probe and bounded PDF text modules.")
+    }
+    if ($previewPdfText -match '(?m)^\s*(?:pub(?:\([^)]+\))?\s+)?use\s+[^;\r\n]*::\*[^;\r\n]*;' -or
+        $previewPdfText -match '#\[no_mangle\]' -or
+        $previewPdfText -match 'pub(?:\([^)]+\))?\s+(?:unsafe\s+)?extern\s+"C"') {
+        $failures.Add("preview::pdf_text must use explicit imports and expose no C ABI surface.")
+    }
+    foreach ($pdfTextBound in @(
+            'MAX_PDF_TEXT_INPUT_BYTES',
+            'MAX_PDF_TEXT_PAGES',
+            'MAX_PDF_LOAD_STREAM_BYTES',
+            'MAX_PDF_PAGE_DECOMPRESSED_BYTES',
+            'MAX_PDF_TEXT_PAGE_BYTES',
+            'MAX_PDF_TEXT_TOTAL_BYTES',
+            'extract_text_with_limit',
+            'check_cancelled')) {
+        if ($previewPdfText -notmatch "\b$pdfTextBound\b") {
+            $failures.Add("preview::pdf_text lost required bound: $pdfTextBound")
+        }
+    }
+    foreach ($pdfTextTest in @(
+            'extracts_bounded_text_with_page_mapping',
+            'rejects_oversized_or_cancelled_inputs_before_parsing',
+            'rejects_malformed_pdf',
+            'byte_truncation_preserves_utf8_boundaries')) {
+        if ($previewPdfText -notmatch "fn\s+$pdfTextTest\s*\(") {
+            $failures.Add("preview::pdf_text lost focused test: $pdfTextTest")
+        }
+    }
+    $previewPdfTextLineCount = @(Get-Content -LiteralPath $previewPdfTextPath).Count
+    if ($previewPdfTextLineCount -gt 300) {
+        $failures.Add("The focused preview::pdf_text module grew beyond 300 lines: $previewPdfTextLineCount")
     }
 
     $expectedPathPreviewExports = @(
@@ -195,7 +325,9 @@ if ($failures.Count -eq 0) {
         "ql_preview_ebook_cancelable",
         "ql_preview_torrent",
         "ql_preview_torrent_cancelable",
-        "ql_preview_archive")
+        "ql_preview_archive",
+        "ql_preview_office",
+        "ql_preview_image_metadata")
     $pathPreviewReExportMatch = [regex]::Match(
         $libText,
         '(?ms)^pub\(crate\)\s+use\s+ffi::path_preview::\{(?<items>.*?)\};')
@@ -212,7 +344,7 @@ if ($failures.Count -eq 0) {
         if ($pathPreviewReExportNames.Count -ne $expectedPathPreviewExports.Count -or
             @($pathPreviewReExportNames | Sort-Object -Unique).Count -ne $expectedPathPreviewExports.Count) {
             $failures.Add(
-                "lib.rs ffi::path_preview re-export must contain exactly ten unique preview exports.")
+                "lib.rs ffi::path_preview re-export must contain exactly twelve unique preview exports.")
         }
         foreach ($pathPreviewExport in $expectedPathPreviewExports) {
             if ($pathPreviewReExportNames -notcontains $pathPreviewExport) {
@@ -245,6 +377,18 @@ if ($failures.Count -eq 0) {
         "write_v2_out",
         "ffi_boundary",
         "ffi_void_boundary")
+    foreach ($pointerHelper in $commonHelpers | Where-Object { $_ -notin @("ffi_boundary", "ffi_void_boundary") }) {
+        if ($ffiCommonText -notmatch ('(?m)^pub\(crate\)\s+unsafe\s+fn\s+' +
+                [regex]::Escape($pointerHelper) + '(?:<[^>]*>)?\s*\(')) {
+            $failures.Add("Raw-pointer helper $pointerHelper must require an unsafe caller.")
+        }
+    }
+    if ($libText -notmatch '#!\[deny\(unsafe_op_in_unsafe_fn\)\]' -or
+        $libText -notmatch '#!\[deny\(clippy::undocumented_unsafe_blocks\)\]' -or
+        $ffiModuleText -notmatch '#!\[deny\(unsafe_op_in_unsafe_fn\)\]' -or
+        $previewText -notmatch '#!\[forbid\(unsafe_code\)\]') {
+        $failures.Add("Crate-wide unsafe lints and safe preview modules must remain compiler-enforced.")
+    }
     foreach ($commonHelper in $commonHelpers) {
         $commonHelperPattern = '(?m)^pub\(crate\)\s+' +
             '(?:unsafe\s+)?fn\s+' + [regex]::Escape($commonHelper) +
@@ -259,21 +403,819 @@ if ($failures.Count -eq 0) {
     if ($libText -match $rootCommonDefinitionPattern) {
         $failures.Add("lib.rs must not retain ffi::common helper definitions.")
     }
-    foreach ($commonTest in @(
-            'utf8_arguments_reject_null_nonzero_and_invalid_bytes',
-            'optional_arguments_accept_only_null_zero_length',
-            'oversized_arguments_are_rejected_before_dereference',
-            'json_output_preserves_length_and_capacity_contract',
-            'v2_output_reports_required_size_and_invalid_output',
-            'panic_boundaries_map_or_contain_panics')) {
-        if ($ffiCommonText -notmatch "fn\s+$commonTest\s*\(") {
-            $failures.Add("ffi::common lost focused test: $commonTest")
+    # Helper behavior is exercised by test-rust-ffi-behavior.ps1 against the real
+    # module and compiled mutations; child test names are not the contract.
+    if ($ffiCommonText -notmatch '(?m)^mod tests;\s*$') {
+        $failures.Add('ffi::common must retain its focused child test module.')
+    }
+
+    $expectedArchiveEntryExports = @(
+        "ql_extract_archive_entry",
+        "ql_extract_archive_entry_cancelable",
+        "ql_extract_archive_entry_handle",
+        "ql_extract_archive_entry_to_output_handle")
+    $archiveEntryReExportMatch = [regex]::Match(
+        $libText,
+        '(?ms)^pub\(crate\)\s+use\s+ffi::archive_entry::\{(?<items>.*?)\};')
+    if (-not $archiveEntryReExportMatch.Success) {
+        $failures.Add("lib.rs must retain the crate-private ffi::archive_entry re-export block.")
+    }
+    else {
+        $archiveEntryReExportNames = @(
+            [regex]::Matches(
+                $archiveEntryReExportMatch.Groups["items"].Value,
+                '\b[A-Za-z_][A-Za-z0-9_]*\b') |
+                ForEach-Object { $_.Value })
+        if ($archiveEntryReExportNames.Count -ne $expectedArchiveEntryExports.Count -or
+            @($archiveEntryReExportNames | Sort-Object -Unique).Count -ne
+                $expectedArchiveEntryExports.Count) {
+            $failures.Add(
+                "lib.rs ffi::archive_entry re-export must contain exactly four unique exports.")
+        }
+        foreach ($archiveEntryExport in $expectedArchiveEntryExports) {
+            if ($archiveEntryReExportNames -notcontains $archiveEntryExport) {
+                $failures.Add(
+                    "lib.rs ffi::archive_entry re-export lost expected symbol: $archiveEntryExport")
+            }
         }
     }
-    $ffiCommonLineCount = @(Get-Content -LiteralPath $ffiCommonPath).Count
-    if ($ffiCommonLineCount -gt 240) {
-        $failures.Add("The shared ffi::common module grew beyond 240 lines: $ffiCommonLineCount")
+    if ($ffiArchiveEntryText -match
+            '(?m)^\s*(?:pub(?:\([^)]+\))?\s+)?use\s+[^;\r\n]*::\*[^;\r\n]*;' -or
+        $ffiArchiveEntryText -match '(?m)^\s*pub\s+(?!unsafe\s+extern\s+"C")' -or
+        $ffiArchiveEntryText -match '(?m)^\s*pub\s+(?:unsafe\s+)?extern\s+"(?!C")') {
+        $failures.Add(
+            "ffi::archive_entry must use explicit imports and expose only its unsafe C ABI surface.")
     }
+    $archiveEntryExports = [regex]::Matches(
+        $ffiArchiveEntryText,
+        '(?m)^pub\s+unsafe\s+extern\s+"C"\s+fn\s+(?<name>[A-Za-z0-9_]+)\s*\(')
+    $archiveEntryNoMangleCount = [regex]::Matches(
+        $ffiArchiveEntryText,
+        '(?m)^\s*#\[no_mangle\]\s*$').Count
+    if ($archiveEntryExports.Count -ne $expectedArchiveEntryExports.Count -or
+        $archiveEntryNoMangleCount -ne $expectedArchiveEntryExports.Count) {
+        $failures.Add("ffi::archive_entry must expose exactly four unsafe C ABI exports.")
+    }
+    foreach ($archiveEntryExport in $expectedArchiveEntryExports) {
+        $archiveEntryPattern = '(?m)^pub\s+unsafe\s+extern\s+"C"\s+fn\s+' +
+            [regex]::Escape($archiveEntryExport) + '\s*\('
+        if ($ffiArchiveEntryText -notmatch $archiveEntryPattern) {
+            $failures.Add("ffi::archive_entry lost expected export: $archiveEntryExport")
+        }
+        if ($libText -match $archiveEntryPattern) {
+            $failures.Add(
+                "$archiveEntryExport implementation must remain in ffi::archive_entry, not lib.rs.")
+        }
+    }
+    if ($ffiArchiveEntryText -notmatch
+            'ql_extract_archive_entry\([\s\S]*ffi_boundary\(\|\|\s*\{[\s\S]*utf8_arg\([\s\S]*extract_archive_entry_to_temp\([\s\S]*write_json_out\(' -or
+        $ffiArchiveEntryText -notmatch
+            'ql_extract_archive_entry_cancelable\([\s\S]*cancel_requested\(cancel_cb\)[\s\S]*extract_archive_entry_to_temp\([\s\S]*write_json_out\(' -or
+        $ffiArchiveEntryText -notmatch
+            'ql_extract_archive_entry_handle\([\s\S]*ffi_boundary\(\|\|\s*unsafe[\s\S]*MAX_ARCHIVE_ENTRY_NAME_BYTES[\s\S]*reopen_handle_input_v2\([\s\S]*extract_archive_entry_to_temp_reader\([\s\S]*discard_archive_extract_path\([\s\S]*write_v2_out\(' -or
+        $ffiArchiveEntryText -notmatch
+            'ql_extract_archive_entry_to_output_handle\([\s\S]*ffi_boundary\(\|\|\s*unsafe[\s\S]*MAX_ARCHIVE_EXTRACT_BYTES[\s\S]*reopen_handle_input_v2\([\s\S]*reopen_borrowed_disk_file_for_output\(output_handle,\s*0\)[\s\S]*extract_archive_entry_to_writer_reader\([\s\S]*metadata\.len\(\)\s*==\s*written[\s\S]*\*out_written\s*=\s*written') {
+        $failures.Add(
+            "ffi::archive_entry lost a path, HANDLE, cleanup, capacity, or caller-output contract.")
+    }
+    if ($libText -match '(?m)^const\s+MAX_ARCHIVE_ENTRY_NAME_BYTES' -or
+        $ffiArchiveEntryText -notmatch
+            '(?m)^const\s+MAX_ARCHIVE_ENTRY_NAME_BYTES:\s*usize\s*=\s*u16::MAX as usize;\s*$') {
+        $failures.Add(
+            "The archive entry-name bound must remain private to ffi::archive_entry.")
+    }
+    if ($ffiArchiveEntryTestsText -notmatch
+            'fn\s+archive_entry_export_honors_cancellation_before_file_access\s*\(' -or
+        $libText -notmatch
+            'fn\s+archive_entry_output_handle_streams_without_moving_caller_positions\s*\(' -or
+        $libText -notmatch
+            'fn\s+archive_entry_output_handle_rejects_invalid_outputs_limits_and_cancellation\s*\(') {
+        $failures.Add(
+            "Archive entry FFI lost pre-access cancellation or caller-HANDLE integration coverage.")
+    }
+    $ffiArchiveEntryLineCount = @(Get-Content -LiteralPath $ffiArchiveEntryPath).Count
+    if ($ffiArchiveEntryLineCount -gt 320) {
+        $failures.Add(
+            "The focused ffi::archive_entry module grew beyond 320 lines: $ffiArchiveEntryLineCount")
+    }
+    $ffiArchiveEntryTestsLineCount = @(Get-Content -LiteralPath $ffiArchiveEntryTestsPath).Count
+    if ($ffiArchiveEntryTestsLineCount -gt 80) {
+        $failures.Add(
+            "The focused ffi::archive_entry tests grew beyond 80 lines: $ffiArchiveEntryTestsLineCount")
+    }
+
+    if ($libText -match '(?m)^pub\(crate\) use ffi::raster_packet::') {
+        $failures.Add(
+            "ffi::raster_packet writers must be consumed directly by focused sibling modules.")
+    }
+    if ($ffiRasterPacketText -match '(?m)^\s*(?:pub(?:\([^)]+\))?\s+)?use\s+[^;\r\n]*::\*[^;\r\n]*;' -or
+        $ffiRasterPacketText -match '#\[no_mangle\]' -or
+        $ffiRasterPacketText -match 'pub(?:\([^)]+\))?\s+(?:unsafe\s+)?extern\s+"C"' -or
+        $ffiRasterPacketText -match '(?m)^pub\s+') {
+        $failures.Add(
+            "ffi::raster_packet must use explicit imports and expose no C ABI or bare public surface.")
+    }
+    $rasterPacketExports = [regex]::Matches(
+        $ffiRasterPacketText,
+        '(?m)^pub\(crate\)\s+(?:unsafe\s+)?fn\s+(?<name>[A-Za-z0-9_]+)\s*\(')
+    if ($rasterPacketExports.Count -ne 2) {
+        $failures.Add("ffi::raster_packet must expose exactly two crate-private packet writers.")
+    }
+    foreach ($rasterPacketWriter in @("write_raster_packet", "write_raster_packet_v2")) {
+        if ($ffiRasterPacketText -notmatch
+            "(?m)^pub\(crate\)\s+(?:unsafe\s+)?fn\s+$rasterPacketWriter\s*\(") {
+            $failures.Add("ffi::raster_packet lost shared writer: $rasterPacketWriter")
+        }
+    }
+    if ($ffiRasterPacketText -notmatch 'fn\s+checked_raster_packet_length\([\s\S]*bgra_len\s*!=\s*expected_bgra_len' -or
+        $ffiRasterPacketText -notmatch 'write_raster_packet_v2\([\s\S]*QL_ERROR_BUFFER_TOO_SMALL[\s\S]*QL_ERROR_INVALID_ARGUMENT[\s\S]*QL_OK' -or
+        $libText -match '(?m)^(?:pub\(crate\)\s+)?(?:unsafe\s+)?fn\s+(?:checked_raster_packet_length|write_checked_raster_packet|write_raster_packet|write_raster_packet_v2)\s*\(') {
+        $failures.Add(
+            "ffi::raster_packet lost exact BGRA geometry, status semantics, focused tests, or root isolation.")
+    }
+
+    # Generated compiler assertions and PE export inspection own ABI signatures and
+    # discovery values. Keep the independent explicit-import and panic policies.
+    if ($ffiContractText -match '(?m)^\s*(?:pub(?:\([^)]+\))?\s+)?use\s+[^;\r\n]*::\*[^;\r\n]*;' -or
+        $ffiContractText -notmatch '(?s)fn\s+ql_probe\([^)]*\)\s*->\s*i32\s*\{\s*ffi_boundary\(\|\|') {
+        $failures.Add("ffi::contract must retain explicit imports and the probe panic boundary.")
+    }
+
+    $expectedDatabaseExports = @(
+        "ql_preview_database_cancelable",
+        "ql_preview_sqlite_handles")
+    $databaseReExportMatch = [regex]::Match(
+        $libText,
+        '(?m)^pub\(crate\) use ffi::database::\{ql_preview_database_cancelable,\s*ql_preview_sqlite_handles\};\s*$')
+    if (-not $databaseReExportMatch.Success) {
+        $failures.Add("lib.rs must retain the exact crate-private ffi::database re-export block.")
+    }
+    if ($ffiDatabaseText -match '(?m)^\s*(?:pub(?:\([^)]+\))?\s+)?use\s+[^;\r\n]*::\*[^;\r\n]*;' -or
+        $ffiDatabaseText -match '(?m)^\s*pub\s+(?!unsafe\s+extern\s+"C")' -or
+        $ffiDatabaseText -match '(?m)^\s*pub\s+(?:unsafe\s+)?extern\s+"(?!C")') {
+        $failures.Add(
+            "ffi::database must use explicit imports and a thin unsafe C ABI surface.")
+    }
+    $databaseExports = [regex]::Matches(
+        $ffiDatabaseText,
+        '(?m)^pub\s+unsafe\s+extern\s+"C"\s+fn\s+(?<name>[A-Za-z0-9_]+)\s*\(')
+    $databaseNoMangleCount = [regex]::Matches(
+        $ffiDatabaseText,
+        '(?m)^\s*#\[no_mangle\]\s*$').Count
+    if ($databaseExports.Count -ne $expectedDatabaseExports.Count -or
+        $databaseNoMangleCount -ne $expectedDatabaseExports.Count) {
+        $failures.Add("ffi::database must expose exactly two unsafe C ABI exports.")
+    }
+    foreach ($databaseExport in $expectedDatabaseExports) {
+        $databasePattern = '(?m)^pub\s+unsafe\s+extern\s+"C"\s+fn\s+' +
+            [regex]::Escape($databaseExport) + '\s*\('
+        if ($ffiDatabaseText -notmatch $databasePattern) {
+            $failures.Add("ffi::database lost expected export: $databaseExport")
+        }
+        if ($libText -match $databasePattern) {
+            $failures.Add(
+                "$databaseExport implementation must remain in ffi::database, not lib.rs.")
+        }
+    }
+    if ($ffiDatabaseText -notmatch 'ql_preview_database_cancelable\([\s\S]*ffi_boundary\(\|\|\s*\{' -or
+        $ffiDatabaseText -notmatch 'ql_preview_sqlite_handles\([\s\S]*ffi_boundary\(\|\|\s*unsafe' -or
+        $ffiDatabaseText -notmatch 'ql_preview_sqlite_handles\([\s\S]*preview_handle_v2\(') {
+        $failures.Add(
+            "ffi::database lost its path/handle panic boundaries or shared HANDLE ownership boundary.")
+    }
+    if ($libText -match '(?m)^fn\s+reopen_optional_handle\s*\(' -or
+        $ffiDatabaseText -notmatch '(?m)^fn\s+reopen_optional_handle\s*\(') {
+        $failures.Add("The optional SQLite HANDLE adapter must remain private to ffi::database.")
+    }
+    # Database path/SQLite output, optional tuple/reader forwarding, real byte limits,
+    # cancellation and cleanup are executed by the HANDLE behavior fixture, not
+    # inferred from test names, call order, constant presence or a 220-line budget.
+    # Keep the actual SQLite/WAL parser tests and structural ownership policies.
+
+    # Hero image path and HANDLE exports live together behind checked raster packet writers.
+    $expectedHeroImageExports = @(
+        "ql_extract_package_icon",
+        "ql_extract_package_icon_cancelable",
+        "ql_extract_office_image",
+        "ql_extract_office_image_cancelable",
+        "ql_extract_office_image_handle",
+        "ql_extract_office_layout_image_handle",
+        "ql_extract_package_icon_handle")
+    $heroImageReExportMatch = [regex]::Match(
+        $libText,
+        '(?ms)^pub\(crate\)\s+use\s+ffi::hero_image::\{(?<items>.*?)\};')
+    if (-not $heroImageReExportMatch.Success) {
+        $failures.Add("lib.rs must retain the crate-private ffi::hero_image re-export block.")
+    }
+    else {
+        $heroImageReExportNames = @(
+            [regex]::Matches(
+                $heroImageReExportMatch.Groups["items"].Value,
+                '\b[A-Za-z_][A-Za-z0-9_]*\b') |
+                ForEach-Object { $_.Value })
+        if ($heroImageReExportNames.Count -ne $expectedHeroImageExports.Count -or
+            @($heroImageReExportNames | Sort-Object -Unique).Count -ne
+                $expectedHeroImageExports.Count) {
+            $failures.Add(
+                "lib.rs ffi::hero_image re-export must contain exactly seven unique exports.")
+        }
+        foreach ($heroImageExport in $expectedHeroImageExports) {
+            if ($heroImageReExportNames -notcontains $heroImageExport) {
+                $failures.Add(
+                    "lib.rs ffi::hero_image re-export lost expected symbol: $heroImageExport")
+            }
+        }
+    }
+    if ($ffiHeroImageText -match
+            '(?m)^\s*(?:pub(?:\([^)]+\))?\s+)?use\s+[^;\r\n]*::\*[^;\r\n]*;' -or
+        $ffiHeroImageText -match '(?m)^\s*pub\s+(?!unsafe\s+extern\s+"C")' -or
+        $ffiHeroImageText -match '(?m)^\s*pub\s+(?:unsafe\s+)?extern\s+"(?!C")') {
+        $failures.Add(
+            "ffi::hero_image must use explicit imports and expose only its unsafe C ABI surface.")
+    }
+    $heroImageExports = [regex]::Matches(
+        $ffiHeroImageText,
+        '(?m)^pub\s+unsafe\s+extern\s+"C"\s+fn\s+(?<name>[A-Za-z0-9_]+)\s*\(')
+    $heroImageNoMangleCount = [regex]::Matches(
+        $ffiHeroImageText,
+        '(?m)^\s*#\[no_mangle\]\s*$').Count
+    if ($heroImageExports.Count -ne $expectedHeroImageExports.Count -or
+        $heroImageNoMangleCount -ne $expectedHeroImageExports.Count) {
+        $failures.Add("ffi::hero_image must expose exactly seven unsafe C ABI exports.")
+    }
+    $pathHeroImageExports = @(
+        "ql_extract_package_icon",
+        "ql_extract_package_icon_cancelable",
+        "ql_extract_office_image",
+        "ql_extract_office_image_cancelable")
+    $handleHeroImageExports = @(
+        "ql_extract_office_image_handle",
+        "ql_extract_office_layout_image_handle",
+        "ql_extract_package_icon_handle")
+    foreach ($heroImageExport in $expectedHeroImageExports) {
+        $heroImagePattern = '(?m)^pub\s+unsafe\s+extern\s+"C"\s+fn\s+' +
+            [regex]::Escape($heroImageExport) + '\s*\('
+        if ($ffiHeroImageText -notmatch $heroImagePattern) {
+            $failures.Add("ffi::hero_image lost expected export: $heroImageExport")
+        }
+        if ($libText -match $heroImagePattern) {
+            $failures.Add(
+                "$heroImageExport implementation must remain in ffi::hero_image, not lib.rs.")
+        }
+
+        $heroImageStart = $ffiHeroImageText.IndexOf(
+            "pub unsafe extern `"C`" fn $heroImageExport(",
+            [StringComparison]::Ordinal)
+        $heroImageEnd = if ($heroImageStart -ge 0) {
+            $nextHeroImageExport = $ffiHeroImageText.IndexOf(
+                "#[no_mangle]",
+                $heroImageStart + 1,
+                [StringComparison]::Ordinal)
+            if ($nextHeroImageExport -ge 0) {
+                $nextHeroImageExport
+            }
+            else {
+                $ffiHeroImageText.Length
+            }
+        }
+        else {
+            -1
+        }
+        $heroImageBody = if ($heroImageStart -ge 0 -and
+            $heroImageEnd -gt $heroImageStart) {
+            $ffiHeroImageText.Substring(
+                $heroImageStart,
+                $heroImageEnd - $heroImageStart)
+        }
+        else {
+            ""
+        }
+        if ($heroImageBody -notmatch 'ffi_boundary\(\|\|') {
+            $failures.Add("$heroImageExport must contain panics at the focused Rust FFI boundary.")
+        }
+        if ($pathHeroImageExports -contains $heroImageExport -and
+            ($heroImageBody -notmatch 'utf8_arg\(' -or
+                $heroImageBody -notmatch 'write_raster_packet\(')) {
+            $failures.Add(
+                "$heroImageExport lost its bounded path input or checked raster packet writer.")
+        }
+        if ($handleHeroImageExports -contains $heroImageExport -and
+            ($heroImageBody -notmatch 'ffi_boundary\(\|\|\s*unsafe' -or
+                $heroImageBody -notmatch 'reopen_handle_input_v2\(' -or
+                $heroImageBody -notmatch 'write_raster_packet_v2\(' -or
+                $heroImageBody -match 'Vec::with_capacity\(\s*8\s*\+\s*bgra\.len\(\)\s*\)')) {
+            $failures.Add(
+                "$heroImageExport must reopen the HANDLE and write directly into the caller packet buffer.")
+        }
+    }
+    if ($ffiHeroImageText -notmatch 'MAX_OFFICE_IMAGE_REF_BYTES' -or
+        $ffiHeroImageText -notmatch 'preview::MAX_OFFICE_LAYOUT_IMAGE_DIMENSION' -or
+        $ffiHeroImageTestsText -notmatch 'fn\s+hero_exports_cancel_before_file_access\s*\(' -or
+        $ffiHeroImageTestsText -notmatch 'fn\s+handle_hero_exports_cancel_before_handle_access\s*\(') {
+        $failures.Add(
+            "ffi::hero_image lost its Office image bounds or pre-access cancellation coverage.")
+    }
+    $ffiHeroImageLineCount = @(Get-Content -LiteralPath $ffiHeroImagePath).Count
+    if ($ffiHeroImageLineCount -gt 320) {
+        $failures.Add(
+            "The focused ffi::hero_image module grew beyond 320 lines: $ffiHeroImageLineCount")
+    }
+    $ffiHeroImageTestsLineCount = @(Get-Content -LiteralPath $ffiHeroImageTestsPath).Count
+    if ($ffiHeroImageTestsLineCount -gt 120) {
+        $failures.Add(
+            "The focused ffi::hero_image tests grew beyond 120 lines: $ffiHeroImageTestsLineCount")
+    }
+
+    if ($libText -notmatch '(?m)^pub\(crate\) use ffi::file_probe::ql_probe_file;\s*$') {
+        $failures.Add("lib.rs must retain the crate-private ffi::file_probe export.")
+    }
+    $fileProbeExports = [regex]::Matches(
+        $ffiFileProbeText,
+        '(?m)^pub\s+unsafe\s+extern\s+"C"\s+fn\s+(?<name>[A-Za-z0-9_]+)\s*\(')
+    $fileProbeNoMangleCount = [regex]::Matches(
+        $ffiFileProbeText,
+        '(?m)^\s*#\[no_mangle\]\s*$').Count
+    if ($fileProbeExports.Count -ne 1 -or
+        $fileProbeNoMangleCount -ne 1 -or
+        $fileProbeExports[0].Groups["name"].Value -ne "ql_probe_file" -or
+        $ffiFileProbeText -match
+            '(?m)^\s*(?:pub(?:\([^)]+\))?\s+)?use\s+[^;\r\n]*::\*[^;\r\n]*;' -or
+        $ffiFileProbeText -match '(?m)^\s*pub\s+(?!unsafe\s+extern\s+"C")' -or
+        $ffiFileProbeText -match '(?m)^\s*pub\s+(?:unsafe\s+)?extern\s+"(?!C")') {
+        $failures.Add("ffi::file_probe must expose exactly one unsafe C ABI entry point.")
+    }
+    if ($ffiFileProbeText -notmatch
+            'ql_probe_file\([\s\S]*ffi_boundary\(\|\|[\s\S]*utf8_arg\([^\r\n]*MAX_FFI_STRING_BYTES\)[\s\S]*preview::file_probe::probe_path_json\([\s\S]*out\.is_null\(\)\s*\|\|\s*out_cap\s*<\s*bytes\.len\(\)[\s\S]*copy_nonoverlapping\(' -or
+        $libText -match
+            '(?m)^pub\s+unsafe\s+extern\s+"C"\s+fn\s+ql_probe_file\s*\(') {
+        $failures.Add("ffi::file_probe lost its bounded path, panic, or output negotiation contract.")
+    }
+    # File-probe pointer, output, and panic behavior is exercised by the executable
+    # rust-ffi-behavior fixture against the real adapter and deliberate mutations.
+    if ($ffiFileProbeText -match '(?m)^mod tests;\s*$') {
+        $failures.Add("ffi::file_probe must not reintroduce a duplicate source-local test module.")
+    }
+    $fileProbeProviderExports = [regex]::Matches(
+        $previewFileProbeText,
+        '(?m)^pub\(crate\)\s+fn\s+(?<name>[A-Za-z0-9_]+)\s*\(')
+    if ($fileProbeProviderExports.Count -ne 2 -or
+        $previewFileProbeText -notmatch
+            '(?m)^pub\(crate\)\s+fn\s+probe_path_json\s*\(' -or
+        $previewFileProbeText -notmatch
+            '(?m)^pub\(crate\)\s+fn\s+probe_reader_json\s*\(' -or
+        $previewFileProbeText -match
+            '(?m)^\s*(?:pub(?:\([^)]+\))?\s+)?use\s+[^;\r\n]*::\*[^;\r\n]*;' -or
+        $previewFileProbeText -match '#\[no_mangle\]' -or
+        $previewFileProbeText -match 'pub(?:\([^)]+\))?\s+(?:unsafe\s+)?extern\s+"C"' -or
+        $previewFileProbeText -match '(?m)^pub\s+') {
+        $failures.Add(
+            "preview::file_probe must expose only its two crate-private path/HANDLE providers.")
+    }
+    if ($previewFileProbeText -notmatch
+            '(?m)^const\s+PROBE_CACHE_MAX:\s*usize\s*=\s*500;\s*$' -or
+        $previewFileProbeText -notmatch
+            'entry\.modified\s*==\s*precise_modified\s*&&\s*entry\.size\s*==\s*size' -or
+        $previewFileProbeText -notmatch 'min_by_key\(\|\(_, entry\)\| entry\.sequence\)' -or
+        $previewFileProbeText -notmatch 'let mut prefix = \[0u8; 64\];' -or
+        $previewFileProbeText -notmatch 'probe_image_animation_reader\(' -or
+        $previewFileProbeText -notmatch 'is_text_file\(' -or
+        $ffiHandlePreviewText -notmatch
+            'preview::file_probe::probe_reader_json\(') {
+        $failures.Add("File probing lost its cache, bounded prefix, classifier, animation, or HANDLE sharing contract.")
+    }
+    foreach ($movedProbeDefinition in @(
+            'struct\s+ProbeCacheEntry',
+            'static\s+PROBE_CACHE',
+            'fn\s+probe_cache\s*\(',
+            'fn\s+probe_json\s*\(',
+            'fn\s+probe_reader_json\s*\(',
+            'fn\s+classify\s*\(',
+            'fn\s+json_escape\s*\(')) {
+        if ($libText -match "(?m)^$movedProbeDefinition") {
+            $failures.Add("lib.rs must not retain file-probe implementation: $movedProbeDefinition")
+        }
+    }
+    foreach ($fileProbeTest in @(
+            'classify_accepts_known_and_sniffed_config_text',
+            'classify_routes_svg_to_image_preview',
+            'classify_routes_sqlite_auxiliary_suffixes_to_database_preview',
+            'classify_requires_rar_magic_instead_of_trusting_the_extension',
+            'classify_accepts_known_text_file_names_with_empty_content',
+            'classify_accepts_utf16_windows_config_text',
+            'classify_does_not_treat_binary_prefixes_as_text',
+            'probe_cache_invalidates_when_file_changes_within_one_second')) {
+        if ($previewFileProbeTestsText -notmatch "fn\s+$fileProbeTest\s*\(") {
+            $failures.Add("preview::file_probe lost focused test: $fileProbeTest")
+        }
+    }
+    $ffiFileProbeLineCount = @(Get-Content -LiteralPath $ffiFileProbePath).Count
+    if ($ffiFileProbeLineCount -gt 90) {
+        $failures.Add("The focused ffi::file_probe module grew beyond 90 lines: $ffiFileProbeLineCount")
+    }
+    $previewFileProbeLineCount = @(Get-Content -LiteralPath $previewFileProbePath).Count
+    if ($previewFileProbeLineCount -gt 380) {
+        $failures.Add(
+            "The focused preview::file_probe module grew beyond 380 lines: $previewFileProbeLineCount")
+    }
+    $previewFileProbeTestsLineCount = @(Get-Content -LiteralPath $previewFileProbeTestsPath).Count
+    if ($previewFileProbeTestsLineCount -gt 180) {
+        $failures.Add(
+            "The focused preview::file_probe tests grew beyond 180 lines: $previewFileProbeTestsLineCount")
+    }
+
+    $expectedStaticImagePathExports = @(
+        "ql_decode_image",
+        "ql_decode_image_cancelable",
+        "ql_decode_image_sized_cancelable")
+    $expectedStaticImageHandleExports = @(
+        "ql_decode_image_handle",
+        "ql_decode_image_with_waveform_handle")
+    $expectedStaticImageExports = @(
+        $expectedStaticImagePathExports + $expectedStaticImageHandleExports)
+    $staticImagePathExports = [regex]::Matches(
+        $ffiStaticImageText,
+        '(?m)^pub\s+unsafe\s+extern\s+"C"\s+fn\s+(?<name>[A-Za-z0-9_]+)\s*\(')
+    $staticImagePathExportNames = @(
+        $staticImagePathExports | ForEach-Object { $_.Groups["name"].Value })
+    $staticImagePathNoMangleCount = [regex]::Matches(
+        $ffiStaticImageText,
+        '(?m)^\s*#\[no_mangle\]\s*$').Count
+    if ($ffiStaticImageText -notmatch '(?m)^mod handle;\s*$' -or
+        $ffiStaticImageText -notmatch
+            '(?m)^pub\(crate\) use handle::\{ql_decode_image_handle,\s*ql_decode_image_with_waveform_handle\};\s*$' -or
+        $staticImagePathExports.Count -ne $expectedStaticImagePathExports.Count -or
+        $staticImagePathNoMangleCount -ne $expectedStaticImagePathExports.Count -or
+        $ffiStaticImageText -match
+            '(?m)^\s*(?:pub(?:\([^)]+\))?\s+)?use\s+[^;\r\n]*::\*[^;\r\n]*;' -or
+        $ffiStaticImageText -match '(?m)^\s*pub\s+(?!unsafe\s+extern\s+"C")' -or
+        $ffiStaticImageText -match '(?m)^\s*pub\s+(?:unsafe\s+)?extern\s+"(?!C")') {
+        $failures.Add(
+            "ffi::static_image must expose exactly three unsafe path-based C ABI entry points.")
+    }
+    foreach ($staticImagePathExport in $expectedStaticImagePathExports) {
+        if ($staticImagePathExportNames -notcontains $staticImagePathExport) {
+            $failures.Add("ffi::static_image lost expected export: $staticImagePathExport")
+        }
+        if ($libText -match
+            "(?m)^pub\s+unsafe\s+extern\s+`"C`"\s+fn\s+$staticImagePathExport\s*\(") {
+            $failures.Add("$staticImagePathExport must remain in ffi::static_image, not lib.rs")
+        }
+    }
+    $staticImageReExportMatch = [regex]::Match(
+        $libText,
+        '(?ms)^pub\(crate\)\s+use\s+ffi::static_image::\{(?<items>.*?)\};')
+    if (-not $staticImageReExportMatch.Success) {
+        $failures.Add("lib.rs must retain the crate-private ffi::static_image re-export block.")
+    }
+    else {
+        $staticImageReExportNames = @(
+            [regex]::Matches(
+                $staticImageReExportMatch.Groups["items"].Value,
+                '\b[A-Za-z_][A-Za-z0-9_]*\b') |
+                ForEach-Object { $_.Value })
+        if ($staticImageReExportNames.Count -ne $expectedStaticImageExports.Count -or
+            @($staticImageReExportNames | Sort-Object -Unique).Count -ne
+                $expectedStaticImageExports.Count) {
+            $failures.Add("lib.rs ffi::static_image re-export must contain exactly five exports.")
+        }
+        foreach ($staticImageExport in $expectedStaticImageExports) {
+            if ($staticImageReExportNames -notcontains $staticImageExport) {
+                $failures.Add("lib.rs ffi::static_image re-export lost: $staticImageExport")
+            }
+        }
+    }
+    if ($ffiStaticImageText -notmatch
+            'ql_decode_image\([\s\S]*ffi_boundary\(\|\|\s*unsafe\s*\{\s*ql_decode_image_cancelable\(' -or
+        $ffiStaticImageText -notmatch
+            'ql_decode_image_cancelable\([\s\S]*ffi_boundary\(\|\|\s*unsafe\s*\{[\s\S]*ql_decode_image_sized_cancelable\(' -or
+        $ffiStaticImageText -notmatch
+            'ql_decode_image_sized_cancelable\([\s\S]*ffi_boundary\(\|\|[\s\S]*utf8_arg\([^\r\n]*MAX_FFI_STRING_BYTES\)[\s\S]*decode_image_bgra\([\s\S]*cancel_requested\(cancel_cb\)[\s\S]*let total = 28 \+ bgra\.len\(\);[\s\S]*out\.is_null\(\)\s*\|\|\s*out_cap\s*<\s*total[\s\S]*copy_nonoverlapping\(' -or
+        $ffiStaticImageText -notmatch
+            'fn\s+path_image_exports_reject_oversized_paths_before_dereference\s*\(') {
+        $failures.Add(
+            "ffi::static_image lost its wrapper, bounded path, cancellation, or packet-copy contract.")
+    }
+    $ffiStaticImageLineCount = @(Get-Content -LiteralPath $ffiStaticImagePath).Count
+    if ($ffiStaticImageLineCount -gt 150) {
+        $failures.Add(
+            "The focused ffi::static_image module grew beyond 150 lines: $ffiStaticImageLineCount")
+    }
+    $staticImageHandleExports = [regex]::Matches(
+        $ffiStaticImageHandleText,
+        '(?m)^pub\s+unsafe\s+extern\s+"C"\s+fn\s+(?<name>[A-Za-z0-9_]+)\s*\(')
+    $staticImageHandleExportNames = @(
+        $staticImageHandleExports | ForEach-Object { $_.Groups["name"].Value })
+    $staticImageHandleNoMangleCount = [regex]::Matches(
+        $ffiStaticImageHandleText,
+        '(?m)^\s*#\[no_mangle\]\s*$').Count
+    if ($staticImageHandleExports.Count -ne $expectedStaticImageHandleExports.Count -or
+        $staticImageHandleNoMangleCount -ne $expectedStaticImageHandleExports.Count -or
+        @($staticImageHandleExportNames | Sort-Object -Unique).Count -ne
+            $expectedStaticImageHandleExports.Count -or
+        $ffiStaticImageHandleText -match
+            '(?m)^\s*(?:pub(?:\([^)]+\))?\s+)?use\s+[^;\r\n]*::\*[^;\r\n]*;' -or
+        $ffiStaticImageHandleText -match '(?m)^\s*pub\s+(?!unsafe\s+extern\s+"C")' -or
+        $ffiStaticImageHandleText -match
+            '(?m)^\s*pub\s+(?:unsafe\s+)?extern\s+"(?!C")') {
+        $failures.Add(
+            "ffi::static_image::handle must expose exactly two unsafe HANDLE C ABI entry points.")
+    }
+    foreach ($staticImageHandleExport in $expectedStaticImageHandleExports) {
+        if ($staticImageHandleExportNames -notcontains $staticImageHandleExport) {
+            $failures.Add(
+                "ffi::static_image::handle lost expected export: $staticImageHandleExport")
+        }
+        if ($libText -match
+            "(?m)^pub\s+unsafe\s+extern\s+`"C`"\s+fn\s+$staticImageHandleExport\s*\(") {
+            $failures.Add(
+                "$staticImageHandleExport must remain in ffi::static_image::handle, not lib.rs")
+        }
+    }
+    if ($ffiStaticImageHandleText -notmatch
+            'ql_decode_image_handle\([\s\S]*ffi_boundary\(\|\|\s*unsafe[\s\S]*out_required\.is_null\(\)[\s\S]*expected_length\s*>\s*256\s*\*\s*1024\s*\*\s*1024[\s\S]*reopen_handle_input_v2\([\s\S]*MAX_SVG_INPUT_BYTES[\s\S]*preflight_native_image_packet_length\([\s\S]*false[\s\S]*write_image_packet\(' -or
+        $ffiStaticImagePacketText -notmatch
+            'pub\(crate\)\s+unsafe\s+fn\s+write_image_packet\([\s\S]*IMAGE_PACKET_HEADER_BYTES[\s\S]*copy_nonoverlapping\(' -or
+        $ffiStaticImageHandleText -notmatch
+            'ql_decode_image_with_waveform_handle\([\s\S]*ffi_boundary\(\|\|\s*unsafe[\s\S]*out_required\.is_null\(\)[\s\S]*reopen_handle_input_v2\([\s\S]*decode_svg_bgra_bytes_with_waveform\([\s\S]*preflight_native_image_packet_length\([\s\S]*true[\s\S]*write_image_waveform_packet\(' -or
+        $ffiStaticImageHandleText -notmatch
+            'fn\s+write_image_waveform_packet\([\s\S]*checked_mul\(packet\.height\s+as\s+usize\)[\s\S]*packet\.density\.len\(\)\s*!=\s*IMAGE_WAVEFORM_DENSITY_BYTES[\s\S]*MAX_IMAGE_WAVEFORM_PACKET_BYTES[\s\S]*\*out_required\s*=\s*total[\s\S]*copy_nonoverlapping\(' -or
+        $ffiStaticImageHandleText -notmatch
+            'fn\s+image_handle_exports_reject_null_required_before_handle_access\s*\(' -or
+        $libText -match '(?m)^struct\s+ImageWaveformPacket' -or
+        $libText -match '(?m)^unsafe\s+fn\s+write_image_waveform_packet\s*\(') {
+        $failures.Add(
+            "Static-image HANDLE decoding lost its reopen, preflight, cancellation, or checked packet contract.")
+    }
+    $ffiStaticImageHandleLineCount =
+        @(Get-Content -LiteralPath $ffiStaticImageHandlePath).Count
+    if ($ffiStaticImageHandleLineCount -gt 440) {
+        $failures.Add(
+            "The focused ffi::static_image::handle module grew beyond 440 lines: $ffiStaticImageHandleLineCount")
+    }
+
+    $expectedHandlePreviewExports = @(
+        "ql_probe_file_handle",
+        "ql_extract_pdf_text_handle",
+        "ql_preview_image_metadata_handle")
+    $handlePreviewReExportMatch = [regex]::Match(
+        $libText,
+        '(?ms)^pub\(crate\)\s+use\s+ffi::handle_preview::\{(?<items>.*?)\};')
+    if (-not $handlePreviewReExportMatch.Success) {
+        $failures.Add("lib.rs must retain the crate-private ffi::handle_preview re-export block.")
+    }
+    else {
+        foreach ($requiredHandlePreviewItem in @(
+                "preview_handle_v2",
+                "ql_extract_pdf_text_handle",
+                "ql_preview_image_metadata_handle",
+                "ql_probe_file_handle",
+                "reader_preview_status",
+                "reopen_handle_input_v2")) {
+            if ($handlePreviewReExportMatch.Groups["items"].Value -notmatch
+                "\b$requiredHandlePreviewItem\b") {
+                $failures.Add(
+                    "lib.rs ffi::handle_preview re-export lost: $requiredHandlePreviewItem")
+            }
+        }
+    }
+    if ($ffiHandlePreviewText -match '(?m)^\s*(?:pub(?:\([^)]+\))?\s+)?use\s+[^;\r\n]*::\*[^;\r\n]*;' -or
+        $ffiHandlePreviewText -match '(?m)^\s*pub\s+(?!unsafe\s+extern\s+"C")' -or
+        $ffiHandlePreviewText -match '(?m)^\s*pub\s+(?:unsafe\s+)?extern\s+"(?!C")') {
+        $failures.Add(
+            "ffi::handle_preview must use explicit imports and a thin unsafe C ABI surface.")
+    }
+    $handlePreviewExports = [regex]::Matches(
+        $ffiHandlePreviewText,
+        '(?m)^pub\s+unsafe\s+extern\s+"C"\s+fn\s+(?<name>[A-Za-z0-9_]+)\s*\(')
+    $handlePreviewNoMangleCount = [regex]::Matches(
+        $ffiHandlePreviewText,
+        '(?m)^\s*#\[no_mangle\]\s*$').Count
+    if ($handlePreviewExports.Count -ne $expectedHandlePreviewExports.Count -or
+        $handlePreviewNoMangleCount -ne $expectedHandlePreviewExports.Count) {
+        $failures.Add("ffi::handle_preview must expose exactly three unsafe C ABI exports.")
+    }
+    foreach ($handlePreviewExport in $expectedHandlePreviewExports) {
+        $handlePreviewPattern = '(?m)^pub\s+unsafe\s+extern\s+"C"\s+fn\s+' +
+            [regex]::Escape($handlePreviewExport) + '\s*\('
+        if ($ffiHandlePreviewText -notmatch $handlePreviewPattern) {
+            $failures.Add("ffi::handle_preview lost expected export: $handlePreviewExport")
+        }
+        if ($libText -match $handlePreviewPattern) {
+            $failures.Add(
+                "$handlePreviewExport implementation must remain in ffi::handle_preview, not lib.rs.")
+        }
+    }
+    foreach ($handlePreviewHelper in @(
+            "preview_handle_v2",
+            "reader_preview_status",
+            "reopen_handle_input_v2")) {
+        if ($ffiHandlePreviewText -notmatch
+            "(?m)^pub\(crate\)\s+(?:unsafe\s+)?fn\s+$handlePreviewHelper(?:<[^>]*>)?\s*\(") {
+            $failures.Add("ffi::handle_preview lost shared boundary helper: $handlePreviewHelper")
+        }
+        if ($libText -match
+            "(?m)^(?:pub\(crate\)\s+)?(?:unsafe\s+)?fn\s+$handlePreviewHelper(?:<[^>]*>)?\s*\(") {
+            $failures.Add("$handlePreviewHelper implementation must not remain in lib.rs.")
+        }
+    }
+    foreach ($handlePreviewExport in $expectedHandlePreviewExports) {
+        $handlePreviewStart = $ffiHandlePreviewText.IndexOf(
+            "pub unsafe extern `"C`" fn $handlePreviewExport(",
+            [StringComparison]::Ordinal)
+        $handlePreviewEnd = if ($handlePreviewStart -ge 0) {
+            $nextHandlePreviewExport = $ffiHandlePreviewText.IndexOf(
+                "#[no_mangle]",
+                $handlePreviewStart + 1,
+                [StringComparison]::Ordinal)
+            if ($nextHandlePreviewExport -ge 0) {
+                $nextHandlePreviewExport
+            }
+            else {
+                $ffiHandlePreviewText.Length
+            }
+        }
+        else {
+            -1
+        }
+        $handlePreviewBody = if ($handlePreviewStart -ge 0 -and
+            $handlePreviewEnd -gt $handlePreviewStart) {
+            $ffiHandlePreviewText.Substring(
+                $handlePreviewStart,
+                $handlePreviewEnd - $handlePreviewStart)
+        }
+        else {
+            ""
+        }
+        if ($handlePreviewBody -notmatch 'ffi_boundary\(\|\|\s*unsafe' -or
+            $handlePreviewBody -notmatch 'preview_handle_v2\(') {
+            $failures.Add(
+                "$handlePreviewExport must contain panics and use the shared ABI 2 HANDLE contract.")
+        }
+    }
+    $expectedHandleStructuredExports = @(
+        "ql_preview_text_handle",
+        "ql_preview_executable_handle",
+        "ql_preview_torrent_handle",
+        "ql_preview_mail_handle")
+    $handleStructuredReExportMatch = [regex]::Match(
+        $libText,
+        '(?ms)^pub\(crate\)\s+use\s+ffi::handle_structured::\{(?<items>.*?)\};')
+    if (-not $handleStructuredReExportMatch.Success) {
+        $failures.Add("lib.rs must retain the crate-private ffi::handle_structured re-export block.")
+    }
+    else {
+        foreach ($handleStructuredExport in $expectedHandleStructuredExports) {
+            if ($handleStructuredReExportMatch.Groups["items"].Value -notmatch
+                "\b$handleStructuredExport\b") {
+                $failures.Add(
+                    "lib.rs ffi::handle_structured re-export lost: $handleStructuredExport")
+            }
+        }
+    }
+    if ($ffiHandleStructuredText -match '(?m)^\s*(?:pub(?:\([^)]+\))?\s+)?use\s+[^;\r\n]*::\*[^;\r\n]*;' -or
+        $ffiHandleStructuredText -match '(?m)^\s*pub\s+(?!unsafe\s+extern\s+"C")' -or
+        $ffiHandleStructuredText -match '(?m)^\s*pub\s+(?:unsafe\s+)?extern\s+"(?!C")') {
+        $failures.Add(
+            "ffi::handle_structured must use explicit imports and a thin unsafe C ABI surface.")
+    }
+    $handleStructuredExports = [regex]::Matches(
+        $ffiHandleStructuredText,
+        '(?m)^pub\s+unsafe\s+extern\s+"C"\s+fn\s+(?<name>[A-Za-z0-9_]+)\s*\(')
+    $handleStructuredNoMangleCount = [regex]::Matches(
+        $ffiHandleStructuredText,
+        '(?m)^\s*#\[no_mangle\]\s*$').Count
+    if ($handleStructuredExports.Count -ne $expectedHandleStructuredExports.Count -or
+        $handleStructuredNoMangleCount -ne $expectedHandleStructuredExports.Count) {
+        $failures.Add("ffi::handle_structured must expose exactly four unsafe C ABI exports.")
+    }
+    foreach ($handleStructuredExport in $expectedHandleStructuredExports) {
+        $handleStructuredPattern = '(?m)^pub\s+unsafe\s+extern\s+"C"\s+fn\s+' +
+            [regex]::Escape($handleStructuredExport) + '\s*\('
+        if ($ffiHandleStructuredText -notmatch $handleStructuredPattern) {
+            $failures.Add(
+                "ffi::handle_structured lost expected export: $handleStructuredExport")
+        }
+        if ($libText -match $handleStructuredPattern) {
+            $failures.Add(
+                "$handleStructuredExport implementation must remain in ffi::handle_structured, not lib.rs.")
+        }
+        $handleStructuredStart = $ffiHandleStructuredText.IndexOf(
+            "pub unsafe extern `"C`" fn $handleStructuredExport(",
+            [StringComparison]::Ordinal)
+        $handleStructuredEnd = if ($handleStructuredStart -ge 0) {
+            $nextHandleStructuredExport = $ffiHandleStructuredText.IndexOf(
+                "#[no_mangle]",
+                $handleStructuredStart + 1,
+                [StringComparison]::Ordinal)
+            if ($nextHandleStructuredExport -ge 0) {
+                $nextHandleStructuredExport
+            }
+            else {
+                $ffiHandleStructuredText.Length
+            }
+        }
+        else {
+            -1
+        }
+        $handleStructuredBody = if ($handleStructuredStart -ge 0 -and
+            $handleStructuredEnd -gt $handleStructuredStart) {
+            $ffiHandleStructuredText.Substring(
+                $handleStructuredStart,
+                $handleStructuredEnd - $handleStructuredStart)
+        }
+        else {
+            ""
+        }
+        if ($handleStructuredBody -notmatch 'ffi_boundary\(\|\|\s*unsafe' -or
+            $handleStructuredBody -notmatch 'preview_handle_v2\(') {
+            $failures.Add(
+                "$handleStructuredExport must contain panics and use the shared ABI 2 HANDLE contract.")
+        }
+    }
+    # Actual structured-HANDLE exports are behavior-checked for reader forwarding,
+    # text-empty/typed errors, cancellation, output, panic recovery and ownership.
+
+    $expectedHandleContainerExports = @(
+        "ql_preview_archive_handle",
+        "ql_preview_package_handle",
+        "ql_preview_office_handle",
+        "ql_preview_ebook_handle")
+    $handleContainerReExportMatch = [regex]::Match(
+        $libText,
+        '(?ms)^pub\(crate\)\s+use\s+ffi::handle_container::\{(?<items>.*?)\};')
+    if (-not $handleContainerReExportMatch.Success) {
+        $failures.Add("lib.rs must retain the crate-private ffi::handle_container re-export block.")
+    }
+    else {
+        foreach ($handleContainerExport in $expectedHandleContainerExports) {
+            if ($handleContainerReExportMatch.Groups["items"].Value -notmatch
+                "\b$handleContainerExport\b") {
+                $failures.Add(
+                    "lib.rs ffi::handle_container re-export lost: $handleContainerExport")
+            }
+        }
+    }
+    if ($ffiHandleContainerText -match '(?m)^\s*(?:pub(?:\([^)]+\))?\s+)?use\s+[^;\r\n]*::\*[^;\r\n]*;' -or
+        $ffiHandleContainerText -match '(?m)^\s*pub\s+(?!unsafe\s+extern\s+"C")' -or
+        $ffiHandleContainerText -match '(?m)^\s*pub\s+(?:unsafe\s+)?extern\s+"(?!C")') {
+        $failures.Add(
+            "ffi::handle_container must use explicit imports and a thin unsafe C ABI surface.")
+    }
+    $handleContainerExports = [regex]::Matches(
+        $ffiHandleContainerText,
+        '(?m)^pub\s+unsafe\s+extern\s+"C"\s+fn\s+(?<name>[A-Za-z0-9_]+)\s*\(')
+    $handleContainerNoMangleCount = [regex]::Matches(
+        $ffiHandleContainerText,
+        '(?m)^\s*#\[no_mangle\]\s*$').Count
+    if ($handleContainerExports.Count -ne $expectedHandleContainerExports.Count -or
+        $handleContainerNoMangleCount -ne $expectedHandleContainerExports.Count) {
+        $failures.Add("ffi::handle_container must expose exactly four unsafe C ABI exports.")
+    }
+    foreach ($handleContainerExport in $expectedHandleContainerExports) {
+        $handleContainerPattern = '(?m)^pub\s+unsafe\s+extern\s+"C"\s+fn\s+' +
+            [regex]::Escape($handleContainerExport) + '\s*\('
+        if ($ffiHandleContainerText -notmatch $handleContainerPattern) {
+            $failures.Add("ffi::handle_container lost expected export: $handleContainerExport")
+        }
+        if ($libText -match $handleContainerPattern) {
+            $failures.Add(
+                "$handleContainerExport implementation must remain in ffi::handle_container, not lib.rs.")
+        }
+        $handleContainerStart = $ffiHandleContainerText.IndexOf(
+            "pub unsafe extern `"C`" fn $handleContainerExport(",
+            [StringComparison]::Ordinal)
+        $handleContainerEnd = if ($handleContainerStart -ge 0) {
+            $nextHandleContainerExport = $ffiHandleContainerText.IndexOf(
+                "#[no_mangle]",
+                $handleContainerStart + 1,
+                [StringComparison]::Ordinal)
+            if ($nextHandleContainerExport -ge 0) {
+                $nextHandleContainerExport
+            }
+            else {
+                $ffiHandleContainerText.Length
+            }
+        }
+        else {
+            -1
+        }
+        $handleContainerBody = if ($handleContainerStart -ge 0 -and
+            $handleContainerEnd -gt $handleContainerStart) {
+            $ffiHandleContainerText.Substring(
+                $handleContainerStart,
+                $handleContainerEnd - $handleContainerStart)
+        }
+        else {
+            ""
+        }
+        if ($handleContainerBody -notmatch 'ffi_boundary\(\|\|\s*unsafe' -or
+            $handleContainerBody -notmatch 'preview_handle_v2\(') {
+            $failures.Add(
+                "$handleContainerExport must contain panics and use the shared ABI 2 HANDLE contract.")
+        }
+    }
+    # Container argument/error/cancellation behavior is executed by the HANDLE fixture;
+    # keep module ownership, export shape and the shared panic boundary as separate policies.
 
     if ($ffiRoutingText -notmatch '(?m)^use\s+super::common::\{' -or
         $ffiRoutingText -match '(?m)^\s*(?:pub(?:\([^)]+\))?\s+)?use\s+[^;\r\n]*::\*[^;\r\n]*;' -or
@@ -323,10 +1265,8 @@ if ($failures.Count -eq 0) {
             $failures.Add("$routingExport implementation must remain in ffi::routing, not lib.rs.")
         }
     }
-    $ffiRoutingLineCount = @(Get-Content -LiteralPath $ffiRoutingPath).Count
-    if ($ffiRoutingLineCount -gt 150) {
-        $failures.Add("The focused ffi::routing module grew beyond 150 lines: $ffiRoutingLineCount")
-    }
+    # The compiled FFI behavior fixture covers all routing arguments/results,
+    # folder output/cancellation, panic cleanup and recovery instead of a line budget.
 
     if ($ffiPathPreviewText -match '(?m)^\s*(?:pub(?:\([^)]+\))?\s+)?use\s+[^;\r\n]*::\*[^;\r\n]*;' -or
         $ffiPathPreviewText -match '(?m)^\s*pub\s+(?!unsafe\s+extern\s+"C")' -or
@@ -346,7 +1286,7 @@ if ($failures.Count -eq 0) {
     if ($pathPreviewExports.Count -ne $expectedPathPreviewExports.Count -or
         $pathPreviewAbiExports.Count -ne $expectedPathPreviewExports.Count -or
         $pathPreviewNoMangleCount -ne $expectedPathPreviewExports.Count) {
-        $failures.Add("ffi::path_preview must expose exactly ten unsafe C ABI exports.")
+        $failures.Add("ffi::path_preview must expose exactly twelve unsafe C ABI exports.")
     }
     foreach ($pathPreviewExport in $expectedPathPreviewExports) {
         $pathPreviewPattern = '(?m)^pub\s+unsafe\s+extern\s+"C"\s+fn\s+' +
@@ -384,22 +1324,16 @@ if ($failures.Count -eq 0) {
             $pathPreviewEnd - $pathPreviewMatch.Index)
         $pathPreviewName = $pathPreviewMatch.Groups["name"].Value
         if ($expectedPathPreviewExports -notcontains $pathPreviewName -or
-            $pathPreviewBody -notmatch '(?s)->\s*i32\s*\{\s*ffi_boundary\(\|\|') {
+            $pathPreviewBody -notmatch '(?s)->\s*i32\s*\{\s*(?://[^\r\n]*\r?\n\s*)*ffi_boundary\(\|\|') {
             $failures.Add("$pathPreviewName must contain panics before returning across the Rust FFI boundary")
         }
     }
-    foreach ($pathPreviewTest in @(
-            'simple_preview_exports_honor_cancellation_before_file_access',
-            'path_preview_exports_reject_invalid_pointer_contracts',
-            'info_preview_treats_invalid_optional_kind_as_empty')) {
-        if ($ffiPathPreviewText -notmatch "fn\s+$pathPreviewTest\s*\(") {
-            $failures.Add("ffi::path_preview lost focused test: $pathPreviewTest")
-        }
+    if ($ffiPathPreviewText -notmatch '(?m)^#\[cfg\(test\)\]\r?\nmod tests;\s*$') {
+        $failures.Add("ffi::path_preview must keep focused tests in its child module.")
     }
-    $ffiPathPreviewLineCount = @(Get-Content -LiteralPath $ffiPathPreviewPath).Count
-    if ($ffiPathPreviewLineCount -gt 320) {
-        $failures.Add("The focused ffi::path_preview module grew beyond 320 lines: $ffiPathPreviewLineCount")
-    }
+    # test-rust-ffi-behavior.ps1 executes all twelve actual path adapters with
+    # observable renderer substitutes and per-export compiled mutations. Keep
+    # real-provider unit tests, not their function names or an arbitrary line budget.
 
     foreach ($forbidden in @(
             'struct\s+ThumbnailStaWorker',
@@ -435,20 +1369,58 @@ if ($failures.Count -eq 0) {
     if ($shellText -match '#\[no_mangle\]' -or
         $shellText -match 'pub\s+(?:unsafe\s+)?extern\s+"C"') {
         $failures.Add(
-            "The Win32 Shell module must not export a C ABI; lib.rs owns the thin FFI surface.")
+            "The Win32 Shell module must not export a C ABI; ffi::thumbnail owns the thin surface.")
     }
 
+    $expectedThumbnailExports = @(
+        "ql_get_thumbnail",
+        "ql_get_thumbnail_cancelable",
+        "ql_get_thumbnail_cancelable_with_flags")
     $thumbnailExports = [regex]::Matches(
-        $libText,
-        '(?m)^pub unsafe extern "C" fn ql_get_thumbnail(?:_cancelable(?:_with_flags)?)?\(')
-    if ($thumbnailExports.Count -ne 3 -or
-        $libText -notmatch 'win32::shell_thumbnail::request\(' -or
-        $libText -notmatch 'ThumbnailError::InvalidFlags' -or
-        $libText -notmatch 'ThumbnailError::LimitExceeded' -or
-        $libText -notmatch 'ThumbnailError::Cancelled' -or
-        $libText -notmatch 'ThumbnailError::Unavailable') {
+        $ffiThumbnailText,
+        '(?m)^pub\s+unsafe\s+extern\s+"C"\s+fn\s+(?<name>[A-Za-z0-9_]+)\s*\(')
+    $thumbnailNoMangleCount = [regex]::Matches(
+        $ffiThumbnailText,
+        '(?m)^\s*#\[no_mangle\]\s*$').Count
+    if ($thumbnailExports.Count -ne $expectedThumbnailExports.Count -or
+        $thumbnailNoMangleCount -ne $expectedThumbnailExports.Count -or
+        $ffiThumbnailText -match
+            '(?m)^\s*(?:pub(?:\([^)]+\))?\s+)?use\s+[^;\r\n]*::\*[^;\r\n]*;' -or
+        $ffiThumbnailText -match '(?m)^\s*pub\s+(?!unsafe\s+extern\s+"C")' -or
+        $ffiThumbnailText -match '(?m)^\s*pub\s+(?:unsafe\s+)?extern\s+"(?!C")') {
         $failures.Add(
-            "The three Shell thumbnail exports must remain thin typed-error adapters.")
+            "ffi::thumbnail must expose exactly three unsafe C ABI entry points.")
+    }
+    foreach ($thumbnailExport in $expectedThumbnailExports) {
+        $thumbnailPattern = '(?m)^pub\s+unsafe\s+extern\s+"C"\s+fn\s+' +
+            [regex]::Escape($thumbnailExport) + '\s*\('
+        if ($ffiThumbnailText -notmatch $thumbnailPattern) {
+            $failures.Add("ffi::thumbnail lost expected export: $thumbnailExport")
+        }
+        if ($libText -match $thumbnailPattern) {
+            $failures.Add(
+                "$thumbnailExport implementation must remain in ffi::thumbnail, not lib.rs.")
+        }
+    }
+    if ($ffiThumbnailText -notmatch
+            'ql_get_thumbnail_cancelable_with_flags\(path_utf8, path_len, size, 0, out, out_cap, None\)' -or
+        $ffiThumbnailText -notmatch 'ffi_boundary\(\|\|\s*unsafe' -or
+        $ffiThumbnailText -notmatch 'utf8_arg\([^\r\n]*MAX_FFI_STRING_BYTES\)' -or
+        $ffiThumbnailText -notmatch 'win32::shell_thumbnail::request\(' -or
+        $ffiThumbnailText -notmatch 'ThumbnailError::InvalidFlags' -or
+        $ffiThumbnailText -notmatch 'ThumbnailError::LimitExceeded' -or
+        $ffiThumbnailText -notmatch 'ThumbnailError::Cancelled' -or
+        $ffiThumbnailText -notmatch 'ThumbnailError::Unavailable' -or
+        $ffiThumbnailText -notmatch 'write_raster_packet\(') {
+        $failures.Add(
+            "The three Shell thumbnail exports must remain panic-bounded typed-error adapters.")
+    }
+    # Thumbnail pointer, typed-error, cancellation, and packet behavior is
+    # exercised by the executable rust-ffi-behavior fixture and mutations.
+    $ffiThumbnailLineCount = @(Get-Content -LiteralPath $ffiThumbnailPath).Count
+    if ($ffiThumbnailLineCount -gt 140) {
+        $failures.Add(
+            "The focused ffi::thumbnail module grew beyond 140 lines: $ffiThumbnailLineCount")
     }
 
     $shellLineCount = @(Get-Content -LiteralPath $shellThumbnailPath).Count
@@ -1064,6 +2036,7 @@ if ($failures.Count -eq 0) {
             'fn docx_paragraph_prefix\(',
             'fn docx_numbered_paragraph_prefix\(',
             'context\.check_xml_event\(event_count\)',
+            'const MAX_OFFICE_DOCUMENT_PAGES: usize = 8;',
             'entries\.truncate\(8\)',
             'MAX_OFFICE_LAYOUT_IMAGES\.min\(6\)')) {
         if ($officeDocumentText -notmatch $requiredDocument) {
@@ -1077,7 +2050,8 @@ if ($failures.Count -eq 0) {
             'fn docx_text_extraction_formats_table_rows\(',
             'fn docx_text_extraction_marks_page_and_section_breaks\(',
             'fn docx_text_extraction_marks_numbered_paragraphs_as_list_items\(',
-            'fn docx_header_footer_entries_extract_text\(')) {
+            'fn docx_header_footer_entries_extract_text\(',
+            'fn docx_layout_reports_represented_total_and_limit_counts\(')) {
         if ($officeDocumentTestsText -notmatch $requiredDocumentTest) {
             $failures.Add("Document tests lost text/layout/cancellation coverage: $requiredDocumentTest")
         }
@@ -1113,7 +2087,8 @@ if ($failures.Count -eq 0) {
             'fn ppt_vertical_title_is_retained_without_explicit_geometry\(',
             'fn ppt_fallback_prefers_large_top_text_over_header_subtitle_and_footer\(',
             'fn ppt_slide_summary_removes_one_multiline_title_occurrence\(',
-            'fn ppt_slide_title_uses_top_text_box_when_no_title_placeholder_exists\(')) {
+            'fn ppt_slide_title_uses_top_text_box_when_no_title_placeholder_exists\(',
+            'fn ppt_layout_reports_represented_total_and_limit_counts\(')) {
         if ($officePresentationTestsText -notmatch $requiredPresentationTest) {
             $failures.Add("Presentation tests lost layout/title/cancellation coverage: $requiredPresentationTest")
         }
@@ -1149,7 +2124,8 @@ if ($failures.Count -eq 0) {
             'fn xlsx_style_number_formats_include_custom_and_builtin_formats\(',
             'fn xlsx_styles_include_fill_colors\(',
             'fn xlsx_shared_strings_and_worksheet_rows_resolve_cells\(',
-            'fn xlsx_drawing_anchor_resolves_image_reference_and_geometry\(')) {
+            'fn xlsx_drawing_anchor_resolves_image_reference_and_geometry\(',
+            'fn xlsx_layout_reports_represented_total_and_limit_counts\(')) {
         if ($officeWorkbookTestsText -notmatch $requiredWorkbookTest) {
             $failures.Add("Workbook tests lost XLSX layout/parser coverage: $requiredWorkbookTest")
         }

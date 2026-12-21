@@ -1,0 +1,93 @@
+using Microsoft.UI.Xaml.Media;
+using QuickLook.Next.Contracts;
+using QuickLook.Next.Core;
+
+namespace QuickLook.Next.App;
+
+internal sealed class PreviewChildResourceLoader(
+    PreviewCoordinator coordinator,
+    NativeThumbnailScheduler thumbnailScheduler,
+    Func<CancellationToken, Task> ensureParserHostStartedAsync,
+    Func<ParserHostSupervisor?> getParserSupervisor,
+    Func<string, ArchiveEntryHandoff?, Task> previewWindowPathAsync)
+{
+    private PreviewSession Session => coordinator.Session;
+
+    public Task<NativeRasterImage?> LoadOfficeLayoutImageAsync(
+        string parentPreviewRequestId,
+        string imageRef,
+        int targetWidth,
+        int targetHeight,
+        CancellationToken cancellationToken)
+        => PreviewChildResourceWorkflow.LoadOfficeImageAsync(
+            Session,
+            parentPreviewRequestId,
+            imageRef,
+            targetWidth,
+            targetHeight,
+            ensureParserHostStartedAsync,
+            (requestId, id, width, height, token) => getParserSupervisor()!.ExtractOfficeImageAsync(
+                requestId,
+                id,
+                width,
+                height,
+                token),
+            static ex => DiagLog.Write("App", "Office layout image request failed: " + ex.Message),
+            cancellationToken);
+
+    public Task PreviewListingItemAsync(PreviewListing? listing, ListingRow row)
+        => PreviewChildResourceWorkflow.OpenListingItemAsync(
+            Session,
+            coordinator.CurrentProbe?.Kind,
+            coordinator.MayRequireHydration,
+            coordinator.ParserRequestId,
+            listing,
+            row.NativePath,
+            row.Path,
+            () => ensureParserHostStartedAsync(CancellationToken.None),
+            (rootPath, itemPath, parentRequestId, token) => getParserSupervisor()!.ExtractArchiveEntryAsync(
+                rootPath,
+                itemPath,
+                parentRequestId,
+                token),
+            static handoff => handoff.Path,
+            handoff => getParserSupervisor()!.ReleaseArchiveEntryAsync(handoff),
+            previewWindowPathAsync);
+
+    public async Task<ImageSource?> LoadListingIconAsync(
+        ListingRow row,
+        int generation,
+        CancellationToken cancellationToken)
+    {
+        string? path = row.NativePath;
+        if (string.IsNullOrWhiteSpace(path))
+            return null;
+
+        try
+        {
+            bool mayRequireHydration = await Task.Run(() => CloudFileStatus.MayRequireHydration(path), cancellationToken);
+            if (mayRequireHydration || !Session.IsCurrent(generation, cancellationToken))
+                return null;
+            NativeRasterImage? raster = await thumbnailScheduler.LoadAsync(
+                path,
+                32,
+                NativeThumbnailPriority.Foreground,
+                cacheOnly: true,
+                cancellationToken);
+
+            if (!Session.IsCurrent(generation, cancellationToken) || raster is null)
+                return null;
+
+            return PreviewHeroPresenter.CreateBitmapSource(raster);
+        }
+        catch (OperationCanceledException)
+        {
+            return null;
+        }
+        catch (Exception ex)
+        {
+            DiagLog.Write("App", "listing icon load failed: " + ex.Message);
+            return null;
+        }
+    }
+}

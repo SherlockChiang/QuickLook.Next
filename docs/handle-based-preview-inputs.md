@@ -95,6 +95,14 @@ request that is already in progress.
   fail closed after adoption. Shell thumbnails remain available only to explicit path-based
   cloud/legacy compatibility requests and never receive a path derived from a HANDLE request.
   Replacing the original path after local handoff cannot change the rendered bytes.
+- RasterHost may publish a `PreviewImageThumbnail` after the image surface and readiness. This
+  at-most-96x96 BGRA sidecar samples the already-decoded SDR pixels without opening a path or
+  decoding another input. The control channel carries at most 36 KiB of thumbnail pixels;
+  full preview pixels still use shared surfaces. Publication checks cancellation and the active
+  request under the surface gate. The App validates dimensions and exact byte length, rejects
+  stale request IDs, and retains only the active request's fallback until reset. It never inserts
+  those pixels into a cache keyed by a later path snapshot; adjacent Shell-cache misses use a
+  placeholder and do not trigger extra decoding or hydration.
 - Optional image metadata is a separate parent-bound child request. RasterHost immediately acquires
   an independent metadata lease from the retained local image and calls capability bit 19
   `ql_preview_image_metadata_handle`; the logical basename is only a format hint and is never
@@ -254,7 +262,41 @@ bit 18 HANDLE_ARCHIVE_ENTRY_OUTPUT (caller-owned bounded archive-entry output ob
 bit 19 HANDLE_IMAGE_METADATA (optional parent-bound Rust metadata sidecar)
 bit 20 DIRECT_GIF_ANIMATION_OUTPUT (optional exact-size callback output; stable GIF exports remain fallback)
 bit 21 HANDLE_MAIL (bounded RFC 5322/EML and seek-based Outlook MSG metadata)
+bit 22 HANDLE_PDF_TEXT (lazy bounded page-mapped text for PDF search and copy)
 ```
+
+The cross-language ABI inventory has one reviewed source of truth:
+`native/abi-contract.json` (schema v2; native ABI remains version 3). Run
+`tools/generate-native-abi.ps1` after changing the version, capabilities, statuses,
+export signature or callback types. It regenerates
+`native/quicklook_next_native/src/abi_generated.rs` and
+`src/QuickLook.Next.Core/NativeAbi.Generated.cs`, plus production-compiled Rust
+function-pointer checks in `abi_signatures_generated.rs`. Do not edit these files by hand.
+The checks cover all 68 project exports, three nullable callback types and exact
+constant-evaluated version/capability values. Discovery also has a runtime test.
+`tools/generate-native-abi.ps1 -Check` performs an exact-content comparison, and the architecture
+guard runs malformed-schema/compiler fixtures and inspects the already built win-x64 DLL's
+PE export table without loading it. The DLL's 19 incidental qcms 0.3.0 symbols
+have a separate exact-name/locked-version inventory; they are not supported
+QuickLook ABI calls. Missing/extra names, forwarders, unnamed exports, ordinal
+aliases and non-executable export RVAs fail this check.
+Managed aggregate capability groups, resource limits, validation methods, and native P/Invoke
+declarations remain handwritten. PE names cannot validate signature or marshalling.
+The schema's seven managed owners list the exact 67 imports and eight callback
+definitions in four Release assemblies. `tools/test-managed-native-abi.ps1`
+decodes compiled metadata without loading the assemblies/dependencies, checking
+fixed-arity exact-name Cdecl binding, PreserveSig, native-sized integer types, scalar Out
+slots, explicit byte-array input/In-Out directions and one-byte bool callbacks.
+Output In-Out also preserves initialized bytes if marshalling copies instead of
+pinning. SafeFileHandle remains an accepted HANDLE representation with CLR lifetime
+protection. Raw callback parameters have eight explicit positions tied to typed
+delegate metadata; neither this mapping nor metadata proves their actual address,
+rooting, aliasing or no-unwind behavior. Existing lifecycle/ownership and packet
+tests remain required. Compiler-built metadata fixtures exercise incompatible
+declarations without ever invoking their imports. The shared `ffi::common` and
+`ffi::raster_packet` helpers also have executable canary/status/panic probes and
+compiled mutation checks; their old test-name and line-budget guards were
+removed. Wider guard replacement remains `O26-06c`.
 
 The corresponding implemented entry points share the validated/reopened HANDLE adapter: `ql_preview_text_handle`,
 `ql_preview_executable_handle`, `ql_preview_torrent_handle`, `ql_preview_mail_handle`, `ql_preview_sqlite_handles`,
@@ -264,6 +306,14 @@ The corresponding implemented entry points share the validated/reopened HANDLE a
 packets, `ql_decode_image_with_waveform_handle` for single-pass RGB density, and
 `ql_decode_animation_frames_handle` for GIF/WebP/APNG animation packets, plus
 `ql_preview_image_metadata_handle` for the optional retained-image metadata child.
+`ql_extract_pdf_text_handle` is a lazy ParserHost follow-up over an App-retained reopen of the
+same pinned PDF object. Rust caps input at 128 MiB, object count at 250,000, extraction at 2,048
+pages, per-page decompression at 8 MiB, per-page text at 64 KiB, and aggregate text at 1 MiB.
+It uses `lopdf 0.44` with default features disabled: the crate is MIT licensed, actively
+maintained, adds no native runtime, and provides the decompression-limited page extraction API
+needed to avoid an ad-hoc PDF parser. The tradeoff is additional Rust code size and transient
+ParserHost memory only after a user invokes PDF search or copy; the raster first-page path is
+unchanged.
 `ql_extract_archive_entry_handle` remains as an ABI-compatible legacy temp-path export but is not
 used by ParserHost.
 `ql_decode_gif_frames_handle` and `ql_decode_gif_frames_sized_cancelable` remain the stable GIF

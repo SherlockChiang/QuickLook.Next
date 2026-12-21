@@ -25,12 +25,14 @@ internal sealed class PreviewLifecycleTiming
 
     public long CorrelationId { get; }
     public int Generation { get; }
+    public string CurrentPhase { get; private set; } = "unknown";
     public bool IsTerminal => _terminal;
 
     public void Mark(string phase, string? detail = null)
     {
         if (_terminal)
             return;
+        CurrentPhase = phase;
         long now = Stopwatch.GetTimestamp();
         double delta = Stopwatch.GetElapsedTime(_lastMark, now).TotalMilliseconds;
         double total = Stopwatch.GetElapsedTime(_started, now).TotalMilliseconds;
@@ -47,5 +49,13 @@ internal sealed class PreviewLifecycleTiming
             return;
         Mark("terminal", $"outcome={outcome}");
         _terminal = true;
+    }
+
+    public void Cancel(string outcome)
+    {
+        if (_terminal)
+            return;
+        Mark("cancel-requested");
+        Complete(outcome);
     }
 }

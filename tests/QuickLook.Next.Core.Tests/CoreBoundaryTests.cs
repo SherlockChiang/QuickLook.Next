@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using QuickLook.Next.App;
 using QuickLook.Next.Contracts;
 using QuickLook.Next.Core;
 using Xunit;
@@ -203,6 +204,31 @@ public sealed class CoreBoundaryTests : IDisposable
         Assert.Null(intent.PrimaryPath);
     }
 
+    [Theory]
+    [InlineData("OPEN\t<hwnd=12345>\tC:\\one.png\tC:\\two.png", PreviewIntent.Open, 12345)]
+    [InlineData("SWITCH\t<hwnd=67890>\tC:\\one.png\tC:\\two.png", PreviewIntent.Switch, 67890)]
+    [InlineData("OPEN\tC:\\one.png\tC:\\two.png", PreviewIntent.Open, 0)]
+    [InlineData("SWITCH\t<hwnd=invalid>\tC:\\one.png\tC:\\two.png", PreviewIntent.Switch, 0)]
+    public void Native_preview_intent_keeps_source_window_separate_from_selection(
+        string line, PreviewIntent expected, int sourceWindow)
+    {
+        NativeIntent intent = Assert.IsType<NativeIntent>(NativeIntent.TryParse(line));
+        Assert.Equal(expected, intent.Intent);
+        Assert.Equal((nint)sourceWindow, intent.SourceWindowHandle);
+        Assert.Equal(nint.Zero, intent.SourceViewHandle);
+        Assert.Equal([@"C:\one.png", @"C:\two.png"], intent.Paths);
+    }
+
+    [Fact]
+    public void Native_preview_intent_carries_the_view_separately_from_its_frame()
+    {
+        NativeIntent intent = Assert.IsType<NativeIntent>(
+            NativeIntent.TryParse("OPEN\t<hwnd=123>\t<view=456>\tC:\\one.png"));
+        Assert.Equal((nint)123, intent.SourceWindowHandle);
+        Assert.Equal((nint)456, intent.SourceViewHandle);
+        Assert.Equal(@"C:\one.png", intent.PrimaryPath);
+    }
+
     [Fact]
     public void Native_capabilities_reject_missing_features()
     {
@@ -225,6 +251,7 @@ public sealed class CoreBoundaryTests : IDisposable
         Assert.Equal(1UL << 19, NativeAbi.HandleImageMetadata);
         Assert.Equal(1UL << 20, NativeAbi.DirectGifAnimationOutput);
         Assert.Equal(1UL << 21, NativeAbi.HandleMail);
+        Assert.Equal(1UL << 22, NativeAbi.HandlePdfText);
         Assert.Equal(
             NativeAbi.HandleText
                 | NativeAbi.HandleExecutable
@@ -238,7 +265,8 @@ public sealed class CoreBoundaryTests : IDisposable
                 | NativeAbi.HandlePackage
                 | NativeAbi.HandlePackageIcon
                 | NativeAbi.HandleOfficeLayoutImage
-                | NativeAbi.HandleMail,
+                | NativeAbi.HandleMail
+                | NativeAbi.HandlePdfText,
             NativeAbi.ParserHandleInputs);
         Assert.Equal(
             NativeAbi.HandleStaticImage | NativeAbi.HandleSvg | NativeAbi.HandleGif | NativeAbi.HandleRasterImage,
@@ -257,6 +285,208 @@ public sealed class CoreBoundaryTests : IDisposable
             NativeAbi.ParserHandleInputs);
         Assert.Throws<InvalidOperationException>(
             () => NativeAbi.EnsureCapabilities(NativeAbi.HandleText, NativeAbi.ParserHandleInputs));
+    }
+
+    [Fact]
+    public void Pdf_text_json_accepts_only_bounded_ordered_page_models()
+    {
+        const string valid = """
+            {"status":"ready","pageCount":2,"pages":[{"pageIndex":0,"text":"Alpha","truncated":false},{"pageIndex":1,"text":"Beta","truncated":false}],"truncated":false,"failedPages":0}
+            """;
+        Assert.True(PdfTextJson.TryParse(valid, out PdfTextDocument? document, out string? error), error);
+        Assert.NotNull(document);
+        Assert.Equal(2, document.PageCount);
+        Assert.Equal("Beta", document.Pages[1].Text);
+
+        const string duplicatePage = """
+            {"status":"ready","pageCount":2,"pages":[{"pageIndex":0,"text":"Alpha","truncated":false},{"pageIndex":0,"text":"Beta","truncated":false}],"truncated":false,"failedPages":0}
+            """;
+        Assert.False(PdfTextJson.TryParse(duplicatePage, out _, out _));
+
+        string oversized = "{\"status\":\"ready\",\"pageCount\":1,\"pages\":[{\"pageIndex\":0,\"text\":\""
+            + new string('x', PdfTextJson.MaxPageTextBytes + 1)
+            + "\",\"truncated\":false}],\"truncated\":false,\"failedPages\":0}";
+        Assert.False(PdfTextJson.TryParse(oversized, out _, out _));
+
+        string documentJson = System.Text.Json.JsonSerializer.Serialize(
+            new PdfTextDocument(
+                "ready",
+                17,
+                Enumerable.Range(0, 17)
+                    .Select(index => new PdfTextPage(
+                        index,
+                        new string('x', PdfTextJson.MaxPageTextBytes),
+                        false))
+                    .ToArray(),
+                false,
+                0),
+            ProtocolJson.Options);
+        Assert.False(PdfTextJson.TryParse(documentJson, out _, out _));
+    }
+
+    [Fact]
+    public void Pdf_text_protocol_round_trips_handle_and_result_messages()
+    {
+        var open = new PdfTextOpenHandle("a".PadLeft(32, 'a'), 42, 128, "report.pdf");
+        ControlMessage parsedOpen = ProtocolJson.Deserialize(ProtocolJson.Serialize(open));
+        Assert.Equal(open, Assert.IsType<PdfTextOpenHandle>(parsedOpen));
+
+        var ready = new PdfTextReady(
+            "b".PadLeft(32, 'b'),
+            new PdfTextDocument(
+                "ready",
+                1,
+                [new PdfTextPage(0, "needle", false)],
+                false,
+                0));
+        ControlMessage parsedReady = ProtocolJson.Deserialize(ProtocolJson.Serialize(ready));
+        PdfTextReady roundTrip = Assert.IsType<PdfTextReady>(parsedReady);
+        Assert.Equal("needle", roundTrip.Document.Pages[0].Text);
+
+        var close = new PdfTextClose("d".PadLeft(32, 'd'));
+        ControlMessage parsedClose = ProtocolJson.Deserialize(ProtocolJson.Serialize(close));
+        Assert.Equal(close, Assert.IsType<PdfTextClose>(parsedClose));
+    }
+
+    [Fact]
+    public void Pdf_text_controller_maps_bounded_matches_to_pages_and_wraps_navigation()
+    {
+        var controller = new PdfTextController(
+            (_, _, _, _) => Task.FromResult<PdfTextDocument?>(null));
+        controller.ApplyDocument(new PdfTextDocument(
+            "ready",
+            3,
+            [
+                new PdfTextPage(0, "First needle", false),
+                new PdfTextPage(1, "Needle then needle", false),
+                new PdfTextPage(2, "   ", false),
+            ],
+            false,
+            0));
+
+        PdfTextSearchState state = controller.SetSearchQuery("NEEDLE");
+        Assert.Equal((1, 3, 0), (state.Current, state.Count, state.PageIndex));
+        state = controller.MoveSearch(1);
+        Assert.Equal((2, 3, 1), (state.Current, state.Count, state.PageIndex));
+        state = controller.MoveSearch(1);
+        Assert.Equal((3, 3, 1), (state.Current, state.Count, state.PageIndex));
+        state = controller.MoveSearch(1);
+        Assert.Equal((1, 3, 0), (state.Current, state.Count, state.PageIndex));
+        Assert.Equal("Needle then needle", controller.GetPageText(1));
+        Assert.Null(controller.GetPageText(2));
+    }
+
+    [Fact]
+    public void Pdf_text_controller_caps_dense_cross_page_matches()
+    {
+        var controller = new PdfTextController(
+            (_, _, _, _) => Task.FromResult<PdfTextDocument?>(null));
+        controller.ApplyDocument(new PdfTextDocument(
+            "ready",
+            2,
+            [
+                new PdfTextPage(0, new string('a', PdfTextController.MaxMatches), false),
+                new PdfTextPage(1, new string('a', PdfTextController.MaxMatches), false),
+            ],
+            false,
+            0));
+
+        PdfTextSearchState state = controller.SetSearchQuery("a");
+
+        Assert.Equal(PdfTextController.MaxMatches, state.Count);
+        Assert.Equal(0, state.PageIndex);
+    }
+
+    [Fact]
+    public async Task Pdf_text_controller_discards_stale_completion_and_releases_source()
+    {
+        Directory.CreateDirectory(_tempRoot);
+        string path = Path.Combine(_tempRoot, "stale.pdf");
+        File.WriteAllBytes(path, "%PDF-1.7"u8.ToArray());
+        var source = WindowsHandleTransfer.OpenPinnedReadOnlyFile(path);
+        var extractionStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finishExtraction = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var controller = new PdfTextController(async (_, _, _, _) =>
+        {
+            extractionStarted.SetResult();
+            await finishExtraction.Task;
+            return new PdfTextDocument(
+                "ready",
+                1,
+                [new PdfTextPage(0, "stale text", false)],
+                false,
+                0);
+        });
+        controller.SetSource(source.Handle, source.Length, path);
+
+        Task<PdfTextSearchState> load = controller.EnsureLoadedAsync(CancellationToken.None);
+        await extractionStarted.Task;
+        controller.Clear();
+        finishExtraction.SetResult();
+        await load;
+
+        Assert.True(source.Handle.IsClosed);
+        Assert.Equal(PdfTextLoadStatus.Unavailable, controller.State.LoadStatus);
+        Assert.Null(controller.GetPageText(0));
+    }
+
+    [Fact]
+    public void Pdf_document_state_policy_distinguishes_empty_partial_and_failed_results()
+    {
+        Assert.Equal(
+            new PdfDocumentNotice(PdfDocumentNoticeKind.Empty, 0, 0),
+            PdfDocumentStatePolicy.Evaluate(0, 0));
+        Assert.Equal(
+            new PdfDocumentNotice(PdfDocumentNoticeKind.None, 0, 5),
+            PdfDocumentStatePolicy.Evaluate(5, 0));
+        Assert.Equal(
+            new PdfDocumentNotice(PdfDocumentNoticeKind.Partial, 2, 5),
+            PdfDocumentStatePolicy.Evaluate(5, 2));
+        Assert.Equal(
+            new PdfDocumentNotice(PdfDocumentNoticeKind.Failed, 5, 5),
+            PdfDocumentStatePolicy.Evaluate(5, 5));
+    }
+
+    [Fact]
+    public void Pdf_document_state_policy_bounds_untrusted_counts()
+    {
+        Assert.Equal(
+            new PdfDocumentNotice(PdfDocumentNoticeKind.Empty, 0, 0),
+            PdfDocumentStatePolicy.Evaluate(-1, 4));
+        Assert.Equal(
+            new PdfDocumentNotice(PdfDocumentNoticeKind.None, 0, 3),
+            PdfDocumentStatePolicy.Evaluate(3, -2));
+        Assert.Equal(
+            new PdfDocumentNotice(PdfDocumentNoticeKind.Failed, 3, 3),
+            PdfDocumentStatePolicy.Evaluate(3, 20));
+    }
+
+    [Fact]
+    public void Office_coverage_policy_combines_native_and_presenter_limits()
+    {
+        Assert.Equal(
+            new OfficeCoverage(16, 40, 16, true),
+            OfficeCoveragePolicy.Evaluate(30, 30, 40, 30, 16));
+        Assert.Equal(
+            new OfficeCoverage(6, 7, 6, true),
+            OfficeCoveragePolicy.Evaluate(6, 6, 7, 6, 16));
+        Assert.Equal(
+            new OfficeCoverage(3, 3, 6, false),
+            OfficeCoveragePolicy.Evaluate(3, 3, 3, 6, 16));
+    }
+
+    [Fact]
+    public void Office_coverage_policy_bounds_hostile_and_legacy_metadata()
+    {
+        Assert.Equal(
+            new OfficeCoverage(3, 3, 3, false),
+            OfficeCoveragePolicy.Evaluate(3, int.MaxValue, -1, 1, 16));
+        Assert.Equal(
+            new OfficeCoverage(4, 4, 16, false),
+            OfficeCoveragePolicy.Evaluate(4, 0, 0, 0, 16));
+        Assert.Equal(
+            new OfficeCoverage(0, 12, 1, true),
+            OfficeCoveragePolicy.Evaluate(-4, 8, 12, -2, 0));
     }
 
     [Fact]
@@ -333,14 +563,18 @@ public sealed class CoreBoundaryTests : IDisposable
     }
 
     [Fact]
-    public void Preview_office_layout_json_preserves_lazy_image_reference_metadata()
+    public void Preview_office_layout_json_preserves_coverage_and_lazy_image_reference_metadata()
     {
         const string json = """
-            {"kind":"office","title":"slides.pptx","officeLayout":{"layoutKind":"presentation","width":960,"height":540,"pages":[{"title":"Slide 1","index":0,"width":960,"height":540,"cells":[],"items":[{"kind":"image","x":10,"y":20,"width":320,"height":180,"zIndex":2,"imageName":"photo.png","mimeType":"image/png","imageRef":"ppt/media/photo.png","imageByteLength":123456}]}]}}
+            {"kind":"office","title":"slides.pptx","officeLayout":{"layoutKind":"presentation","width":960,"height":540,"representedPageCount":30,"totalPageCount":42,"pageLimit":30,"pages":[{"title":"Slide 1","index":0,"width":960,"height":540,"cells":[],"items":[{"kind":"image","x":10,"y":20,"width":320,"height":180,"zIndex":2,"imageName":"photo.png","mimeType":"image/png","imageRef":"ppt/media/photo.png","imageByteLength":123456}]}]}}
             """;
 
         Assert.True(PreviewReadyJson.TryParse("request", json, out PreviewReady? ready, out string? error), error);
-        OfficeLayoutItem image = Assert.Single(Assert.Single(ready!.OfficeLayout!.Pages).Items);
+        OfficeLayout layout = Assert.IsType<OfficeLayout>(ready!.OfficeLayout);
+        Assert.Equal(30, layout.RepresentedPageCount);
+        Assert.Equal(42, layout.TotalPageCount);
+        Assert.Equal(30, layout.PageLimit);
+        OfficeLayoutItem image = Assert.Single(Assert.Single(layout.Pages).Items);
         Assert.Equal("ppt/media/photo.png", image.ImageRef);
         Assert.Equal(123456, image.ImageByteLength);
         Assert.Null(image.ImageBase64);
@@ -663,6 +897,28 @@ public sealed class CoreBoundaryTests : IDisposable
     }
 
     [Fact]
+    public void Text_preview_display_budget_truncates_large_parser_payloads()
+    {
+        string source = new string('x', TextPreviewPolicy.MaxDisplayedCharacters + 1);
+
+        string displayed = TextPreviewPolicy.TrimForDisplay(source, "[truncated]");
+
+        Assert.All(
+            displayed[..TextPreviewPolicy.MaxDisplayedCharacters],
+            character => Assert.Equal('x', character));
+        Assert.EndsWith("\n\n[truncated]", displayed, StringComparison.Ordinal);
+        Assert.Equal(TextPreviewPolicy.MaxDisplayedCharacters + 13, displayed.Length);
+    }
+
+    [Fact]
+    public void Text_preview_display_budget_preserves_small_payloads()
+    {
+        const string source = "<html><body>small</body></html>";
+
+        Assert.Same(source, TextPreviewPolicy.TrimForDisplay(source, "[truncated]"));
+    }
+
+    [Fact]
     public void ProtocolJson_round_trips_hero_raster_message()
     {
         var message = new HeroRasterExtracted("0".PadLeft(32, '0'), 1234, 3080, 32, 24);
@@ -697,10 +953,11 @@ public sealed class CoreBoundaryTests : IDisposable
     public void ProtocolJson_round_trips_animation_handoff_message()
     {
         var message = new PreviewAnimationFramesReady(
-            "0".PadLeft(32, '0'), "1".PadLeft(32, '1'), 1234, 3, 32, 24, 9232);
+            "0".PadLeft(32, '0'), "1".PadLeft(32, '1'), 1234, 3, 32, 24, 9232, true);
         string json = ProtocolJson.Serialize(message);
 
         Assert.Contains("\"type\":\"preview.animation.ready\"", json);
+        Assert.Contains("\"isTruncated\":true", json);
         Assert.Equal(message, Assert.IsType<PreviewAnimationFramesReady>(ProtocolJson.Deserialize(json)));
     }
 

@@ -10,15 +10,16 @@ function Require-Pattern([string]$path, [string]$pattern, [string]$message) {
 }
 
 $abi = [int]$registry.nativeAbiVersion
-$nativeLibrary = Join-Path $Root "native/quicklook_next_native/src/lib.rs"
-Require-Pattern $nativeLibrary "QL_NATIVE_ABI_VERSION:\s*u32\s*=\s*$abi" `
+$nativeAbi = Join-Path $Root "native/quicklook_next_native/src/abi_generated.rs"
+Require-Pattern $nativeAbi "QL_NATIVE_ABI_VERSION:\s*u32\s*=\s*$abi" `
     "Rust native ABI does not match format-registry.json."
-Require-Pattern (Join-Path $Root "src/QuickLook.Next.Core/NativeAbi.cs") "Version\s*=\s*$abi" `
+Require-Pattern (Join-Path $Root "src/QuickLook.Next.Core/NativeAbi.Generated.cs") "Version\s*=\s*$abi" `
     "Managed native ABI does not match format-registry.json."
 
-$nativeText = Get-Content -LiteralPath $nativeLibrary -Raw
+$nativeFileProbe = Join-Path $Root "native/quicklook_next_native/src/preview/file_probe.rs"
+$nativeProbeText = Get-Content -LiteralPath $nativeFileProbe -Raw
 foreach ($kind in $registry.probeKinds) {
-    if ($nativeText -notmatch [regex]::Escape('"' + $kind + '"')) {
+    if ($nativeProbeText -notmatch [regex]::Escape('"' + $kind + '"')) {
         $failures.Add("Native probe kind missing: $kind")
     }
 }
@@ -53,10 +54,10 @@ Require-Pattern (Join-Path $Root "native/quicklook_next_native/src/rar_listing.r
     'RAR4_SIGNATURE[\s\S]*RAR5_SIGNATURE[\s\S]*pub fn scan_rar<R:\s*Read\s*\+\s*Seek>' `
     "RAR listing support must retain signature validation and the header-only Read+Seek scanner."
 
-$rasterProgram = Join-Path $Root "src/QuickLook.Next.RasterHost/Program.cs"
+$imagePipeline = Join-Path $Root "src/QuickLook.Next.RasterHost/ImageDecodePipeline.cs"
 $nativeDecoder = Join-Path $Root "src/QuickLook.Next.RasterHost/NativeImageDecoder.cs"
 foreach ($extension in $registry.imageAliases.jpeg) {
-    Require-Pattern $rasterProgram ([regex]::Escape('"' + $extension + '"')) "RasterHost system preference omits JPEG alias $extension."
+    Require-Pattern $imagePipeline ([regex]::Escape('"' + $extension + '"')) "RasterHost system preference omits JPEG alias $extension."
     Require-Pattern $nativeDecoder ([regex]::Escape('"' + $extension + '"')) "Native decoder policy omits JPEG alias $extension."
 }
 

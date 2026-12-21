@@ -1,8 +1,8 @@
 [package]
 name = "quicklook_next_native"
-version = "1.0.1"
+version = "1.1.0"
 edition = "2021"
-description = "QuickLook Next native layer: global hotkey state machine, Explorer selection, Win32/Shell/COM."
+description = "Lumpeek native layer: global hotkey state machine, Explorer selection, Win32/Shell/COM."
 license = "MIT"
 
 [lib]
@@ -11,12 +11,10 @@ crate-type = ["cdylib"]
 
 [dependencies]
 quick-xml = "0.42"
-zip = { version = "8.6", default-features = false, features = [
-    "aes-crypto",
+zip = { version = "9.1", default-features = false, features = [
     "bzip2",
     "deflate64",
     "deflate-flate2",
-    "deflate-zopfli",
     "lzma",
     "time",
     "xz",
@@ -32,6 +30,7 @@ resvg = { version = "0.48", default-features = false, features = ["system-fonts"
 gif = "0.14"
 qcms = { version = "0.3", default-features = false, features = ["iccv4-enabled"] }
 getrandom = "0.4"
+lopdf = { version = "0.44", default-features = false }
 
 [dependencies.windows]
 version = "0.62"
@@ -56,3 +55,8 @@ features = [
 
 [dev-dependencies]
 png = "0.18"
+# Bounded, reproducible reader properties; no fork/timeout subprocess machinery.
+proptest = { version = "1.12", default-features = false, features = ["std"] }
+# Fixture writers need AES/Zopfli; production only inspects encryption metadata
+# and decodes DEFLATE through flate2. Resolver v2 keeps these out of normal builds.
+zip = { version = "9.1", default-features = false, features = ["aes-crypto", "deflate-zopfli"] }

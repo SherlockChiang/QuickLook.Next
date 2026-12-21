@@ -5,8 +5,9 @@ namespace QuickLook.Next.Core;
 
 /// <summary>
 /// App ⇄ preview-host control-channel messages (line-delimited JSON over a named pipe).
-/// Bulk pixels never travel here — they flow through the shared composition surface referenced by
+/// Full preview pixels flow through the shared composition surface referenced by
 /// <see cref="PreviewSurface"/>. Validated by Spike 1 (see spikes/spike1-composition/SPIKE1_FINDINGS.md).
+/// Optional thumbnail sidecars are limited to 96x96 BGRA pixels (36 KiB before JSON encoding).
 ///
 /// Contract invariant: the App accepts at most one terminal Host message per <c>RequestId</c>.
 /// It may instead stop waiting because of client cancellation, timeout, disconnect, or service
@@ -22,6 +23,10 @@ namespace QuickLook.Next.Core;
 [JsonDerivedType(typeof(PreviewOpenSqliteHandles), "preview.open.sqlite-handles")]
 [JsonDerivedType(typeof(PreviewSurface), "preview.surface")]
 [JsonDerivedType(typeof(PreviewImageWaveform), "preview.image.waveform")]
+[JsonDerivedType(typeof(PreviewImageThumbnail), "preview.image.thumbnail")]
+[JsonDerivedType(typeof(PreviewImageRefresh), "preview.image.refresh")]
+[JsonDerivedType(typeof(PreviewImageRefreshClose), "preview.image.refresh.close")]
+[JsonDerivedType(typeof(PreviewImageRefreshError), "preview.image.refresh.error")]
 [JsonDerivedType(typeof(PreviewImageMetadataOpen), "preview.image.metadata.open")]
 [JsonDerivedType(typeof(PreviewImageMetadataReady), "preview.image.metadata.ready")]
 [JsonDerivedType(typeof(PreviewImageMetadataClose), "preview.image.metadata.close")]
@@ -32,6 +37,9 @@ namespace QuickLook.Next.Core;
 [JsonDerivedType(typeof(PreviewPageOpen), "preview.page.open")]
 [JsonDerivedType(typeof(PreviewPageClose), "preview.page.close")]
 [JsonDerivedType(typeof(PreviewPageError), "preview.page.error")]
+[JsonDerivedType(typeof(PdfTextOpenHandle), "pdf.text.open.handle")]
+[JsonDerivedType(typeof(PdfTextReady), "pdf.text.ready")]
+[JsonDerivedType(typeof(PdfTextClose), "pdf.text.close")]
 [JsonDerivedType(typeof(PreviewClose), "preview.close")]
 [JsonDerivedType(typeof(ArchiveEntryExtract), "archive.entry.extract")]
 [JsonDerivedType(typeof(ArchiveEntryExtracted), "archive.entry.extracted")]
@@ -57,7 +65,12 @@ public abstract record ControlMessage;
 public sealed record Hello(int AppProcessId, string SessionToken) : ControlMessage;
 
 /// <summary>Host → App once ready. AdapterLuid must match the App's compositor adapter for sharing.</summary>
-public sealed record HostReady(long AdapterLuid) : ControlMessage;
+public sealed record HostReady(long AdapterLuid) : ControlMessage
+{
+    /// <summary>Optional capability reported by newer RasterHost builds; absent means unsupported.</summary>
+    public bool HdrScRgbSurfaceSupported { get; init; }
+    public bool ImageRefreshSupported { get; init; }
+}
 
 /// <summary>ParserHost → App after the authenticated handshake completes.</summary>
 public sealed record ParserReady : ControlMessage;
@@ -71,6 +84,8 @@ public sealed record PreviewOpen(string RequestId, string Path, FileProbe Probe)
     public uint TargetWidth { get; init; }
     public uint TargetHeight { get; init; }
     public bool PrepareAnimation { get; init; }
+    /// <summary>True when the App window is currently on an HDR-capable display.</summary>
+    public bool HdrDisplayEnabled { get; init; }
 }
 
 /// <summary>App → preview host: open the exact read-only file object duplicated into the host.</summary>
@@ -80,6 +95,8 @@ public sealed record PreviewOpenHandle(
     public uint TargetWidth { get; init; }
     public uint TargetHeight { get; init; }
     public bool PrepareAnimation { get; init; }
+    /// <summary>True when the App window is currently on an HDR-capable display.</summary>
+    public bool HdrDisplayEnabled { get; init; }
 }
 
 /// <summary>
@@ -107,13 +124,47 @@ public sealed record PreviewSurface(
 {
     public string TransferId { get; init; } = "";
     public ImageWaveform? Waveform { get; init; }
+
+    /// <summary>
+    /// True only for a producer-validated FP16 scRGB surface. Older peers omit
+    /// this field and remain SDR-compatible.
+    /// </summary>
+    public bool? IsHdr { get; init; }
+    /// <summary>Zero for the initial image; positive for a display-policy refresh.</summary>
+    public long ImageGeneration { get; init; }
 }
+
+/// <summary>Re-render a retained image HANDLE without reopening its logical path.</summary>
+public sealed record PreviewImageRefresh(string RequestId, long ImageGeneration, bool HdrDisplayEnabled) : ControlMessage
+{
+    /// <summary>
+    /// Optional larger decode box for zoomed views, within <see cref="PreviewRasterBudget"/>.
+    /// Zero keeps the box of the original open; older peers omit both fields.
+    /// </summary>
+    public uint TargetWidth { get; init; }
+    public uint TargetHeight { get; init; }
+}
+
+/// <summary>Cancel/release one refresh after its surface is discarded or replaced.</summary>
+public sealed record PreviewImageRefreshClose(string RequestId, long ImageGeneration) : ControlMessage;
+
+public sealed record PreviewImageRefreshError(string RequestId, long ImageGeneration) : ControlMessage;
 
 /// <summary>Bounded RGB density scope derived from decoded pixels; channels are planar and row-major.</summary>
 public sealed record ImageWaveform(int Width, int Height, byte[] RgbDensity);
 
 /// <summary>RasterHost → App: optional image analysis computed after the first surface is published.</summary>
 public sealed record PreviewImageWaveform(string RequestId, ImageWaveform Waveform) : ControlMessage;
+
+/// <summary>RasterHost → App: bounded presentation pixels from the already-decoded current image.</summary>
+public sealed record PreviewImageThumbnail(string RequestId, int Width, int Height, byte[] Bgra) : ControlMessage
+{
+    public const int MaxEdge = 96;
+
+    public bool HasValidPixels()
+        => Width is > 0 and <= MaxEdge && Height is > 0 and <= MaxEdge
+            && Bgra is not null && Bgra.Length == Width * Height * 4;
+}
 
 /// <summary>
 /// App → RasterHost: read optional metadata from an already-open exact image HANDLE. The child
@@ -139,6 +190,9 @@ public sealed record PreviewSurfaceRelease(string TransferId) : ControlMessage;
 public sealed record PreviewReady(
     string RequestId, string Kind, string Title, double PreferredWidth, double PreferredHeight) : ControlMessage
 {
+    /// <summary>Source pixel size of a decoded image; zero when unknown or not an image.</summary>
+    public int SourceWidth { get; init; }
+    public int SourceHeight { get; init; }
     public int PageCount { get; init; }
     public double PageWidth { get; init; }
     public double PageHeight { get; init; }
@@ -159,8 +213,22 @@ public readonly record struct PdfPageGeometry(double Width, double Height);
 /// <summary>Host → App: terminal failure for a RequestId.</summary>
 public sealed record PreviewError(string RequestId, string Message) : ControlMessage
 {
+    public const string StableFailureMessage = "Preview failed.";
+
     public string? Code { get; init; }
     public string? Format { get; init; }
+    public string? Phase { get; init; }
+
+    public static PreviewError InternalFailure(
+        string requestId,
+        string phase,
+        string? format = null)
+        => new(requestId, StableFailureMessage)
+        {
+            Code = PreviewErrorCodes.ContentFailed,
+            Format = PreviewFailureDiagnostics.NormalizeFormat(format),
+            Phase = PreviewFailureDiagnostics.NormalizePhase(phase),
+        };
 }
 
 /// <summary>App → Host: the preview region resized; host reallocates and emits a fresh PreviewSurface.</summary>
@@ -175,6 +243,29 @@ public sealed record PreviewPageClose(string RequestId, int PageIndex, long Page
 /// <summary>Host → App: one requested page failed before publishing a surface.</summary>
 public sealed record PreviewPageError(
     string RequestId, int PageIndex, long PageGeneration, bool TimedOut, string Message) : ControlMessage;
+
+/// <summary>
+/// App → ParserHost: lazily extract bounded text from the exact PDF object duplicated into the
+/// host. The receiving host adopts SourceHandle before validating the remaining fields.
+/// </summary>
+public sealed record PdfTextOpenHandle(
+    string RequestId, long SourceHandle, long SourceLength, string LogicalPath) : ControlMessage;
+
+/// <summary>ParserHost → App: bounded page-mapped PDF text suitable for search and copy.</summary>
+public sealed record PdfTextReady(
+    string RequestId, PdfTextDocument Document) : ControlMessage;
+
+/// <summary>App → ParserHost: cancel an in-flight PDF text extraction.</summary>
+public sealed record PdfTextClose(string RequestId) : ControlMessage;
+
+public sealed record PdfTextDocument(
+    string Status,
+    int PageCount,
+    PdfTextPage[] Pages,
+    bool Truncated,
+    int FailedPages);
+
+public sealed record PdfTextPage(int PageIndex, string Text, bool Truncated);
 
 /// <summary>App → Host: tear down a preview.</summary>
 public sealed record PreviewClose(string RequestId) : ControlMessage;
@@ -256,7 +347,14 @@ public sealed record PreviewAnimationFramesOpen(
 /// The App duplicates a read-only section handle and acknowledges consumption with close.
 /// </summary>
 public sealed record PreviewAnimationFramesReady(
-    string RequestId, string PreviewRequestId, long SectionHandle, int FrameCount, int Width, int Height, long PacketLength) : ControlMessage;
+    string RequestId,
+    string PreviewRequestId,
+    long SectionHandle,
+    int FrameCount,
+    int Width,
+    int Height,
+    long PacketLength,
+    bool IsTruncated = false) : ControlMessage;
 
 /// <summary>App → RasterHost: release an animation section after consumption.</summary>
 public sealed record PreviewAnimationFramesClose(string RequestId) : ControlMessage;

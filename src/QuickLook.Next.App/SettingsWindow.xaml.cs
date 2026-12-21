@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.Reflection;
 using System.Runtime.InteropServices;
 using Microsoft.UI;
 using Microsoft.UI.Windowing;
@@ -25,6 +24,8 @@ public sealed partial class SettingsWindow : Window
     private bool _resizePending;
     private bool _diagnosticsBusy;
     private bool _updateCheckBusy;
+    private bool _closed;
+    private CancellationTokenSource? _updateCheckCts;
     private bool _autoStartBusy = true;
 
     public SettingsWindow(
@@ -46,8 +47,15 @@ public sealed partial class SettingsWindow : Window
         ApplyStrings();
         ApplyWindowAppearance();
         Activated += OnActivated;
+        Closed += (_, _) =>
+        {
+            _closed = true;
+            _updateCheckCts?.Cancel();
+        };
 
         AutoStartToggle.IsEnabled = false;
+        SelectComboItem(WindowLevelCombo, AppSettings.Current.PreviewWindowLevel);
+        CloseOnFocusLossToggle.IsOn = AppSettings.Current.ClosePreviewOnFocusLoss;
         SelectComboItem(LanguageCombo, AppSettings.Current.Language);
         AnimationCombo.SelectedIndex = AppSettings.Current.Animation switch
         {
@@ -97,6 +105,12 @@ public sealed partial class SettingsWindow : Window
         GeneralDescription.Text = UiStrings.SettingsGeneralDescription;
         AutoStartTitle.Text = UiStrings.SettingsAutoStart;
         AutoStartDescription.Text = UiStrings.SettingsAutoStartDescription;
+        WindowLevelTitle.Text = UiStrings.SettingsWindowLevel;
+        WindowLevelDescription.Text = UiStrings.SettingsWindowLevelDescription;
+        StandardWindowLevelItem.Content = UiStrings.SettingsWindowLevelStandard;
+        AlwaysOnTopWindowLevelItem.Content = UiStrings.SettingsWindowLevelAlwaysOnTop;
+        CloseOnFocusLossTitle.Text = UiStrings.SettingsCloseOnFocusLoss;
+        CloseOnFocusLossDescription.Text = UiStrings.SettingsCloseOnFocusLossDescription;
         LanguageTitle.Text = UiStrings.SettingsLanguage;
         LanguageDescription.Text = UiStrings.SettingsLanguageDescription;
         SystemLanguageItem.Content = UiStrings.SettingsSystemLanguage;
@@ -124,7 +138,7 @@ public sealed partial class SettingsWindow : Window
         RestartInfo.Message = UiStrings.SettingsRestartMessage;
         AboutHeading.Text = UiStrings.SettingsAbout;
         AboutDescription.Text = UiStrings.SettingsAboutDescription;
-        VersionText.Text = UiStrings.Format(UiStrings.SettingsVersionFormat, GetVersion());
+        VersionText.Text = UiStrings.Format(UiStrings.SettingsVersionFormat, ApplicationVersion.Current);
         ProjectSourceText.Text = UiStrings.SettingsProjectSource;
         HelpButtonText.Text = UiStrings.SettingsHelpShortcuts;
         GitHubButtonText.Text = UiStrings.SettingsOpenGitHub;
@@ -173,6 +187,8 @@ public sealed partial class SettingsWindow : Window
         bool compact = width > 0 && width < 560;
         ContentPanel.Padding = compact ? new Thickness(20, 20, 20, 32) : new Thickness(36, 20, 36, 32);
         SetSettingLayout(AutoStartSettingGrid, AutoStartToggle, compact);
+        SetSettingLayout(WindowLevelSettingGrid, WindowLevelCombo, compact);
+        SetSettingLayout(CloseOnFocusLossSettingGrid, CloseOnFocusLossToggle, compact);
         SetSettingLayout(LanguageSettingGrid, LanguageCombo, compact);
         SetSettingLayout(AnimationSettingGrid, AnimationCombo, compact);
         SetSettingLayout(TextWrappingSettingGrid, TextWrappingCombo, compact);
@@ -278,6 +294,30 @@ public sealed partial class SettingsWindow : Window
         RestartInfo.IsOpen = true;
     }
 
+    private void OnWindowLevelSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_initializing || WindowLevelCombo.SelectedItem is not ComboBoxItem { Tag: string level })
+            return;
+        if (!AppSettings.SavePreviewWindowLevel(level))
+        {
+            ShowSettingsSaveFailure();
+            return;
+        }
+        _settingsChanged();
+    }
+
+    private void OnCloseOnFocusLossToggled(object sender, RoutedEventArgs e)
+    {
+        if (_initializing)
+            return;
+        if (!AppSettings.SaveClosePreviewOnFocusLoss(CloseOnFocusLossToggle.IsOn))
+        {
+            ShowSettingsSaveFailure();
+            return;
+        }
+        _settingsChanged();
+    }
+
     private static void SelectComboItem(ComboBox comboBox, string tag)
     {
         for (int index = 0; index < comboBox.Items.Count; index++)
@@ -355,13 +395,6 @@ public sealed partial class SettingsWindow : Window
         RestartInfo.IsOpen = true;
     }
 
-    private static string GetVersion()
-        => Assembly.GetExecutingAssembly()
-            .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?
-            .InformationalVersion.Split('+')[0]
-            ?? Assembly.GetExecutingAssembly().GetName().Version?.ToString(3)
-            ?? "0.0.0";
-
     private void OnGitHubClick(object sender, RoutedEventArgs e) => OpenUrl(RepositoryUrl);
     private void OnReleasesClick(object sender, RoutedEventArgs e) => OpenUrl(RepositoryUrl + "/releases");
     private void OnHelpClick(object sender, RoutedEventArgs e) => WelcomeWindow.Show(_resolveIconPath);
@@ -394,15 +427,18 @@ public sealed partial class SettingsWindow : Window
 
     private async void OnCheckUpdatesClick(object sender, RoutedEventArgs e)
     {
-        if (_updateCheckBusy) return;
+        if (_updateCheckBusy || _closed) return;
         _updateCheckBusy = true;
+        using var cancellation = new CancellationTokenSource();
+        _updateCheckCts = cancellation;
         CheckUpdatesButton.IsEnabled = false;
         CheckUpdatesButtonText.Text = UiStrings.SettingsCheckingForUpdates;
         UpdateInfo.IsOpen = false;
         try
         {
-            UpdateMetadata metadata = await UpdateChecker.CheckAsync(CancellationToken.None);
-            if (!ReleaseVersion.TryParse(GetVersion(), out ReleaseVersion? installed))
+            UpdateMetadata metadata = await UpdateChecker.CheckAsync(cancellation.Token);
+            if (_closed) return;
+            if (!ReleaseVersion.TryParse(ApplicationVersion.Current, out ReleaseVersion? installed))
                 throw new FormatException("Invalid installed version.");
             int comparison = installed!.CompareTo(metadata.Version);
             UpdateInfo.Severity = InfoBarSeverity.Success;
@@ -410,7 +446,7 @@ public sealed partial class SettingsWindow : Window
             {
                 UpdateInfo.Severity = InfoBarSeverity.Informational;
                 UpdateInfo.Title = UiStrings.UpdateAvailableTitle;
-                UpdateInfo.Message = UiStrings.Format(UiStrings.UpdateAvailableMessageFormat, metadata.VersionText, GetVersion());
+                UpdateInfo.Message = UiStrings.Format(UiStrings.UpdateAvailableMessageFormat, metadata.VersionText, ApplicationVersion.Current);
             }
             else if (comparison == 0)
             {
@@ -424,9 +460,13 @@ public sealed partial class SettingsWindow : Window
             }
             UpdateInfo.IsOpen = true;
         }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or InvalidDataException or FormatException or System.Text.Json.JsonException)
+        catch (OperationCanceledException) when (_closed)
+        {
+        }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or IOException or InvalidDataException or FormatException or System.Text.Json.JsonException)
         {
             DiagLog.Write("Settings", "update check failed: " + ex.GetType().Name);
+            if (_closed) return;
             UpdateInfo.Severity = InfoBarSeverity.Error;
             UpdateInfo.Title = UiStrings.UpdateCheckFailedTitle;
             UpdateInfo.Message = UiStrings.UpdateCheckFailedMessage;
@@ -435,9 +475,13 @@ public sealed partial class SettingsWindow : Window
         finally
         {
             _updateCheckBusy = false;
-            CheckUpdatesButton.IsEnabled = true;
-            CheckUpdatesButtonText.Text = UiStrings.SettingsCheckForUpdates;
-            QueueResizeToContent();
+            _updateCheckCts = null;
+            if (!_closed)
+            {
+                CheckUpdatesButton.IsEnabled = true;
+                CheckUpdatesButtonText.Text = UiStrings.SettingsCheckForUpdates;
+                QueueResizeToContent();
+            }
         }
     }
 
@@ -465,7 +509,7 @@ public sealed partial class SettingsWindow : Window
         {
             var picker = new FileSavePicker
             {
-                SuggestedFileName = $"QuickLook-Next-Diagnostics-{GetVersion()}-{DateTime.UtcNow:yyyyMMdd}",
+                SuggestedFileName = $"{UiStrings.AppName}-Diagnostics-{ApplicationVersion.Current}-{DateTime.UtcNow:yyyyMMdd}",
             };
             picker.FileTypeChoices.Add(UiStrings.DiagnosticsZipType, [".zip"]);
             WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(this));
@@ -476,7 +520,7 @@ public sealed partial class SettingsWindow : Window
             DiagnosticsKnownLogs logs = DiagnosticsLogInventory.InspectKnownLogs();
             var snapshot = new DiagnosticsSnapshot
             {
-                ApplicationVersion = GetVersion(),
+                ApplicationVersion = ApplicationVersion.Current,
                 ProcessArchitecture = RuntimeInformation.ProcessArchitecture,
                 IsPackaged = IsPackaged(),
                 FrameworkVersion = Environment.Version,

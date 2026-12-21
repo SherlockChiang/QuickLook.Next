@@ -11,10 +11,11 @@ mod tests;
 use super::super::{
     attr_bool, attr_f64, attr_value, file_name, local_xml_name, normalize_preview_lines,
     normalize_zip_target, office_color_from_element, office_preview_json_with_layout,
-    read_office_zip_text, truncate_preview_text, xml_general_ref, xml_unescape_bytes,
-    OfficeContext, OfficeLayoutDto, OfficeLayoutItemDto, OfficePageDto, OfficeResult,
-    MAX_OFFICE_LAYOUT_IMAGES, OFFICE_EMUS_PER_DIP,
+    read_office_zip_text, truncate_preview_text, xml_general_ref, xml_unescape_str, OfficeContext,
+    OfficeLayoutDto, OfficeLayoutItemDto, OfficePageDto, OfficeResult, MAX_OFFICE_LAYOUT_IMAGES,
+    OFFICE_EMUS_PER_DIP,
 };
+use super::count_numbered_parts;
 use super::image::{append_office_media_summary, office_media_entries};
 use super::layout::{
     image_item_from_relationship, parse_relationships, part_base_dir, rels_path_for_part,
@@ -110,6 +111,7 @@ fn build_pptx_layout<R: Read + Seek>(
     context: &mut OfficeContext,
     zip: &mut ZipArchive<R>,
 ) -> OfficeResult<Option<OfficeLayoutDto>> {
+    let total_page_count = count_numbered_parts(context, zip, "ppt/slides/", "slide")?;
     let presentation_xml =
         read_office_zip_text(context, zip, "ppt/presentation.xml", 4 * 1024 * 1024)?;
     let (slide_width, slide_height) = presentation_xml
@@ -195,10 +197,14 @@ fn build_pptx_layout<R: Read + Seek>(
         return Ok(None);
     }
 
+    let represented_page_count = pages.len();
     Ok(Some(OfficeLayoutDto {
         layout_kind: "presentation".to_string(),
         width: slide_width,
         height: slide_height,
+        represented_page_count,
+        total_page_count: total_page_count.max(represented_page_count),
+        page_limit: MAX_OFFICE_SLIDES,
         pages,
     }))
 }
@@ -520,7 +526,7 @@ fn parse_ppt_slide_items<R: Read + Seek>(
                 }
             }
             Ok(Event::Text(e)) if in_shape && in_text => {
-                let value = xml_unescape_bytes(e.as_ref());
+                let value = xml_unescape_str(e.as_ref());
                 if !value.is_empty() {
                     text.push_str(&value);
                     shape_paragraph_had_text = true;
@@ -531,9 +537,9 @@ fn parse_ppt_slide_items<R: Read + Seek>(
                 shape_paragraph_had_text = true;
             }
             Ok(Event::CData(e)) if in_shape && in_text => {
-                let value = String::from_utf8_lossy(e.as_ref());
+                let value = e.as_ref();
                 if !value.is_empty() {
-                    text.push_str(&value);
+                    text.push_str(value);
                     shape_paragraph_had_text = true;
                 }
             }
@@ -1028,7 +1034,7 @@ fn extract_ppt_text(context: &OfficeContext, xml: &str) -> OfficeResult<String> 
                 }
             }
             Ok(Event::Text(e)) if in_text => {
-                let value = xml_unescape_bytes(e.as_ref());
+                let value = xml_unescape_str(e.as_ref());
                 if !value.is_empty() {
                     out.push_str(&value);
                     paragraph_had_text = true;
@@ -1039,9 +1045,9 @@ fn extract_ppt_text(context: &OfficeContext, xml: &str) -> OfficeResult<String> 
                 paragraph_had_text = true;
             }
             Ok(Event::CData(e)) if in_text => {
-                let value = String::from_utf8_lossy(e.as_ref());
+                let value = e.as_ref();
                 if !value.is_empty() {
-                    out.push_str(&value);
+                    out.push_str(value);
                     paragraph_had_text = true;
                 }
             }

@@ -6,8 +6,9 @@
 //!      thread message, so the (latency-critical) COM selection read happens off the hook callback.
 //!   3. Explorer current selection via COM (IShellWindows → IShellBrowser → IFolderView).
 
-use std::collections::HashMap;
-use std::fmt::Write as _;
+#![deny(unsafe_op_in_unsafe_fn)]
+#![deny(clippy::undocumented_unsafe_blocks)]
+
 use std::fs;
 use std::io::{self, BufReader, Read, Seek, SeekFrom};
 use std::mem::size_of;
@@ -15,7 +16,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use image::{AnimationDecoder, ImageDecoder, ImageFormat, ImageReader};
 
@@ -25,20 +26,68 @@ mod preview;
 mod rar_listing;
 mod win32;
 
+include!("abi_generated.rs");
+mod abi_signatures_generated;
+
+// Keep moved archive-entry exports available to crate-local integration tests and adapters.
+#[allow(unused_imports)]
+pub(crate) use ffi::archive_entry::{
+    ql_extract_archive_entry, ql_extract_archive_entry_cancelable, ql_extract_archive_entry_handle,
+    ql_extract_archive_entry_to_output_handle,
+};
 // Keep shared FFI helpers available to the remaining crate-local adapters.
-pub(crate) use ffi::common::{
-    ffi_boundary, ffi_void_boundary, owned_utf8_arg, utf8_arg, write_json_out, write_v2_out,
+pub(crate) use ffi::common::{ffi_boundary, ffi_void_boundary, utf8_arg};
+// Keep stable ABI discovery available to crate-local tests and adapters.
+#[allow(unused_imports)]
+pub(crate) use ffi::contract::{ql_abi_version, ql_capabilities, ql_probe};
+// Keep moved database preview exports available to crate-local tests and adapters.
+#[allow(unused_imports)]
+pub(crate) use ffi::database::{ql_preview_database_cancelable, ql_preview_sqlite_handles};
+// Keep the moved path probe export available to crate-local tests and adapters.
+#[allow(unused_imports)]
+pub(crate) use ffi::file_probe::ql_probe_file;
+// Keep moved container HANDLE preview exports available to crate-local tests.
+#[allow(unused_imports)]
+pub(crate) use ffi::handle_container::{
+    ql_preview_archive_handle, ql_preview_ebook_handle, ql_preview_office_handle,
+    ql_preview_package_handle,
+};
+// Keep moved Office/package Hero exports available to crate-local tests and adapters.
+#[allow(unused_imports)]
+pub(crate) use ffi::hero_image::{
+    ql_extract_office_image, ql_extract_office_image_cancelable, ql_extract_office_image_handle,
+    ql_extract_office_layout_image_handle, ql_extract_package_icon,
+    ql_extract_package_icon_cancelable, ql_extract_package_icon_handle,
+};
+// Keep shared HANDLE boundary helpers and moved foundational adapters available to the root.
+#[allow(unused_imports)]
+pub(crate) use ffi::handle_preview::{
+    preview_handle_v2, ql_extract_pdf_text_handle, ql_preview_image_metadata_handle,
+    ql_probe_file_handle, reader_preview_status, reopen_handle_input_v2,
+};
+// Keep moved structured HANDLE preview exports available to crate-local tests.
+#[allow(unused_imports)]
+pub(crate) use ffi::handle_structured::{
+    ql_preview_executable_handle, ql_preview_mail_handle, ql_preview_text_handle,
+    ql_preview_torrent_handle,
 };
 // Keep the moved path-preview symbols available to crate-local tests and adapters.
 #[allow(unused_imports)]
 pub(crate) use ffi::path_preview::{
     ql_preview_archive, ql_preview_ebook, ql_preview_ebook_cancelable, ql_preview_executable,
-    ql_preview_executable_cancelable, ql_preview_info, ql_preview_text, ql_preview_text_cancelable,
-    ql_preview_torrent, ql_preview_torrent_cancelable,
+    ql_preview_executable_cancelable, ql_preview_image_metadata, ql_preview_info,
+    ql_preview_office, ql_preview_text, ql_preview_text_cancelable, ql_preview_torrent,
+    ql_preview_torrent_cancelable,
 };
 // Keep the moved route symbols available to crate-local integration tests and adapters.
 #[allow(unused_imports)]
 pub(crate) use ffi::routing::{ql_is_archive, ql_is_text, ql_preview_folder};
+// Keep moved static-image exports available to crate-local tests and adapters.
+#[allow(unused_imports)]
+pub(crate) use ffi::static_image::{
+    ql_decode_image, ql_decode_image_cancelable, ql_decode_image_handle,
+    ql_decode_image_sized_cancelable, ql_decode_image_with_waveform_handle,
+};
 
 use windows::core::*;
 use windows::Win32::Foundation::*;
@@ -69,7 +118,59 @@ type Callback = unsafe extern "C" fn(*const u16);
 pub type CancelCallback = extern "C" fn() -> bool;
 pub type AnimationOutputCallback = extern "C" fn(usize) -> *mut u8;
 type AnimationFrameBgra = (u32, Vec<u8>);
-type DecodedAnimationBgra = (u32, u32, Vec<AnimationFrameBgra>);
+type DecodedAnimationBgra = (u32, u32, Vec<AnimationFrameBgra>, bool);
+
+// The packet header predates explicit truncation metadata. Keep the 12-byte ABI stable and use
+// the otherwise-unused high bit of the frame-count field as a sideband flag. Consumers mask the
+// bit before validating the count; packets emitted by older hosts (which never set it) remain
+// valid and are interpreted as complete.
+const ANIMATION_PACKET_TRUNCATED_FLAG: u32 = 0x8000_0000;
+const ANIMATION_PACKET_FRAME_COUNT_MASK: u32 = !ANIMATION_PACKET_TRUNCATED_FLAG;
+
+enum SelectionRequest {
+    Read {
+        tag: &'static str,
+        cancel_generation: u64,
+    },
+    ApplySelection,
+    Neighbor(NeighborRequest),
+    Stop,
+}
+
+struct SelectionUpdate {
+    frame: isize,
+    view: isize,
+    preview: isize,
+    cancel_generation: u64,
+    path: String,
+}
+
+struct NeighborRequest {
+    frame: isize,
+    view: isize,
+    preview: isize,
+    cancel_generation: u64,
+    path: String,
+    step: i32,
+    extensions: Vec<String>,
+    deadline: Instant,
+    reply: mpsc::SyncSender<ShellNeighbor>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum ShellNeighbor {
+    Found(String),
+    /// The view order was resolved and holds no other matching item.
+    None,
+    /// The Shell view could not answer; the caller uses its own ordering.
+    Unavailable,
+}
+
+struct SelectionWorker {
+    sender: mpsc::SyncSender<SelectionRequest>,
+    pending_selection: Arc<Mutex<Option<SelectionUpdate>>>,
+    thread: std::thread::JoinHandle<()>,
+}
 
 /// Reader adapter used at image-codec I/O boundaries. It cannot interrupt one already-running
 /// OS read or a codec's internal CPU loop, but it makes cancellation observable before and after
@@ -135,10 +236,26 @@ const SWITCH_TIMER_ID: usize = 1;
 static SWITCH_TIMER_ARMED: AtomicUsize = AtomicUsize::new(0);
 static SWITCH_GENERATION: AtomicU64 = AtomicU64::new(0);
 static SWITCH_TIMER_GENERATION: AtomicU64 = AtomicU64::new(0);
+static SELECTION_CANCEL_GENERATION: AtomicU64 = AtomicU64::new(0);
+static SELECTION_WORKER: Mutex<Option<SelectionWorker>> = Mutex::new(None);
 static SVG_FONT_DATABASE: OnceLock<Arc<resvg::usvg::fontdb::Database>> = OnceLock::new();
 
 thread_local! {
     static SHELL_WINDOWS_CACHE: std::cell::RefCell<Option<IShellWindows>> = const { std::cell::RefCell::new(None) };
+}
+
+// Borrow the thread-affine apartment so cached interfaces are released before COM teardown,
+// including when a worker unwinds. The borrow also prevents moving this scope to another thread.
+struct ShellWindowsCacheScope<'a> {
+    _apartment: &'a win32::com::StaApartment,
+}
+
+impl Drop for ShellWindowsCacheScope<'_> {
+    fn drop(&mut self) {
+        // Drop the owned interface outside the RefCell borrow, while the apartment is still live.
+        let cached = SHELL_WINDOWS_CACHE.with(|cache| cache.borrow_mut().take());
+        drop(cached);
+    }
 }
 
 // A valid extended Windows path may contain 32,767 UTF-16 units, each requiring up to four UTF-8 bytes.
@@ -147,73 +264,14 @@ const MAX_FFI_MAGIC_BYTES: usize = 4096;
 // Highlight text is already bounded by the managed MaxHighlightedChars gate (256K UTF-16 chars).
 const MAX_HIGHLIGHT_TEXT_BYTES: usize = 1024 * 1024;
 const MAX_LOGICAL_NAME_BYTES: usize = 4 * 255;
+const MAX_SHELL_SELECTION_PATH_BYTES: usize = 4 * 32_767;
+const MAX_SHELL_NEIGHBOR_FILTER_BYTES: usize = 1024;
+const MAX_SHELL_NEIGHBOR_EXTENSION_BYTES: usize = 16;
+const MAX_SHELL_NEIGHBOR_ITEMS: i32 = 20_000;
+const SHELL_NEIGHBOR_TIMEOUT: Duration = Duration::from_millis(600);
+/// `ql_shell_neighbor` result when the Shell view cannot answer.
+const SHELL_NEIGHBOR_UNAVAILABLE: i32 = -1;
 const MAX_OFFICE_IMAGE_REF_BYTES: usize = 2048;
-const MAX_ARCHIVE_ENTRY_NAME_BYTES: usize = u16::MAX as usize;
-const QL_NATIVE_ABI_VERSION: u32 = 3;
-const QL_FEATURE_HANDLE_TEXT: u64 = 1 << 0;
-const QL_FEATURE_HANDLE_EXECUTABLE: u64 = 1 << 1;
-const QL_FEATURE_HANDLE_TORRENT: u64 = 1 << 2;
-const QL_FEATURE_HANDLE_SQLITE_SNAPSHOT: u64 = 1 << 3;
-const QL_FEATURE_HANDLE_ARCHIVE: u64 = 1 << 4;
-const QL_FEATURE_HANDLE_OFFICE: u64 = 1 << 5;
-const QL_FEATURE_HANDLE_EBOOK: u64 = 1 << 6;
-const QL_FEATURE_HANDLE_ARCHIVE_ENTRY: u64 = 1 << 7;
-const QL_FEATURE_HANDLE_STATIC_IMAGE: u64 = 1 << 8;
-const QL_FEATURE_HANDLE_SVG: u64 = 1 << 9;
-const QL_FEATURE_HANDLE_GIF: u64 = 1 << 10;
-const QL_FEATURE_HANDLE_PACKAGE: u64 = 1 << 11;
-const QL_FEATURE_HANDLE_PACKAGE_ICON: u64 = 1 << 12;
-const QL_FEATURE_HANDLE_PROBE: u64 = 1 << 13;
-const QL_FEATURE_HANDLE_RASTER_IMAGE: u64 = 1 << 14;
-const QL_FEATURE_HANDLE_ANIMATION: u64 = 1 << 15;
-const QL_FEATURE_HANDLE_OFFICE_LAYOUT_IMAGE: u64 = 1 << 16;
-const QL_FEATURE_HANDLE_IMAGE_WAVEFORM: u64 = 1 << 17;
-const QL_FEATURE_HANDLE_ARCHIVE_ENTRY_OUTPUT: u64 = 1 << 18;
-const QL_FEATURE_HANDLE_IMAGE_METADATA: u64 = 1 << 19;
-const QL_FEATURE_DIRECT_GIF_ANIMATION_OUTPUT: u64 = 1 << 20;
-const QL_FEATURE_HANDLE_MAIL: u64 = 1 << 21;
-
-const QL_OK: i32 = 0;
-const QL_ERROR_INVALID_ARGUMENT: i32 = -1;
-const QL_ERROR_BUFFER_TOO_SMALL: i32 = -2;
-const QL_ERROR_CANCELLED: i32 = -3;
-const QL_ERROR_MALFORMED: i32 = -4;
-const QL_ERROR_IO: i32 = -5;
-const QL_ERROR_INVALID_HANDLE: i32 = -6;
-const QL_ERROR_LENGTH_MISMATCH: i32 = -7;
-const QL_ERROR_INTERNAL: i32 = -8;
-const QL_ERROR_LIMIT_EXCEEDED: i32 = -9;
-
-#[no_mangle]
-pub extern "C" fn ql_abi_version() -> u32 {
-    QL_NATIVE_ABI_VERSION
-}
-
-#[no_mangle]
-pub extern "C" fn ql_capabilities() -> u64 {
-    QL_FEATURE_HANDLE_TEXT
-        | QL_FEATURE_HANDLE_EXECUTABLE
-        | QL_FEATURE_HANDLE_TORRENT
-        | QL_FEATURE_HANDLE_SQLITE_SNAPSHOT
-        | QL_FEATURE_HANDLE_ARCHIVE
-        | QL_FEATURE_HANDLE_OFFICE
-        | QL_FEATURE_HANDLE_EBOOK
-        | QL_FEATURE_HANDLE_ARCHIVE_ENTRY
-        | QL_FEATURE_HANDLE_STATIC_IMAGE
-        | QL_FEATURE_HANDLE_SVG
-        | QL_FEATURE_HANDLE_GIF
-        | QL_FEATURE_HANDLE_PACKAGE
-        | QL_FEATURE_HANDLE_PACKAGE_ICON
-        | QL_FEATURE_HANDLE_PROBE
-        | QL_FEATURE_HANDLE_RASTER_IMAGE
-        | QL_FEATURE_HANDLE_ANIMATION
-        | QL_FEATURE_HANDLE_OFFICE_LAYOUT_IMAGE
-        | QL_FEATURE_HANDLE_IMAGE_WAVEFORM
-        | QL_FEATURE_HANDLE_ARCHIVE_ENTRY_OUTPUT
-        | QL_FEATURE_HANDLE_IMAGE_METADATA
-        | QL_FEATURE_DIRECT_GIF_ANIMATION_OUTPUT
-        | QL_FEATURE_HANDLE_MAIL
-}
 const MAX_NATIVE_IMAGE_DECODE_PIXELS: u64 = 48_000_000;
 const MAX_NATIVE_IMAGE_DECODE_PEAK_BYTES: u64 = 896 * 1024 * 1024;
 const MAX_ANIMATED_SOURCE_PIXELS: u64 = 16_000_000;
@@ -228,19 +286,22 @@ fn emit(msg: &str) {
     if let Some(cb) = cb {
         let mut wide: Vec<u16> = msg.encode_utf16().collect();
         wide.push(0);
+        // SAFETY: The registered callback remains callable; wide is nul-terminated and live
+        // until it returns. The callback must copy the data if it needs to retain it.
         unsafe { cb(wide.as_ptr()) };
     }
 }
 
-/// Trivial probe — confirms the cdylib loads and the C ABI works.
-#[no_mangle]
-pub extern "C" fn ql_probe(a: i32, b: i32) -> i32 {
-    ffi_boundary(|| a + b)
-}
-
 /// Register the managed callback (a function pointer obtained from a kept-alive delegate).
+///
+/// # Safety
+/// A registered callback must remain callable from worker threads until every producer is
+/// stopped and every in-flight call has returned, including after replacement or removal.
+/// It must not unwind across the C ABI. The UTF-16 argument is NUL-terminated and valid only
+/// during invocation; the callback must copy it before retaining its contents. Do not call
+/// blocking native lifecycle methods from the callback, as they may join the invoking thread.
 #[no_mangle]
-pub extern "C" fn ql_set_callback(cb: Option<Callback>) {
+pub unsafe extern "C" fn ql_set_callback(cb: Option<Callback>) {
     if let Ok(mut slot) = CALLBACK.lock() {
         *slot = cb;
     }
@@ -257,8 +318,10 @@ pub extern "C" fn ql_set_preview_visible(visible: i32) {
             PREVIEW_VISIBILITY_GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
         SWITCH_GENERATION.fetch_add(1, Ordering::SeqCst);
         if !is_visible {
+            SELECTION_CANCEL_GENERATION.fetch_add(1, Ordering::SeqCst);
             let tid = HOOK_TID.load(Ordering::SeqCst);
             if tid != 0 {
+                // SAFETY: This private message carries only an integer generation, not a pointer.
                 unsafe {
                     let _ = PostThreadMessageW(
                         tid,
@@ -276,7 +339,9 @@ pub extern "C" fn ql_set_preview_visible(visible: i32) {
 #[no_mangle]
 pub extern "C" fn ql_start() -> i32 {
     ffi_boundary(|| {
+        start_selection_worker();
         let Ok(mut runtime) = HOOK_THREAD.lock() else {
+            stop_selection_worker();
             return -8;
         };
         if runtime.is_some() {
@@ -304,10 +369,12 @@ pub extern "C" fn ql_stop() -> i32 {
             .ok()
             .and_then(|mut runtime| runtime.take());
         let Some(thread) = thread else {
+            stop_selection_worker();
             return 1;
         };
         let tid = HOOK_TID.load(Ordering::SeqCst);
         if tid != 0 {
+            // SAFETY: WM_QUIT has no pointer payload and targets the tracked pump thread.
             unsafe {
                 let _ = PostThreadMessageW(tid, WM_QUIT, WPARAM(0), LPARAM(0));
             }
@@ -321,13 +388,24 @@ pub extern "C" fn ql_stop() -> i32 {
         PREVIEW_VISIBILITY_GENERATION.fetch_add(1, Ordering::SeqCst);
         SWITCH_TIMER_ARMED.store(0, Ordering::SeqCst);
         SWITCH_GENERATION.fetch_add(1, Ordering::SeqCst);
+        SELECTION_CANCEL_GENERATION.fetch_add(1, Ordering::SeqCst);
+        stop_selection_worker();
         1
     })
 }
 
 fn hook_thread(ready_tx: mpsc::SyncSender<bool>) {
+    let _apartment = match win32::com::StaApartment::initialize() {
+        Ok(apartment) => apartment,
+        Err(error) => {
+            emit(&format!("HOOK_FAILED\tCOM\t{}", error.code().0));
+            let _ = ready_tx.send(false);
+            return;
+        }
+    };
+    // SAFETY: Hooks/timers are installed and removed on this pump thread; callback structs
+    // are supplied by Windows, MSG is local writable storage, and messages carry no pointers.
     unsafe {
-        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         HOOK_TID.store(GetCurrentThreadId(), Ordering::SeqCst);
 
         let keyboard_hook = match SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard_proc), None, 0) {
@@ -336,7 +414,6 @@ fn hook_thread(ready_tx: mpsc::SyncSender<bool>) {
                 emit(&format!("HOOK_FAILED\tKEYBOARD\t{}", e.code().0));
                 let _ = ready_tx.send(false);
                 HOOK_TID.store(0, Ordering::SeqCst);
-                CoUninitialize();
                 return;
             }
         };
@@ -363,7 +440,7 @@ fn hook_thread(ready_tx: mpsc::SyncSender<bool>) {
             match msg.message {
                 WM_QL_PREVIEW => {
                     invalidate_switch_timer();
-                    do_selection_and_emit("OPEN");
+                    request_selection("OPEN");
                 }
                 WM_QL_SWITCH_DELAYED => {
                     // Delayed switch: Explorer needs a beat to update its selection after the arrow key.
@@ -407,30 +484,131 @@ fn hook_thread(ready_tx: mpsc::SyncSender<bool>) {
         }
         HOOK_TID.store(0, Ordering::SeqCst);
         emit("HOOK_STOPPED");
-        CoUninitialize();
     }
 }
 
 unsafe extern "system" fn switch_timer_proc(_hwnd: HWND, _msg: u32, id: usize, _tick: u32) {
-    let _ = KillTimer(None, id);
+    // SAFETY: Windows invokes this callback on the pump thread that owns this thread timer.
+    let _ = unsafe { KillTimer(None, id) };
     let generation = SWITCH_TIMER_GENERATION.load(Ordering::SeqCst);
     if SWITCH_TIMER_ARMED.swap(0, Ordering::SeqCst) != 0
         && SWITCH_GENERATION.load(Ordering::SeqCst) == generation
         && PREVIEW_VISIBLE.load(Ordering::SeqCst)
     {
-        do_selection_and_emit("SWITCH");
+        request_selection("SWITCH");
     }
+}
+
+/// Keep Explorer COM calls off the hook message pump. The bounded channel deliberately drops a
+/// request while one read and one newer request are already in flight; the App's switch debounce
+/// then coalesces the resulting intent and the next physical key can request a fresh selection.
+fn request_selection(tag: &'static str) {
+    let Ok(worker) = SELECTION_WORKER.lock() else {
+        return;
+    };
+    let Some(worker) = worker.as_ref() else {
+        return;
+    };
+    let _ = worker.sender.try_send(SelectionRequest::Read {
+        tag,
+        cancel_generation: SELECTION_CANCEL_GENERATION.load(Ordering::SeqCst),
+    });
+}
+
+fn accepts_selection_request(
+    request_cancel_generation: u64,
+    current_cancel_generation: u64,
+    tag: &str,
+    preview_visible: bool,
+) -> bool {
+    request_cancel_generation == current_cancel_generation && (tag != "SWITCH" || preview_visible)
+}
+
+fn start_selection_worker() {
+    let Ok(mut slot) = SELECTION_WORKER.lock() else {
+        return;
+    };
+    if slot.is_some() {
+        return;
+    }
+    let (sender, receiver) = mpsc::sync_channel(1);
+    let pending_selection = Arc::new(Mutex::new(None));
+    let worker_selection = Arc::clone(&pending_selection);
+    // All Shell interfaces stay on this fresh worker's COM apartment; requests
+    // and callbacks carry owned data, and COM teardown occurs on the same thread.
+    let thread = std::thread::spawn(move || {
+        let Ok(_apartment) = win32::com::StaApartment::initialize() else {
+            return;
+        };
+        let _cache_scope = ShellWindowsCacheScope {
+            _apartment: &_apartment,
+        };
+        while let Ok(request) = receiver.recv() {
+            match request {
+                SelectionRequest::Read {
+                    tag,
+                    cancel_generation,
+                } if accepts_selection_request(
+                    cancel_generation,
+                    SELECTION_CANCEL_GENERATION.load(Ordering::SeqCst),
+                    tag,
+                    PREVIEW_VISIBLE.load(Ordering::SeqCst),
+                ) =>
+                {
+                    do_selection_and_emit(tag)
+                }
+                SelectionRequest::Neighbor(request) => {
+                    // SAFETY: The lookup runs on the initialized Shell STA. All HWNDs are borrowed.
+                    let neighbor = unsafe { find_shell_neighbor(&request) }
+                        .unwrap_or(ShellNeighbor::Unavailable);
+                    // A caller that timed out has dropped its receiver; the answer is discarded.
+                    let _ = request.reply.try_send(neighbor);
+                }
+                SelectionRequest::Read { .. } | SelectionRequest::ApplySelection => {}
+                SelectionRequest::Stop => break,
+            }
+            let selection = worker_selection
+                .lock()
+                .ok()
+                .and_then(|mut slot| slot.take());
+            if let Some(selection) = selection {
+                // SAFETY: The update runs on the initialized Shell STA. All HWNDs are borrowed.
+                let _ = unsafe { apply_shell_selection(selection) };
+            }
+        }
+    });
+    *slot = Some(SelectionWorker {
+        sender,
+        pending_selection,
+        thread,
+    });
+}
+
+fn stop_selection_worker() {
+    let Ok(mut slot) = SELECTION_WORKER.lock() else {
+        return;
+    };
+    let Some(worker) = slot.take() else {
+        return;
+    };
+    // A blocking stop is intentional: it lets one in-flight COM read release its apartment and
+    // keeps ql_stop's ownership/teardown boundary deterministic.
+    let _ = worker.sender.send(SelectionRequest::Stop);
+    drop(slot);
+    let _ = worker.thread.join();
 }
 
 unsafe fn cancel_switch_timer() {
     if SWITCH_TIMER_ARMED.swap(0, Ordering::SeqCst) != 0 {
-        let _ = KillTimer(None, SWITCH_TIMER_ID);
+        // SAFETY: The caller is the hook pump; the ID refers to its thread-local timer.
+        let _ = unsafe { KillTimer(None, SWITCH_TIMER_ID) };
     }
 }
 
 unsafe fn invalidate_switch_timer() {
     SWITCH_GENERATION.fetch_add(1, Ordering::SeqCst);
-    cancel_switch_timer();
+    // SAFETY: The caller is the hook pump that owns the switch timer.
+    unsafe { cancel_switch_timer() };
 }
 
 fn accepts_switch_event(
@@ -441,30 +619,32 @@ fn accepts_switch_event(
     preview_visible && message_visibility_generation == current_visibility_generation
 }
 
-/// A physical Esc may close the preview only while the shell or the preview window is the
-/// foreground focus owner, and only when that owner has no text input focused. Typing Esc into
-/// the preview's own search or filter box must dismiss that control without closing the preview
-/// underneath it.
+/// Native owns Esc only in Explorer. WinUI routes preview-window Esc through its controls first;
+/// HWND class names cannot identify focus inside a XAML search box.
 fn esc_close_should_fire(
     explorer_foreground: bool,
     preview_visible: bool,
     foreground_text_input: bool,
 ) -> bool {
-    (explorer_foreground || preview_visible) && !foreground_text_input
+    explorer_foreground && preview_visible && !foreground_text_input
 }
 
 /// Keep this callback cheap: classify the key, post a thread message, return immediately.
 /// No allocations, no locks, no callback into managed code — all of that happens on the pump thread.
 unsafe extern "system" fn keyboard_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if code == HC_ACTION as i32 {
-        let kb = &*(lparam.0 as *const KBDLLHOOKSTRUCT);
+        // SAFETY: For HC_ACTION Windows supplies a live, aligned KBDLLHOOKSTRUCT for this callback.
+        let kb = unsafe { &*(lparam.0 as *const KBDLLHOOKSTRUCT) };
         let tid = HOOK_TID.load(Ordering::SeqCst);
         let m = wparam.0 as u32;
         let is_down = m == WM_KEYDOWN || m == WM_SYSKEYDOWN;
         let is_up = m == WM_KEYUP || m == WM_SYSKEYUP;
-        let bare_key = !modifier_key_down();
-        let explorer_foreground = foreground_is_explorer_window();
-        let text_input_active = explorer_foreground && foreground_text_input_active();
+        // SAFETY: These queries run on the hook thread and use only Win32 handles and local buffers.
+        let bare_key = !unsafe { modifier_key_down() };
+        // SAFETY: The queried HWND is used only for synchronous window-class lookup.
+        let explorer_foreground = unsafe { foreground_is_shell_view() };
+        // SAFETY: Focus queries write to bounded local GUITHREADINFO/class-name buffers.
+        let text_input_active = explorer_foreground && unsafe { foreground_text_input_active() };
 
         if kb.vkCode == VK_SPACE_U32 {
             if is_down
@@ -478,7 +658,8 @@ unsafe extern "system" fn keyboard_proc(code: i32, wparam: WPARAM, lparam: LPARA
                 } else {
                     WM_QL_PREVIEW
                 };
-                let _ = PostThreadMessageW(tid, message, WPARAM(0), LPARAM(0));
+                // SAFETY: The message carries only integer values; no borrowed pointer escapes.
+                let _ = unsafe { PostThreadMessageW(tid, message, WPARAM(0), LPARAM(0)) };
             } else if is_up {
                 SPACE_HELD.store(false, Ordering::SeqCst);
             }
@@ -493,37 +674,35 @@ unsafe extern "system" fn keyboard_proc(code: i32, wparam: WPARAM, lparam: LPARA
                 && PREVIEW_VISIBLE.load(Ordering::SeqCst)
             {
                 let generation = PREVIEW_VISIBILITY_GENERATION.load(Ordering::SeqCst);
-                let _ = PostThreadMessageW(
-                    tid,
-                    WM_QL_SWITCH_DELAYED,
-                    WPARAM(generation as usize),
-                    LPARAM(0),
-                );
+                // SAFETY: This private message carries an integer generation, not a pointer.
+                let _ = unsafe {
+                    PostThreadMessageW(
+                        tid,
+                        WM_QL_SWITCH_DELAYED,
+                        WPARAM(generation as usize),
+                        LPARAM(0),
+                    )
+                };
             }
         } else if kb.vkCode == VK_ESCAPE_U32 {
-            // Esc closes the preview only while the shell or the preview window owns focus and
-            // neither has a text input focused. The foreground check is lazy so non-Esc keys
-            // never pay for GetGUIThreadInfo on the hook thread.
             let preview_visible = PREVIEW_VISIBLE.load(Ordering::SeqCst);
-            if is_down && (explorer_foreground || preview_visible) {
-                let foreground_text_input = foreground_text_input_active();
-                if esc_close_should_fire(
-                    explorer_foreground,
-                    preview_visible,
-                    foreground_text_input,
-                ) {
-                    let _ = PostThreadMessageW(tid, WM_QL_CLOSE, WPARAM(0), LPARAM(0));
-                }
+            if is_down
+                && esc_close_should_fire(explorer_foreground, preview_visible, text_input_active)
+            {
+                // SAFETY: This private message has no pointer payload.
+                let _ = unsafe { PostThreadMessageW(tid, WM_QL_CLOSE, WPARAM(0), LPARAM(0)) };
             }
         } else if matches!(kb.vkCode, VK_OEM_PLUS_U32 | VK_ADD_U32) {
             if is_down && explorer_foreground && bare_key && PREVIEW_VISIBLE.load(Ordering::SeqCst)
             {
-                let _ = PostThreadMessageW(tid, WM_QL_ZOOM_IN, WPARAM(0), LPARAM(0));
+                // SAFETY: This private message has no pointer payload.
+                let _ = unsafe { PostThreadMessageW(tid, WM_QL_ZOOM_IN, WPARAM(0), LPARAM(0)) };
             }
         } else if matches!(kb.vkCode, VK_OEM_MINUS_U32 | VK_SUBTRACT_U32) {
             if is_down && explorer_foreground && bare_key && PREVIEW_VISIBLE.load(Ordering::SeqCst)
             {
-                let _ = PostThreadMessageW(tid, WM_QL_ZOOM_OUT, WPARAM(0), LPARAM(0));
+                // SAFETY: This private message has no pointer payload.
+                let _ = unsafe { PostThreadMessageW(tid, WM_QL_ZOOM_OUT, WPARAM(0), LPARAM(0)) };
             }
         } else if kb.vkCode == VK_F5_U32 {
             if is_down
@@ -531,7 +710,8 @@ unsafe extern "system" fn keyboard_proc(code: i32, wparam: WPARAM, lparam: LPARA
                 && PREVIEW_VISIBLE.load(Ordering::SeqCst)
                 && !F5_HELD.swap(true, Ordering::SeqCst)
             {
-                let _ = PostThreadMessageW(tid, WM_QL_RELOAD, WPARAM(0), LPARAM(0));
+                // SAFETY: This private message has no pointer payload.
+                let _ = unsafe { PostThreadMessageW(tid, WM_QL_RELOAD, WPARAM(0), LPARAM(0)) };
             } else if is_up {
                 F5_HELD.store(false, Ordering::SeqCst);
             }
@@ -541,38 +721,46 @@ unsafe extern "system" fn keyboard_proc(code: i32, wparam: WPARAM, lparam: LPARA
                 && PREVIEW_VISIBLE.load(Ordering::SeqCst)
                 && !F11_HELD.swap(true, Ordering::SeqCst)
             {
-                let _ = PostThreadMessageW(tid, WM_QL_FULLSCREEN, WPARAM(0), LPARAM(0));
+                // SAFETY: This private message has no pointer payload.
+                let _ = unsafe { PostThreadMessageW(tid, WM_QL_FULLSCREEN, WPARAM(0), LPARAM(0)) };
             } else if is_up {
                 F11_HELD.store(false, Ordering::SeqCst);
             }
         }
     }
-    CallNextHookEx(None, code, wparam, lparam)
+    // SAFETY: Forward the original Windows callback arguments without dereferencing lparam.
+    unsafe { CallNextHookEx(None, code, wparam, lparam) }
 }
 
-unsafe fn foreground_is_explorer_window() -> bool {
-    let foreground = GetForegroundWindow();
+unsafe fn foreground_is_shell_view() -> bool {
+    // SAFETY: GetForegroundWindow takes no pointers and transfers no HWND ownership.
+    let foreground = unsafe { GetForegroundWindow() };
     if foreground.0.is_null() {
         return false;
     }
-    root_window_is_explorer(foreground)
+    // SAFETY: The HWND is only passed back to Win32 for synchronous Shell-window checks.
+    unsafe { shell_view_kind(foreground) }.is_some()
 }
 
 unsafe fn modifier_key_down() -> bool {
-    key_down(VK_SHIFT_U32) || key_down(VK_CONTROL_U32) || key_down(VK_MENU_U32)
+    // SAFETY: These are valid virtual-key constants; queries have no pointer arguments.
+    unsafe { key_down(VK_SHIFT_U32) || key_down(VK_CONTROL_U32) || key_down(VK_MENU_U32) }
 }
 
 unsafe fn key_down(vk: u32) -> bool {
-    (GetAsyncKeyState(vk as i32) as u16 & 0x8000) != 0
+    // SAFETY: GetAsyncKeyState takes an integer key code and no borrowed storage.
+    (unsafe { GetAsyncKeyState(vk as i32) } as u16 & 0x8000) != 0
 }
 
 unsafe fn foreground_text_input_active() -> bool {
-    let foreground = GetForegroundWindow();
+    // SAFETY: This query has no pointer arguments and returns a borrowed HWND.
+    let foreground = unsafe { GetForegroundWindow() };
     if foreground.0.is_null() {
         return false;
     }
 
-    let thread_id = GetWindowThreadProcessId(foreground, None);
+    // SAFETY: Win32 validates the borrowed HWND; no process-ID output pointer is supplied.
+    let thread_id = unsafe { GetWindowThreadProcessId(foreground, None) };
     if thread_id == 0 {
         return false;
     }
@@ -588,7 +776,8 @@ unsafe fn foreground_text_input_active() -> bool {
         hwndCaret: HWND(std::ptr::null_mut()),
         rcCaret: RECT::default(),
     };
-    if GetGUIThreadInfo(thread_id, &mut info).is_err() {
+    // SAFETY: info is initialized with the required cbSize and remains writable for this call.
+    if unsafe { GetGUIThreadInfo(thread_id, &mut info) }.is_err() {
         return false;
     }
 
@@ -602,7 +791,8 @@ unsafe fn foreground_text_input_active() -> bool {
     }
 
     let mut class_name = [0u16; 128];
-    let len = GetClassNameW(focus, &mut class_name);
+    // SAFETY: Win32 receives the bounded mutable array and does not retain it.
+    let len = unsafe { GetClassNameW(focus, &mut class_name) };
     if len <= 0 {
         return false;
     }
@@ -627,7 +817,8 @@ pub unsafe extern "C" fn ql_test_is_text_input_class(
     class_len: usize,
 ) -> i32 {
     ffi_boundary(|| {
-        let Some(class_name) = utf8_arg(class_utf8, class_len, 256) else {
+        // SAFETY: The export's caller keeps class_utf8 readable and immutable during this call.
+        let Some(class_name) = (unsafe { utf8_arg(class_utf8, class_len, 256) }) else {
             return 0;
         };
         if is_text_input_class_name(class_name) {
@@ -645,7 +836,8 @@ pub unsafe extern "C" fn ql_test_is_explorer_window_class(
     class_len: usize,
 ) -> i32 {
     ffi_boundary(|| {
-        let Some(class_name) = utf8_arg(class_utf8, class_len, 256) else {
+        // SAFETY: The export's caller keeps class_utf8 readable and immutable during this call.
+        let Some(class_name) = (unsafe { utf8_arg(class_utf8, class_len, 256) }) else {
             return 0;
         };
         if is_explorer_window_class_name(class_name) {
@@ -660,45 +852,90 @@ unsafe extern "system" fn mouse_proc(code: i32, wparam: WPARAM, lparam: LPARAM) 
     if code == HC_ACTION as i32
         && PREVIEW_VISIBLE.load(Ordering::SeqCst)
         && wparam.0 as u32 == WM_LBUTTONUP
-        && mouse_up_target_is_explorer(lparam)
+        // SAFETY: HC_ACTION/WM_LBUTTONUP supplies a live MSLLHOOKSTRUCT for this callback.
+        && unsafe { mouse_up_target_is_shell_view(lparam) }
     {
         let tid = HOOK_TID.load(Ordering::SeqCst);
         let generation = PREVIEW_VISIBILITY_GENERATION.load(Ordering::SeqCst);
-        let _ = PostThreadMessageW(
-            tid,
-            WM_QL_SWITCH_DELAYED,
-            WPARAM(generation as usize),
-            LPARAM(0),
-        );
+        // SAFETY: This private message carries an integer generation, not a pointer.
+        let _ = unsafe {
+            PostThreadMessageW(
+                tid,
+                WM_QL_SWITCH_DELAYED,
+                WPARAM(generation as usize),
+                LPARAM(0),
+            )
+        };
     }
-    CallNextHookEx(None, code, wparam, lparam)
+    // SAFETY: Forward the original Windows hook arguments without retaining their storage.
+    unsafe { CallNextHookEx(None, code, wparam, lparam) }
 }
 
-unsafe fn mouse_up_target_is_explorer(lparam: LPARAM) -> bool {
+unsafe fn mouse_up_target_is_shell_view(lparam: LPARAM) -> bool {
     if lparam.0 == 0 {
         return false;
     }
-    let mouse = &*(lparam.0 as *const MSLLHOOKSTRUCT);
-    let hwnd = WindowFromPoint(mouse.pt);
+    // SAFETY: The hook callback caller supplies a live, aligned MSLLHOOKSTRUCT.
+    let mouse = unsafe { &*(lparam.0 as *const MSLLHOOKSTRUCT) };
+    // SAFETY: POINT is passed by value and the resulting HWND is borrowed.
+    let hwnd = unsafe { WindowFromPoint(mouse.pt) };
     if hwnd.0.is_null() {
         return false;
     }
-    let root = GetAncestor(hwnd, GA_ROOT);
-    root_window_is_explorer(root)
+    // SAFETY: Win32 validates this borrowed HWND; no pointer payload is passed.
+    let root = unsafe { GetAncestor(hwnd, GA_ROOT) };
+    // SAFETY: The root HWND is used only for synchronous Shell-window checks.
+    unsafe { shell_view_kind(root) }.is_some()
 }
 
-unsafe fn root_window_is_explorer(root: HWND) -> bool {
+enum ShellViewKind {
+    Explorer,
+    Desktop,
+}
+
+unsafe fn shell_view_kind(root: HWND) -> Option<ShellViewKind> {
     if root.0.is_null() {
-        return false;
+        return None;
     }
 
     let mut class_name = [0u16; 128];
-    let len = GetClassNameW(root, &mut class_name);
+    // SAFETY: The bounded local array is writable and not retained by Win32.
+    let len = unsafe { GetClassNameW(root, &mut class_name) };
     if len <= 0 {
-        return false;
+        return None;
     }
     let name = String::from_utf16_lossy(&class_name[..len as usize]);
-    is_explorer_window_class_name(&name)
+    if is_explorer_window_class_name(&name) {
+        return Some(ShellViewKind::Explorer);
+    }
+    if !matches!(name.as_str(), "Progman" | "WorkerW") {
+        return None;
+    }
+
+    // SAFETY: These are synchronous checks of borrowed HWNDs and local PID storage.
+    let shell = unsafe { GetShellWindow() };
+    if root == shell {
+        return Some(ShellViewKind::Desktop);
+    }
+    if shell.0.is_null() || name != "WorkerW" {
+        return None;
+    }
+    let mut shell_pid = 0;
+    let mut root_pid = 0;
+    // SAFETY: Both PID pointers refer to initialized, writable locals.
+    unsafe {
+        GetWindowThreadProcessId(shell, Some(&mut shell_pid));
+        GetWindowThreadProcessId(root, Some(&mut root_pid));
+    }
+    if shell_pid != 0
+        && shell_pid == root_pid
+        // SAFETY: The finder only reads the Shell-owned root and a static NUL-terminated class name.
+        && unsafe { FindWindowExW(Some(root), None, w!("SHELLDLL_DefView"), PCWSTR::null()) }
+            .is_ok()
+    {
+        return Some(ShellViewKind::Desktop);
+    }
+    None
 }
 
 /// Read the current Explorer selection on a fresh STA thread (avoids apartment conflicts with the
@@ -706,41 +943,278 @@ unsafe fn root_window_is_explorer(root: HWND) -> bool {
 #[no_mangle]
 pub extern "C" fn ql_get_selection() {
     ffi_void_boundary(|| {
-        let h = std::thread::spawn(|| unsafe {
-            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        // Shell interfaces are created/used on this fresh thread's COM apartment.
+        let h = std::thread::spawn(|| {
+            let Ok(_apartment) = win32::com::StaApartment::initialize() else {
+                emit("SELECTION_ERR\tCOM_INIT");
+                return;
+            };
+            let _cache_scope = ShellWindowsCacheScope {
+                _apartment: &_apartment,
+            };
             do_selection_and_emit("SELECTION");
-            CoUninitialize();
         });
         let _ = h.join();
     });
 }
 
+/// Queue the latest selection update for the preview's original Shell view.
+///
+/// # Safety
+/// `path` must be readable for `path_len` bytes for the duration of this call.
+#[no_mangle]
+pub unsafe extern "C" fn ql_select_shell_item(
+    frame: isize,
+    view: isize,
+    preview: isize,
+    path: *const u8,
+    path_len: usize,
+) -> i32 {
+    ffi_boundary(|| {
+        if frame == 0 || view == 0 || preview == 0 || !PREVIEW_VISIBLE.load(Ordering::SeqCst) {
+            return 0;
+        }
+        // SAFETY: The caller keeps the bounded input readable; the worker receives an owned copy.
+        let Some(path) = (unsafe {
+            ffi::common::owned_utf8_arg(path, path_len, MAX_SHELL_SELECTION_PATH_BYTES)
+        }) else {
+            return 0;
+        };
+        let Ok(worker) = SELECTION_WORKER.lock() else {
+            return 0;
+        };
+        let Some(worker) = worker.as_ref() else {
+            return 0;
+        };
+        let Ok(mut pending) = worker.pending_selection.lock() else {
+            return 0;
+        };
+        *pending = Some(SelectionUpdate {
+            frame,
+            view,
+            preview,
+            cancel_generation: SELECTION_CANCEL_GENERATION.load(Ordering::SeqCst),
+            path,
+        });
+        drop(pending);
+        // An already queued message also drains the latest update after processing.
+        match worker.sender.try_send(SelectionRequest::ApplySelection) {
+            Ok(()) | Err(mpsc::TrySendError::Full(_)) => 1,
+            Err(mpsc::TrySendError::Disconnected(_)) => 0,
+        }
+    })
+}
+
+/// Find, select and return the next item after `path` in the source Shell view's display order.
+///
+/// Returns the UTF-8 byte count written to `out_buf`, `0` when the view holds no other matching
+/// item, or a negative value when the view cannot answer and the caller should use its own order.
+/// `extensions` is an optional `;`-separated list such as `.png;.jpg`; when present, only files
+/// with those extensions match. The call blocks for at most `SHELL_NEIGHBOR_TIMEOUT`.
+///
+/// # Safety
+/// `path` must be readable for `path_len` bytes, `extensions` for `extensions_len` bytes (or be
+/// null with zero length), and `out_buf` writable for `out_cap` bytes for the duration of this
+/// call. The output must not overlap either input.
+#[no_mangle]
+pub unsafe extern "C" fn ql_shell_neighbor(
+    frame: isize,
+    view: isize,
+    preview: isize,
+    path: *const u8,
+    path_len: usize,
+    delta: i32,
+    extensions: *const u8,
+    extensions_len: usize,
+    out_buf: *mut u8,
+    out_cap: usize,
+) -> i32 {
+    ffi_boundary(|| {
+        if frame == 0
+            || view == 0
+            || preview == 0
+            || delta == 0
+            || out_buf.is_null()
+            || !PREVIEW_VISIBLE.load(Ordering::SeqCst)
+        {
+            return SHELL_NEIGHBOR_UNAVAILABLE;
+        }
+        // SAFETY: The caller keeps the bounded inputs readable; the worker receives owned copies.
+        let (path, filter) = unsafe {
+            (
+                ffi::common::owned_utf8_arg(path, path_len, MAX_SHELL_SELECTION_PATH_BYTES),
+                ffi::common::optional_utf8_arg(
+                    extensions,
+                    extensions_len,
+                    MAX_SHELL_NEIGHBOR_FILTER_BYTES,
+                ),
+            )
+        };
+        let (Some(path), Some(extensions)) = (path, filter.and_then(parse_extension_filter)) else {
+            return SHELL_NEIGHBOR_UNAVAILABLE;
+        };
+        let sender = match SELECTION_WORKER.lock() {
+            Ok(worker) => match worker.as_ref() {
+                Some(worker) => worker.sender.clone(),
+                None => return SHELL_NEIGHBOR_UNAVAILABLE,
+            },
+            Err(_) => return SHELL_NEIGHBOR_UNAVAILABLE,
+        };
+        let deadline = Instant::now() + SHELL_NEIGHBOR_TIMEOUT;
+        let (reply, answer) = mpsc::sync_channel(1);
+        let mut request = SelectionRequest::Neighbor(NeighborRequest {
+            frame,
+            view,
+            preview,
+            cancel_generation: SELECTION_CANCEL_GENERATION.load(Ordering::SeqCst),
+            path,
+            step: delta.signum(),
+            extensions,
+            deadline,
+            reply,
+        });
+        // The worker queue holds one request; wait briefly behind an in-flight selection read.
+        loop {
+            match sender.try_send(request) {
+                Ok(()) => break,
+                Err(mpsc::TrySendError::Full(returned)) if Instant::now() < deadline => {
+                    request = returned;
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+                Err(_) => return SHELL_NEIGHBOR_UNAVAILABLE,
+            }
+        }
+        let wait = deadline.saturating_duration_since(Instant::now());
+        let path = match answer.recv_timeout(wait) {
+            Ok(ShellNeighbor::Found(path)) => path,
+            Ok(ShellNeighbor::None) => return 0,
+            Ok(ShellNeighbor::Unavailable) | Err(_) => return SHELL_NEIGHBOR_UNAVAILABLE,
+        };
+        // SAFETY: The caller guarantees a writable output buffer disjoint from the inputs.
+        let written = unsafe { ffi::common::write_bytes_out(path.as_bytes(), out_buf, out_cap) };
+        if written > 0 {
+            written
+        } else {
+            SHELL_NEIGHBOR_UNAVAILABLE
+        }
+    })
+}
+
+/// Parse `.ext;.ext` into lowercase extensions. An empty filter accepts every item.
+fn parse_extension_filter(filter: &str) -> Option<Vec<String>> {
+    filter
+        .split(';')
+        .filter(|extension| !extension.is_empty())
+        .map(|extension| {
+            (extension.len() > 1
+                && extension.len() <= MAX_SHELL_NEIGHBOR_EXTENSION_BYTES
+                && extension.starts_with('.')
+                && extension[1..]
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric()))
+            .then(|| extension.to_ascii_lowercase())
+        })
+        .collect()
+}
+
+fn neighbor_matches_filter(path: &str, extensions: &[String]) -> bool {
+    if extensions.is_empty() {
+        return true;
+    }
+    let path = Path::new(path);
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| {
+            extensions
+                .iter()
+                .any(|accepted| accepted[1..].eq_ignore_ascii_case(extension))
+        })
+        && !path.is_dir()
+}
+
+/// Indices visited from `start` in display order, wrapping once around the view.
+fn neighbor_indices(start: i32, step: i32, count: i32) -> impl Iterator<Item = i32> {
+    (1..count.max(1)).map(move |offset| (start + step * offset).rem_euclid(count))
+}
+
 fn do_selection_and_emit(tag: &str) {
-    match unsafe { get_explorer_selection() } {
-        Ok(paths) if !paths.is_empty() => emit(&format!("{tag}\t{}", paths.join("\t"))),
-        Ok(_) => emit(&format!("{tag}\t<no selection / not in Explorer>")),
+    // SAFETY: The HWND is borrowed. Preserve the same foreground window used for the COM lookup.
+    let foreground = unsafe { GetForegroundWindow() };
+    // SAFETY: Only the initialized COM worker and the fresh selection STA call this function.
+    match unsafe { get_shell_selection(foreground) } {
+        Ok((view, paths)) if !paths.is_empty() && matches!(tag, "OPEN" | "SWITCH") => {
+            // Angle-bracket fields are ignored by App versions that only understand paths.
+            emit(&format!(
+                "{tag}\t<hwnd={}>\t<view={}>\t{}",
+                foreground.0 as usize,
+                view.0 as usize,
+                paths.join("\t")
+            ))
+        }
+        Ok((_, paths)) if !paths.is_empty() => emit(&format!("{tag}\t{}", paths.join("\t"))),
+        Ok(_) => emit(&format!(
+            "{tag}\t<no filesystem selection in the foreground Shell view>"
+        )),
         Err(e) => emit(&format!("{tag}_ERR\t{e:?}")),
     }
 }
 
-/// Enumerate shell windows; return the foreground Explorer window's selection only.
-/// If the foreground window is not an Explorer window, returns empty (no preview) — so pressing
-/// space in another app doesn't trigger a preview from a lingering Explorer selection.
-unsafe fn get_explorer_selection() -> Result<Vec<String>> {
-    let foreground = GetForegroundWindow();
-    let mut shell_windows = cached_shell_windows()?;
-    let count = match shell_windows.Count() {
+/// Only the foreground desktop or active Explorer tab may supply the selected item.
+unsafe fn get_shell_selection(foreground: HWND) -> Result<(HWND, Vec<String>)> {
+    // SAFETY: The view lookup and read run on the same initialized Shell STA.
+    let Some((view, hwnd)) = (unsafe { find_shell_view(foreground) })? else {
+        return Ok((HWND::default(), Vec::new()));
+    };
+    // SAFETY: The owned view stays alive on this STA.
+    unsafe { read_view_selection(&view) }.map(|paths| (hwnd, paths))
+}
+
+unsafe fn find_shell_view(foreground: HWND) -> Result<Option<(IShellView, HWND)>> {
+    // SAFETY: The foreground HWND is borrowed and checked without retaining it.
+    let Some(kind) = (unsafe { shell_view_kind(foreground) }) else {
+        return Ok(None);
+    };
+    // SAFETY: The caller runs in an initialized STA; the cache is thread-local.
+    let mut shell_windows = unsafe { cached_shell_windows() }?;
+    if matches!(kind, ShellViewKind::Desktop) {
+        let location = VARIANT::from(CSIDL_DESKTOP as i32);
+        let reserved = VARIANT::default();
+        let mut desktop_hwnd = 0;
+        // SAFETY: The variants and output handle remain valid for the synchronous COM call.
+        let desktop = unsafe {
+            shell_windows.FindWindowSW(
+                &location,
+                &reserved,
+                SWC_DESKTOP,
+                &mut desktop_hwnd,
+                SWFO_NEEDDISPATCH,
+            )
+        }?;
+        let provider: IServiceProvider = desktop.cast()?;
+        // SAFETY: The Desktop provider and returned view are owned on this STA.
+        let view = unsafe { query_shell_view(&provider) }?;
+        // SAFETY: The Desktop view remains alive on this STA and returns a borrowed HWND.
+        let hwnd = unsafe { view.GetWindow() }?;
+        return Ok(Some((view, hwnd)));
+    }
+    // SAFETY: This query reads child HWNDs of the foreground Explorer frame synchronously.
+    let active_tab = unsafe { visible_explorer_tab(foreground) };
+    // SAFETY: The COM interface remains owned and is called on its originating STA.
+    let count = match unsafe { shell_windows.Count() } {
         Ok(count) => count,
         Err(_) => {
             SHELL_WINDOWS_CACHE.with(|cache| *cache.borrow_mut() = None);
-            shell_windows = cached_shell_windows()?;
-            shell_windows.Count()?
+            // SAFETY: Recreate the thread-local COM interface on the same initialized STA.
+            shell_windows = unsafe { cached_shell_windows() }?;
+            // SAFETY: The recreated interface remains alive on this STA.
+            unsafe { shell_windows.Count() }?
         }
     };
 
     for i in 0..count {
         let idx = VARIANT::from(i);
-        let disp = match shell_windows.Item(&idx) {
+        // SAFETY: idx is a live VARIANT and shell_windows remains alive on its STA.
+        let disp = match unsafe { shell_windows.Item(&idx) } {
             Ok(d) => d,
             Err(_) => continue,
         };
@@ -748,29 +1222,328 @@ unsafe fn get_explorer_selection() -> Result<Vec<String>> {
             Ok(w) => w,
             Err(_) => continue,
         };
-        let hwnd = HWND(wb.HWND().unwrap_or(SHANDLE_PTR(0)).0 as *mut _);
-        if hwnd == foreground {
-            let paths = read_window_selection(&wb).unwrap_or_default();
-            return Ok(paths);
+        // SAFETY: wb owns a valid interface on this STA; HWND is returned by value.
+        let hwnd = HWND(unsafe { wb.HWND() }.unwrap_or(SHANDLE_PTR(0)).0 as *mut _);
+        if hwnd != foreground {
+            continue;
+        }
+        let Ok(provider) = wb.cast::<IServiceProvider>() else {
+            continue;
+        };
+        // SAFETY: The provider stays alive on this STA and the returned view is owned.
+        let Ok(view) = (unsafe { query_shell_view(&provider) }) else {
+            continue;
+        };
+        // SAFETY: The view remains alive on this STA and returns a borrowed HWND.
+        let Ok(view_window) = (unsafe { view.GetWindow() }) else {
+            continue;
+        };
+        // Explorer registers multiple COM entries with the same frame HWND. Require the
+        // visible view in the active tab; a hidden tab may retain a different selection.
+        // SAFETY: HWNDs are used only for synchronous Win32 visibility and ancestry checks.
+        if unsafe {
+            IsWindowVisible(view_window).as_bool()
+                && GetAncestor(view_window, GA_ROOT) == foreground
+                && active_tab
+                    .is_none_or(|tab| view_window == tab || IsChild(tab, view_window).as_bool())
+        } {
+            return Ok(Some((view, view_window)));
         }
     }
-    Ok(Vec::new())
+    Ok(None)
 }
 
-unsafe fn read_window_selection(wb: &IWebBrowser2) -> Result<Vec<String>> {
-    let sp: IServiceProvider = wb.cast()?;
-    let browser: IShellBrowser = sp.QueryService(&SID_STopLevelBrowser)?;
-    let view: IShellView = browser.QueryActiveShellView()?;
+fn selection_update_is_current(update: &SelectionUpdate) -> bool {
+    shell_request_is_current(update.cancel_generation, update.preview)
+}
+
+/// Preview-driven Shell changes apply only while that preview is visible and owns the foreground.
+fn shell_request_is_current(cancel_generation: u64, preview: isize) -> bool {
+    PREVIEW_VISIBLE.load(Ordering::SeqCst)
+        && cancel_generation == SELECTION_CANCEL_GENERATION.load(Ordering::SeqCst)
+        // SAFETY: Reads the foreground HWND by value; the handle is not retained.
+        && unsafe { GetForegroundWindow().0 as isize == preview }
+}
+
+const SHELL_NEIGHBOR_SELECT_FLAGS: i32 = SVSI_SELECT.0
+    | SVSI_DESELECTOTHERS.0
+    | SVSI_FOCUSED.0
+    | SVSI_ENSUREVISIBLE.0
+    | SVSI_NOTAKEFOCUS.0;
+
+unsafe fn find_shell_neighbor(request: &NeighborRequest) -> Result<ShellNeighbor> {
+    let still_current = || {
+        Instant::now() < request.deadline
+            && shell_request_is_current(request.cancel_generation, request.preview)
+    };
+    if !still_current() {
+        return Ok(ShellNeighbor::Unavailable);
+    }
+    let frame = HWND(request.frame as *mut _);
+    // SAFETY: The borrowed frame is revalidated on the Shell STA before a view is used.
+    let Some((view, hwnd)) = (unsafe { find_shell_view(frame) })? else {
+        return Ok(ShellNeighbor::Unavailable);
+    };
+    if hwnd.0 as isize != request.view {
+        return Ok(ShellNeighbor::Unavailable);
+    }
     let folder_view: IFolderView = view.cast()?;
-    let items: IShellItemArray = folder_view.Items(SVGIO_SELECTION)?;
-    let n = items.GetCount()?;
+    // SAFETY: The view owns this Shell folder and both interfaces stay on the STA.
+    let folder: IShellFolder = unsafe { folder_view.GetFolder() }?;
+    // SAFETY: The folder view is owned on this STA.
+    let count = unsafe { folder_view.ItemCount(SVGIO_ALLVIEW) }?;
+    if !(1..=MAX_SHELL_NEIGHBOR_ITEMS).contains(&count) {
+        return Ok(ShellNeighbor::Unavailable);
+    }
+
+    // Item indices follow the view's sort and grouping order. Start from the focused item when it
+    // is the previewed file; otherwise (a multi-selection or stale focus) focus that file first.
+    let focused_current = || {
+        // SAFETY: The folder view and folder remain alive on this STA.
+        unsafe { folder_view.GetFocusedItem() }
+            .ok()
+            .filter(|&index| {
+                (0..count).contains(&index)
+                // SAFETY: The index was bounds-checked against the same view's item count.
+                && unsafe { shell_item_path(&folder_view, &folder, index) }
+                    .is_some_and(|path| path.eq_ignore_ascii_case(&request.path))
+            })
+    };
+    let mut start = focused_current();
+    if start.is_none() {
+        // SAFETY: The Shell folder remains alive on its originating STA.
+        if let Some(child) = unsafe { resolve_shell_child(&folder, &request.path) }
+            .ok()
+            .flatten()
+        {
+            if !still_current() {
+                return Ok(ShellNeighbor::Unavailable);
+            }
+            // SAFETY: The PIDL stays live and refers to an item of the verified view folder.
+            let _ = unsafe { view.SelectItem(child.0, SHELL_NEIGHBOR_SELECT_FLAGS as u32) };
+            start = focused_current();
+        }
+    }
+    if start.is_none() {
+        // SAFETY: Both interfaces stay live on this STA for the bounded view scan.
+        start = unsafe {
+            find_shell_item_index(&folder_view, &folder, count, &request.path, &still_current)
+        };
+    }
+    let Some(start) = start else {
+        return Ok(ShellNeighbor::Unavailable);
+    };
+
+    for index in neighbor_indices(start, request.step, count) {
+        if !still_current() {
+            return Ok(ShellNeighbor::Unavailable);
+        }
+        // SAFETY: neighbor_indices yields indices within the view's item count.
+        let Some(path) = (unsafe { shell_item_path(&folder_view, &folder, index) }) else {
+            continue;
+        };
+        if !neighbor_matches_filter(&path, &request.extensions) {
+            continue;
+        }
+        // SAFETY: The index is within the verified view; selection does not take focus.
+        unsafe { folder_view.SelectItem(index, SHELL_NEIGHBOR_SELECT_FLAGS as u32) }?;
+        return Ok(ShellNeighbor::Found(path));
+    }
+    Ok(ShellNeighbor::None)
+}
+
+unsafe fn find_shell_item_index(
+    folder_view: &IFolderView,
+    folder: &IShellFolder,
+    count: i32,
+    target: &str,
+    still_current: &impl Fn() -> bool,
+) -> Option<i32> {
+    for index in 0..count {
+        if !still_current() {
+            return None;
+        }
+        // SAFETY: `index` is within `0..count` for this verified view on the Shell STA.
+        if unsafe { shell_item_path(folder_view, folder, index) }
+            .is_some_and(|path| path.eq_ignore_ascii_case(target))
+        {
+            return Some(index);
+        }
+    }
+    None
+}
+
+/// Filesystem path of the view item at `index`, or `None` for virtual items.
+unsafe fn shell_item_path(
+    folder_view: &IFolderView,
+    folder: &IShellFolder,
+    index: i32,
+) -> Option<String> {
+    // SAFETY: Item returns an owned child PIDL, released by the guard.
+    let child = PidlGuard(unsafe { folder_view.Item(index) }.ok()?);
+    if child.0.is_null() {
+        return None;
+    }
+    // SAFETY: The child PIDL came from this view's folder and stays live for the call.
+    let item: IShellItem = unsafe { SHCreateItemWithParent(None, folder, child.0) }.ok()?;
+    // SAFETY: The returned CoTaskMem string is owned and released by the guard.
+    let path = PwstrGuard(unsafe { item.GetDisplayName(SIGDN_FILESYSPATH) }.ok()?);
+    // SAFETY: The Shell-provided, NUL-terminated string stays live through the copy.
+    unsafe { path.0.to_string() }.ok()
+}
+
+unsafe fn apply_shell_selection(update: SelectionUpdate) -> Result<()> {
+    let deadline = Instant::now() + SHELL_NEIGHBOR_TIMEOUT;
+    let still_current = || Instant::now() < deadline && selection_update_is_current(&update);
+    if !still_current() {
+        return Ok(());
+    }
+    let frame = HWND(update.frame as *mut _);
+    // SAFETY: The borrowed frame is revalidated on the Shell STA before a view is used.
+    let Some((view, hwnd)) = (unsafe { find_shell_view(frame) })? else {
+        return Ok(());
+    };
+    if hwnd.0 as isize != update.view {
+        return Ok(());
+    }
+
+    let folder_view: IFolderView = view.cast()?;
+    // SAFETY: The view owns this Shell folder and both interfaces stay on the STA.
+    let folder: IShellFolder = unsafe { folder_view.GetFolder() }?;
+    // SAFETY: The Shell folder remains alive on its originating STA.
+    if let Some(child) = unsafe { resolve_shell_child(&folder, &update.path) }
+        .ok()
+        .flatten()
+    {
+        if still_current()
+            // SAFETY: The view HWND is borrowed and used only for this synchronous visibility check.
+            && unsafe { IsWindowVisible(hwnd).as_bool() }
+            // SAFETY: The PIDL stays live and refers to an item of the verified view folder.
+            && unsafe { view.SelectItem(child.0, SHELL_NEIGHBOR_SELECT_FLAGS as u32) }.is_ok()
+        {
+            return Ok(());
+        }
+    }
+    if !still_current()
+        // SAFETY: The view HWND is borrowed and used only for this synchronous visibility check.
+        || !unsafe { IsWindowVisible(hwnd).as_bool() }
+    {
+        return Ok(());
+    }
+    // SAFETY: The folder view is owned on this STA.
+    let count = unsafe { folder_view.ItemCount(SVGIO_ALLVIEW) }?;
+    if !(1..=MAX_SHELL_NEIGHBOR_ITEMS).contains(&count) {
+        return Ok(());
+    }
+    let index =
+        // SAFETY: Both interfaces stay live on this STA for the bounded view scan.
+        unsafe { find_shell_item_index(&folder_view, &folder, count, &update.path, &still_current) };
+    if let Some(index) = index {
+        if still_current()
+            // SAFETY: The view HWND is borrowed and used only for this synchronous visibility check.
+            && unsafe { IsWindowVisible(hwnd).as_bool() }
+        {
+            // SAFETY: `index` is within `0..count`; selection updates focus without stealing foreground.
+            unsafe { folder_view.SelectItem(index, SHELL_NEIGHBOR_SELECT_FLAGS as u32) }?;
+        }
+    }
+    Ok(())
+}
+
+unsafe fn resolve_shell_child(folder: &IShellFolder, target: &str) -> Result<Option<PidlGuard>> {
+    let path = Path::new(target);
+    let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+        return Ok(None);
+    };
+    if !path.is_absolute() || name.contains('\0') {
+        return Ok(None);
+    }
+    let name: Vec<u16> = name.encode_utf16().chain([0]).collect();
+    let mut child = PidlGuard(std::ptr::null_mut());
+    // SAFETY: The name is terminated, child is a writable local, and the acquired PIDL is owned.
+    unsafe {
+        folder.ParseDisplayName(
+            HWND::default(),
+            None::<&IBindCtx>,
+            PCWSTR(name.as_ptr()),
+            None,
+            &mut child.0,
+            std::ptr::null_mut(),
+        )
+    }?;
+    if child.0.is_null() {
+        return Ok(None);
+    }
+    // SAFETY: The child PIDL was acquired from this folder and stays live for the call.
+    let item: IShellItem = unsafe { SHCreateItemWithParent(None, folder, child.0) }?;
+    // SAFETY: The item is owned on the current STA and the returned path is released by the guard.
+    let item_path = PwstrGuard(unsafe { item.GetDisplayName(SIGDN_FILESYSPATH) }?);
+    // SAFETY: The Shell-provided, NUL-terminated string stays live through the copy.
+    let item_path = unsafe { item_path.0.to_string() }
+        .map_err(|_| Error::from_hresult(HRESULT(0x80070057u32 as i32)))?;
+    // A tab may change folders without changing its frame. Match the resolved filesystem path.
+    Ok(item_path.eq_ignore_ascii_case(target).then_some(child))
+}
+
+struct PidlGuard(*mut windows::Win32::UI::Shell::Common::ITEMIDLIST);
+
+impl Drop for PidlGuard {
+    fn drop(&mut self) {
+        // SAFETY: ParseDisplayName allocates this owned PIDL with the task allocator.
+        unsafe { CoTaskMemFree(Some(self.0.cast())) };
+    }
+}
+
+unsafe fn visible_explorer_tab(frame: HWND) -> Option<HWND> {
+    let mut previous = None;
+    // SAFETY: Win32 validates the borrowed handles and the class name is static and terminated.
+    while let Ok(tab) = unsafe {
+        FindWindowExW(
+            Some(frame),
+            previous,
+            w!("ShellTabWindowClass"),
+            PCWSTR::null(),
+        )
+    } {
+        // SAFETY: Tab is a borrowed HWND; the visibility query retains nothing.
+        if unsafe { IsWindowVisible(tab) }.as_bool() {
+            return Some(tab);
+        }
+        previous = Some(tab);
+    }
+    None
+}
+
+unsafe fn query_shell_view(sp: &IServiceProvider) -> Result<IShellView> {
+    // SAFETY: sp is owned on the current STA and QueryService uses the typed Shell interface IID.
+    let browser: IShellBrowser = unsafe { sp.QueryService(&SID_STopLevelBrowser) }?;
+    // SAFETY: browser remains alive on the same STA and returns an owned view interface.
+    unsafe { browser.QueryActiveShellView() }
+}
+
+unsafe fn read_view_selection(view: &IShellView) -> Result<Vec<String>> {
+    let folder_view: IFolderView = view.cast()?;
+    // SAFETY: folder_view is an owned interface on this STA; the selection flag is valid.
+    let items: IShellItemArray = match unsafe { folder_view.Items(SVGIO_SELECTION) } {
+        Ok(items) => items,
+        // Desktop can report an empty selection as ERROR_NOT_FOUND instead of an empty array.
+        Err(error) if error.code() == HRESULT::from_win32(ERROR_NOT_FOUND.0) => {
+            return Ok(Vec::new());
+        }
+        Err(error) => return Err(error),
+    };
+    // SAFETY: items remains owned and local to this STA.
+    let n = unsafe { items.GetCount() }?;
     if n == 0 {
         return Ok(Vec::new());
     }
-    let item = items.GetItemAt(0)?;
-    let pw = PwstrGuard(item.GetDisplayName(SIGDN_FILESYSPATH)?);
+    // SAFETY: The count check ensures index zero exists; items remains alive on this STA.
+    let item = unsafe { items.GetItemAt(0) }?;
+    // SAFETY: The successful Shell call returns a CoTaskMem-allocated string owned by the guard.
+    let pw = PwstrGuard(unsafe { item.GetDisplayName(SIGDN_FILESYSPATH) }?);
     let path =
-        pw.0.to_string()
+        // SAFETY: The Shell-provided, nul-terminated UTF-16 allocation remains owned by pw.
+        unsafe { pw.0.to_string() }
             .map_err(|_| Error::from_hresult(HRESULT(0x80070057u32 as i32)))?;
     Ok(vec![path])
 }
@@ -780,7 +1553,9 @@ unsafe fn cached_shell_windows() -> Result<IShellWindows> {
         if let Some(shell_windows) = cache.borrow().as_ref() {
             return Ok(shell_windows.clone());
         }
-        let shell_windows: IShellWindows = CoCreateInstance(&ShellWindows, None, CLSCTX_ALL)?;
+        // SAFETY: The caller initialized this STA; the typed interface and CLSID are ShellWindows.
+        let shell_windows: IShellWindows =
+            unsafe { CoCreateInstance(&ShellWindows, None, CLSCTX_ALL) }?;
         *cache.borrow_mut() = Some(shell_windows.clone());
         Ok(shell_windows)
     })
@@ -789,316 +1564,11 @@ unsafe fn cached_shell_windows() -> Result<IShellWindows> {
 struct PwstrGuard(PWSTR);
 impl Drop for PwstrGuard {
     fn drop(&mut self) {
+        // SAFETY: The guard exclusively owns the CoTaskMem allocation returned by GetDisplayName.
         unsafe {
             CoTaskMemFree(Some(self.0 .0 as *const _));
         }
     }
-}
-
-// ── File probe + cache ───────────────────────────────────────────────────────────────────────
-// The native layer is the single source of truth for "what is this file": extension, magic prefix,
-// a coarse kind, and metadata — cached by path+exact mtime+size so rapid edits cannot reuse stale data.
-
-struct ProbeCacheEntry {
-    modified: Option<SystemTime>,
-    size: u64,
-    sequence: u64,
-    json: String,
-}
-
-static PROBE_CACHE: OnceLock<Mutex<HashMap<String, ProbeCacheEntry>>> = OnceLock::new();
-static PROBE_CACHE_SEQUENCE: AtomicU64 = AtomicU64::new(0);
-const PROBE_CACHE_MAX: usize = 500;
-
-fn probe_cache() -> &'static Mutex<HashMap<String, ProbeCacheEntry>> {
-    PROBE_CACHE.get_or_init(|| Mutex::new(HashMap::new()))
-}
-
-/// Evict oldest entries when the cache exceeds PROBE_CACHE_MAX. Called after insertion.
-fn probe_cache_evict(cache: &mut HashMap<String, ProbeCacheEntry>) {
-    if cache.len() <= PROBE_CACHE_MAX {
-        return;
-    }
-    let oldest_key = cache
-        .iter()
-        .min_by_key(|(_, entry)| entry.sequence)
-        .map(|(k, _)| k.clone());
-    if let Some(key) = oldest_key {
-        cache.remove(&key);
-    }
-}
-
-/// Probe a file (UTF-8 path) and write its FileProbe JSON (UTF-8) into `out`.
-/// Returns the JSON byte length, `-needed` if the buffer is too small, or a negative error.
-///
-/// # Safety
-///
-/// `path_utf8` must be readable for `path_len` bytes. When non-null, `out` must be writable
-/// for `out_cap` bytes. Both buffers must remain valid for the duration of the call.
-#[no_mangle]
-pub unsafe extern "C" fn ql_probe_file(
-    path_utf8: *const u8,
-    path_len: usize,
-    out: *mut u8,
-    out_cap: usize,
-) -> i32 {
-    ffi_boundary(|| {
-        let path = match utf8_arg(path_utf8, path_len, MAX_FFI_STRING_BYTES) {
-            Some(s) => s,
-            None => return -1,
-        };
-        let json = match probe_json(path) {
-            Some(j) => j,
-            None => return -2,
-        };
-        let bytes = json.as_bytes();
-        if out.is_null() || out_cap < bytes.len() {
-            return -(bytes.len() as i32);
-        }
-        unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), out, bytes.len()) };
-        bytes.len() as i32
-    })
-}
-
-fn probe_json(path: &str) -> Option<String> {
-    let meta = fs::metadata(path).ok()?;
-    let size = meta.len();
-    let precise_modified = meta.modified().ok();
-    let modified = precise_modified
-        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0);
-
-    if let Ok(cache) = probe_cache().lock() {
-        if let Some(entry) = cache.get(path) {
-            if entry.modified == precise_modified && entry.size == size {
-                return Some(entry.json.clone());
-            }
-        }
-    }
-
-    let ext = std::path::Path::new(path)
-        .extension()
-        .and_then(|e| e.to_str())
-        .map(|e| format!(".{}", e.to_lowercase()))
-        .unwrap_or_default();
-    let file_name = std::path::Path::new(path)
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or_default();
-
-    let mut buf = [0u8; 64];
-    let n = if meta.is_dir() {
-        0
-    } else {
-        fs::File::open(path)
-            .ok()
-            .map(|mut f| f.read(&mut buf).unwrap_or(0))
-            .unwrap_or(0)
-    };
-    let magic = &buf[..n];
-
-    let kind = if meta.is_dir() {
-        "folder"
-    } else {
-        classify(file_name, &ext, magic, size == 0)
-    };
-    let magic_hex: String = magic.iter().map(|b| format!("{b:02X}")).collect();
-    let animation = if kind == "image" {
-        fs::File::open(path)
-            .ok()
-            .and_then(|mut file| preview::probe_image_animation_reader(&mut file, file_name, size))
-    } else {
-        None
-    }
-    .unwrap_or_default();
-    let is_animated = match animation.is_animated {
-        Some(true) => "true",
-        Some(false) => "false",
-        None => "null",
-    };
-
-    let json = format!(
-        "{{\"path\":\"{}\",\"extension\":\"{}\",\"magicHex\":\"{}\",\"kind\":\"{}\",\"size\":{},\"modifiedUnix\":{},\"isAnimated\":{}}}",
-        json_escape(path),
-        json_escape(&ext),
-        magic_hex,
-        kind,
-        size,
-        modified,
-        is_animated
-    );
-
-    {
-        if let Ok(mut cache) = probe_cache().lock() {
-            cache.insert(
-                path.to_string(),
-                ProbeCacheEntry {
-                    modified: precise_modified,
-                    size,
-                    sequence: PROBE_CACHE_SEQUENCE.fetch_add(1, Ordering::Relaxed),
-                    json: json.clone(),
-                },
-            );
-            probe_cache_evict(&mut cache);
-        }
-    }
-    Some(json)
-}
-
-/// Coarse type classification. Container formats are recognized by extension first (e.g. .docx is a
-/// ZIP by magic but should be "office"), then images/pdf/archives by magic, then text.
-fn classify(file_name: &str, ext: &str, magic: &[u8], is_empty: bool) -> &'static str {
-    const OFFICE_EXTS: &[&str] = &[
-        ".doc", ".docx", ".docm", ".xls", ".xlsx", ".xlsm", ".ppt", ".pptx", ".pptm", ".rtf",
-        ".odt", ".ods", ".odp",
-    ];
-    const VIDEO_EXTS: &[&str] = &[
-        ".mp4", ".mkv", ".avi", ".mov", ".webm", ".flv", ".wmv", ".m4v", ".mpg", ".mpeg", ".3gp",
-    ];
-    const AUDIO_EXTS: &[&str] = &[
-        ".mp3", ".wav", ".flac", ".aac", ".ogg", ".m4a", ".wma", ".opus", ".mid",
-    ];
-    const ARCHIVE_EXTS: &[&str] = &[
-        ".zip", ".jar", ".nupkg", ".vsix", ".whl", ".cbz", ".xpi", ".tar", ".tgz", ".gz",
-    ];
-    const EBOOK_EXTS: &[&str] = &[".epub", ".fb2", ".mobi", ".azw", ".azw3"];
-    const IMAGE_EXTS: &[&str] = &[
-        ".png", ".jpg", ".jpeg", ".jpe", ".gif", ".bmp", ".dib", ".tif", ".tiff", ".webp", ".ico",
-        ".heic", ".heif", ".avif", ".jxl", ".svg",
-    ];
-    const PACKAGE_EXTS: &[&str] = &[
-        ".apk",
-        ".apks",
-        ".aab",
-        ".msix",
-        ".msixbundle",
-        ".appx",
-        ".appxbundle",
-    ];
-    const DISK_IMAGE_EXTS: &[&str] = &[".img", ".iso", ".vhd", ".vhdx", ".vmdk", ".dmg"];
-    const EXECUTABLE_EXTS: &[&str] = &[".exe", ".dll", ".sys", ".scr", ".cpl", ".ocx"];
-    const CERTIFICATE_EXTS: &[&str] = &[".cer", ".crt", ".der", ".pem", ".p7b", ".p7c"];
-    const FONT_EXTS: &[&str] = &[".ttf", ".otf", ".ttc", ".otc", ".woff", ".woff2"];
-    const DATABASE_EXTS: &[&str] = &[
-        ".sqlite",
-        ".sqlite3",
-        ".db",
-        ".db3",
-        ".s3db",
-        ".sqlite-shm",
-        ".sqlite-wal",
-        ".mdb",
-        ".accdb",
-    ];
-    const MAIL_EXTS: &[&str] = &[".eml", ".msg", ".mbox", ".emlx"];
-    const CHM_EXTS: &[&str] = &[".chm"];
-    const DUMP_EXTS: &[&str] = &[".dmp", ".mdmp", ".dump", ".core"];
-    const ELF_EXTS: &[&str] = &[".elf", ".so", ".o"];
-    if OFFICE_EXTS.contains(&ext) {
-        return "office";
-    }
-    if EBOOK_EXTS.contains(&ext) {
-        return "ebook";
-    }
-    if CERTIFICATE_EXTS.contains(&ext) {
-        return "certificate";
-    }
-    if EXECUTABLE_EXTS.contains(&ext) || magic.starts_with(b"MZ") {
-        return "executable";
-    }
-    if FONT_EXTS.contains(&ext) {
-        return "font";
-    }
-    let lower_file_name = file_name.to_ascii_lowercase();
-    if DATABASE_EXTS.contains(&ext)
-        || lower_file_name.ends_with("-wal")
-        || lower_file_name.ends_with("-shm")
-    {
-        return "database";
-    }
-    if MAIL_EXTS.contains(&ext) {
-        return "mail";
-    }
-    if CHM_EXTS.contains(&ext) {
-        return "chm";
-    }
-    if DUMP_EXTS.contains(&ext) {
-        return "dump";
-    }
-    if ELF_EXTS.contains(&ext) {
-        return "elf";
-    }
-    if ext == ".torrent" {
-        return "torrent";
-    }
-    if DISK_IMAGE_EXTS.contains(&ext) {
-        return "disk-image";
-    }
-    if PACKAGE_EXTS.contains(&ext) {
-        return "package";
-    }
-    if VIDEO_EXTS.contains(&ext) {
-        return "video";
-    }
-    if AUDIO_EXTS.contains(&ext) {
-        return "audio";
-    }
-    if ARCHIVE_EXTS.contains(&ext) {
-        return "archive";
-    }
-    if IMAGE_EXTS.contains(&ext) {
-        return "image";
-    }
-
-    let m = magic;
-    if m.starts_with(&[0x89, 0x50, 0x4E, 0x47])              // PNG
-        || m.starts_with(&[0xFF, 0xD8, 0xFF])               // JPEG
-        || m.starts_with(b"GIF8")
-        || m.starts_with(b"BM")
-        || m.starts_with(&[0x49, 0x49, 0x2A, 0x00])         // TIFF (LE)
-        || m.starts_with(&[0x4D, 0x4D, 0x00, 0x2A])         // TIFF (BE)
-        || (m.len() >= 12 && &m[0..4] == b"RIFF" && &m[8..12] == b"WEBP")
-    {
-        return "image";
-    }
-    if m.starts_with(b"%PDF") {
-        return "pdf";
-    }
-    if m.starts_with(&[0x00, 0x01, 0x00, 0x00])
-        || m.starts_with(b"OTTO")
-        || m.starts_with(b"ttcf")
-        || m.starts_with(b"wOFF")
-        || m.starts_with(b"wOF2")
-    {
-        return "font";
-    }
-    if m.starts_with(b"SQLite format 3\0") {
-        return "database";
-    }
-    if m.starts_with(b"ITSF") {
-        return "chm";
-    }
-    if m.starts_with(b"MDMP") {
-        return "dump";
-    }
-    if m.starts_with(&[0x7F, b'E', b'L', b'F']) {
-        return "elf";
-    }
-    if m.starts_with(&[0x50, 0x4B, 0x03, 0x04])             // ZIP / OOXML
-        || m.starts_with(&[0x1F, 0x8B])
-    // gzip
-        || rar_listing::is_rar_magic(m)
-    {
-        return "archive";
-    }
-
-    // Specialized extensions and binary signatures win above. For everything else, accept known
-    // text formats or a conservative printable-text prefix so uncommon config files remain useful.
-    if is_empty || preview::is_text_file(file_name, ext, magic) {
-        return "text";
-    }
-    "binary"
 }
 
 // ── Native image decode ──────────────────────────────────────────────────────────────────────
@@ -1106,7 +1576,12 @@ fn classify(file_name: &str, ext: &str, magic: &[u8], is_empty: bool) -> &'stati
 // Output layout: [w:u32 LE][h:u32 LE][orig_w:u32 LE][orig_h:u32 LE]
 // [decode_ms:u32 LE][resize_ms:u32 LE][convert_ms:u32 LE][premultiplied BGRA bytes].
 
+/// Default target box side, and the side of the square static-raster pixel budget.
 const MAX_IMAGE_RASTER_DIMENSION: u32 = 2048;
+/// Long or wide images may use a longer edge, still within the same pixel and byte budget.
+const MAX_IMAGE_RASTER_EDGE: u32 = 8192;
+const MAX_IMAGE_RASTER_PIXELS: u64 =
+    MAX_IMAGE_RASTER_DIMENSION as u64 * MAX_IMAGE_RASTER_DIMENSION as u64;
 const IMAGE_PACKET_HEADER_BYTES: usize = 28;
 const IMAGE_WAVEFORM_WIDTH: u32 = 192;
 const IMAGE_WAVEFORM_HEIGHT: u32 = 96;
@@ -1214,503 +1689,6 @@ fn unpremultiply_channel(value: u8, alpha: u8) -> u8 {
     }
 }
 
-/// # Safety
-///
-/// `path_utf8` must be readable for `path_len` bytes. When non-null, `out` must be writable
-/// for `out_cap` bytes. Both buffers must remain valid for the duration of the call.
-#[no_mangle]
-pub unsafe extern "C" fn ql_decode_image(
-    path_utf8: *const u8,
-    path_len: usize,
-    out: *mut u8,
-    out_cap: usize,
-) -> i32 {
-    ffi_boundary(|| unsafe { ql_decode_image_cancelable(path_utf8, path_len, out, out_cap, None) })
-}
-
-/// # Safety
-///
-/// `path_utf8` must be readable for `path_len` bytes. When non-null, `out` must be writable
-/// for `out_cap` bytes. Both buffers and `cancel_cb` must remain valid for the duration of the
-/// call.
-#[no_mangle]
-pub unsafe extern "C" fn ql_decode_image_cancelable(
-    path_utf8: *const u8,
-    path_len: usize,
-    out: *mut u8,
-    out_cap: usize,
-    cancel_cb: Option<CancelCallback>,
-) -> i32 {
-    ffi_boundary(|| unsafe {
-        ql_decode_image_sized_cancelable(path_utf8, path_len, 0, 0, out, out_cap, cancel_cb)
-    })
-}
-
-/// # Safety
-///
-/// `path_utf8` must be readable for `path_len` bytes. When non-null, `out` must be writable
-/// for `out_cap` bytes. Both buffers and `cancel_cb` must remain valid for the duration of the
-/// call.
-#[no_mangle]
-pub unsafe extern "C" fn ql_decode_image_sized_cancelable(
-    path_utf8: *const u8,
-    path_len: usize,
-    target_width: u32,
-    target_height: u32,
-    out: *mut u8,
-    out_cap: usize,
-    cancel_cb: Option<CancelCallback>,
-) -> i32 {
-    ffi_boundary(|| {
-        let path = match utf8_arg(path_utf8, path_len, MAX_FFI_STRING_BYTES) {
-            Some(s) => s,
-            None => return -1,
-        };
-
-        let (
-            width,
-            height,
-            original_width,
-            original_height,
-            decode_ms,
-            resize_ms,
-            convert_ms,
-            bgra,
-        ) = match decode_image_bgra(path, target_width, target_height, cancel_cb) {
-            Some(decoded) => decoded,
-            None => return -2,
-        };
-        if cancel_requested(cancel_cb) {
-            return -3;
-        }
-
-        let total = 28 + bgra.len();
-        if out.is_null() || out_cap < total {
-            return -(total as i32);
-        }
-
-        unsafe {
-            std::ptr::copy_nonoverlapping(width.to_le_bytes().as_ptr(), out, 4);
-            std::ptr::copy_nonoverlapping(height.to_le_bytes().as_ptr(), out.add(4), 4);
-            std::ptr::copy_nonoverlapping(original_width.to_le_bytes().as_ptr(), out.add(8), 4);
-            std::ptr::copy_nonoverlapping(original_height.to_le_bytes().as_ptr(), out.add(12), 4);
-            std::ptr::copy_nonoverlapping(decode_ms.to_le_bytes().as_ptr(), out.add(16), 4);
-            std::ptr::copy_nonoverlapping(resize_ms.to_le_bytes().as_ptr(), out.add(20), 4);
-            std::ptr::copy_nonoverlapping(convert_ms.to_le_bytes().as_ptr(), out.add(24), 4);
-            std::ptr::copy_nonoverlapping(bgra.as_ptr(), out.add(28), bgra.len());
-        }
-        total as i32
-    })
-}
-
-fn probe_reader_json(
-    file: &mut fs::File,
-    logical_name: &str,
-    size: u64,
-    modified_unix: i64,
-) -> std::result::Result<String, i32> {
-    let ext = std::path::Path::new(logical_name)
-        .extension()
-        .and_then(|value| value.to_str())
-        .map(|value| format!(".{}", value.to_lowercase()))
-        .unwrap_or_default();
-    let mut prefix = [0u8; 64];
-    let read = file.read(&mut prefix).map_err(|_| QL_ERROR_IO)?;
-    let magic = &prefix[..read];
-    let kind = classify(logical_name, &ext, magic, size == 0);
-    let magic_hex: String = magic.iter().map(|value| format!("{value:02X}")).collect();
-    let animation = if kind == "image" {
-        preview::probe_image_animation_reader(file, logical_name, size).unwrap_or_default()
-    } else {
-        Default::default()
-    };
-    let is_animated = match animation.is_animated {
-        Some(true) => "true",
-        Some(false) => "false",
-        None => "null",
-    };
-    Ok(format!(
-        "{{\"path\":\"{}\",\"extension\":\"{}\",\"magicHex\":\"{}\",\"kind\":\"{}\",\"size\":{},\"modifiedUnix\":{},\"isAnimated\":{}}}",
-        json_escape(logical_name),
-        json_escape(&ext),
-        magic_hex,
-        kind,
-        size,
-        modified_unix,
-        is_animated
-    ))
-}
-
-/// Decode a native-safe static image from a borrowed Windows file handle.
-/// Output layout matches `ql_decode_image_sized_cancelable`.
-///
-/// # Safety
-/// The caller retains ownership of `source_handle` and must keep all pointers valid for this call.
-#[no_mangle]
-pub unsafe extern "C" fn ql_decode_image_handle(
-    source_handle: isize,
-    expected_length: u64,
-    logical_name_utf8: *const u8,
-    logical_name_len: usize,
-    target_width: u32,
-    target_height: u32,
-    out_buf: *mut u8,
-    out_cap: usize,
-    out_required: *mut usize,
-    cancel_cb: Option<CancelCallback>,
-) -> i32 {
-    ffi_boundary(|| unsafe {
-        if out_required.is_null() {
-            return QL_ERROR_INVALID_ARGUMENT;
-        }
-        *out_required = 0;
-        if out_buf.is_null() && out_cap != 0 {
-            return QL_ERROR_INVALID_ARGUMENT;
-        }
-        if expected_length > 256 * 1024 * 1024 {
-            return QL_ERROR_LIMIT_EXCEEDED;
-        }
-        let (mut file, logical_name, _, _) = match reopen_handle_input_v2(
-            source_handle,
-            expected_length,
-            logical_name_utf8,
-            logical_name_len,
-            cancel_cb,
-        ) {
-            Ok(input) => input,
-            Err(status) => return status,
-        };
-        let extension = Path::new(&logical_name)
-            .extension()
-            .and_then(|extension| extension.to_str())
-            .unwrap_or("")
-            .to_ascii_lowercase();
-        let decoded = if extension == "svg" {
-            if expected_length > MAX_SVG_INPUT_BYTES {
-                return QL_ERROR_LIMIT_EXCEEDED;
-            }
-            let mut data = Vec::with_capacity(expected_length as usize);
-            let mut chunk = [0u8; 64 * 1024];
-            loop {
-                if cancel_requested(cancel_cb) {
-                    return QL_ERROR_CANCELLED;
-                }
-                let read = match file.read(&mut chunk) {
-                    Ok(0) => break,
-                    Ok(read) => read,
-                    Err(_) => return QL_ERROR_IO,
-                };
-                if data.len().saturating_add(read) > expected_length as usize {
-                    return QL_ERROR_LENGTH_MISMATCH;
-                }
-                data.extend_from_slice(&chunk[..read]);
-            }
-            if data.len() as u64 != expected_length {
-                return QL_ERROR_LENGTH_MISMATCH;
-            }
-            decode_svg_bgra_bytes(&data, target_width, target_height, cancel_cb)
-        } else {
-            let required_format = match extension.as_str() {
-                "png" => ImageFormat::Png,
-                "jpg" | "jpeg" | "jpe" => ImageFormat::Jpeg,
-                "gif" => ImageFormat::Gif,
-                "bmp" => ImageFormat::Bmp,
-                "ico" => ImageFormat::Ico,
-                "tif" | "tiff" => ImageFormat::Tiff,
-                "webp" => ImageFormat::WebP,
-                _ => return QL_ERROR_INVALID_ARGUMENT,
-            };
-            let required = match preflight_native_image_packet_length(
-                &mut file,
-                required_format,
-                MAX_NATIVE_IMAGE_DECODE_PIXELS,
-                target_width,
-                target_height,
-                false,
-            ) {
-                Ok(required) => required,
-                Err(status) => return status,
-            };
-            if cancel_requested(cancel_cb) {
-                return QL_ERROR_CANCELLED;
-            }
-            *out_required = required;
-            if required > out_cap {
-                return QL_ERROR_BUFFER_TOO_SMALL;
-            }
-            decode_image_bgra_reader(
-                file,
-                &logical_name,
-                target_width,
-                target_height,
-                cancel_cb,
-                Some(required_format),
-            )
-        };
-        let (
-            width,
-            height,
-            original_width,
-            original_height,
-            decode_ms,
-            resize_ms,
-            convert_ms,
-            bgra,
-        ) = match decoded {
-            Some(decoded) => decoded,
-            None => {
-                return if cancel_requested(cancel_cb) {
-                    QL_ERROR_CANCELLED
-                } else {
-                    QL_ERROR_MALFORMED
-                }
-            }
-        };
-        let mut packet = Vec::with_capacity(IMAGE_PACKET_HEADER_BYTES + bgra.len());
-        packet.extend_from_slice(&width.to_le_bytes());
-        packet.extend_from_slice(&height.to_le_bytes());
-        packet.extend_from_slice(&original_width.to_le_bytes());
-        packet.extend_from_slice(&original_height.to_le_bytes());
-        packet.extend_from_slice(&decode_ms.to_le_bytes());
-        packet.extend_from_slice(&resize_ms.to_le_bytes());
-        packet.extend_from_slice(&convert_ms.to_le_bytes());
-        packet.extend_from_slice(&bgra);
-        write_v2_out(&packet, out_buf, out_cap, out_required)
-    })
-}
-
-/// Decode a native-safe static image and derive its bounded RGB density scope during the final
-/// pixel-conversion pass.
-///
-/// Output layout is ten little-endian `u32` values followed by two exact payloads:
-/// `[w, h, original_w, original_h, decode_ms, resize_ms, convert_ms, 192, 96, density_len]`,
-/// then `w*h*4` premultiplied BGRA bytes, then planar row-major R/G/B density bytes.
-///
-/// # Safety
-/// The caller retains ownership of `source_handle` and must keep all pointers valid for this call.
-#[no_mangle]
-pub unsafe extern "C" fn ql_decode_image_with_waveform_handle(
-    source_handle: isize,
-    expected_length: u64,
-    logical_name_utf8: *const u8,
-    logical_name_len: usize,
-    target_width: u32,
-    target_height: u32,
-    out_buf: *mut u8,
-    out_cap: usize,
-    out_required: *mut usize,
-    cancel_cb: Option<CancelCallback>,
-) -> i32 {
-    ffi_boundary(|| unsafe {
-        if out_required.is_null() {
-            return QL_ERROR_INVALID_ARGUMENT;
-        }
-        *out_required = 0;
-        if out_buf.is_null() && out_cap != 0 {
-            return QL_ERROR_INVALID_ARGUMENT;
-        }
-        if expected_length > 256 * 1024 * 1024 {
-            return QL_ERROR_LIMIT_EXCEEDED;
-        }
-
-        let (mut file, logical_name, _, _) = match reopen_handle_input_v2(
-            source_handle,
-            expected_length,
-            logical_name_utf8,
-            logical_name_len,
-            cancel_cb,
-        ) {
-            Ok(input) => input,
-            Err(status) => return status,
-        };
-        let extension = Path::new(&logical_name)
-            .extension()
-            .and_then(|extension| extension.to_str())
-            .unwrap_or("")
-            .to_ascii_lowercase();
-        let decoded = if extension == "svg" {
-            if expected_length > MAX_SVG_INPUT_BYTES {
-                return QL_ERROR_LIMIT_EXCEEDED;
-            }
-            let mut data = Vec::with_capacity(expected_length as usize);
-            let mut chunk = [0u8; 64 * 1024];
-            loop {
-                if cancel_requested(cancel_cb) {
-                    return QL_ERROR_CANCELLED;
-                }
-                let read = match file.read(&mut chunk) {
-                    Ok(0) => break,
-                    Ok(read) => read,
-                    Err(_) => return QL_ERROR_IO,
-                };
-                if data.len().saturating_add(read) > expected_length as usize {
-                    return QL_ERROR_LENGTH_MISMATCH;
-                }
-                data.extend_from_slice(&chunk[..read]);
-            }
-            if data.len() as u64 != expected_length {
-                return QL_ERROR_LENGTH_MISMATCH;
-            }
-            decode_svg_bgra_bytes_with_waveform(&data, target_width, target_height, cancel_cb)
-        } else {
-            let required_format = match extension.as_str() {
-                "png" => ImageFormat::Png,
-                "jpg" | "jpeg" | "jpe" => ImageFormat::Jpeg,
-                "bmp" => ImageFormat::Bmp,
-                "ico" => ImageFormat::Ico,
-                "tif" | "tiff" => ImageFormat::Tiff,
-                "webp" => ImageFormat::WebP,
-                _ => return QL_ERROR_INVALID_ARGUMENT,
-            };
-            let required = match preflight_native_image_packet_length(
-                &mut file,
-                required_format,
-                MAX_NATIVE_IMAGE_DECODE_PIXELS,
-                target_width,
-                target_height,
-                true,
-            ) {
-                Ok(required) => required,
-                Err(status) => return status,
-            };
-            if cancel_requested(cancel_cb) {
-                return QL_ERROR_CANCELLED;
-            }
-            *out_required = required;
-            if required > out_cap {
-                return QL_ERROR_BUFFER_TOO_SMALL;
-            }
-            decode_image_bgra_reader_with_waveform(
-                file,
-                &logical_name,
-                target_width,
-                target_height,
-                cancel_cb,
-                Some(required_format),
-            )
-        };
-        let (
-            (
-                width,
-                height,
-                original_width,
-                original_height,
-                decode_ms,
-                resize_ms,
-                convert_ms,
-                bgra,
-            ),
-            density,
-        ) = match decoded {
-            Some(decoded) => decoded,
-            None => {
-                return if cancel_requested(cancel_cb) {
-                    QL_ERROR_CANCELLED
-                } else {
-                    QL_ERROR_MALFORMED
-                }
-            }
-        };
-        if cancel_requested(cancel_cb) {
-            return QL_ERROR_CANCELLED;
-        }
-        let packet = ImageWaveformPacket {
-            width,
-            height,
-            original_width,
-            original_height,
-            decode_ms,
-            resize_ms,
-            convert_ms,
-            bgra: &bgra,
-            density: &density,
-        };
-        write_image_waveform_packet(packet, out_buf, out_cap, out_required)
-    })
-}
-
-struct ImageWaveformPacket<'a> {
-    width: u32,
-    height: u32,
-    original_width: u32,
-    original_height: u32,
-    decode_ms: u32,
-    resize_ms: u32,
-    convert_ms: u32,
-    bgra: &'a [u8],
-    density: &'a [u8],
-}
-
-unsafe fn write_image_waveform_packet(
-    packet: ImageWaveformPacket<'_>,
-    out_buf: *mut u8,
-    out_cap: usize,
-    out_required: *mut usize,
-) -> i32 {
-    let raster_bytes = match (packet.width as usize)
-        .checked_mul(packet.height as usize)
-        .and_then(|pixels| pixels.checked_mul(4))
-    {
-        Some(bytes) => bytes,
-        None => return QL_ERROR_INTERNAL,
-    };
-    if packet.width == 0
-        || packet.height == 0
-        || packet.width > MAX_IMAGE_RASTER_DIMENSION
-        || packet.height > MAX_IMAGE_RASTER_DIMENSION
-        || packet.bgra.len() != raster_bytes
-        || packet.density.len() != IMAGE_WAVEFORM_DENSITY_BYTES
-    {
-        return QL_ERROR_INTERNAL;
-    }
-    let total = match IMAGE_WAVEFORM_PACKET_HEADER_BYTES
-        .checked_add(raster_bytes)
-        .and_then(|bytes| bytes.checked_add(packet.density.len()))
-    {
-        Some(total) if total <= MAX_IMAGE_WAVEFORM_PACKET_BYTES => total,
-        _ => return QL_ERROR_LIMIT_EXCEEDED,
-    };
-
-    unsafe { *out_required = total };
-    if total > out_cap {
-        return QL_ERROR_BUFFER_TOO_SMALL;
-    }
-    if out_buf.is_null() {
-        return QL_ERROR_INVALID_ARGUMENT;
-    }
-
-    let header = [
-        packet.width,
-        packet.height,
-        packet.original_width,
-        packet.original_height,
-        packet.decode_ms,
-        packet.resize_ms,
-        packet.convert_ms,
-        IMAGE_WAVEFORM_WIDTH,
-        IMAGE_WAVEFORM_HEIGHT,
-        IMAGE_WAVEFORM_DENSITY_BYTES as u32,
-    ];
-    for (index, value) in header.into_iter().enumerate() {
-        unsafe {
-            std::ptr::copy_nonoverlapping(value.to_le_bytes().as_ptr(), out_buf.add(index * 4), 4);
-        }
-    }
-    unsafe {
-        std::ptr::copy_nonoverlapping(
-            packet.bgra.as_ptr(),
-            out_buf.add(IMAGE_WAVEFORM_PACKET_HEADER_BYTES),
-            raster_bytes,
-        );
-        std::ptr::copy_nonoverlapping(
-            packet.density.as_ptr(),
-            out_buf.add(IMAGE_WAVEFORM_PACKET_HEADER_BYTES + raster_bytes),
-            packet.density.len(),
-        );
-    }
-    QL_OK
-}
-
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum HandleAnimationFormat {
     Gif,
@@ -1754,6 +1732,8 @@ struct AnimationHandleRequest {
     gif_only: bool,
 }
 
+/// # Safety
+/// The pointer, callback and borrowed-HANDLE requirements match `ql_preview_text_handle`.
 #[allow(clippy::too_many_arguments)]
 unsafe fn decode_animation_frames_handle_v2(
     source_handle: isize,
@@ -1771,6 +1751,7 @@ unsafe fn decode_animation_frames_handle_v2(
     if out_required.is_null() {
         return QL_ERROR_INVALID_ARGUMENT;
     }
+    // SAFETY: The caller supplies an aligned writable scalar, checked non-null above.
     unsafe { *out_required = 0 };
     if out_buf.is_null() && out_cap != 0 {
         return QL_ERROR_INVALID_ARGUMENT;
@@ -1785,13 +1766,29 @@ unsafe fn decode_animation_frames_handle_v2(
         cancel_cb,
         gif_only,
     };
-    let (width, height, frames) = match unsafe { decode_animation_frames_handle(request) } {
-        Ok(decoded) => decoded,
-        Err(status) => return status,
-    };
-    unsafe { write_animation_frames_v2(width, height, &frames, out_buf, out_cap, out_required) }
+    let (width, height, frames, truncated) =
+        // SAFETY: The caller keeps its HANDLE and immutable logical-name buffer live for this call.
+        match unsafe { decode_animation_frames_handle(request) } {
+            Ok(decoded) => decoded,
+            Err(status) => return status,
+        };
+    // SAFETY: The caller supplies disjoint output/scalar storage; frames are Rust-owned.
+    unsafe {
+        write_animation_frames_v2(
+            width,
+            height,
+            &frames,
+            truncated,
+            out_buf,
+            out_cap,
+            out_required,
+        )
+    }
 }
 
+/// # Safety
+/// The request's input pointer, callback and borrowed-HANDLE requirements match
+/// `reopen_handle_input_v2`; output storage is owned by Rust.
 unsafe fn decode_animation_frames_handle(
     request: AnimationHandleRequest,
 ) -> std::result::Result<DecodedAnimationBgra, i32> {
@@ -1799,6 +1796,7 @@ unsafe fn decode_animation_frames_handle(
         return Err(QL_ERROR_LIMIT_EXCEEDED);
     }
 
+    // SAFETY: The caller lends the HANDLE and logical-name storage; reopening creates an owned file.
     let (mut file, logical_name, _, _) = unsafe {
         reopen_handle_input_v2(
             request.source_handle,
@@ -1846,7 +1844,7 @@ unsafe fn decode_animation_frames_handle(
 /// Output layout matches `ql_decode_gif_frames_sized_cancelable`.
 ///
 /// # Safety
-/// The caller retains ownership of `source_handle` and must keep all pointers valid for this call.
+/// The pointer, callback and borrowed-HANDLE requirements match `ql_preview_text_handle`.
 #[no_mangle]
 pub unsafe extern "C" fn ql_decode_gif_frames_handle(
     source_handle: isize,
@@ -1860,6 +1858,7 @@ pub unsafe extern "C" fn ql_decode_gif_frames_handle(
     out_required: *mut usize,
     cancel_cb: Option<CancelCallback>,
 ) -> i32 {
+    // SAFETY: The unsafe export forwards its caller's live HANDLE and disjoint pointer ranges.
     ffi_boundary(|| unsafe {
         decode_animation_frames_handle_v2(
             source_handle,
@@ -1882,8 +1881,11 @@ pub unsafe extern "C" fn ql_decode_gif_frames_handle(
 /// managed buffer size.
 ///
 /// # Safety
-/// The caller retains ownership of `source_handle`; `output_cb` must return writable storage for
-/// exactly the requested byte count and keep it valid until this call returns.
+/// Input, scalar, cancellation and borrowed-HANDLE requirements match `ql_preview_text_handle`.
+/// `output_cb` must remain callable and not unwind. Any non-null result must be exclusively
+/// writable for the requested initialized byte count in one live allocation until this call returns,
+/// disjoint from the logical name, scalar and Rust-owned frame storage. The callback must not
+/// invalidate or modify those ranges. A null result is an error and is never dereferenced.
 #[no_mangle]
 pub unsafe extern "C" fn ql_decode_gif_frames_handle_direct(
     source_handle: isize,
@@ -1896,6 +1898,8 @@ pub unsafe extern "C" fn ql_decode_gif_frames_handle_direct(
     output_cb: Option<AnimationOutputCallback>,
     cancel_cb: Option<CancelCallback>,
 ) -> i32 {
+    // SAFETY: The caller supplies live input/scalar storage and a callback returning exclusive
+    // output for the requested size until return; frame storage is separately Rust-owned.
     ffi_boundary(|| unsafe {
         if out_required.is_null() {
             return QL_ERROR_INVALID_ARGUMENT;
@@ -1911,14 +1915,22 @@ pub unsafe extern "C" fn ql_decode_gif_frames_handle_direct(
             cancel_cb,
             gif_only: true,
         };
-        let (width, height, frames) = match decode_animation_frames_handle(request) {
+        let (width, height, frames, truncated) = match decode_animation_frames_handle(request) {
             Ok(decoded) => decoded,
             Err(status) => return status,
         };
         if cancel_requested(cancel_cb) {
             return QL_ERROR_CANCELLED;
         }
-        write_animation_frames_direct(width, height, &frames, out_required, output_cb, cancel_cb)
+        write_animation_frames_direct(
+            width,
+            height,
+            &frames,
+            truncated,
+            out_required,
+            output_cb,
+            cancel_cb,
+        )
     })
 }
 
@@ -1926,7 +1938,7 @@ pub unsafe extern "C" fn ql_decode_gif_frames_handle_direct(
 /// Output layout matches the existing path-based animation packet exports.
 ///
 /// # Safety
-/// The caller retains ownership of `source_handle` and must keep all pointers valid for this call.
+/// The pointer, callback and borrowed-HANDLE requirements match `ql_preview_text_handle`.
 #[no_mangle]
 pub unsafe extern "C" fn ql_decode_animation_frames_handle(
     source_handle: isize,
@@ -1940,6 +1952,7 @@ pub unsafe extern "C" fn ql_decode_animation_frames_handle(
     out_required: *mut usize,
     cancel_cb: Option<CancelCallback>,
 ) -> i32 {
+    // SAFETY: The unsafe export forwards its caller's live HANDLE and disjoint pointer ranges.
     ffi_boundary(|| unsafe {
         decode_animation_frames_handle_v2(
             source_handle,
@@ -2044,7 +2057,8 @@ pub unsafe extern "C" fn ql_decode_gif_frames_sized(
     out: *mut u8,
     out_cap: usize,
 ) -> i32 {
-    ffi_boundary(|| {
+    // SAFETY: The unsafe export forwards its caller's input/output buffers unchanged.
+    ffi_boundary(|| unsafe {
         ql_decode_gif_frames_sized_cancelable(
             path_utf8,
             path_len,
@@ -2069,14 +2083,15 @@ pub unsafe extern "C" fn ql_decode_gif_frames_sized_cancelable(
     cancel_cb: Option<CancelCallback>,
 ) -> i32 {
     ffi_boundary(|| {
-        let path = match utf8_arg(path_utf8, path_len, MAX_FFI_STRING_BYTES) {
+        // SAFETY: The export's caller keeps the input readable and immutable during this call.
+        let path = match unsafe { utf8_arg(path_utf8, path_len, MAX_FFI_STRING_BYTES) } {
             Some(s) => s,
             None => return -1,
         };
         if cancel_requested(cancel_cb) {
             return -3;
         }
-        let (width, height, frames) =
+        let (width, height, frames, truncated) =
             match decode_gif_frames_bgra(path, target_width, target_height, cancel_cb) {
                 Some(decoded) => decoded,
                 None => return if cancel_requested(cancel_cb) { -3 } else { -2 },
@@ -2084,15 +2099,22 @@ pub unsafe extern "C" fn ql_decode_gif_frames_sized_cancelable(
         if cancel_requested(cancel_cb) {
             return -3;
         }
-        write_animation_frames(width, height, frames, out, out_cap)
+        // SAFETY: The export's output contract supplies exclusive writable storage when sufficient.
+        unsafe { write_animation_frames(width, height, frames, truncated, out, out_cap) }
     })
 }
 
 /// Path compatibility form of the exact-size, single-decode GIF handoff.
 ///
 /// # Safety
-/// `output_cb` must return writable storage for exactly the requested byte count and keep it valid
-/// until this call returns.
+/// `path_utf8` must remain readable and immutable for `path_len` bytes in one live allocation.
+/// Non-null `out_required` must be aligned and exclusively writable for one `usize`, disjoint
+/// from the path. Null inputs are allowed only on paths that reject them before access.
+/// Both callbacks must remain callable for this call and must not unwind. A non-null output
+/// callback result must contain initialized bytes and be exclusively writable for the requested
+/// byte count in one live
+/// allocation until return, disjoint from the path, scalar and Rust-owned frame storage.
+/// Callbacks must not invalidate or modify those ranges. A null result is never dereferenced.
 #[no_mangle]
 pub unsafe extern "C" fn ql_decode_gif_frames_sized_direct(
     path_utf8: *const u8,
@@ -2103,6 +2125,8 @@ pub unsafe extern "C" fn ql_decode_gif_frames_sized_direct(
     output_cb: Option<AnimationOutputCallback>,
     cancel_cb: Option<CancelCallback>,
 ) -> i32 {
+    // SAFETY: The caller supplies readable input, aligned writable scalar and an output callback
+    // providing exclusive storage that remains live until return; no input borrow aliases output.
     ffi_boundary(|| unsafe {
         if out_required.is_null() {
             return QL_ERROR_INVALID_ARGUMENT;
@@ -2115,7 +2139,7 @@ pub unsafe extern "C" fn ql_decode_gif_frames_sized_direct(
         if cancel_requested(cancel_cb) {
             return QL_ERROR_CANCELLED;
         }
-        let (width, height, frames) =
+        let (width, height, frames, truncated) =
             match decode_gif_frames_bgra(path, target_width, target_height, cancel_cb) {
                 Some(decoded) if !decoded.2.is_empty() => decoded,
                 _ if cancel_requested(cancel_cb) => return QL_ERROR_CANCELLED,
@@ -2124,7 +2148,15 @@ pub unsafe extern "C" fn ql_decode_gif_frames_sized_direct(
         if cancel_requested(cancel_cb) {
             return QL_ERROR_CANCELLED;
         }
-        write_animation_frames_direct(width, height, &frames, out_required, output_cb, cancel_cb)
+        write_animation_frames_direct(
+            width,
+            height,
+            &frames,
+            truncated,
+            out_required,
+            output_cb,
+            cancel_cb,
+        )
     })
 }
 
@@ -2138,7 +2170,8 @@ pub unsafe extern "C" fn ql_decode_webp_frames_sized(
     out: *mut u8,
     out_cap: usize,
 ) -> i32 {
-    ffi_boundary(|| {
+    // SAFETY: The unsafe export forwards its caller's input/output buffers unchanged.
+    ffi_boundary(|| unsafe {
         ql_decode_webp_frames_sized_cancelable(
             path_utf8,
             path_len,
@@ -2163,14 +2196,15 @@ pub unsafe extern "C" fn ql_decode_webp_frames_sized_cancelable(
     cancel_cb: Option<CancelCallback>,
 ) -> i32 {
     ffi_boundary(|| {
-        let path = match utf8_arg(path_utf8, path_len, MAX_FFI_STRING_BYTES) {
+        // SAFETY: The export's caller keeps the input readable and immutable during this call.
+        let path = match unsafe { utf8_arg(path_utf8, path_len, MAX_FFI_STRING_BYTES) } {
             Some(s) => s,
             None => return -1,
         };
         if cancel_requested(cancel_cb) {
             return -3;
         }
-        let (width, height, frames) =
+        let (width, height, frames, truncated) =
             match decode_webp_frames_bgra(path, target_width, target_height, cancel_cb) {
                 Some(decoded) => decoded,
                 None => return if cancel_requested(cancel_cb) { -3 } else { -2 },
@@ -2178,7 +2212,8 @@ pub unsafe extern "C" fn ql_decode_webp_frames_sized_cancelable(
         if cancel_requested(cancel_cb) {
             return -3;
         }
-        write_animation_frames(width, height, frames, out, out_cap)
+        // SAFETY: The export's output contract supplies exclusive writable storage when sufficient.
+        unsafe { write_animation_frames(width, height, frames, truncated, out, out_cap) }
     })
 }
 
@@ -2194,19 +2229,21 @@ pub unsafe extern "C" fn ql_decode_png_frames_sized_cancelable(
     cancel_cb: Option<CancelCallback>,
 ) -> i32 {
     ffi_boundary(|| {
-        let path = match utf8_arg(path_utf8, path_len, MAX_FFI_STRING_BYTES) {
+        // SAFETY: The export's caller keeps the input readable and immutable during this call.
+        let path = match unsafe { utf8_arg(path_utf8, path_len, MAX_FFI_STRING_BYTES) } {
             Some(s) => s,
             None => return -1,
         };
         if cancel_requested(cancel_cb) {
             return -3;
         }
-        let (width, height, frames) =
+        let (width, height, frames, truncated) =
             match decode_png_frames_bgra(path, target_width, target_height, cancel_cb) {
                 Some(decoded) => decoded,
                 None => return if cancel_requested(cancel_cb) { -3 } else { -2 },
             };
-        write_animation_frames(width, height, frames, out, out_cap)
+        // SAFETY: The export's output contract supplies exclusive writable storage when sufficient.
+        unsafe { write_animation_frames(width, height, frames, truncated, out, out_cap) }
     })
 }
 
@@ -2290,17 +2327,48 @@ fn native_image_target_dimensions(
     } else {
         MAX_IMAGE_RASTER_DIMENSION
     };
-    let target_width = target_width.clamp(1, MAX_IMAGE_RASTER_DIMENSION);
-    let target_height = target_height.clamp(1, MAX_IMAGE_RASTER_DIMENSION);
-    let scale = if width > target_width || height > target_height {
-        (target_width as f64 / width as f64).min(target_height as f64 / height as f64)
-    } else {
-        1.0
-    };
+    let (_, width, height) =
+        raster_scale_within_budget(width as f64, height as f64, target_width, target_height);
+    (width, height)
+}
+
+/// Fit a source into the target box without enlarging it, then shrink further if needed to stay
+/// within the static raster pixel budget. Returns the scale and the output dimensions.
+fn raster_scale_within_budget(
+    width: f64,
+    height: f64,
+    target_width: u32,
+    target_height: u32,
+) -> (f64, u32, u32) {
+    let target_width = target_width.clamp(1, MAX_IMAGE_RASTER_EDGE);
+    let target_height = target_height.clamp(1, MAX_IMAGE_RASTER_EDGE);
+    let mut scale = (target_width as f64 / width)
+        .min(target_height as f64 / height)
+        .min(1.0);
+    let pixels = width * height * scale * scale;
+    if pixels > MAX_IMAGE_RASTER_PIXELS as f64 {
+        scale *= (MAX_IMAGE_RASTER_PIXELS as f64 / pixels).sqrt();
+    }
+    let rounded = (
+        ((width * scale).round() as u32).max(1),
+        ((height * scale).round() as u32).max(1),
+    );
+    if raster_dimensions_within_budget(rounded.0, rounded.1) {
+        return (scale, rounded.0, rounded.1);
+    }
+    // Rounding up both edges can cross the budget; flooring keeps the product inside it.
     (
-        ((width as f64 * scale).round() as u32).max(1),
-        ((height as f64 * scale).round() as u32).max(1),
+        scale,
+        ((width * scale).floor() as u32).max(1),
+        ((height * scale).floor() as u32).max(1),
     )
+}
+
+/// Static rasters may have one long edge, but never exceed the square pixel budget.
+fn raster_dimensions_within_budget(width: u32, height: u32) -> bool {
+    (1..=MAX_IMAGE_RASTER_EDGE).contains(&width)
+        && (1..=MAX_IMAGE_RASTER_EDGE).contains(&height)
+        && u64::from(width) * u64::from(height) <= MAX_IMAGE_RASTER_PIXELS
 }
 
 #[derive(Clone, Copy)]
@@ -2677,7 +2745,15 @@ fn decode_gif_frames_bgra_reader<R: Read>(
     if cancel_requested(cancel_cb) {
         return None;
     }
-    Some((width, height, decoded))
+    let truncated = if decoded.len() >= max_frames {
+        reader.next_frame_info().ok()?.is_some()
+    } else {
+        false
+    };
+    if cancel_requested(cancel_cb) {
+        return None;
+    }
+    Some((width, height, decoded, truncated))
 }
 
 const MAX_SVG_INPUT_BYTES: u64 = 16 * 1024 * 1024;
@@ -2759,16 +2835,7 @@ fn decode_svg_bgra_bytes_timed_internal(
     if !svg_markup_budget_ok(data, cancel_cb) {
         return None;
     }
-    let mut options = resvg::usvg::Options::default();
-    options.image_href_resolver.resolve_data = Box::new(|_, _, _| None);
-    options.image_href_resolver.resolve_string = Box::new(|_, _| None);
-    options.fontdb = SVG_FONT_DATABASE
-        .get_or_init(|| {
-            let mut database = resvg::usvg::fontdb::Database::new();
-            database.load_system_fonts();
-            Arc::new(database)
-        })
-        .clone();
+    let options = svg_options(&SVG_FONT_DATABASE, cancel_cb);
     let tree = resvg::usvg::Tree::from_data(data, &options).ok()?;
     let original = tree.size();
     let original_width = original.width().ceil() as u32;
@@ -2788,13 +2855,12 @@ fn decode_svg_bgra_bytes_timed_internal(
     } else {
         MAX_IMAGE_RASTER_DIMENSION
     };
-    let target_width = target_width.clamp(1, MAX_IMAGE_RASTER_DIMENSION);
-    let target_height = target_height.clamp(1, MAX_IMAGE_RASTER_DIMENSION);
-    let scale = (target_width as f64 / original.width() as f64)
-        .min(target_height as f64 / original.height() as f64)
-        .min(1.0);
-    let width = ((original.width() as f64 * scale).round() as u32).max(1);
-    let height = ((original.height() as f64 * scale).round() as u32).max(1);
+    let (scale, width, height) = raster_scale_within_budget(
+        original.width() as f64,
+        original.height() as f64,
+        target_width,
+        target_height,
+    );
 
     let resize_start = Instant::now();
     let mut pixmap = resvg::tiny_skia::Pixmap::new(width, height)?;
@@ -2839,6 +2905,33 @@ fn decode_svg_bgra_bytes_timed_internal(
     ))
 }
 
+fn svg_options(
+    font_cache: &OnceLock<Arc<resvg::usvg::fontdb::Database>>,
+    cancel_cb: Option<CancelCallback>,
+) -> resvg::usvg::Options<'_> {
+    let mut options = resvg::usvg::Options::default();
+    options.image_href_resolver.resolve_data = Box::new(|_, _, _| None);
+    options.image_href_resolver.resolve_string = Box::new(|_, _| None);
+    let select_font = resvg::usvg::FontResolver::default_font_selector();
+    options.font_resolver.select_font = Box::new(move |font, database| {
+        if cancel_requested(cancel_cb) {
+            return None;
+        }
+        // The parser invokes this only for text, so geometry-only previews need no font I/O.
+        if database.is_empty() {
+            *database = font_cache
+                .get_or_init(|| {
+                    let mut database = resvg::usvg::fontdb::Database::new();
+                    database.load_system_fonts();
+                    Arc::new(database)
+                })
+                .clone();
+        }
+        select_font(font, database)
+    });
+    options
+}
+
 fn svg_markup_budget_ok(data: &[u8], cancel_cb: Option<CancelCallback>) -> bool {
     let mut tokens = 0usize;
     for (index, byte) in data.iter().enumerate() {
@@ -2875,7 +2968,7 @@ fn decode_webp_frames_bgra(
     }
     let (width, height, _, _, _, _, _, bgra) =
         decode_image_bgra(path, target_width, target_height, cancel_cb)?;
-    Some((width, height, vec![(100, bgra)]))
+    Some((width, height, vec![(100, bgra)], false))
 }
 
 fn decode_webp_frames_bgra_reader<R: Read + Seek>(
@@ -2938,10 +3031,15 @@ fn decode_png_frames_bgra_reader<R: Read + Seek>(
     )
 }
 
-fn write_animation_frames(
+/// # Safety
+/// A sufficient, non-null output must contain initialized bytes in one live allocation,
+/// be exclusively writable for `out_cap` bytes
+/// and must not alias frame storage for the duration of this call.
+unsafe fn write_animation_frames(
     width: u32,
     height: u32,
     frames: Vec<AnimationFrameBgra>,
+    truncated: bool,
     out: *mut u8,
     out_cap: usize,
 ) -> i32 {
@@ -2956,56 +3054,76 @@ fn write_animation_frames(
         return -(total as i32);
     }
 
+    // SAFETY: The caller supplies exclusive writable storage; total is checked against capacity.
     unsafe {
         let output = std::slice::from_raw_parts_mut(out, total);
-        if write_animation_frames_packet(width, height, &frames, output).is_err() {
+        if write_animation_frames_packet(width, height, &frames, truncated, output).is_err() {
             return -2;
         }
     }
     total as i32
 }
 
+/// # Safety
+/// `out_required` must be non-null, aligned and exclusively writable for one `usize`.
+/// A sufficient non-null `out` must be exclusively writable for `out_cap` initialized bytes in
+/// one live allocation. Output ranges must be disjoint from each other and every
+/// frame allocation, and remain valid for this call.
 unsafe fn write_animation_frames_v2(
     width: u32,
     height: u32,
     frames: &[(u32, Vec<u8>)],
+    truncated: bool,
     out: *mut u8,
     out_cap: usize,
     out_required: *mut usize,
 ) -> i32 {
+    // SAFETY: The caller supplies an aligned, exclusively writable scalar.
     unsafe { *out_required = 0 };
     let total = match animation_frames_packet_length(width, height, frames) {
         Ok(total) => total,
         Err(AnimationPacketError::Internal) => return QL_ERROR_INTERNAL,
         Err(AnimationPacketError::LimitExceeded) => return QL_ERROR_LIMIT_EXCEEDED,
     };
+    // SAFETY: The same caller-owned scalar remains exclusively writable.
     unsafe { *out_required = total };
     if out.is_null() || out_cap < total {
         return QL_ERROR_BUFFER_TOO_SMALL;
     }
 
+    // SAFETY: The caller guarantees exclusive output, disjoint from frames/scalar; total fits.
     let output = unsafe { std::slice::from_raw_parts_mut(out, total) };
-    match write_animation_frames_packet(width, height, frames, output) {
+    match write_animation_frames_packet(width, height, frames, truncated, output) {
         Ok(()) => QL_OK,
         Err(AnimationPacketError::Internal) => QL_ERROR_INTERNAL,
         Err(AnimationPacketError::LimitExceeded) => QL_ERROR_LIMIT_EXCEEDED,
     }
 }
 
+/// # Safety
+/// `out_required` must be non-null, aligned and exclusively writable for one `usize`,
+/// disjoint from every frame allocation. Callbacks must remain callable and not unwind.
+/// A non-null output callback result must contain initialized bytes and be exclusively writable
+/// for the requested length
+/// in one live allocation until return, disjoint from the scalar and all frame allocations.
+/// Callbacks must not invalidate or modify those ranges.
 unsafe fn write_animation_frames_direct(
     width: u32,
     height: u32,
     frames: &[(u32, Vec<u8>)],
+    truncated: bool,
     out_required: *mut usize,
     output_cb: Option<AnimationOutputCallback>,
     cancel_cb: Option<CancelCallback>,
 ) -> i32 {
+    // SAFETY: The caller supplies an aligned, exclusively writable scalar.
     unsafe { *out_required = 0 };
     let total = match animation_frames_packet_length(width, height, frames) {
         Ok(total) => total,
         Err(AnimationPacketError::Internal) => return QL_ERROR_INTERNAL,
         Err(AnimationPacketError::LimitExceeded) => return QL_ERROR_LIMIT_EXCEEDED,
     };
+    // SAFETY: The same caller-owned scalar remains exclusively writable.
     unsafe { *out_required = total };
     let Some(output_cb) = output_cb else {
         return QL_ERROR_INVALID_ARGUMENT;
@@ -3014,11 +3132,19 @@ unsafe fn write_animation_frames_direct(
     if output_ptr.is_null() {
         return QL_ERROR_INTERNAL;
     }
+    // SAFETY: The output callback guarantees exclusive storage for total bytes until return,
+    // disjoint from frame data and out_required. The null result was rejected above.
     let output = unsafe { std::slice::from_raw_parts_mut(output_ptr, total) };
     if cancel_requested(cancel_cb) {
         return QL_ERROR_CANCELLED;
     }
-    output[0..4].copy_from_slice(&(frames.len() as u32).to_le_bytes());
+    let frame_count = (frames.len() as u32 & ANIMATION_PACKET_FRAME_COUNT_MASK)
+        | if truncated {
+            ANIMATION_PACKET_TRUNCATED_FLAG
+        } else {
+            0
+        };
+    output[0..4].copy_from_slice(&frame_count.to_le_bytes());
     output[4..8].copy_from_slice(&width.to_le_bytes());
     output[8..12].copy_from_slice(&height.to_le_bytes());
     let mut offset = 12;
@@ -3081,6 +3207,7 @@ fn write_animation_frames_packet(
     width: u32,
     height: u32,
     frames: &[(u32, Vec<u8>)],
+    truncated: bool,
     output: &mut [u8],
 ) -> std::result::Result<(), AnimationPacketError> {
     let total = animation_frames_packet_length(width, height, frames)?;
@@ -3088,7 +3215,13 @@ fn write_animation_frames_packet(
         return Err(AnimationPacketError::Internal);
     }
 
-    output[0..4].copy_from_slice(&(frames.len() as u32).to_le_bytes());
+    let frame_count = (frames.len() as u32 & ANIMATION_PACKET_FRAME_COUNT_MASK)
+        | if truncated {
+            ANIMATION_PACKET_TRUNCATED_FLAG
+        } else {
+            0
+        };
+    output[0..4].copy_from_slice(&frame_count.to_le_bytes());
     output[4..8].copy_from_slice(&width.to_le_bytes());
     output[8..12].copy_from_slice(&height.to_le_bytes());
     let mut offset = 12;
@@ -3150,7 +3283,8 @@ fn decode_animation_frames_bgra(
     let max_frames = MAX_ANIMATED_FRAMES.min(max_frames_by_bytes);
 
     let mut decoded = Vec::new();
-    for frame in std::iter::once(Ok(first)).chain(frames).take(max_frames) {
+    let mut iterator = std::iter::once(Ok(first)).chain(frames);
+    for frame in iterator.by_ref().take(max_frames) {
         let frame = frame.ok()?;
         if cancel_requested(cancel_cb) {
             return None;
@@ -3187,7 +3321,21 @@ fn decode_animation_frames_bgra(
     if cancel_requested(cancel_cb) {
         return None;
     }
-    Some((width, height, decoded))
+    let truncated = if decoded.len() >= max_frames {
+        match iterator.next() {
+            Some(frame) => {
+                frame.ok()?;
+                true
+            }
+            None => false,
+        }
+    } else {
+        false
+    };
+    if cancel_requested(cancel_cb) {
+        return None;
+    }
+    Some((width, height, decoded, truncated))
 }
 
 #[derive(Default)]
@@ -3486,46 +3634,176 @@ mod tests {
     }
 
     #[test]
-    fn esc_close_spares_text_input_focus_in_either_owner() {
+    fn selection_worker_drops_requests_canceled_by_close_but_keeps_open_after_show() {
+        assert!(accepts_selection_request(4, 4, "OPEN", false));
+        assert!(accepts_selection_request(4, 4, "OPEN", true));
+        assert!(!accepts_selection_request(3, 4, "OPEN", false));
+        assert!(accepts_selection_request(4, 4, "SWITCH", true));
+        assert!(!accepts_selection_request(4, 4, "SWITCH", false));
+    }
+
+    #[test]
+    #[ignore = "requires an interactive Windows Explorer desktop"]
+    fn desktop_selection_can_query_the_real_shell_view() -> Result<()> {
+        let apartment = win32::com::StaApartment::initialize()?;
+        let _cache_scope = ShellWindowsCacheScope {
+            _apartment: &apartment,
+        };
+        // SAFETY: Both calls only inspect the borrowed HWND of the active desktop shell.
+        let desktop = unsafe { GetShellWindow() };
+        assert!(matches!(
+            // SAFETY: The HWND is read synchronously and is not retained.
+            unsafe { shell_view_kind(desktop) },
+            Some(ShellViewKind::Desktop)
+        ));
+        // SAFETY: COM interfaces are acquired and used on the initialized STA.
+        let _selection = unsafe { get_shell_selection(desktop) }?;
+        Ok(())
+    }
+
+    #[test]
+    fn shell_neighbor_filter_parses_bounded_extensions() {
+        assert_eq!(parse_extension_filter(""), Some(Vec::new()));
+        assert_eq!(
+            parse_extension_filter(".PNG;.jpg;"),
+            Some(vec![".png".to_owned(), ".jpg".to_owned()])
+        );
+        for invalid in ["png", ".", ".p/g", ".averyveryverylongext", ".png;..\\x"] {
+            assert_eq!(parse_extension_filter(invalid), None, "{invalid}");
+        }
+    }
+
+    #[test]
+    fn shell_neighbor_filter_matches_extensions_and_skips_folders() {
+        let images = [".png".to_owned(), ".jpg".to_owned()];
+        assert!(neighbor_matches_filter(r"C:\missing\a.PNG", &images));
+        assert!(!neighbor_matches_filter(r"C:\missing\a.txt", &images));
+        assert!(!neighbor_matches_filter(r"C:\missing\noext", &images));
+        assert!(neighbor_matches_filter(r"C:\missing\folder", &[]));
+        let dir = std::env::temp_dir().join(format!("ql-neighbor-{}.png", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(!neighbor_matches_filter(dir.to_str().unwrap(), &images));
+        std::fs::remove_dir(&dir).unwrap();
+    }
+
+    #[test]
+    fn shell_neighbor_indices_wrap_once_in_both_directions() {
+        assert_eq!(neighbor_indices(1, 1, 4).collect::<Vec<_>>(), [2, 3, 0]);
+        assert_eq!(neighbor_indices(1, -1, 4).collect::<Vec<_>>(), [0, 3, 2]);
+        assert_eq!(neighbor_indices(0, 1, 1).count(), 0);
+        assert_eq!(neighbor_indices(0, 1, 0).count(), 0);
+    }
+
+    #[test]
+    fn shell_neighbor_rejects_unusable_requests_without_waiting() {
+        let path = br"C:\a.png";
+        let mut out = [0u8; 64];
+        // SAFETY: Inputs and output are live local buffers with matching lengths.
+        let mut call = |frame, delta, filter: &[u8]| unsafe {
+            ql_shell_neighbor(
+                frame,
+                2,
+                3,
+                path.as_ptr(),
+                path.len(),
+                delta,
+                filter.as_ptr(),
+                filter.len(),
+                out.as_mut_ptr(),
+                out.len(),
+            )
+        };
+        let started = Instant::now();
+        assert!(call(0, 1, b"") < 0);
+        assert!(call(1, 0, b"") < 0);
+        // A hidden preview never touches the Shell, whatever the filter.
+        assert!(call(1, 1, b".png") < 0);
+        assert!(started.elapsed() < SHELL_NEIGHBOR_TIMEOUT);
+    }
+
+    #[test]
+    #[ignore = "requires open Explorer windows"]
+    fn explorer_item_indexes_follow_view_order() -> Result<()> {
+        let apartment = win32::com::StaApartment::initialize()?;
+        let _cache_scope = ShellWindowsCacheScope {
+            _apartment: &apartment,
+        };
+        // SAFETY: Probe-only COM calls on the initialized STA.
+        unsafe {
+            let shell_windows = cached_shell_windows()?;
+            for i in 0..shell_windows.Count()? {
+                let Ok(disp) = shell_windows.Item(&VARIANT::from(i)) else {
+                    continue;
+                };
+                let Ok(provider) = disp.cast::<IServiceProvider>() else {
+                    continue;
+                };
+                let Ok(view) = query_shell_view(&provider) else {
+                    continue;
+                };
+                let folder_view: IFolderView = view.cast()?;
+                let folder: IShellFolder = folder_view.GetFolder()?;
+                let n = folder_view.ItemCount(SVGIO_ALLVIEW)?;
+                let ordered: IShellItemArray =
+                    folder_view.Items(_SVGIO(SVGIO_ALLVIEW.0 | SVGIO_FLAG_VIEWORDER.0))?;
+                // find_shell_neighbor walks Item(index); it must match the visible order.
+                for idx in 0..n.min(300) {
+                    let pidl = PidlGuard(folder_view.Item(idx)?);
+                    let by_index: IShellItem = SHCreateItemWithParent(None, &folder, pidl.0)?;
+                    let a = PwstrGuard(by_index.GetDisplayName(SIGDN_PARENTRELATIVEPARSING)?);
+                    let b = PwstrGuard(
+                        ordered
+                            .GetItemAt(idx as u32)?
+                            .GetDisplayName(SIGDN_PARENTRELATIVEPARSING)?,
+                    );
+                    assert_eq!(
+                        a.0.to_string().ok(),
+                        b.0.to_string().ok(),
+                        "view {i} index {idx}"
+                    );
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn shell_child_resolution_rejects_same_name_in_another_folder() -> Result<()> {
+        let _apartment = win32::com::StaApartment::initialize()?;
+        let folder_path = env!("CARGO_MANIFEST_DIR");
+        let folder_name: Vec<u16> = folder_path.encode_utf16().chain([0]).collect();
+        // SAFETY: The folder path is NUL terminated and the Shell item stays on this STA.
+        let item: IShellItem = unsafe {
+            SHCreateItemFromParsingName(PCWSTR(folder_name.as_ptr()), None::<&IBindCtx>)
+        }?;
+        // SAFETY: The existing folder item and static handler ID stay alive for the binding.
+        let folder: IShellFolder =
+            unsafe { item.BindToHandler(None::<&IBindCtx>, &BHID_SFObject) }?;
+        let target = Path::new(folder_path).join("Cargo.toml");
+        let other = Path::new(folder_path).join("other").join("Cargo.toml");
+        // SAFETY: Both lookups use the same owned Shell folder and run on its originating STA.
+        unsafe {
+            assert!(resolve_shell_child(&folder, target.to_str().unwrap())?.is_some());
+            assert!(resolve_shell_child(&folder, other.to_str().unwrap())?.is_none());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn esc_close_is_owned_only_by_explorer_with_a_visible_preview() {
         // Shell owns focus over plain content: Esc closes.
         assert!(esc_close_should_fire(true, true, false));
         // Shell owns focus with an Explorer rename/search box focused: suppressed.
         assert!(!esc_close_should_fire(true, true, true));
-        // Preview owns focus over plain content: Esc closes.
-        assert!(esc_close_should_fire(false, true, false));
-        // Preview owns focus over its own search or filter box: suppressed so one physical Esc
-        // cannot dismiss both the control and the preview.
+        // WinUI (or another app) owns focus: native never emits a competing close, even when
+        // the XAML search box looks like plain content to the Win32 focus query.
+        assert!(!esc_close_should_fire(false, true, false));
         assert!(!esc_close_should_fire(false, true, true));
         // Neither owner: never fires.
         assert!(!esc_close_should_fire(false, false, false));
+        assert!(!esc_close_should_fire(false, false, true));
+        assert!(!esc_close_should_fire(true, false, false));
         assert!(!esc_close_should_fire(true, false, true));
-    }
-
-    #[test]
-    fn simple_preview_exports_honor_cancellation_before_file_access() {
-        let path = b"missing.file";
-        let mut output = [0u8; 16];
-        let calls = [
-            ql_preview_text_cancelable,
-            ql_preview_ebook_cancelable,
-            ql_preview_executable_cancelable,
-            ql_preview_torrent_cancelable,
-        ];
-
-        for call in calls {
-            assert_eq!(
-                unsafe {
-                    call(
-                        path.as_ptr(),
-                        path.len(),
-                        output.as_mut_ptr(),
-                        output.len(),
-                        Some(always_cancel),
-                    )
-                },
-                -3
-            );
-        }
     }
 
     #[test]
@@ -3534,6 +3812,7 @@ mod tests {
         let mut output = [0u8; 16];
 
         assert_eq!(
+            // SAFETY: Immutable path and exclusive output arrays stay live and disjoint until return.
             unsafe {
                 ql_decode_gif_frames_sized_cancelable(
                     path.as_ptr(),
@@ -3548,6 +3827,7 @@ mod tests {
             -3
         );
         assert_eq!(
+            // SAFETY: Immutable path and exclusive output arrays stay live and disjoint until return.
             unsafe {
                 ql_decode_webp_frames_sized_cancelable(
                     path.as_ptr(),
@@ -3564,230 +3844,14 @@ mod tests {
     }
 
     #[test]
-    fn database_preview_export_honors_cancellation_before_file_access() {
-        extern "C" fn cancelled() -> bool {
-            true
-        }
-        let path = b"Z:\\missing\\cancelled.db";
-        let mut out = vec![0u8; 1024];
-
-        let result = unsafe {
-            ql_preview_database_cancelable(
-                path.as_ptr(),
-                path.len(),
-                0,
-                0,
-                out.as_mut_ptr(),
-                out.len(),
-                Some(cancelled),
-            )
-        };
-
-        assert_eq!(result, 0);
-    }
-
-    #[test]
-    fn archive_entry_export_honors_cancellation_before_file_access() {
-        let archive = b"missing.zip";
-        let entry = b"entry.txt";
-        let mut output = [0u8; 16];
-
-        assert_eq!(
-            unsafe {
-                ql_extract_archive_entry_cancelable(
-                    archive.as_ptr(),
-                    archive.len(),
-                    entry.as_ptr(),
-                    entry.len(),
-                    output.as_mut_ptr(),
-                    output.len(),
-                    Some(always_cancel),
-                )
-            },
-            -3
-        );
-    }
-
-    #[test]
-    fn hero_exports_honor_cancellation_before_file_access() {
-        let path = b"missing.zip";
-        let mut output = [0u8; 16];
-        let calls = [
-            ql_extract_package_icon_cancelable,
-            ql_extract_office_image_cancelable,
-        ];
-
-        for call in calls {
-            assert_eq!(
-                unsafe {
-                    call(
-                        path.as_ptr(),
-                        path.len(),
-                        output.as_mut_ptr(),
-                        output.len(),
-                        Some(always_cancel),
-                    )
-                },
-                -3
-            );
-        }
-    }
-
-    #[test]
-    fn thumbnail_export_rejects_oversized_request_before_shell_dispatch() {
-        let path = b"missing.file";
-        let mut output = [0u8; 16];
-        assert_eq!(
-            unsafe {
-                ql_get_thumbnail_cancelable_with_flags(
-                    path.as_ptr(),
-                    path.len(),
-                    513,
-                    0,
-                    output.as_mut_ptr(),
-                    output.len(),
-                    None,
-                )
-            },
-            QL_ERROR_LIMIT_EXCEEDED
-        );
-    }
-
-    #[test]
     fn ffi_accepts_multibyte_windows_path_sized_strings() {
         let value = "界".repeat(12_000);
         assert!(value.len() > 32 * 1024);
         assert_eq!(
-            utf8_arg(value.as_ptr(), value.len(), MAX_FFI_STRING_BYTES),
+            // SAFETY: The fixture buffer is live, or these invalid arguments are rejected before access.
+            unsafe { utf8_arg(value.as_ptr(), value.len(), MAX_FFI_STRING_BYTES) },
             Some(value.as_str())
         );
-    }
-
-    #[test]
-    fn classify_accepts_known_and_sniffed_config_text() {
-        assert_eq!(
-            classify("app.config", ".config", b"<configuration>", false),
-            "text"
-        );
-        assert_eq!(
-            classify("mysql.cnf", ".cnf", b"[client]\r\nport=3306\r\n", false),
-            "text"
-        );
-        assert_eq!(
-            classify(
-                "vendor.custom",
-                ".custom",
-                b"feature.enabled=true\r\n",
-                false
-            ),
-            "text"
-        );
-        assert_eq!(classify("settings", "", b"root = true\r\n", false), "text");
-        assert_eq!(
-            classify("legacy.vendor", ".vendor", b"name=caf\xE9\r\n", false),
-            "text"
-        );
-    }
-
-    #[test]
-    fn classify_routes_svg_to_image_preview() {
-        assert_eq!(
-            classify("drawing.svg", ".svg", b"<svg xmlns=", false),
-            "image"
-        );
-    }
-
-    #[test]
-    fn classify_routes_sqlite_auxiliary_suffixes_to_database_preview() {
-        assert_eq!(classify("data.db-wal", ".db-wal", &[], false), "database");
-        assert_eq!(
-            classify("data.sqlite3-shm", ".sqlite3-shm", &[], false),
-            "database"
-        );
-    }
-
-    #[test]
-    fn classify_requires_rar_magic_instead_of_trusting_the_extension() {
-        assert_eq!(
-            classify("archive.rar", ".rar", rar_listing::RAR5_SIGNATURE, false),
-            "archive"
-        );
-        assert_eq!(
-            classify("legacy.bin", ".bin", rar_listing::RAR4_SIGNATURE, false),
-            "archive"
-        );
-        assert_eq!(
-            classify("renamed.rar", ".rar", &[0, 1, 2, 3, 4, 5, 6, 7], false),
-            "binary"
-        );
-        assert!(!preview::is_archive(
-            ".rar",
-            "archive",
-            b"Rar!\x1a\x07\x02\x00"
-        ));
-    }
-
-    #[test]
-    fn classify_accepts_known_text_file_names_with_empty_content() {
-        assert_eq!(classify("Dockerfile", "", b"", true), "text");
-        assert_eq!(classify("Makefile", "", b"", true), "text");
-        assert_eq!(classify(".editorconfig", "", b"", true), "text");
-        assert_eq!(classify(".gitignore", "", b"", true), "text");
-        assert_eq!(classify(".env", "", b"", true), "text");
-        assert_eq!(classify("settings.vendor", ".vendor", b"", true), "text");
-        assert_eq!(classify("settings", "", b"", true), "text");
-        assert_eq!(classify("empty.zip", ".zip", b"", true), "archive");
-    }
-
-    #[test]
-    fn classify_accepts_utf16_windows_config_text() {
-        let utf16_le = [0xFF, 0xFE, b'W', 0, b'i', 0, b'n', 0];
-        let utf16_be = [0xFE, 0xFF, 0, b'W', 0, b'i', 0, b'n'];
-        let utf16_localized = [0xFF, 0xFE, 0x4D, 0x50, 0x3D, 0, 0x3C, 0x50];
-        assert_eq!(classify("settings.reg", ".reg", &utf16_le, false), "text");
-        assert_eq!(
-            classify("settings.unknown", ".unknown", &utf16_be, false),
-            "text"
-        );
-        assert_eq!(
-            classify("settings.unknown", ".unknown", &utf16_localized, false),
-            "text"
-        );
-    }
-
-    #[test]
-    fn classify_does_not_treat_binary_prefixes_as_text() {
-        assert_eq!(
-            classify("file.unknown", ".unknown", &[0, 1, 2, 3, 4], false),
-            "binary"
-        );
-        assert_eq!(
-            classify("file.unknown", ".unknown", &[0xFF, 0xD9, 0x80], false),
-            "binary"
-        );
-        assert_eq!(
-            classify("file.bin", ".bin", b"d4:fake4:datae", false),
-            "binary"
-        );
-        assert_eq!(
-            classify("file.unknown", ".unknown", b"MZprintable header", false),
-            "executable"
-        );
-    }
-
-    #[test]
-    fn probe_cache_invalidates_when_file_changes_within_one_second() {
-        let path = temp_image_path("vendor");
-        fs::write(&path, b"enabled=true\r\n").expect("write text config");
-        let first = probe_json(path.to_str().unwrap()).expect("probe text config");
-        assert!(first.contains("\"kind\":\"text\""));
-
-        fs::write(&path, [0u8, 1, 2, 3, 4]).expect("replace with binary");
-        let second = probe_json(path.to_str().unwrap()).expect("probe replaced config");
-        let _ = fs::remove_file(path);
-
-        assert!(second.contains("\"kind\":\"binary\""));
-        assert!(second.contains("\"size\":5"));
     }
 
     #[test]
@@ -3795,6 +3859,63 @@ mod tests {
         assert!(!should_skip_native_image_decode(8_000, 6_000));
         assert!(should_skip_native_image_decode(8_001, 6_000));
         assert!(should_skip_native_image_decode(0, 6_000));
+    }
+
+    #[test]
+    fn static_raster_target_keeps_fit_boxes_and_lets_long_images_use_the_pixel_budget() {
+        // Window-sized boxes and the default box keep their previous fit-inside results.
+        assert_eq!(
+            native_image_target_dimensions(6000, 4000, 1074, 738),
+            (1074, 716)
+        );
+        assert_eq!(
+            native_image_target_dimensions(4000, 3000, 0, 0),
+            (2048, 1536)
+        );
+        assert_eq!(native_image_target_dimensions(800, 600, 0, 0), (800, 600));
+        // A tall screenshot fits a large box up to the long-edge cap.
+        assert_eq!(
+            native_image_target_dimensions(
+                1080,
+                20_000,
+                MAX_IMAGE_RASTER_EDGE,
+                MAX_IMAGE_RASTER_EDGE
+            ),
+            (442, 8192)
+        );
+        // Rounding both edges up would cross the pixel budget; the result is floored instead.
+        assert_eq!(
+            native_image_target_dimensions(
+                1080,
+                6000,
+                MAX_IMAGE_RASTER_EDGE,
+                MAX_IMAGE_RASTER_EDGE
+            ),
+            (868, 4827)
+        );
+        for (width, height) in [
+            (1, 100_000),
+            (100_000, 1),
+            (9000, 9000),
+            (2049, 2049),
+            (50_000, 3),
+        ] {
+            let (w, h) =
+                native_image_target_dimensions(width, height, MAX_IMAGE_RASTER_EDGE, u32::MAX);
+            assert!(
+                raster_dimensions_within_budget(w, h),
+                "{width}x{height} -> {w}x{h}"
+            );
+        }
+    }
+
+    #[test]
+    fn static_raster_dimensions_allow_one_long_edge_within_the_square_budget() {
+        assert!(raster_dimensions_within_budget(2048, 2048));
+        assert!(raster_dimensions_within_budget(512, 8192));
+        assert!(!raster_dimensions_within_budget(513, 8192));
+        assert!(!raster_dimensions_within_budget(1, 8193));
+        assert!(!raster_dimensions_within_budget(0, 1));
     }
 
     #[test]
@@ -3869,57 +3990,18 @@ mod tests {
     }
 
     #[test]
-    fn checked_raster_writer_writes_exact_packet_and_rejects_bad_layout() {
-        let bgra = [3u8, 2, 1, 255, 30, 20, 10, 128];
-        let mut packet = [0u8; 16];
-        let mut required = 0usize;
-
-        assert_eq!(
-            unsafe {
-                write_raster_packet_v2(
-                    2,
-                    1,
-                    &bgra,
-                    packet.as_mut_ptr(),
-                    packet.len(),
-                    &mut required,
-                )
-            },
-            QL_OK
-        );
-        assert_eq!(required, packet.len());
-        assert_eq!(&packet[..4], &2u32.to_le_bytes());
-        assert_eq!(&packet[4..8], &1u32.to_le_bytes());
-        assert_eq!(&packet[8..], &bgra);
-
-        required = usize::MAX;
-        assert_eq!(
-            unsafe {
-                write_raster_packet_v2(
-                    2,
-                    1,
-                    &bgra[..4],
-                    packet.as_mut_ptr(),
-                    packet.len(),
-                    &mut required,
-                )
-            },
-            QL_ERROR_INTERNAL
-        );
-        assert_eq!(required, 0);
-    }
-
-    #[test]
     fn animation_packet_distinguishes_internal_layout_from_output_limit() {
         let bad_frame = vec![(20, vec![0u8; 3])];
         let mut output = [0u8; 32];
         let mut required = usize::MAX;
         assert_eq!(
+            // SAFETY: Frame storage, aligned scalar and exclusive output array are live/disjoint.
             unsafe {
                 write_animation_frames_v2(
                     1,
                     1,
                     &bad_frame,
+                    false,
                     output.as_mut_ptr(),
                     output.len(),
                     &mut required,
@@ -3934,6 +4016,79 @@ mod tests {
             animation_frames_packet_length(u32::MAX, u32::MAX, &overflowing_dimensions,),
             Err(AnimationPacketError::LimitExceeded)
         );
+    }
+
+    #[test]
+    fn animation_packet_marks_truncation_without_changing_layout() {
+        let frames = vec![(20, vec![1, 2, 3, 4])];
+        let mut output = vec![0u8; 20];
+        write_animation_frames_packet(1, 1, &frames, true, &mut output)
+            .expect("write truncated packet");
+        let raw_count = u32::from_le_bytes(output[..4].try_into().unwrap());
+        assert_eq!(raw_count & ANIMATION_PACKET_FRAME_COUNT_MASK, 1);
+        assert_ne!(raw_count & ANIMATION_PACKET_TRUNCATED_FLAG, 0);
+        assert_eq!(output.len(), 12 + 4 + 4);
+    }
+
+    fn tiny_animation_frame() -> image::Frame {
+        image::Frame::new(image::RgbaImage::from_pixel(
+            1,
+            1,
+            image::Rgba([1, 2, 3, 255]),
+        ))
+    }
+
+    #[test]
+    fn animation_lookahead_distinguishes_complete_and_truncated_frame_limits() {
+        for count in [
+            MAX_ANIMATED_FRAMES - 1,
+            MAX_ANIMATED_FRAMES,
+            MAX_ANIMATED_FRAMES + 1,
+        ] {
+            let frames = (0..count).map(|_| Ok(tiny_animation_frame()));
+            let (_, _, decoded, truncated) =
+                decode_animation_frames_bgra(frames, 1, 1, None).expect("decode frames");
+            assert_eq!(decoded.len(), count.min(MAX_ANIMATED_FRAMES));
+            assert_eq!(truncated, count > MAX_ANIMATED_FRAMES);
+        }
+    }
+
+    #[test]
+    fn animation_lookahead_rejects_decoder_error_after_frame_limit() {
+        let frames = (0..MAX_ANIMATED_FRAMES).map(|_| Ok(tiny_animation_frame()));
+        let error = image::ImageError::IoError(std::io::Error::new(
+            std::io::ErrorKind::UnexpectedEof,
+            "injected lookahead failure",
+        ));
+        assert!(decode_animation_frames_bgra(
+            frames.chain(std::iter::once(Err(error))),
+            1,
+            1,
+            None,
+        )
+        .is_none());
+    }
+
+    #[test]
+    fn animation_lookahead_honors_cancellation_after_iterator_advances() {
+        static CANCELED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        extern "C" fn is_canceled() -> bool {
+            CANCELED.load(Ordering::SeqCst)
+        }
+
+        for has_extra_frame in [false, true] {
+            CANCELED.store(false, Ordering::SeqCst);
+            let mut count = 0;
+            let frames = std::iter::from_fn(|| {
+                count += 1;
+                if count > MAX_ANIMATED_FRAMES {
+                    CANCELED.store(true, Ordering::SeqCst);
+                    return has_extra_frame.then(|| Ok(tiny_animation_frame()));
+                }
+                Some(Ok(tiny_animation_frame()))
+            });
+            assert!(decode_animation_frames_bgra(frames, 1, 1, Some(is_canceled)).is_none());
+        }
     }
 
     #[test]
@@ -3964,6 +4119,20 @@ mod tests {
         assert_eq!(decoded.2, 4);
         assert_eq!(decoded.3, 4);
         assert_eq!(decoded.7.len(), 2 * 2 * 4);
+    }
+
+    #[test]
+    fn native_svg_loads_system_fonts_only_when_converting_text() {
+        let font_cache = OnceLock::new();
+        let options = super::svg_options(&font_cache, None);
+        let geometry = br#"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rect width="40" height="20" /></svg>"#;
+        let text = br#"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><text x="1" y="15">A</text></svg>"#;
+        let tree = resvg::usvg::Tree::from_data(geometry, &options).unwrap();
+        assert_eq!(tree.root().children().len(), 1);
+        assert!(font_cache.get().is_none());
+
+        let _tree = resvg::usvg::Tree::from_data(text, &options).unwrap();
+        assert!(font_cache.get().is_some());
     }
 
     #[test]
@@ -4310,6 +4479,8 @@ mod tests {
                 let length = source.metadata().expect("WebP metadata").len();
                 let mut required = 0usize;
                 assert_eq!(
+                    // SAFETY: The source/name stay live; null/zero output is a size query and
+                    // required is aligned exclusive scalar storage, separate from those inputs.
                     unsafe {
                         ql_decode_animation_frames_handle(
                             source.as_raw_handle() as isize,
@@ -4328,6 +4499,8 @@ mod tests {
                 );
                 let mut packet = vec![0u8; required];
                 assert_eq!(
+                    // SAFETY: The source/name stay live and packet/required provide disjoint writable
+                    // storage for the full synchronous decode; the export never adopts the source.
                     unsafe {
                         ql_decode_animation_frames_handle(
                             source.as_raw_handle() as isize,
@@ -4344,9 +4517,14 @@ mod tests {
                     },
                     QL_OK
                 );
+                let raw_frame_count = u32::from_le_bytes(packet[..4].try_into().unwrap());
                 assert_eq!(
-                    u32::from_le_bytes(packet[..4].try_into().unwrap()) as usize,
+                    (raw_frame_count & ANIMATION_PACKET_FRAME_COUNT_MASK) as usize,
                     frames.2.len()
+                );
+                assert_eq!(
+                    raw_frame_count & ANIMATION_PACKET_TRUNCATED_FLAG != 0,
+                    frames.3
                 );
                 assert_eq!(source.stream_position().unwrap(), position);
             }
@@ -4434,6 +4612,38 @@ mod tests {
     }
 
     #[test]
+    fn native_gif_frame_extraction_marks_frames_over_limit() {
+        for count in [
+            MAX_ANIMATED_FRAMES - 1,
+            MAX_ANIMATED_FRAMES,
+            MAX_ANIMATED_FRAMES + 1,
+        ] {
+            let mut bytes = Vec::new();
+            let mut encoder = gif::Encoder::new(&mut bytes, 1, 1, &[]).expect("gif encoder");
+            encoder
+                .set_repeat(gif::Repeat::Infinite)
+                .expect("set repeat");
+            for index in 0..count {
+                let mut pixel = [
+                    (index as u8).wrapping_mul(3),
+                    (index as u8).wrapping_mul(5),
+                    (index as u8).wrapping_mul(7),
+                    255,
+                ];
+                let mut frame = gif::Frame::from_rgba_speed(1, 1, &mut pixel, 10);
+                frame.delay = 2;
+                encoder.write_frame(&frame).expect("write gif frame");
+            }
+            drop(encoder);
+
+            let decoded = decode_gif_frames_bgra_reader(Cursor::new(bytes), 1, 1, None)
+                .expect("decode bounded gif");
+            assert_eq!(decoded.2.len(), count.min(MAX_ANIMATED_FRAMES));
+            assert_eq!(decoded.3, count > MAX_ANIMATED_FRAMES);
+        }
+    }
+
+    #[test]
     fn native_gif_frame_extraction_honors_background_disposal() {
         let path = write_disposal_gif(gif::DisposalMethod::Background);
 
@@ -4455,6 +4665,119 @@ mod tests {
 
         assert_eq!(decoded.2.len(), 3);
         assert_eq!(decoded.2[2].1, vec![0, 255, 0, 255, 0, 0, 255, 255]);
+    }
+
+    #[test]
+    fn image_decoders_cancel_during_actual_reads_and_allow_fresh_decode() {
+        static CANCELED: AtomicBool = AtomicBool::new(false);
+        extern "C" fn is_canceled() -> bool {
+            CANCELED.load(Ordering::SeqCst)
+        }
+
+        struct CancelOnRead<'a> {
+            input: Cursor<&'a [u8]>,
+            reads: &'a std::cell::Cell<usize>,
+            cancel_at: usize,
+        }
+        impl Read for CancelOnRead<'_> {
+            fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+                let length = buffer.len().min(8);
+                let count = self.input.read(&mut buffer[..length])?;
+                if count > 0 {
+                    let reads = self.reads.get() + 1;
+                    self.reads.set(reads);
+                    if reads == self.cancel_at {
+                        CANCELED.store(true, Ordering::SeqCst);
+                    }
+                }
+                Ok(count)
+            }
+        }
+        impl Seek for CancelOnRead<'_> {
+            fn seek(&mut self, position: SeekFrom) -> io::Result<u64> {
+                self.input.seek(position)
+            }
+        }
+
+        let mut corpus = Vec::new();
+        for animated in [false, true] {
+            let mut bytes = Vec::new();
+            {
+                let mut encoder = png::Encoder::new(&mut bytes, 1, 1);
+                encoder.set_color(png::ColorType::Rgba);
+                encoder.set_depth(png::BitDepth::Eight);
+                if animated {
+                    encoder.set_animated(2, 0).expect("enable APNG");
+                }
+                let mut writer = encoder.write_header().expect("PNG header");
+                writer
+                    .write_image_data(&[255, 0, 0, 255])
+                    .expect("PNG frame");
+                if animated {
+                    writer
+                        .write_image_data(&[0, 255, 0, 255])
+                        .expect("APNG frame");
+                }
+                writer.finish().expect("finish PNG");
+            }
+            corpus.push((if animated { "apng" } else { "png" }, bytes));
+        }
+        let mut gif = Vec::new();
+        {
+            let mut encoder = gif::Encoder::new(&mut gif, 1, 1, &[]).expect("GIF encoder");
+            for mut pixel in [[255, 0, 0, 255], [0, 255, 0, 255]] {
+                encoder
+                    .write_frame(&gif::Frame::from_rgba_speed(1, 1, &mut pixel, 10))
+                    .expect("GIF frame");
+            }
+        }
+        corpus.push(("gif", gif));
+        let webp = std::fs::read(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../testdata/image-corpus/external/webp-animated.webp"),
+        )
+        .expect("read animated WebP fixture");
+        corpus.push(("webp", webp));
+
+        for (format, bytes) in corpus {
+            for cancel_at in [1, 3] {
+                let reads = std::cell::Cell::new(0);
+                for cancel in [true, false] {
+                    CANCELED.store(false, Ordering::SeqCst);
+                    reads.set(0);
+                    let reader = CancelOnRead {
+                        input: Cursor::new(bytes.as_slice()),
+                        reads: &reads,
+                        cancel_at: if cancel { cancel_at } else { usize::MAX },
+                    };
+                    let decoded = match format {
+                        "png" => decode_image_bgra_reader(
+                            reader,
+                            "cancel.png",
+                            1,
+                            1,
+                            Some(is_canceled),
+                            Some(ImageFormat::Png),
+                        )
+                        .is_some(),
+                        "apng" => {
+                            decode_png_frames_bgra_reader(reader, 1, 1, Some(is_canceled)).is_some()
+                        }
+                        "gif" => {
+                            decode_gif_frames_bgra_reader(reader, 1, 1, Some(is_canceled)).is_some()
+                        }
+                        "webp" => decode_webp_frames_bgra_reader(reader, 1, 1, Some(is_canceled))
+                            .is_some(),
+                        _ => unreachable!(),
+                    };
+                    assert_eq!(decoded, !cancel, "{format}: cancel at read {cancel_at}");
+                    if cancel {
+                        assert_eq!(reads.get(), cancel_at, "no read after cancellation");
+                        assert!(CANCELED.load(Ordering::SeqCst));
+                    }
+                }
+            }
+        }
     }
 
     #[test]
@@ -4651,11 +4974,11 @@ mod tests {
             .expect("second frame");
         writer.finish().expect("finish APNG");
 
-        let (width, height, frames) =
+        let (width, height, frames, truncated) =
             decode_png_frames_bgra(path.to_str().unwrap(), 2, 1, None).expect("decode APNG");
         let _ = std::fs::remove_file(path);
 
-        assert_eq!((width, height, frames.len()), (2, 1, 2));
+        assert_eq!((width, height, frames.len(), truncated), (2, 1, 2, false));
         assert_eq!(frames[0].0, 100);
         assert_eq!(frames[1].0, 200);
         assert_eq!(&frames[0].1[..4], &[0, 0, 255, 255]);
@@ -4727,1413 +5050,6 @@ mod tests {
     }
 }
 
-// ── Shell thumbnail (fallback preview for any file type) ───────────────────────────────────────
-// Ask the Windows thumbnail cache (the same images Explorer shows) via IShellItemImageFactory, and
-// return them as top-down premultiplied-ish BGRA. Output layout: [w:u32 LE][h:u32 LE][BGRA bytes].
-
-/// Get a shell thumbnail for `path` at roughly `size` px. Returns total bytes written, or `-needed`.
-///
-/// # Safety
-///
-/// `path_utf8` must be readable for `path_len` bytes. When non-null, `out` must be writable
-/// for `out_cap` bytes. Both buffers must remain valid for the duration of the call.
-#[no_mangle]
-pub unsafe extern "C" fn ql_get_thumbnail(
-    path_utf8: *const u8,
-    path_len: usize,
-    size: i32,
-    out: *mut u8,
-    out_cap: usize,
-) -> i32 {
-    ffi_boundary(|| unsafe {
-        ql_get_thumbnail_cancelable_with_flags(path_utf8, path_len, size, 0, out, out_cap, None)
-    })
-}
-
-/// # Safety
-///
-/// `path_utf8` must be readable for `path_len` bytes. When non-null, `out` must be writable
-/// for `out_cap` bytes. Both buffers and `cancel_cb` must remain valid for the duration of the
-/// call.
-#[no_mangle]
-pub unsafe extern "C" fn ql_get_thumbnail_cancelable(
-    path_utf8: *const u8,
-    path_len: usize,
-    size: i32,
-    out: *mut u8,
-    out_cap: usize,
-    cancel_cb: Option<CancelCallback>,
-) -> i32 {
-    ffi_boundary(|| unsafe {
-        ql_get_thumbnail_cancelable_with_flags(
-            path_utf8, path_len, size, 0, out, out_cap, cancel_cb,
-        )
-    })
-}
-
-/// # Safety
-///
-/// `path_utf8` must be readable for `path_len` bytes. When non-null, `out` must be writable
-/// for `out_cap` bytes. Both buffers and `cancel_cb` must remain valid for the duration of the
-/// call.
-#[no_mangle]
-pub unsafe extern "C" fn ql_get_thumbnail_cancelable_with_flags(
-    path_utf8: *const u8,
-    path_len: usize,
-    size: i32,
-    flags: u32,
-    out: *mut u8,
-    out_cap: usize,
-    cancel_cb: Option<CancelCallback>,
-) -> i32 {
-    ffi_boundary(|| {
-        let path = match utf8_arg(path_utf8, path_len, MAX_FFI_STRING_BYTES) {
-            Some(s) => s.to_string(),
-            None => return -1,
-        };
-
-        let (width, height, bgra) =
-            match win32::shell_thumbnail::request(path, size, flags, cancel_cb) {
-                Ok(thumbnail) => thumbnail,
-                Err(win32::shell_thumbnail::ThumbnailError::InvalidFlags) => {
-                    return QL_ERROR_INVALID_ARGUMENT
-                }
-                Err(win32::shell_thumbnail::ThumbnailError::LimitExceeded) => {
-                    return QL_ERROR_LIMIT_EXCEEDED
-                }
-                Err(win32::shell_thumbnail::ThumbnailError::Cancelled) => {
-                    return QL_ERROR_CANCELLED
-                }
-                Err(win32::shell_thumbnail::ThumbnailError::Unavailable) => {
-                    return QL_ERROR_BUFFER_TOO_SMALL
-                }
-            };
-        write_raster_packet(width, height, &bgra, out, out_cap)
-    })
-}
-
-fn checked_raster_packet_length(width: u32, height: u32, bgra_len: usize) -> Option<usize> {
-    if width == 0 || height == 0 {
-        return None;
-    }
-    let expected_bgra_len = usize::try_from(width)
-        .ok()?
-        .checked_mul(usize::try_from(height).ok()?)?
-        .checked_mul(4)?;
-    if bgra_len != expected_bgra_len {
-        return None;
-    }
-    8usize.checked_add(expected_bgra_len)
-}
-
-fn write_checked_raster_packet(width: u32, height: u32, bgra: &[u8], output: &mut [u8]) -> bool {
-    let Some(total) = checked_raster_packet_length(width, height, bgra.len()) else {
-        return false;
-    };
-    if output.len() != total {
-        return false;
-    }
-    output[..4].copy_from_slice(&width.to_le_bytes());
-    output[4..8].copy_from_slice(&height.to_le_bytes());
-    output[8..].copy_from_slice(bgra);
-    true
-}
-
-fn write_raster_packet(width: u32, height: u32, bgra: &[u8], out: *mut u8, out_cap: usize) -> i32 {
-    let Some(total) = checked_raster_packet_length(width, height, bgra.len()) else {
-        return -2;
-    };
-    if total > i32::MAX as usize {
-        return -2;
-    }
-    if out.is_null() || out_cap < total {
-        return -(total as i32);
-    }
-    let output = unsafe { std::slice::from_raw_parts_mut(out, total) };
-    if !write_checked_raster_packet(width, height, bgra, output) {
-        return -2;
-    }
-    total as i32
-}
-
-/// # Safety
-/// `out_required` must be writable. When the output buffer is large enough, `out_buf` must be
-/// writable for `out_cap` bytes and must not overlap `bgra`.
-unsafe fn write_raster_packet_v2(
-    width: u32,
-    height: u32,
-    bgra: &[u8],
-    out_buf: *mut u8,
-    out_cap: usize,
-    out_required: *mut usize,
-) -> i32 {
-    unsafe { *out_required = 0 };
-    let Some(total) = checked_raster_packet_length(width, height, bgra.len()) else {
-        return QL_ERROR_INTERNAL;
-    };
-    unsafe { *out_required = total };
-    if out_cap < total {
-        return QL_ERROR_BUFFER_TOO_SMALL;
-    }
-    if out_buf.is_null() {
-        return QL_ERROR_INVALID_ARGUMENT;
-    }
-    let output = unsafe { std::slice::from_raw_parts_mut(out_buf, total) };
-    if !write_checked_raster_packet(width, height, bgra, output) {
-        return QL_ERROR_INTERNAL;
-    }
-    QL_OK
-}
-
-/// Extract the most likely app/package icon from ZIP-based packages (MSIX/AppX/APK/APKS/AAB).
-/// Output layout: [w:u32 LE][h:u32 LE][premultiplied BGRA bytes].
-#[doc = include_str!("ffi_pointer_safety.md")]
-#[no_mangle]
-pub unsafe extern "C" fn ql_extract_package_icon(
-    path_utf8: *const u8,
-    path_len: usize,
-    out: *mut u8,
-    out_cap: usize,
-) -> i32 {
-    ffi_boundary(|| {
-        let path = match utf8_arg(path_utf8, path_len, MAX_FFI_STRING_BYTES) {
-            Some(s) => s,
-            None => return -1,
-        };
-
-        let (w, h, bgra) = match preview::extract_package_icon_bgra(path, None) {
-            Some(x) => x,
-            None => return -2,
-        };
-        write_raster_packet(w, h, &bgra, out, out_cap)
-    })
-}
-
-#[doc = include_str!("ffi_pointer_safety.md")]
-#[no_mangle]
-pub unsafe extern "C" fn ql_extract_package_icon_cancelable(
-    path_utf8: *const u8,
-    path_len: usize,
-    out: *mut u8,
-    out_cap: usize,
-    cancel_cb: Option<CancelCallback>,
-) -> i32 {
-    ffi_boundary(|| {
-        if cancel_requested(cancel_cb) {
-            return -3;
-        }
-        let path = match utf8_arg(path_utf8, path_len, MAX_FFI_STRING_BYTES) {
-            Some(s) => s,
-            None => return -1,
-        };
-        let (w, h, bgra) = match preview::extract_package_icon_bgra(path, cancel_cb) {
-            Some(value) => value,
-            None => return if cancel_requested(cancel_cb) { -3 } else { -2 },
-        };
-        if cancel_requested(cancel_cb) {
-            return -3;
-        }
-        write_raster_packet(w, h, &bgra, out, out_cap)
-    })
-}
-
-/// Extract the first useful embedded image from an OOXML Office document.
-/// Output layout: [w:u32 LE][h:u32 LE][premultiplied BGRA bytes].
-#[doc = include_str!("ffi_pointer_safety.md")]
-#[no_mangle]
-pub unsafe extern "C" fn ql_extract_office_image(
-    path_utf8: *const u8,
-    path_len: usize,
-    out: *mut u8,
-    out_cap: usize,
-) -> i32 {
-    ffi_boundary(|| {
-        let path = match utf8_arg(path_utf8, path_len, MAX_FFI_STRING_BYTES) {
-            Some(s) => s,
-            None => return -1,
-        };
-
-        let (w, h, bgra) = match preview::extract_office_image_bgra(path, None) {
-            Some(x) => x,
-            None => return -2,
-        };
-        write_raster_packet(w, h, &bgra, out, out_cap)
-    })
-}
-
-#[doc = include_str!("ffi_pointer_safety.md")]
-#[no_mangle]
-pub unsafe extern "C" fn ql_extract_office_image_cancelable(
-    path_utf8: *const u8,
-    path_len: usize,
-    out: *mut u8,
-    out_cap: usize,
-    cancel_cb: Option<CancelCallback>,
-) -> i32 {
-    ffi_boundary(|| {
-        if cancel_requested(cancel_cb) {
-            return -3;
-        }
-        let path = match utf8_arg(path_utf8, path_len, MAX_FFI_STRING_BYTES) {
-            Some(s) => s,
-            None => return -1,
-        };
-        let (w, h, bgra) = match preview::extract_office_image_bgra(path, cancel_cb) {
-            Some(value) => value,
-            None => return if cancel_requested(cancel_cb) { -3 } else { -2 },
-        };
-        if cancel_requested(cancel_cb) {
-            return -3;
-        }
-        write_raster_packet(w, h, &bgra, out, out_cap)
-    })
-}
-
-fn json_escape(s: &str) -> String {
-    let mut out = String::with_capacity(s.len() + 8);
-    for c in s.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            c if c < ' ' => {
-                let _ = write!(&mut out, "\\u{:04X}", c as u32);
-            }
-            c => out.push(c),
-        }
-    }
-    out
-}
-
-/// Render an Office document preview. OOXML/ODF paths are parsed in Rust; legacy OLE formats fall back to info.
-#[doc = include_str!("ffi_pointer_safety.md")]
-#[no_mangle]
-pub unsafe extern "C" fn ql_preview_office(
-    path_utf8: *const u8,
-    path_len: usize,
-    out_buf: *mut u8,
-    out_cap: usize,
-    cancel_cb: Option<CancelCallback>,
-) -> i32 {
-    ffi_boundary(|| {
-        if path_utf8.is_null() || out_buf.is_null() || out_cap == 0 {
-            return 0;
-        }
-        let path = match utf8_arg(path_utf8, path_len, MAX_FFI_STRING_BYTES) {
-            Some(s) => s,
-            None => return 0,
-        };
-        let json = preview::render_office(path, cancel_cb);
-        write_json_out(&json, out_buf, out_cap)
-    })
-}
-
-/// Render bounded Rust-native image metadata. Returns JSON length, 0 on failure/no metadata.
-#[doc = include_str!("ffi_pointer_safety.md")]
-#[no_mangle]
-pub unsafe extern "C" fn ql_preview_image_metadata(
-    path_utf8: *const u8,
-    path_len: usize,
-    out_buf: *mut u8,
-    out_cap: usize,
-) -> i32 {
-    ffi_boundary(|| {
-        if path_utf8.is_null() || out_buf.is_null() || out_cap == 0 {
-            return 0;
-        }
-        let path = match utf8_arg(path_utf8, path_len, MAX_FFI_STRING_BYTES) {
-            Some(s) => s,
-            None => return 0,
-        };
-        let json = preview::render_image_metadata(path);
-        write_json_out(&json, out_buf, out_cap)
-    })
-}
-
-/// Render a bounded database metadata preview with cancellation support.
-#[doc = include_str!("ffi_pointer_safety.md")]
-#[no_mangle]
-pub unsafe extern "C" fn ql_preview_database_cancelable(
-    path_utf8: *const u8,
-    path_len: usize,
-    size: i64,
-    modified_unix: i64,
-    out_buf: *mut u8,
-    out_cap: usize,
-    cancel_cb: Option<CancelCallback>,
-) -> i32 {
-    ffi_boundary(|| {
-        if path_utf8.is_null() || out_buf.is_null() || out_cap == 0 {
-            return 0;
-        }
-        if cancel_requested(cancel_cb) {
-            return 0;
-        }
-        let path = match utf8_arg(path_utf8, path_len, MAX_FFI_STRING_BYTES) {
-            Some(s) => s,
-            None => return 0,
-        };
-        let json = preview::render_database_info(path, size, modified_unix, cancel_cb);
-        if cancel_requested(cancel_cb) || json.is_empty() {
-            return 0;
-        }
-        write_json_out(&json, out_buf, out_cap)
-    })
-}
-
-/// Shared implementation for ABI 2 HANDLE preview entry points.
-///
-/// # Safety
-/// The pointer and handle requirements are the same as the exported HANDLE entry points. The caller
-/// must contain this function in `ffi_boundary`.
-unsafe fn reopen_handle_input_v2(
-    source_handle: isize,
-    expected_length: u64,
-    logical_name_utf8: *const u8,
-    logical_name_len: usize,
-    cancel_cb: Option<CancelCallback>,
-) -> std::result::Result<(fs::File, String, i64, i64), i32> {
-    if cancel_requested(cancel_cb) {
-        return Err(QL_ERROR_CANCELLED);
-    }
-    let logical_name =
-        unsafe { owned_utf8_arg(logical_name_utf8, logical_name_len, MAX_LOGICAL_NAME_BYTES) }
-            .ok_or(QL_ERROR_INVALID_ARGUMENT)?;
-    let logical_name = std::path::Path::new(&logical_name)
-        .file_name()
-        .and_then(|value| value.to_str())
-        .filter(|value| !value.is_empty() && *value != "." && *value != "..")
-        .map(str::to_string)
-        .ok_or(QL_ERROR_INVALID_ARGUMENT)?;
-
-    let file = native_input::reopen_borrowed_disk_file(source_handle, expected_length).map_err(
-        |error| match error {
-            native_input::NativeInputError::InvalidHandle => QL_ERROR_INVALID_HANDLE,
-            native_input::NativeInputError::Io => QL_ERROR_IO,
-            native_input::NativeInputError::LengthMismatch => QL_ERROR_LENGTH_MISMATCH,
-        },
-    )?;
-    let size = i64::try_from(expected_length).map_err(|_| QL_ERROR_LENGTH_MISMATCH)?;
-    let modified_unix = file
-        .metadata()
-        .ok()
-        .and_then(|metadata| metadata.modified().ok())
-        .and_then(|modified| modified.duration_since(UNIX_EPOCH).ok())
-        .map(|duration| duration.as_secs().min(i64::MAX as u64) as i64)
-        .unwrap_or(0);
-    if cancel_requested(cancel_cb) {
-        return Err(QL_ERROR_CANCELLED);
-    }
-    Ok((file, logical_name, size, modified_unix))
-}
-
-#[allow(clippy::too_many_arguments)]
-// Each HANDLE preview owns its independently reopened file. Moving that file into the one-shot
-// renderer keeps path and HANDLE readers on the same `File` monomorphization without dynamic
-// dispatch; the original caller-owned HANDLE remains untouched.
-unsafe fn preview_handle_v2(
-    source_handle: isize,
-    expected_length: u64,
-    logical_name_utf8: *const u8,
-    logical_name_len: usize,
-    out_buf: *mut u8,
-    out_cap: usize,
-    out_required: *mut usize,
-    cancel_cb: Option<CancelCallback>,
-    renderer: impl FnOnce(fs::File, &str, i64, i64) -> std::result::Result<String, i32>,
-) -> i32 {
-    if out_required.is_null() {
-        return QL_ERROR_INVALID_ARGUMENT;
-    }
-    unsafe { *out_required = 0 };
-    if out_buf.is_null() && out_cap != 0 {
-        return QL_ERROR_INVALID_ARGUMENT;
-    }
-    if cancel_requested(cancel_cb) {
-        return QL_ERROR_CANCELLED;
-    }
-    let (file, logical_name, size, modified_unix) = match unsafe {
-        reopen_handle_input_v2(
-            source_handle,
-            expected_length,
-            logical_name_utf8,
-            logical_name_len,
-            cancel_cb,
-        )
-    } {
-        Ok(input) => input,
-        Err(status) => return status,
-    };
-
-    let rendered = renderer(file, &logical_name, size, modified_unix);
-    if cancel_requested(cancel_cb) {
-        return QL_ERROR_CANCELLED;
-    }
-    let json = match rendered {
-        Ok(json) => json,
-        Err(status) => return status,
-    };
-    if json.is_empty() {
-        return QL_ERROR_INTERNAL;
-    }
-    unsafe { write_v2_out(json.as_bytes(), out_buf, out_cap, out_required) }
-}
-
-/// Probe a borrowed Windows file handle without resolving the logical filename as a path.
-///
-/// # Safety
-/// Pointer, output, handle ownership, and logical-name requirements match the ABI 2 HANDLE preview
-/// entry points. The caller retains the source handle; Rust reopens it with an independent position.
-#[no_mangle]
-pub unsafe extern "C" fn ql_probe_file_handle(
-    source_handle: isize,
-    expected_length: u64,
-    logical_name_utf8: *const u8,
-    logical_name_len: usize,
-    out_buf: *mut u8,
-    out_cap: usize,
-    out_required: *mut usize,
-) -> i32 {
-    ffi_boundary(|| unsafe {
-        preview_handle_v2(
-            source_handle,
-            expected_length,
-            logical_name_utf8,
-            logical_name_len,
-            out_buf,
-            out_cap,
-            out_required,
-            None,
-            |mut file, logical_name, size, modified_unix| {
-                probe_reader_json(&mut file, logical_name, size as u64, modified_unix)
-            },
-        )
-    })
-}
-
-fn reader_preview_status(error: preview::ReaderPreviewError) -> i32 {
-    match error {
-        preview::ReaderPreviewError::Cancelled => QL_ERROR_CANCELLED,
-        preview::ReaderPreviewError::Io => QL_ERROR_IO,
-        preview::ReaderPreviewError::Malformed => QL_ERROR_MALFORMED,
-        preview::ReaderPreviewError::LengthMismatch => QL_ERROR_LENGTH_MISMATCH,
-        preview::ReaderPreviewError::LimitExceeded => QL_ERROR_LIMIT_EXCEEDED,
-    }
-}
-
-/// Render bounded Rust-native image metadata from a borrowed Windows file handle.
-///
-/// # Safety
-/// The pointer, buffer, lifetime, and ownership requirements are identical to
-/// `ql_preview_text_handle`. The caller retains the source handle; Rust reopens the disk file with
-/// an independent position and treats `logical_name` only as a bounded filename hint.
-#[no_mangle]
-pub unsafe extern "C" fn ql_preview_image_metadata_handle(
-    source_handle: isize,
-    expected_length: u64,
-    logical_name_utf8: *const u8,
-    logical_name_len: usize,
-    out_buf: *mut u8,
-    out_cap: usize,
-    out_required: *mut usize,
-    cancel_cb: Option<CancelCallback>,
-) -> i32 {
-    ffi_boundary(|| unsafe {
-        preview_handle_v2(
-            source_handle,
-            expected_length,
-            logical_name_utf8,
-            logical_name_len,
-            out_buf,
-            out_cap,
-            out_required,
-            cancel_cb,
-            |mut file, logical_name, _, _| {
-                preview::render_image_metadata_reader(&mut file, logical_name, cancel_cb)
-                    .map_err(reader_preview_status)
-            },
-        )
-    })
-}
-
-fn reopen_optional_handle(
-    source_handle: isize,
-    expected_length: u64,
-) -> std::result::Result<Option<fs::File>, i32> {
-    if source_handle == 0 {
-        return if expected_length == 0 {
-            Ok(None)
-        } else {
-            Err(QL_ERROR_INVALID_ARGUMENT)
-        };
-    }
-    native_input::reopen_borrowed_disk_file(source_handle, expected_length)
-        .map(Some)
-        .map_err(|error| match error {
-            native_input::NativeInputError::InvalidHandle => QL_ERROR_INVALID_HANDLE,
-            native_input::NativeInputError::Io => QL_ERROR_IO,
-            native_input::NativeInputError::LengthMismatch => QL_ERROR_LENGTH_MISMATCH,
-        })
-}
-
-/// Render text from a borrowed Windows file handle.
-///
-/// # Safety
-/// `logical_name_utf8` must be readable for `logical_name_len` bytes. `out_required` must point to
-/// writable `usize` storage. When `out_buf` is non-null it must be writable for `out_cap` bytes and
-/// must not alias Rust-owned output storage. A non-invalid source handle must remain open and stable
-/// for the complete call. The caller retains ownership; Rust reopens the file with an independent
-/// position and never resolves `logical_name` as a path.
-#[no_mangle]
-pub unsafe extern "C" fn ql_preview_text_handle(
-    source_handle: isize,
-    expected_length: u64,
-    logical_name_utf8: *const u8,
-    logical_name_len: usize,
-    out_buf: *mut u8,
-    out_cap: usize,
-    out_required: *mut usize,
-    cancel_cb: Option<CancelCallback>,
-) -> i32 {
-    ffi_boundary(|| unsafe {
-        preview_handle_v2(
-            source_handle,
-            expected_length,
-            logical_name_utf8,
-            logical_name_len,
-            out_buf,
-            out_cap,
-            out_required,
-            cancel_cb,
-            |mut file, logical_name, _, _| {
-                let json = preview::render_text_reader(&mut file, logical_name, cancel_cb);
-                if json.is_empty() {
-                    Err(if cancel_requested(cancel_cb) {
-                        QL_ERROR_CANCELLED
-                    } else {
-                        QL_ERROR_IO
-                    })
-                } else {
-                    Ok(json)
-                }
-            },
-        )
-    })
-}
-
-/// Render executable metadata from a borrowed Windows file handle.
-///
-/// # Safety
-/// The pointer, buffer, lifetime, and ownership requirements are identical to
-/// `ql_preview_text_handle`.
-#[no_mangle]
-pub unsafe extern "C" fn ql_preview_executable_handle(
-    source_handle: isize,
-    expected_length: u64,
-    logical_name_utf8: *const u8,
-    logical_name_len: usize,
-    out_buf: *mut u8,
-    out_cap: usize,
-    out_required: *mut usize,
-    cancel_cb: Option<CancelCallback>,
-) -> i32 {
-    ffi_boundary(|| unsafe {
-        preview_handle_v2(
-            source_handle,
-            expected_length,
-            logical_name_utf8,
-            logical_name_len,
-            out_buf,
-            out_cap,
-            out_required,
-            cancel_cb,
-            |mut file, logical_name, size, modified_unix| {
-                preview::render_executable_reader(
-                    &mut file,
-                    logical_name,
-                    size,
-                    modified_unix,
-                    cancel_cb,
-                )
-                .map_err(reader_preview_status)
-            },
-        )
-    })
-}
-
-/// Render torrent metadata from a borrowed Windows file handle.
-///
-/// # Safety
-/// The pointer, buffer, lifetime, and ownership requirements are identical to
-/// `ql_preview_text_handle`.
-#[no_mangle]
-pub unsafe extern "C" fn ql_preview_torrent_handle(
-    source_handle: isize,
-    expected_length: u64,
-    logical_name_utf8: *const u8,
-    logical_name_len: usize,
-    out_buf: *mut u8,
-    out_cap: usize,
-    out_required: *mut usize,
-    cancel_cb: Option<CancelCallback>,
-) -> i32 {
-    ffi_boundary(|| unsafe {
-        preview_handle_v2(
-            source_handle,
-            expected_length,
-            logical_name_utf8,
-            logical_name_len,
-            out_buf,
-            out_cap,
-            out_required,
-            cancel_cb,
-            |mut file, logical_name, size, modified_unix| {
-                preview::render_torrent_reader(
-                    &mut file,
-                    logical_name,
-                    size,
-                    modified_unix,
-                    cancel_cb,
-                )
-                .map_err(reader_preview_status)
-            },
-        )
-    })
-}
-
-/// Render bounded RFC 5322 or Outlook MSG metadata from a borrowed Windows file handle.
-///
-/// # Safety
-/// The pointer, buffer, lifetime, and ownership requirements are identical to
-/// `ql_preview_text_handle`.
-#[no_mangle]
-pub unsafe extern "C" fn ql_preview_mail_handle(
-    source_handle: isize,
-    expected_length: u64,
-    logical_name_utf8: *const u8,
-    logical_name_len: usize,
-    out_buf: *mut u8,
-    out_cap: usize,
-    out_required: *mut usize,
-    cancel_cb: Option<CancelCallback>,
-) -> i32 {
-    ffi_boundary(|| unsafe {
-        preview_handle_v2(
-            source_handle,
-            expected_length,
-            logical_name_utf8,
-            logical_name_len,
-            out_buf,
-            out_cap,
-            out_required,
-            cancel_cb,
-            |file, logical_name, _, modified_unix| {
-                preview::render_mail_reader(
-                    file,
-                    logical_name,
-                    expected_length,
-                    modified_unix,
-                    cancel_cb,
-                )
-                .map_err(reader_preview_status)
-            },
-        )
-    })
-}
-
-/// Render an archive listing from a borrowed Windows file handle.
-///
-/// Package formats intentionally remain on the legacy path pipeline. The returned archive listing
-/// has an empty root path so callers cannot accidentally resolve the logical filename as a path.
-///
-/// # Safety
-/// The pointer, buffer, lifetime, and ownership requirements are identical to
-/// `ql_preview_text_handle`.
-#[no_mangle]
-pub unsafe extern "C" fn ql_preview_archive_handle(
-    source_handle: isize,
-    expected_length: u64,
-    logical_name_utf8: *const u8,
-    logical_name_len: usize,
-    out_buf: *mut u8,
-    out_cap: usize,
-    out_required: *mut usize,
-    cancel_cb: Option<CancelCallback>,
-) -> i32 {
-    ffi_boundary(|| unsafe {
-        preview_handle_v2(
-            source_handle,
-            expected_length,
-            logical_name_utf8,
-            logical_name_len,
-            out_buf,
-            out_cap,
-            out_required,
-            cancel_cb,
-            |file, logical_name, _, modified_unix| {
-                preview::render_archive_reader(
-                    file,
-                    logical_name,
-                    expected_length,
-                    modified_unix,
-                    cancel_cb,
-                )
-                .map_err(reader_preview_status)
-            },
-        )
-    })
-}
-
-/// Render package metadata from a borrowed Windows file handle.
-///
-/// # Safety
-/// The pointer, buffer, lifetime, and ownership requirements are identical to
-/// `ql_preview_text_handle`.
-#[no_mangle]
-pub unsafe extern "C" fn ql_preview_package_handle(
-    source_handle: isize,
-    expected_length: u64,
-    logical_name_utf8: *const u8,
-    logical_name_len: usize,
-    out_buf: *mut u8,
-    out_cap: usize,
-    out_required: *mut usize,
-    cancel_cb: Option<CancelCallback>,
-) -> i32 {
-    ffi_boundary(|| unsafe {
-        preview_handle_v2(
-            source_handle,
-            expected_length,
-            logical_name_utf8,
-            logical_name_len,
-            out_buf,
-            out_cap,
-            out_required,
-            cancel_cb,
-            |file, logical_name, _, _| {
-                preview::render_package_reader(file, logical_name, expected_length, cancel_cb)
-                    .map_err(reader_preview_status)
-            },
-        )
-    })
-}
-
-/// Render an Office preview from a borrowed Windows file handle.
-///
-/// # Safety
-/// The pointer, buffer, lifetime, and ownership requirements are identical to
-/// `ql_preview_text_handle`.
-#[no_mangle]
-pub unsafe extern "C" fn ql_preview_office_handle(
-    source_handle: isize,
-    expected_length: u64,
-    logical_name_utf8: *const u8,
-    logical_name_len: usize,
-    out_buf: *mut u8,
-    out_cap: usize,
-    out_required: *mut usize,
-    cancel_cb: Option<CancelCallback>,
-) -> i32 {
-    ffi_boundary(|| unsafe {
-        preview_handle_v2(
-            source_handle,
-            expected_length,
-            logical_name_utf8,
-            logical_name_len,
-            out_buf,
-            out_cap,
-            out_required,
-            cancel_cb,
-            |file, logical_name, _, modified_unix| {
-                preview::render_office_reader(
-                    file,
-                    logical_name,
-                    expected_length,
-                    modified_unix,
-                    cancel_cb,
-                )
-                .map_err(reader_preview_status)
-            },
-        )
-    })
-}
-
-/// Extract a useful embedded Office image from a borrowed Windows file handle.
-/// Output layout is `[width:u32 LE][height:u32 LE][premultiplied BGRA bytes]`.
-///
-/// # Safety
-/// The pointer, buffer, lifetime, and ownership requirements are identical to
-/// `ql_preview_text_handle`.
-#[no_mangle]
-pub unsafe extern "C" fn ql_extract_office_image_handle(
-    source_handle: isize,
-    expected_length: u64,
-    logical_name_utf8: *const u8,
-    logical_name_len: usize,
-    out_buf: *mut u8,
-    out_cap: usize,
-    out_required: *mut usize,
-    cancel_cb: Option<CancelCallback>,
-) -> i32 {
-    ffi_boundary(|| unsafe {
-        if out_required.is_null() {
-            return QL_ERROR_INVALID_ARGUMENT;
-        }
-        *out_required = 0;
-        if out_buf.is_null() && out_cap != 0 {
-            return QL_ERROR_INVALID_ARGUMENT;
-        }
-        let (file, logical_name, _, _) = match reopen_handle_input_v2(
-            source_handle,
-            expected_length,
-            logical_name_utf8,
-            logical_name_len,
-            cancel_cb,
-        ) {
-            Ok(input) => input,
-            Err(status) => return status,
-        };
-        let (width, height, bgra) = match preview::extract_office_image_bgra_reader(
-            file,
-            expected_length,
-            &logical_name,
-            cancel_cb,
-        ) {
-            Ok(image) => image,
-            Err(error) => return reader_preview_status(error),
-        };
-        if cancel_requested(cancel_cb) {
-            return QL_ERROR_CANCELLED;
-        }
-        write_raster_packet_v2(width, height, &bgra, out_buf, out_cap, out_required)
-    })
-}
-
-/// Extract one Office layout image by its canonical ZIP media reference.
-/// Output layout is `[width:u32 LE][height:u32 LE][premultiplied BGRA bytes]`.
-///
-/// # Safety
-/// The caller retains ownership of `source_handle` and must keep every pointer valid for the
-/// complete call. Rust reopens the source HANDLE with an independent file position. `image_ref`
-/// must be a canonical, relative ZIP path under the media root matching `logical_name`.
-#[no_mangle]
-pub unsafe extern "C" fn ql_extract_office_layout_image_handle(
-    source_handle: isize,
-    expected_length: u64,
-    logical_name_utf8: *const u8,
-    logical_name_len: usize,
-    image_ref_utf8: *const u8,
-    image_ref_len: usize,
-    target_width: u32,
-    target_height: u32,
-    out_buf: *mut u8,
-    out_cap: usize,
-    out_required: *mut usize,
-    cancel_cb: Option<CancelCallback>,
-) -> i32 {
-    ffi_boundary(|| unsafe {
-        if out_required.is_null() {
-            return QL_ERROR_INVALID_ARGUMENT;
-        }
-        *out_required = 0;
-        if out_buf.is_null() && out_cap != 0 {
-            return QL_ERROR_INVALID_ARGUMENT;
-        }
-        if target_width == 0
-            || target_height == 0
-            || target_width > preview::MAX_OFFICE_LAYOUT_IMAGE_DIMENSION
-            || target_height > preview::MAX_OFFICE_LAYOUT_IMAGE_DIMENSION
-        {
-            return QL_ERROR_INVALID_ARGUMENT;
-        }
-        let (file, logical_name, _, _) = match reopen_handle_input_v2(
-            source_handle,
-            expected_length,
-            logical_name_utf8,
-            logical_name_len,
-            cancel_cb,
-        ) {
-            Ok(input) => input,
-            Err(status) => return status,
-        };
-        let image_ref =
-            match owned_utf8_arg(image_ref_utf8, image_ref_len, MAX_OFFICE_IMAGE_REF_BYTES) {
-                Some(image_ref) if !image_ref.is_empty() => image_ref,
-                _ => return QL_ERROR_INVALID_ARGUMENT,
-            };
-        if !preview::office_layout_image_ref_is_valid(&logical_name, &image_ref) {
-            return QL_ERROR_INVALID_ARGUMENT;
-        }
-        let (width, height, bgra) = match preview::extract_office_layout_image_bgra_reader(
-            file,
-            expected_length,
-            &logical_name,
-            &image_ref,
-            target_width,
-            target_height,
-            cancel_cb,
-        ) {
-            Ok(image) => image,
-            Err(error) => return reader_preview_status(error),
-        };
-        if cancel_requested(cancel_cb) {
-            return QL_ERROR_CANCELLED;
-        }
-        write_raster_packet_v2(width, height, &bgra, out_buf, out_cap, out_required)
-    })
-}
-
-/// Extract a package icon from a borrowed Windows file handle.
-/// Output layout is `[width:u32 LE][height:u32 LE][premultiplied BGRA bytes]`.
-///
-/// # Safety
-/// The pointer, buffer, lifetime, and ownership requirements are identical to
-/// `ql_preview_text_handle`.
-#[no_mangle]
-pub unsafe extern "C" fn ql_extract_package_icon_handle(
-    source_handle: isize,
-    expected_length: u64,
-    logical_name_utf8: *const u8,
-    logical_name_len: usize,
-    out_buf: *mut u8,
-    out_cap: usize,
-    out_required: *mut usize,
-    cancel_cb: Option<CancelCallback>,
-) -> i32 {
-    ffi_boundary(|| unsafe {
-        if out_required.is_null() {
-            return QL_ERROR_INVALID_ARGUMENT;
-        }
-        *out_required = 0;
-        if out_buf.is_null() && out_cap != 0 {
-            return QL_ERROR_INVALID_ARGUMENT;
-        }
-        let (file, logical_name, _, _) = match reopen_handle_input_v2(
-            source_handle,
-            expected_length,
-            logical_name_utf8,
-            logical_name_len,
-            cancel_cb,
-        ) {
-            Ok(input) => input,
-            Err(status) => return status,
-        };
-        let (width, height, bgra) = match preview::extract_package_icon_bgra_reader(
-            file,
-            expected_length,
-            &logical_name,
-            cancel_cb,
-        ) {
-            Ok(image) => image,
-            Err(error) => return reader_preview_status(error),
-        };
-        if cancel_requested(cancel_cb) {
-            return QL_ERROR_CANCELLED;
-        }
-        write_raster_packet_v2(width, height, &bgra, out_buf, out_cap, out_required)
-    })
-}
-
-/// Render an ebook from a borrowed Windows file handle.
-///
-/// # Safety
-/// The pointer, buffer, lifetime, and ownership requirements are identical to
-/// `ql_preview_text_handle`.
-#[no_mangle]
-pub unsafe extern "C" fn ql_preview_ebook_handle(
-    source_handle: isize,
-    expected_length: u64,
-    logical_name_utf8: *const u8,
-    logical_name_len: usize,
-    out_buf: *mut u8,
-    out_cap: usize,
-    out_required: *mut usize,
-    cancel_cb: Option<CancelCallback>,
-) -> i32 {
-    ffi_boundary(|| unsafe {
-        preview_handle_v2(
-            source_handle,
-            expected_length,
-            logical_name_utf8,
-            logical_name_len,
-            out_buf,
-            out_cap,
-            out_required,
-            cancel_cb,
-            |file, logical_name, _, modified_unix| {
-                preview::render_ebook_reader(
-                    file,
-                    logical_name,
-                    expected_length,
-                    modified_unix,
-                    cancel_cb,
-                )
-                .map_err(reader_preview_status)
-            },
-        )
-    })
-}
-
-/// Render a bounded SQLite snapshot from borrowed main, WAL, and SHM Windows file handles.
-///
-/// `wal_handle` and `shm_handle` are independently optional. Absence is represented only by a
-/// `(0, 0)` handle/length pair; a nonzero handle with a zero length represents a present empty
-/// companion. The WAL is the only source used to update the visible database snapshot. SHM data is
-/// bounded diagnostic input and is never trusted for database correctness.
-///
-/// # Safety
-/// The pointer, buffer, lifetime, and ownership requirements are identical to
-/// `ql_preview_text_handle` and apply to every nonzero handle. The caller retains ownership of all
-/// handles. Rust reopens each one with an independent position and never resolves `logical_name` as
-/// a path.
-#[no_mangle]
-pub unsafe extern "C" fn ql_preview_sqlite_handles(
-    main_handle: isize,
-    main_expected_length: u64,
-    wal_handle: isize,
-    wal_expected_length: u64,
-    shm_handle: isize,
-    shm_expected_length: u64,
-    logical_name_utf8: *const u8,
-    logical_name_len: usize,
-    out_buf: *mut u8,
-    out_cap: usize,
-    out_required: *mut usize,
-    cancel_cb: Option<CancelCallback>,
-) -> i32 {
-    ffi_boundary(|| unsafe {
-        preview_handle_v2(
-            main_handle,
-            main_expected_length,
-            logical_name_utf8,
-            logical_name_len,
-            out_buf,
-            out_cap,
-            out_required,
-            cancel_cb,
-            |mut main, logical_name, _, modified_unix| {
-                if wal_handle == 0 && wal_expected_length != 0
-                    || shm_handle == 0 && shm_expected_length != 0
-                {
-                    return Err(QL_ERROR_INVALID_ARGUMENT);
-                }
-                if main_expected_length > preview::MAX_DATABASE_HANDLE_BYTES
-                    || wal_expected_length > preview::MAX_SQLITE_WAL_BYTES
-                    || shm_expected_length > preview::MAX_SQLITE_SHM_BYTES
-                {
-                    return Err(QL_ERROR_LIMIT_EXCEEDED);
-                }
-                let mut wal = reopen_optional_handle(wal_handle, wal_expected_length)?;
-                let mut shm = reopen_optional_handle(shm_handle, shm_expected_length)?;
-                let wal_reader = wal.as_mut().map(|file| file as &mut dyn Read);
-                let shm_reader = shm.as_mut().map(|file| file as &mut dyn Read);
-                preview::render_database_reader(
-                    &mut main,
-                    main_expected_length,
-                    preview::DatabaseCompanionReader {
-                        reader: wal_reader,
-                        length: wal_expected_length,
-                    },
-                    preview::DatabaseCompanionReader {
-                        reader: shm_reader,
-                        length: shm_expected_length,
-                    },
-                    logical_name,
-                    modified_unix,
-                    cancel_cb,
-                )
-                .map_err(reader_preview_status)
-            },
-        )
-    })
-}
-
-/// Extract a previewable archive entry into a bounded temp cache. Returns UTF-8 path length, 0 on failure.
-#[doc = include_str!("ffi_pointer_safety.md")]
-#[no_mangle]
-pub unsafe extern "C" fn ql_extract_archive_entry(
-    archive_path_utf8: *const u8,
-    archive_path_len: usize,
-    entry_path_utf8: *const u8,
-    entry_path_len: usize,
-    out_buf: *mut u8,
-    out_cap: usize,
-) -> i32 {
-    ffi_boundary(|| {
-        if archive_path_utf8.is_null()
-            || entry_path_utf8.is_null()
-            || out_buf.is_null()
-            || out_cap == 0
-        {
-            return 0;
-        }
-        let archive_path = match utf8_arg(archive_path_utf8, archive_path_len, MAX_FFI_STRING_BYTES)
-        {
-            Some(s) => s,
-            None => return 0,
-        };
-        let entry_path = match utf8_arg(entry_path_utf8, entry_path_len, MAX_FFI_STRING_BYTES) {
-            Some(s) => s,
-            None => return 0,
-        };
-        let Some(path) = preview::extract_archive_entry_to_temp(archive_path, entry_path, None)
-        else {
-            return 0;
-        };
-        write_json_out(&path, out_buf, out_cap)
-    })
-}
-
-#[doc = include_str!("ffi_pointer_safety.md")]
-#[no_mangle]
-pub unsafe extern "C" fn ql_extract_archive_entry_cancelable(
-    archive_path_utf8: *const u8,
-    archive_path_len: usize,
-    entry_path_utf8: *const u8,
-    entry_path_len: usize,
-    out_buf: *mut u8,
-    out_cap: usize,
-    cancel_cb: Option<CancelCallback>,
-) -> i32 {
-    ffi_boundary(|| {
-        if archive_path_utf8.is_null()
-            || entry_path_utf8.is_null()
-            || out_buf.is_null()
-            || out_cap == 0
-        {
-            return 0;
-        }
-        if cancel_requested(cancel_cb) {
-            return -3;
-        }
-        let archive_path = match utf8_arg(archive_path_utf8, archive_path_len, MAX_FFI_STRING_BYTES)
-        {
-            Some(s) => s,
-            None => return 0,
-        };
-        let entry_path = match utf8_arg(entry_path_utf8, entry_path_len, MAX_FFI_STRING_BYTES) {
-            Some(s) => s,
-            None => return 0,
-        };
-        let Some(path) =
-            preview::extract_archive_entry_to_temp(archive_path, entry_path, cancel_cb)
-        else {
-            return if cancel_requested(cancel_cb) { -3 } else { 0 };
-        };
-        if cancel_requested(cancel_cb) {
-            return -3;
-        }
-        write_json_out(&path, out_buf, out_cap)
-    })
-}
-
-/// Extract a bounded ZIP entry from a borrowed Windows file handle into the private temp cache.
-///
-/// On success, output is the non-NUL-terminated UTF-8 temp path. A size probe or undersized buffer
-/// returns `QL_ERROR_BUFFER_TOO_SMALL`, sets `out_required`, and removes the temporary extraction so
-/// two-pass negotiation cannot leak temp roots.
-///
-/// # Safety
-/// Both UTF-8 pointers must be readable for their declared lengths. `out_required` must be writable.
-/// When non-null, `out_buf` must be writable for `out_cap` bytes. The source handle must remain open
-/// and stable for the complete call; ownership remains with the caller.
-#[no_mangle]
-pub unsafe extern "C" fn ql_extract_archive_entry_handle(
-    source_handle: isize,
-    expected_length: u64,
-    logical_name_utf8: *const u8,
-    logical_name_len: usize,
-    entry_path_utf8: *const u8,
-    entry_path_len: usize,
-    out_buf: *mut u8,
-    out_cap: usize,
-    out_required: *mut usize,
-    cancel_cb: Option<CancelCallback>,
-) -> i32 {
-    ffi_boundary(|| unsafe {
-        if out_required.is_null() {
-            return QL_ERROR_INVALID_ARGUMENT;
-        }
-        *out_required = 0;
-        if out_buf.is_null() && out_cap != 0 {
-            return QL_ERROR_INVALID_ARGUMENT;
-        }
-        if cancel_requested(cancel_cb) {
-            return QL_ERROR_CANCELLED;
-        }
-        let entry_path = match owned_utf8_arg(
-            entry_path_utf8,
-            entry_path_len,
-            MAX_ARCHIVE_ENTRY_NAME_BYTES,
-        ) {
-            Some(entry_path) => entry_path,
-            None => return QL_ERROR_INVALID_ARGUMENT,
-        };
-        let (mut file, logical_name, _, _) = match reopen_handle_input_v2(
-            source_handle,
-            expected_length,
-            logical_name_utf8,
-            logical_name_len,
-            cancel_cb,
-        ) {
-            Ok(input) => input,
-            Err(status) => return status,
-        };
-        let extracted = match preview::extract_archive_entry_to_temp_reader(
-            &mut file,
-            expected_length,
-            &logical_name,
-            &entry_path,
-            cancel_cb,
-        ) {
-            Ok(path) => path,
-            Err(error) => return reader_preview_status(error),
-        };
-        if cancel_requested(cancel_cb) {
-            preview::discard_archive_extract_path(&extracted);
-            return QL_ERROR_CANCELLED;
-        }
-        let status = write_v2_out(extracted.as_bytes(), out_buf, out_cap, out_required);
-        if status != QL_OK || cancel_requested(cancel_cb) {
-            preview::discard_archive_extract_path(&extracted);
-            return if cancel_requested(cancel_cb) {
-                QL_ERROR_CANCELLED
-            } else {
-                status
-            };
-        }
-        QL_OK
-    })
-}
-
-/// Stream a bounded ZIP entry into a caller-owned output disk-file HANDLE.
-///
-/// The output object must be a newly created zero-length file whose handle permits write sharing.
-/// Rust validates and reopens both handles with independent file positions, writes at most
-/// `output_capacity` bytes, and reports the exact resulting length through `out_written`.
-///
-/// # Safety
-/// Both UTF-8 pointers must be readable for their declared lengths and `out_written` must be
-/// writable. Both raw handles must remain valid for the complete call. Ownership stays with the
-/// caller; Rust closes only its independently reopened handles.
-#[no_mangle]
-pub unsafe extern "C" fn ql_extract_archive_entry_to_output_handle(
-    source_handle: isize,
-    expected_length: u64,
-    logical_name_utf8: *const u8,
-    logical_name_len: usize,
-    entry_path_utf8: *const u8,
-    entry_path_len: usize,
-    output_handle: isize,
-    output_capacity: u64,
-    out_written: *mut u64,
-    cancel_cb: Option<CancelCallback>,
-) -> i32 {
-    ffi_boundary(|| unsafe {
-        if out_written.is_null() {
-            return QL_ERROR_INVALID_ARGUMENT;
-        }
-        *out_written = 0;
-        if source_handle == output_handle
-            || output_capacity == 0
-            || output_capacity > preview::MAX_ARCHIVE_EXTRACT_BYTES
-        {
-            return QL_ERROR_INVALID_ARGUMENT;
-        }
-        if cancel_requested(cancel_cb) {
-            return QL_ERROR_CANCELLED;
-        }
-        let entry_path = match owned_utf8_arg(
-            entry_path_utf8,
-            entry_path_len,
-            MAX_ARCHIVE_ENTRY_NAME_BYTES,
-        ) {
-            Some(entry_path) => entry_path,
-            None => return QL_ERROR_INVALID_ARGUMENT,
-        };
-        let (mut source, logical_name, _, _) = match reopen_handle_input_v2(
-            source_handle,
-            expected_length,
-            logical_name_utf8,
-            logical_name_len,
-            cancel_cb,
-        ) {
-            Ok(input) => input,
-            Err(status) => return status,
-        };
-        let mut output = match native_input::reopen_borrowed_disk_file_for_output(output_handle, 0)
-        {
-            Ok(output) => output,
-            Err(native_input::NativeInputError::InvalidHandle) => {
-                return QL_ERROR_INVALID_HANDLE;
-            }
-            Err(native_input::NativeInputError::LengthMismatch) => {
-                return QL_ERROR_LENGTH_MISMATCH;
-            }
-            Err(native_input::NativeInputError::Io) => return QL_ERROR_IO,
-        };
-        if output.seek(SeekFrom::Start(0)).is_err() || output.set_len(0).is_err() {
-            return QL_ERROR_IO;
-        }
-
-        let written = match preview::extract_archive_entry_to_writer_reader(
-            &mut source,
-            expected_length,
-            &logical_name,
-            &entry_path,
-            &mut output,
-            output_capacity,
-            cancel_cb,
-        ) {
-            Ok(written) => written,
-            Err(error) => {
-                let _ = output.set_len(0);
-                return reader_preview_status(error);
-            }
-        };
-        if cancel_requested(cancel_cb) {
-            let _ = output.set_len(0);
-            return QL_ERROR_CANCELLED;
-        }
-        if !matches!(output.metadata(), Ok(metadata) if metadata.len() == written) {
-            let _ = output.set_len(0);
-            return QL_ERROR_IO;
-        }
-        *out_written = written;
-        QL_OK
-    })
-}
-
-#[test]
-fn native_abi_version_is_stable() {
-    assert_eq!(ql_abi_version(), 3);
-    let required = QL_FEATURE_HANDLE_TEXT
-        | QL_FEATURE_HANDLE_EXECUTABLE
-        | QL_FEATURE_HANDLE_TORRENT
-        | QL_FEATURE_HANDLE_SQLITE_SNAPSHOT
-        | QL_FEATURE_HANDLE_ARCHIVE
-        | QL_FEATURE_HANDLE_OFFICE
-        | QL_FEATURE_HANDLE_EBOOK
-        | QL_FEATURE_HANDLE_ARCHIVE_ENTRY;
-    let required = required | QL_FEATURE_HANDLE_STATIC_IMAGE;
-    let required = required | QL_FEATURE_HANDLE_SVG;
-    let required = required | QL_FEATURE_HANDLE_GIF;
-    let required = required | QL_FEATURE_HANDLE_PACKAGE;
-    let required = required | QL_FEATURE_HANDLE_PACKAGE_ICON;
-    let required = required | QL_FEATURE_HANDLE_PROBE;
-    let required = required | QL_FEATURE_HANDLE_RASTER_IMAGE;
-    let required = required | QL_FEATURE_HANDLE_ANIMATION;
-    let required = required | QL_FEATURE_HANDLE_OFFICE_LAYOUT_IMAGE;
-    let required = required | QL_FEATURE_HANDLE_IMAGE_WAVEFORM;
-    let required = required | QL_FEATURE_HANDLE_ARCHIVE_ENTRY_OUTPUT;
-    let required = required | QL_FEATURE_HANDLE_IMAGE_METADATA;
-    let required = required | QL_FEATURE_DIRECT_GIF_ANIMATION_OUTPUT;
-    let required = required | QL_FEATURE_HANDLE_MAIL;
-    assert_eq!(ql_capabilities() & required, required);
-}
-
 #[cfg(test)]
 mod handle_v2_tests {
     use super::*;
@@ -6141,6 +5057,7 @@ mod handle_v2_tests {
     use std::os::windows::io::AsRawHandle;
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicU64, Ordering};
+    use std::time::{SystemTime, UNIX_EPOCH};
 
     // SystemTime's observable precision can be lower than nanoseconds on Windows. The
     // counter keeps parallel tests from writing to the same temporary input file.
@@ -6218,6 +5135,8 @@ mod handle_v2_tests {
         out_required: *mut usize,
         cancel_cb: Option<CancelCallback>,
     ) -> i32 {
+        // SAFETY: Test callers keep HANDLEs/input ranges live and provide disjoint aligned
+        // scalar/output storage; malformed null/length cases return before accessing them.
         unsafe {
             ql_preview_text_handle(
                 source_handle,
@@ -6241,6 +5160,8 @@ mod handle_v2_tests {
         out_cap: usize,
         out_required: *mut usize,
     ) -> i32 {
+        // SAFETY: Test callers keep HANDLEs/input ranges live and provide disjoint aligned
+        // scalar/output storage; malformed null/length cases return before accessing them.
         unsafe {
             ql_probe_file_handle(
                 source_handle,
@@ -6265,6 +5186,8 @@ mod handle_v2_tests {
         out_required: *mut usize,
         cancel_cb: Option<CancelCallback>,
     ) -> i32 {
+        // SAFETY: Test callers keep HANDLEs/input ranges live and provide disjoint aligned
+        // scalar/output storage; malformed null/length cases return before accessing them.
         unsafe {
             ql_preview_executable_handle(
                 source_handle,
@@ -6290,6 +5213,8 @@ mod handle_v2_tests {
         out_required: *mut usize,
         cancel_cb: Option<CancelCallback>,
     ) -> i32 {
+        // SAFETY: Test callers keep HANDLEs/input ranges live and provide disjoint aligned
+        // scalar/output storage; malformed null/length cases return before accessing them.
         unsafe {
             ql_preview_torrent_handle(
                 source_handle,
@@ -6315,6 +5240,8 @@ mod handle_v2_tests {
         out_required: *mut usize,
         cancel_cb: Option<CancelCallback>,
     ) -> i32 {
+        // SAFETY: Test callers keep HANDLEs/input ranges live and provide disjoint aligned
+        // scalar/output storage; malformed null/length cases return before accessing them.
         unsafe {
             ql_preview_mail_handle(
                 source_handle,
@@ -6340,6 +5267,8 @@ mod handle_v2_tests {
         out_required: *mut usize,
         cancel_cb: Option<CancelCallback>,
     ) -> i32 {
+        // SAFETY: Test callers keep HANDLEs/input ranges live and provide disjoint aligned
+        // scalar/output storage; malformed null/length cases return before accessing them.
         unsafe {
             ql_preview_archive_handle(
                 source_handle,
@@ -6365,6 +5294,8 @@ mod handle_v2_tests {
         out_required: *mut usize,
         cancel_cb: Option<CancelCallback>,
     ) -> i32 {
+        // SAFETY: Test callers keep HANDLEs/input ranges live and provide disjoint aligned
+        // scalar/output storage; malformed null/length cases return before accessing them.
         unsafe {
             ql_preview_package_handle(
                 source_handle,
@@ -6390,6 +5321,8 @@ mod handle_v2_tests {
         out_required: *mut usize,
         cancel_cb: Option<CancelCallback>,
     ) -> i32 {
+        // SAFETY: Test callers keep HANDLEs/input ranges live and provide disjoint aligned
+        // scalar/output storage; malformed null/length cases return before accessing them.
         unsafe {
             ql_preview_image_metadata_handle(
                 source_handle,
@@ -6415,6 +5348,8 @@ mod handle_v2_tests {
         out_required: *mut usize,
         cancel_cb: Option<CancelCallback>,
     ) -> i32 {
+        // SAFETY: Test callers keep HANDLEs/input ranges live and provide disjoint aligned
+        // scalar/output storage; malformed null/length cases return before accessing them.
         unsafe {
             ql_preview_office_handle(
                 source_handle,
@@ -6440,6 +5375,8 @@ mod handle_v2_tests {
         out_required: *mut usize,
         cancel_cb: Option<CancelCallback>,
     ) -> i32 {
+        // SAFETY: Test callers keep HANDLEs/input ranges live and provide disjoint aligned
+        // scalar/output storage; malformed null/length cases return before accessing them.
         unsafe {
             ql_extract_office_image_handle(
                 source_handle,
@@ -6469,6 +5406,8 @@ mod handle_v2_tests {
         out_required: *mut usize,
         cancel_cb: Option<CancelCallback>,
     ) -> i32 {
+        // SAFETY: Test callers keep HANDLEs/input ranges live and provide disjoint aligned
+        // scalar/output storage; malformed null/length cases return before accessing them.
         unsafe {
             ql_extract_office_layout_image_handle(
                 source_handle,
@@ -6498,6 +5437,8 @@ mod handle_v2_tests {
         out_required: *mut usize,
         cancel_cb: Option<CancelCallback>,
     ) -> i32 {
+        // SAFETY: Test callers keep HANDLEs/input ranges live and provide disjoint aligned
+        // scalar/output storage; malformed null/length cases return before accessing them.
         unsafe {
             ql_extract_package_icon_handle(
                 source_handle,
@@ -6525,6 +5466,8 @@ mod handle_v2_tests {
         out_required: *mut usize,
         cancel_cb: Option<CancelCallback>,
     ) -> i32 {
+        // SAFETY: Test callers keep HANDLEs/input ranges live and provide disjoint aligned
+        // scalar/output storage; malformed null/length cases return before accessing them.
         unsafe {
             ql_decode_image_handle(
                 source_handle,
@@ -6554,6 +5497,8 @@ mod handle_v2_tests {
         out_required: *mut usize,
         cancel_cb: Option<CancelCallback>,
     ) -> i32 {
+        // SAFETY: Test callers keep HANDLEs/input ranges live and provide disjoint aligned
+        // scalar/output storage; malformed null/length cases return before accessing them.
         unsafe {
             ql_decode_image_with_waveform_handle(
                 source_handle,
@@ -6583,6 +5528,8 @@ mod handle_v2_tests {
         out_required: *mut usize,
         cancel_cb: Option<CancelCallback>,
     ) -> i32 {
+        // SAFETY: Test callers keep HANDLEs/input ranges live and provide disjoint aligned
+        // scalar/output storage; malformed null/length cases return before accessing them.
         unsafe {
             ql_decode_gif_frames_handle(
                 source_handle,
@@ -6612,6 +5559,8 @@ mod handle_v2_tests {
         out_required: *mut usize,
         cancel_cb: Option<CancelCallback>,
     ) -> i32 {
+        // SAFETY: Test callers keep HANDLEs/input ranges live and provide disjoint aligned
+        // scalar/output storage; malformed null/length cases return before accessing them.
         unsafe {
             ql_decode_animation_frames_handle(
                 source_handle,
@@ -6639,6 +5588,8 @@ mod handle_v2_tests {
         out_required: *mut usize,
         cancel_cb: Option<CancelCallback>,
     ) -> i32 {
+        // SAFETY: Test callers keep HANDLEs/input ranges live and provide disjoint aligned
+        // scalar/output storage; malformed null/length cases return before accessing them.
         unsafe {
             ql_preview_ebook_handle(
                 source_handle,
@@ -6666,6 +5617,8 @@ mod handle_v2_tests {
         out_required: *mut usize,
         cancel_cb: Option<CancelCallback>,
     ) -> i32 {
+        // SAFETY: Test callers keep HANDLEs/input ranges live and provide disjoint aligned
+        // scalar/output storage; malformed null/length cases return before accessing them.
         unsafe {
             ql_extract_archive_entry_handle(
                 source_handle,
@@ -6695,6 +5648,8 @@ mod handle_v2_tests {
         out_written: *mut u64,
         cancel_cb: Option<CancelCallback>,
     ) -> i32 {
+        // SAFETY: Test callers keep HANDLEs/input ranges live and provide disjoint aligned
+        // scalar/output storage; malformed null/length cases return before accessing them.
         unsafe {
             ql_extract_archive_entry_to_output_handle(
                 source_handle,
@@ -6754,6 +5709,8 @@ mod handle_v2_tests {
         out_required: *mut usize,
         cancel_cb: Option<CancelCallback>,
     ) -> i32 {
+        // SAFETY: Test callers keep HANDLEs/input ranges live and provide disjoint aligned
+        // scalar/output storage; malformed null/length cases return before accessing them.
         unsafe {
             ql_preview_sqlite_handles(
                 main_handle,
@@ -7214,9 +6171,10 @@ mod handle_v2_tests {
         }
 
         let (path, mut file) = create_input("png", &apng);
-        let path_probe: serde_json::Value =
-            serde_json::from_str(&probe_json(path.to_str().unwrap()).expect("path probe"))
-                .expect("path probe JSON");
+        let path_probe: serde_json::Value = serde_json::from_str(
+            &preview::file_probe::probe_path_json(path.to_str().unwrap()).expect("path probe"),
+        )
+        .expect("path probe JSON");
         assert_eq!(path_probe["isAnimated"], true);
 
         file.seek(SeekFrom::Start(5))
@@ -7290,6 +6248,7 @@ mod handle_v2_tests {
         assert_eq!(status, QL_ERROR_INVALID_HANDLE);
         assert_eq!(required, 0);
 
+        // SAFETY: This returns a borrowed pseudo-handle; validation rejects it as a non-file.
         let thread = unsafe { windows::Win32::System::Threading::GetCurrentThread() };
         let status = call_text_handle(
             thread.0 as isize,
@@ -8253,6 +7212,7 @@ mod handle_v2_tests {
             ),
             QL_ERROR_INVALID_HANDLE
         );
+        // SAFETY: This returns a borrowed pseudo-handle; validation rejects it as a non-file.
         let thread = unsafe { windows::Win32::System::Threading::GetCurrentThread() };
         assert_eq!(
             call_office_layout_image_handle(
@@ -9490,6 +8450,7 @@ mod handle_v2_tests {
         );
         assert_eq!(written, 0);
 
+        // SAFETY: This returns a borrowed pseudo-handle; validation rejects it as a non-file.
         let thread = unsafe { windows::Win32::System::Threading::GetCurrentThread() };
         written = u64::MAX;
         assert_eq!(

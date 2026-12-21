@@ -42,6 +42,20 @@ function Get-SourceFiles {
         Where-Object { (Get-RelativePath $_.FullName) -ne "tools/guard-architecture.ps1" }
 }
 
+$nativeAbiGenerator = Join-Path $PSScriptRoot "generate-native-abi.ps1"
+Invoke-CheckedScript -Path $nativeAbiGenerator -Arguments @{ Root = $Root; Check = $true } `
+    -FailureMessage "Generated native ABI files drifted from native/abi-contract.json"
+Invoke-CheckedScript -Path (Join-Path $PSScriptRoot 'test-native-abi-contract.ps1') `
+    -Arguments @{ Root = $Root } -FailureMessage 'Native ABI compiler/schema contracts failed'
+Invoke-CheckedScript -Path (Join-Path $PSScriptRoot 'test-native-pe-exports.ps1') `
+    -Arguments @{ Root = $Root } -FailureMessage 'Native PE export-reader fixtures failed'
+Invoke-CheckedScript -Path (Join-Path $PSScriptRoot 'test-native-abi-exports.ps1') `
+    -Arguments @{ Root = $Root } -FailureMessage 'Built native DLL exports drifted from schema'
+Invoke-CheckedScript -Path (Join-Path $PSScriptRoot 'test-managed-native-abi-fixtures.ps1') `
+    -Arguments @{ Root = $Root } -FailureMessage 'Managed ABI compiler/metadata fixtures failed'
+Invoke-CheckedScript -Path (Join-Path $PSScriptRoot 'test-managed-native-abi.ps1') `
+    -Arguments @{ Root = $Root } -FailureMessage 'Built managed native-ABI declarations drifted from schema'
+
 # Governance documents and license metadata must remain explicit.
 $licensePath = Join-Path $Root "LICENSE"
 $securityPolicyPath = Join-Path $Root "SECURITY.md"
@@ -227,11 +241,13 @@ $apiRules = @(
         Name = "File.OpenRead"
         Pattern = '(?<![A-Za-z0-9_])(?:System\.IO\.)?File\.OpenRead'
         Allowed = @(
-            "src/QuickLook.Next.App/MainWindow.xaml.cs",
+            "src/QuickLook.Next.App/PreviewInputPreparer.cs",
             "src/QuickLook.Next.RasterHost/NativeImageDecoder.cs",
             "src/QuickLook.Next.RasterHost/SystemImageDecoder.cs",
             "plugins/QuickLook.Next.Plugin.Text/TextProvider.cs",
-            "plugins/QuickLook.Next.Plugin.Image/ImageProvider.cs"
+            "plugins/QuickLook.Next.Plugin.Image/ImageProvider.cs",
+            # Build-time bounded metadata inspection; never grants preview path authority.
+            "tools/managed-native-abi.cs"
         )
     }
 )
@@ -403,7 +419,7 @@ if (Test-Path $protocolPath) {
         Add-Failure "SQLite snapshots must use a dedicated main/WAL/SHM handle IPC envelope"
     }
     if ($protocolText -notmatch 'record\s+HeroRasterExtracted\([^;]*SectionHandle,[^;]*PacketLength,[^;]*Width,[^;]*Height\)\s*:\s*ControlMessage;' -or
-        $protocolText -notmatch 'record\s+PreviewAnimationFramesReady\([^;]*SectionHandle,[^;]*FrameCount,[^;]*Width,[^;]*Height,[^;]*PacketLength\)\s*:\s*ControlMessage;' -or
+        $protocolText -notmatch 'record\s+PreviewAnimationFramesReady\([^;]*SectionHandle,[^;]*FrameCount,[^;]*Width,[^;]*Height,[^;]*PacketLength(?:,\s*bool\s+IsTruncated\s*=\s*false)?\)\s*:\s*ControlMessage;' -or
         $protocolText -match 'record\s+(HeroRasterExtracted|PreviewAnimationFramesReady)\([^;]*FileHandle') {
         Add-Failure "Animation and hero raster packets must cross as anonymous section handles, never temporary files"
     }
@@ -432,18 +448,51 @@ if (Test-Path $protocolPath) {
         $imageMetadataReadyContract -match '\b(?:Path|FileHandle|SourceHandle)\b') {
         Add-Failure "Image metadata IPC must be a path-free child request bound to an exact retained raster parent"
     }
+    if ($protocolText -notmatch 'JsonDerivedType\(typeof\(PdfTextOpenHandle\),\s*"pdf\.text\.open\.handle"\)' -or
+        $protocolText -notmatch 'JsonDerivedType\(typeof\(PdfTextReady\),\s*"pdf\.text\.ready"\)' -or
+        $protocolText -notmatch 'JsonDerivedType\(typeof\(PdfTextClose\),\s*"pdf\.text\.close"\)' -or
+        $protocolText -notmatch 'record\s+PdfTextOpenHandle\(\s*string\s+RequestId,\s*long\s+SourceHandle,\s*long\s+SourceLength,\s*string\s+LogicalPath\)\s*:\s*ControlMessage;' -or
+        $protocolText -notmatch 'record\s+PdfTextReady\(\s*string\s+RequestId,\s*PdfTextDocument\s+Document\)\s*:\s*ControlMessage;' -or
+        $protocolText -notmatch 'record\s+PdfTextClose\(string RequestId\)\s*:\s*ControlMessage;' -or
+        $protocolText -notmatch 'record\s+PdfTextDocument\(\s*string\s+Status,\s*int\s+PageCount,\s*PdfTextPage\[\]\s+Pages,\s*bool\s+Truncated,\s*int\s+FailedPages\);' -or
+        $protocolText -notmatch 'record\s+PdfTextPage\(int PageIndex,\s*string Text,\s*bool Truncated\);') {
+        Add-Failure "PDF text IPC must keep its exact HANDLE-open, bounded result, and close contracts"
+    }
+}
+
+$pdfTextJsonPath = Join-Path $Root "src/QuickLook.Next.Core/PdfTextJson.cs"
+if (Test-Path $pdfTextJsonPath) {
+    $pdfTextJson = Get-Content -LiteralPath $pdfTextJsonPath -Raw
+    if ($pdfTextJson -notmatch 'MaxPages\s*=\s*2_048' -or
+        $pdfTextJson -notmatch 'MaxSourcePages\s*=\s*250_000' -or
+        $pdfTextJson -notmatch 'MaxPageTextBytes\s*=\s*64\s*\*\s*1024' -or
+        $pdfTextJson -notmatch 'MaxTotalTextBytes\s*=\s*1024\s*\*\s*1024' -or
+        $pdfTextJson -notmatch 'Encoding\.UTF8\.GetByteCount\(page\.Text\)' -or
+        $pdfTextJson -notmatch 'page\.PageIndex\s*<=\s*lastPageIndex' -or
+        $pdfTextJson -notmatch 'totalBytes\s*>\s*MaxTotalTextBytes\s*-\s*pageBytes') {
+        Add-Failure "Managed PDF text validation must retain ordered pages and the Rust-side page/text byte budgets"
+    }
+}
+else {
+    Add-Failure "Managed PDF text validation is missing"
 }
 
 $contractsPath = Join-Path $Root "src/QuickLook.Next.Contracts/Contracts.cs"
 if (Test-Path $contractsPath) {
     $contractsText = Get-Content -LiteralPath $contractsPath -Raw
+    $officeLayout = [regex]::Match(
+        $contractsText,
+        'record\s+OfficeLayout\(string LayoutKind\)[\s\S]*?(?=\r?\n\})').Value
     $officeItem = [regex]::Match(
         $contractsText,
         'record\s+OfficeLayoutItem\(string Kind\)[\s\S]*?(?=\r?\n\})').Value
-    if ($officeItem -notmatch 'string\?\s+ImageRef\s*\{\s*get;\s*init;\s*\}' -or
+    if ($officeLayout -notmatch 'int\s+RepresentedPageCount\s*\{\s*get;\s*init;\s*\}' -or
+        $officeLayout -notmatch 'int\s+TotalPageCount\s*\{\s*get;\s*init;\s*\}' -or
+        $officeLayout -notmatch 'int\s+PageLimit\s*\{\s*get;\s*init;\s*\}' -or
+        $officeItem -notmatch 'string\?\s+ImageRef\s*\{\s*get;\s*init;\s*\}' -or
         $officeItem -notmatch 'long\s+ImageByteLength\s*\{\s*get;\s*init;\s*\}' -or
         $officeItem -notmatch 'string\?\s+ImageBase64\s*\{\s*get;\s*init;\s*\}') {
-        Add-Failure "Office layout contracts must publish imageRef/length while retaining one-version ImageBase64 deserialization compatibility"
+        Add-Failure "Office layout contracts must publish coverage and imageRef/length metadata while retaining one-version ImageBase64 deserialization compatibility"
     }
 }
 
@@ -485,6 +534,20 @@ if (Test-Path $parserSupervisor) {
     if ($parserSupervisorText -notmatch 'BeginOpenSqliteHandles\(' -or
         $parserSupervisorText -notmatch 'new PreviewOpenSqliteHandles\(') {
         Add-Failure "ParserHostSupervisor must send SQLite snapshots through the dedicated handle message"
+    }
+    $pdfTextExtractMethod = [regex]::Match(
+        $parserSupervisorText,
+        'public\s+async\s+Task<PdfTextDocument\?>\s+ExtractPdfTextAsync\([\s\S]*?(?=\r?\n\s*private\s+async\s+Task\s+SendPdfTextOpenAsync)').Value
+    if ($parserSupervisorText -notmatch 'PdfTextTimeout\s*=\s*TimeSpan\.FromSeconds\(8\)' -or
+        $pdfTextExtractMethod -notmatch '_pending\.Begin\(PdfTextTimeout\)' -or
+        $pdfTextExtractMethod -notmatch 'DuplicateFileToProcess\(sourceHandle,\s*host\.SafeHandle\)' -or
+        $pdfTextExtractMethod -notmatch 'new\s+PdfTextOpenHandle\(requestId,\s*remoteHandle,\s*sourceLength,\s*logicalPath\)' -or
+        $pdfTextExtractMethod -notmatch 'RegisterHandleOpenSend\(requestId,\s*sendTask\)' -or
+        $pdfTextExtractMethod -notmatch 'completion\.WaitAsync\(cancellationToken\)' -or
+        $pdfTextExtractMethod -notmatch 'generation\s*==\s*_generation' -or
+        $pdfTextExtractMethod -notmatch 'finally[\s\S]*_pending\.Cancel\(requestId\)[\s\S]*PdfTextClose\(requestId\)[\s\S]*RecycleHost\("PDF text extraction canceled"\)' -or
+        $parserSupervisorText -notmatch 'catch\s*\(TimeoutException\)[\s\S]{0,500}RecycleHost\(') {
+        Add-Failure "Lazy PDF text extraction must duplicate the exact HANDLE, remain generation/deadline bound, and recycle on cancellation or timeout"
     }
     $heroExtractMethod = [regex]::Match(
         $parserSupervisorText,
@@ -714,6 +777,33 @@ if (Test-Path $parserHostProgram) {
         $sqliteCaseText -match 'Path\.(Combine|GetFullPath)') {
         Add-Failure "ParserHost SQLite HANDLE previews must not create an input anchor or resolve a companion path"
     }
+    $pdfTextCaseMatch = [regex]::Match(
+        $parserHostProgramText,
+        'case\s+PdfTextOpenHandle\s+open:\s*[\s\S]*?(?=\r?\n\s*case\s+PdfTextClose)')
+    $pdfTextCaseText = if ($pdfTextCaseMatch.Success) { $pdfTextCaseMatch.Value } else { "" }
+    $pdfTextTakeHandle = $pdfTextCaseText.IndexOf(
+        "pdfTextHandle = WindowsHandleTransfer.TakeLocalFileHandle(",
+        [StringComparison]::Ordinal)
+    $pdfTextValidation = $pdfTextCaseText.IndexOf(
+        "if (!IsValidRequestId(open.RequestId)",
+        [StringComparison]::Ordinal)
+    $pdfTextTask = $pdfTextCaseText.IndexOf("_ = Task.Run(async () =>", [StringComparison]::Ordinal)
+    $pdfTextOwnedScope = $pdfTextCaseText.IndexOf(
+        "using var ownedPdfTextHandle = pdfTextHandle;",
+        [StringComparison]::Ordinal)
+    if ($pdfTextTakeHandle -lt 0 -or
+        $pdfTextValidation -le $pdfTextTakeHandle -or
+        $pdfTextTask -le $pdfTextValidation -or
+        $pdfTextOwnedScope -le $pdfTextTask -or
+        $pdfTextCaseText -notmatch 'pdfTextHandle\.Dispose\(\)' -or
+        $pdfTextCaseText -notmatch 'requests\.TryAdd\(open\.RequestId,\s*pdfTextCts\)' -or
+        $pdfTextCaseText -notmatch 'ParserNativePreview\.TryExtractPdfTextHandle\(' -or
+        $pdfTextCaseText -notmatch 'PdfTextJson\.TryParse\(' -or
+        $pdfTextCaseText -notmatch 'new\s+PdfTextReady\(open\.RequestId,\s*document!\)' -or
+        $parserHostProgramText -notmatch 'case\s+PdfTextClose\s+close\s+when\s+IsValidRequestId\(close\.RequestId\):\s*Cancel\(close\.RequestId\);' -or
+        $pdfTextCaseText -match 'File\.(?:Open|OpenRead|ReadAll)|Directory\.|Path\.(?:Combine|GetFullPath)') {
+        Add-Failure "ParserHost PDF text requests must adopt the transferred HANDLE before validation and stay path-free through bounded Rust parsing"
+    }
     $handleCaseStart = $parserHostProgramText.IndexOf("case PreviewOpenHandle open", [StringComparison]::Ordinal)
     $handleCaseEnd = if ($handleCaseStart -ge 0) {
         $sqliteCaseStart = $parserHostProgramText.IndexOf(
@@ -887,8 +977,10 @@ if (Test-Path $parserHostProgram) {
             Add-Failure "ParserHost direct HANDLE routing must include '$kind'"
         }
     }
-    if ($parserNativePreviewText -notmatch '\[DllImport\(Dll,\s*CallingConvention\s*=\s*CallingConvention\.Cdecl\)\]\s*private\s+static\s+extern\s+int\s+ql_preview_mail_handle\(\s*nint\s+sourceHandle,\s*ulong\s+expectedLength,\s*byte\[\]\s+logicalNameUtf8,\s*nuint\s+logicalNameLen,\s*byte\[\]\s+outBuf,\s*nuint\s+outCap,\s*out\s+nuint\s+outRequired,\s*NativeCancelCallback\?\s+cancelCb\s*\);') {
-        Add-Failure "ParserHost Outlook mail HANDLE routing must retain the exact native P/Invoke contract"
+    # Compiled metadata now checks both P/Invoke signatures against the ABI schema.
+    # Keep the independent PDF input-limit/routing rule until behavior coverage replaces it.
+    if ($parserNativePreviewText -notmatch 'TryExtractPdfTextHandle\([\s\S]*?TryHandleJson\(\s*ql_extract_pdf_text_handle,[\s\S]*?NativeAbi\.MaxPdfTextInputBytes') {
+        Add-Failure "ParserHost PDF text extraction must retain bounded native HANDLE routing"
     }
     $pathPreviewMethod = [regex]::Match(
         $parserNativePreviewText,
@@ -964,7 +1056,15 @@ if (Test-Path $parserHostProgram) {
     }
 
     $nativeAbiPath = Join-Path $Root "src/QuickLook.Next.Core/NativeAbi.cs"
-    $nativeAbiText = Get-Content -LiteralPath $nativeAbiPath -Raw
+    $nativeAbiGeneratedPath = Join-Path $Root "src/QuickLook.Next.Core/NativeAbi.Generated.cs"
+    $nativeAbiHandwrittenText = Get-Content -LiteralPath $nativeAbiPath -Raw
+    $nativeAbiGeneratedText = Get-Content -LiteralPath $nativeAbiGeneratedPath -Raw
+    $nativeAbiText = $nativeAbiHandwrittenText + "`n" + $nativeAbiGeneratedText
+    if ($nativeAbiHandwrittenText -notmatch 'public\s+static\s+partial\s+class\s+NativeAbi' -or
+        $nativeAbiHandwrittenText -match 'public\s+const\s+(?:uint\s+Version|ulong\s+(?:Handle|DirectGif)|int\s+Status)' -or
+        $nativeAbiGeneratedText -notmatch '<auto-generated\s*/>') {
+        Add-Failure "NativeAbi must keep generated primitive ABI declarations separate from handwritten aggregate policy"
+    }
     $parserHandleInputs = [regex]::Match(
         $nativeAbiText,
         'ParserHandleInputs\s*=\s*[\s\S]*?;').Value
@@ -993,6 +1093,7 @@ if (Test-Path $parserHostProgram) {
         $nativeAbiText -notmatch 'HandleImageMetadata\s*=\s*1UL\s*<<\s*19' -or
         $nativeAbiText -notmatch 'DirectGifAnimationOutput\s*=\s*1UL\s*<<\s*20' -or
         $nativeAbiText -notmatch 'HandleMail\s*=\s*1UL\s*<<\s*21' -or
+        $nativeAbiText -notmatch 'HandlePdfText\s*=\s*1UL\s*<<\s*22' -or
         $parserHandleInputs -notmatch '\bHandleText\b' -or
         $parserHandleInputs -notmatch '\bHandleExecutable\b' -or
         $parserHandleInputs -notmatch '\bHandleTorrent\b' -or
@@ -1006,6 +1107,7 @@ if (Test-Path $parserHostProgram) {
         $parserHandleInputs -notmatch '\bHandlePackageIcon\b' -or
         $parserHandleInputs -notmatch '\bHandleOfficeLayoutImage\b' -or
         $parserHandleInputs -notmatch '\bHandleMail\b' -or
+        $parserHandleInputs -notmatch '\bHandlePdfText\b' -or
         $rasterHandleInputs -notmatch '\bHandleStaticImage\b' -or
         $rasterHandleInputs -notmatch '\bHandleSvg\b' -or
         $rasterHandleInputs -notmatch '\bHandleGif\b' -or
@@ -1013,8 +1115,9 @@ if (Test-Path $parserHostProgram) {
         $rasterHandleInputs -match '\bHandleAnimation\b' -or
         $rasterHandleInputs -match '\bHandleImageMetadata\b' -or
         $rasterHandleInputs -match '\bHandleMail\b' -or
+        $rasterHandleInputs -match '\bHandlePdfText\b' -or
         $nativeAbiText -notmatch 'StatusLimitExceeded\s*=\s*-9') {
-        Add-Failure "Native ABI HANDLE capability bits 0-21 and LIMIT_EXCEEDED status must remain stable; mail belongs to ParserHost while animation, metadata, and direct GIF output remain optional"
+        Add-Failure "Native ABI HANDLE capability bits 0-22 and LIMIT_EXCEEDED status must remain stable; mail and PDF text belong to ParserHost while animation, metadata, and direct GIF output remain optional"
     }
 
     $previewFormatPolicyPath = Join-Path $Root "src/QuickLook.Next.Core/PreviewFormatPolicy.cs"
@@ -1056,6 +1159,53 @@ if (Test-Path $parserHostProgram) {
 
     $nativeLibPath = Join-Path $Root "native/quicklook_next_native/src/lib.rs"
     $nativeLibText = Get-Content -LiteralPath $nativeLibPath -Raw
+    $nativeFfiModulePath = Join-Path $Root "native/quicklook_next_native/src/ffi/mod.rs"
+    if (Test-Path -LiteralPath $nativeFfiModulePath -PathType Leaf) {
+        $nativeFfiModuleText = Get-Content -LiteralPath $nativeFfiModulePath -Raw
+    }
+    else {
+        $nativeFfiModuleText = ""
+        Add-Failure "Missing Rust FFI module root: $nativeFfiModulePath"
+    }
+    $nativePreviewPath = Join-Path $Root "native/quicklook_next_native/src/preview.rs"
+    if (Test-Path -LiteralPath $nativePreviewPath -PathType Leaf) {
+        $nativePreviewText = Get-Content -LiteralPath $nativePreviewPath -Raw
+    }
+    else {
+        $nativePreviewText = ""
+        Add-Failure "Missing Rust preview module root: $nativePreviewPath"
+    }
+    $nativeAbiGeneratedPath = Join-Path $Root "native/quicklook_next_native/src/abi_generated.rs"
+    if (Test-Path -LiteralPath $nativeAbiGeneratedPath -PathType Leaf) {
+        $nativeAbiGeneratedText = Get-Content -LiteralPath $nativeAbiGeneratedPath -Raw
+    }
+    else {
+        $nativeAbiGeneratedText = ""
+        Add-Failure "Missing generated Rust ABI constants: $nativeAbiGeneratedPath"
+    }
+    if ($nativeLibText -notmatch '(?m)^include!\("abi_generated\.rs"\);\s*$' -or
+        $nativeLibText -match '(?m)^const\s+QL_(?:NATIVE_ABI_VERSION|FEATURE_|OK|ERROR_)') {
+        Add-Failure "lib.rs must include generated ABI constants and retain no handwritten ABI declarations"
+    }
+    $nativeArchiveEntryFfiPath =
+        Join-Path $Root "native/quicklook_next_native/src/ffi/archive_entry.rs"
+    if (Test-Path -LiteralPath $nativeArchiveEntryFfiPath -PathType Leaf) {
+        $nativeArchiveEntryFfiText = Get-Content -LiteralPath $nativeArchiveEntryFfiPath -Raw
+    }
+    else {
+        $nativeArchiveEntryFfiText = ""
+        Add-Failure "Missing Rust archive entry FFI source: $nativeArchiveEntryFfiPath"
+    }
+    $nativeArchiveEntryFfiTestsPath =
+        Join-Path $Root "native/quicklook_next_native/src/ffi/archive_entry/tests.rs"
+    if (Test-Path -LiteralPath $nativeArchiveEntryFfiTestsPath -PathType Leaf) {
+        $nativeArchiveEntryFfiTestsText =
+            Get-Content -LiteralPath $nativeArchiveEntryFfiTestsPath -Raw
+    }
+    else {
+        $nativeArchiveEntryFfiTestsText = ""
+        Add-Failure "Missing Rust archive entry FFI tests: $nativeArchiveEntryFfiTestsPath"
+    }
     $nativeCommonPath = Join-Path $Root "native/quicklook_next_native/src/ffi/common.rs"
     if (Test-Path -LiteralPath $nativeCommonPath -PathType Leaf) {
         $nativeCommonText = Get-Content -LiteralPath $nativeCommonPath -Raw
@@ -1063,6 +1213,135 @@ if (Test-Path $parserHostProgram) {
     else {
         $nativeCommonText = ""
         Add-Failure "Missing Rust FFI common source: $nativeCommonPath"
+    }
+    $nativeFileProbeFfiPath =
+        Join-Path $Root "native/quicklook_next_native/src/ffi/file_probe.rs"
+    if (Test-Path -LiteralPath $nativeFileProbeFfiPath -PathType Leaf) {
+        $nativeFileProbeFfiText = Get-Content -LiteralPath $nativeFileProbeFfiPath -Raw
+    }
+    else {
+        $nativeFileProbeFfiText = ""
+        Add-Failure "Missing Rust file-probe FFI source: $nativeFileProbeFfiPath"
+    }
+    $nativeFileProbeProviderPath =
+        Join-Path $Root "native/quicklook_next_native/src/preview/file_probe.rs"
+    if (Test-Path -LiteralPath $nativeFileProbeProviderPath -PathType Leaf) {
+        $nativeFileProbeProviderText =
+            Get-Content -LiteralPath $nativeFileProbeProviderPath -Raw
+    }
+    else {
+        $nativeFileProbeProviderText = ""
+        Add-Failure "Missing Rust file-probe provider source: $nativeFileProbeProviderPath"
+    }
+    $nativeFileProbeTestsPath =
+        Join-Path $Root "native/quicklook_next_native/src/preview/file_probe/tests.rs"
+    if (Test-Path -LiteralPath $nativeFileProbeTestsPath -PathType Leaf) {
+        $nativeFileProbeTestsText = Get-Content -LiteralPath $nativeFileProbeTestsPath -Raw
+    }
+    else {
+        $nativeFileProbeTestsText = ""
+        Add-Failure "Missing Rust file-probe provider tests: $nativeFileProbeTestsPath"
+    }
+    $nativeStaticImageFfiPath =
+        Join-Path $Root "native/quicklook_next_native/src/ffi/static_image.rs"
+    if (Test-Path -LiteralPath $nativeStaticImageFfiPath -PathType Leaf) {
+        $nativeStaticImageFfiText = Get-Content -LiteralPath $nativeStaticImageFfiPath -Raw
+    }
+    else {
+        $nativeStaticImageFfiText = ""
+        Add-Failure "Missing Rust static-image FFI source: $nativeStaticImageFfiPath"
+    }
+    $nativeStaticImageHandlePath =
+        Join-Path $Root "native/quicklook_next_native/src/ffi/static_image/handle.rs"
+    if (Test-Path -LiteralPath $nativeStaticImageHandlePath -PathType Leaf) {
+        $nativeStaticImageHandleText =
+            Get-Content -LiteralPath $nativeStaticImageHandlePath -Raw
+    }
+    else {
+        $nativeStaticImageHandleText = ""
+        Add-Failure "Missing Rust static-image HANDLE FFI source: $nativeStaticImageHandlePath"
+    }
+    $nativeStaticImagePacketPath =
+        Join-Path $Root "native/quicklook_next_native/src/ffi/static_image/packet.rs"
+    if (Test-Path -LiteralPath $nativeStaticImagePacketPath -PathType Leaf) {
+        $nativeStaticImagePacketText = Get-Content -LiteralPath $nativeStaticImagePacketPath -Raw
+    }
+    else {
+        $nativeStaticImagePacketText = ""
+        Add-Failure "Missing Rust static-image packet writer: $nativeStaticImagePacketPath"
+    }
+    $nativeContractPath = Join-Path $Root "native/quicklook_next_native/src/ffi/contract.rs"
+    if (Test-Path -LiteralPath $nativeContractPath -PathType Leaf) {
+        $nativeContractText = Get-Content -LiteralPath $nativeContractPath -Raw
+    }
+    else {
+        $nativeContractText = ""
+        Add-Failure "Missing Rust FFI contract source: $nativeContractPath"
+    }
+    $nativeHandlePreviewPath = Join-Path $Root "native/quicklook_next_native/src/ffi/handle_preview.rs"
+    if (Test-Path -LiteralPath $nativeHandlePreviewPath -PathType Leaf) {
+        $nativeHandlePreviewText = Get-Content -LiteralPath $nativeHandlePreviewPath -Raw
+    }
+    else {
+        $nativeHandlePreviewText = ""
+        Add-Failure "Missing Rust FFI HANDLE preview source: $nativeHandlePreviewPath"
+    }
+    $nativeHandleContainerPath = Join-Path $Root "native/quicklook_next_native/src/ffi/handle_container.rs"
+    if (Test-Path -LiteralPath $nativeHandleContainerPath -PathType Leaf) {
+        $nativeHandleContainerText = Get-Content -LiteralPath $nativeHandleContainerPath -Raw
+    }
+    else {
+        $nativeHandleContainerText = ""
+        Add-Failure "Missing Rust container HANDLE preview source: $nativeHandleContainerPath"
+    }
+    $nativeHandleStructuredPath = Join-Path $Root "native/quicklook_next_native/src/ffi/handle_structured.rs"
+    if (Test-Path -LiteralPath $nativeHandleStructuredPath -PathType Leaf) {
+        $nativeHandleStructuredText = Get-Content -LiteralPath $nativeHandleStructuredPath -Raw
+    }
+    else {
+        $nativeHandleStructuredText = ""
+        Add-Failure "Missing Rust structured HANDLE preview source: $nativeHandleStructuredPath"
+    }
+    $nativeDatabaseFfiPath = Join-Path $Root "native/quicklook_next_native/src/ffi/database.rs"
+    if (Test-Path -LiteralPath $nativeDatabaseFfiPath -PathType Leaf) {
+        $nativeDatabaseFfiText = Get-Content -LiteralPath $nativeDatabaseFfiPath -Raw
+    }
+    else {
+        $nativeDatabaseFfiText = ""
+        Add-Failure "Missing Rust database FFI source: $nativeDatabaseFfiPath"
+    }
+    $nativeHeroImagePath = Join-Path $Root "native/quicklook_next_native/src/ffi/hero_image.rs"
+    if (Test-Path -LiteralPath $nativeHeroImagePath -PathType Leaf) {
+        $nativeHeroImageText = Get-Content -LiteralPath $nativeHeroImagePath -Raw
+    }
+    else {
+        $nativeHeroImageText = ""
+        Add-Failure "Missing Rust Hero image FFI source: $nativeHeroImagePath"
+    }
+    $nativeHeroImageTestsPath =
+        Join-Path $Root "native/quicklook_next_native/src/ffi/hero_image/tests.rs"
+    if (Test-Path -LiteralPath $nativeHeroImageTestsPath -PathType Leaf) {
+        $nativeHeroImageTestsText = Get-Content -LiteralPath $nativeHeroImageTestsPath -Raw
+    }
+    else {
+        $nativeHeroImageTestsText = ""
+        Add-Failure "Missing Rust Hero image FFI tests: $nativeHeroImageTestsPath"
+    }
+    $nativeRasterPacketPath = Join-Path $Root "native/quicklook_next_native/src/ffi/raster_packet.rs"
+    if (Test-Path -LiteralPath $nativeRasterPacketPath -PathType Leaf) {
+        $nativeRasterPacketText = Get-Content -LiteralPath $nativeRasterPacketPath -Raw
+    }
+    else {
+        $nativeRasterPacketText = ""
+        Add-Failure "Missing Rust raster packet source: $nativeRasterPacketPath"
+    }
+    $nativeThumbnailFfiPath = Join-Path $Root "native/quicklook_next_native/src/ffi/thumbnail.rs"
+    if (Test-Path -LiteralPath $nativeThumbnailFfiPath -PathType Leaf) {
+        $nativeThumbnailFfiText = Get-Content -LiteralPath $nativeThumbnailFfiPath -Raw
+    }
+    else {
+        $nativeThumbnailFfiText = ""
+        Add-Failure "Missing Rust Shell thumbnail FFI source: $nativeThumbnailFfiPath"
     }
     $nativeRoutingPath = Join-Path $Root "native/quicklook_next_native/src/ffi/routing.rs"
     if (Test-Path -LiteralPath $nativeRoutingPath -PathType Leaf) {
@@ -1080,9 +1359,12 @@ if (Test-Path $parserHostProgram) {
         $nativePathPreviewText = ""
         Add-Failure "Missing Rust FFI path-preview source: $nativePathPreviewPath"
     }
+    $nativePathPreviewTestsPath =
+        Join-Path $Root "native/quicklook_next_native/src/ffi/path_preview/tests.rs"
+    if (-not (Test-Path -LiteralPath $nativePathPreviewTestsPath -PathType Leaf)) {
+        Add-Failure "Missing Rust FFI path-preview tests: $nativePathPreviewTestsPath"
+    }
     $panicBoundaryExemptions = @{
-        "ql_abi_version" = '\{\s*QL_NATIVE_ABI_VERSION\s*\}'
-        "ql_capabilities" = '\{\s*QL_FEATURE_HANDLE_TEXT[\s\S]*QL_FEATURE_DIRECT_GIF_ANIMATION_OUTPUT[\s\S]*QL_FEATURE_HANDLE_MAIL\s*\}'
         "ql_set_callback" = '\{\s*if\s+let\s+Ok\(mut\s+slot\)\s*=\s*CALLBACK\.lock\(\)[\s\S]*\*slot\s*=\s*cb;[\s\S]*\}'
     }
     $voidBoundaryExports = @("ql_get_selection", "ql_set_preview_visible")
@@ -1112,15 +1394,24 @@ if (Test-Path $parserHostProgram) {
         }
 
         if ($voidBoundaryExports -contains $entryPoint) {
-            if ($entryBody -notmatch '(?s)\)\s*\{\s*ffi_void_boundary\(\|\|') {
+            if ($entryBody -notmatch '(?s)\)\s*\{\s*(?://[^\r\n]*\r?\n\s*)*ffi_void_boundary\(\|\|') {
                 Add-Failure "$entryPoint must contain panics with the void Rust FFI boundary"
             }
             continue
         }
 
-        if ($entryBody -notmatch '(?s)->\s*i32\s*\{\s*ffi_boundary\(\|\|') {
+        # Safety comments are not statements; the panic boundary must still be the first operation.
+        if ($entryBody -notmatch '(?s)->\s*i32\s*\{\s*(?://[^\r\n]*\r?\n\s*)*ffi_boundary\(\|\|') {
             Add-Failure "$entryPoint must contain panics before returning across the Rust FFI boundary"
         }
+    }
+
+    # ABI names/types and exact discovery values are checked by generated compiler
+    # assertions plus the built DLL export inventory. Retain panic containment and
+    # explicit-import policy until broader behavior replacement has equivalent coverage.
+    if ($nativeContractText -match '(?m)^\s*(?:pub(?:\([^)]+\))?\s+)?use\s+[^;\r\n]*::\*[^;\r\n]*;' -or
+        $nativeContractText -notmatch '(?s)fn\s+ql_probe\([^)]*\)\s*->\s*i32\s*\{\s*ffi_boundary\(\|\|') {
+        Add-Failure "ffi::contract must retain explicit imports and the probe panic boundary"
     }
 
     # FFI route adapters live in a focused module; scan that file independently so an export
@@ -1168,6 +1459,9 @@ if (Test-Path $parserHostProgram) {
     $pathPreviewAbiExports = [regex]::Matches(
         $nativePathPreviewText,
         '(?m)^pub\s+(?:unsafe\s+)?extern\s+"C"\s+fn\s+')
+    $pathPreviewNoMangleCount = [regex]::Matches(
+        $nativePathPreviewText,
+        '(?m)^\s*#\[no_mangle\]\s*$').Count
     $expectedPathPreviewExports = @(
         "ql_preview_text",
         "ql_preview_text_cancelable",
@@ -1178,10 +1472,13 @@ if (Test-Path $parserHostProgram) {
         "ql_preview_ebook_cancelable",
         "ql_preview_torrent",
         "ql_preview_torrent_cancelable",
-        "ql_preview_archive")
+        "ql_preview_archive",
+        "ql_preview_office",
+        "ql_preview_image_metadata")
     if ($pathPreviewExports.Count -ne $expectedPathPreviewExports.Count -or
-        $pathPreviewAbiExports.Count -ne $expectedPathPreviewExports.Count) {
-        Add-Failure "ffi::path_preview must expose exactly ten unsafe C ABI exports"
+        $pathPreviewAbiExports.Count -ne $expectedPathPreviewExports.Count -or
+        $pathPreviewNoMangleCount -ne $expectedPathPreviewExports.Count) {
+        Add-Failure "ffi::path_preview must expose exactly twelve unsafe C ABI exports"
     }
     if ($nativePathPreviewText -match '(?m)^\s*(?:pub(?:\([^)]+\))?\s+)?use\s+[^;\r\n]*::\*[^;\r\n]*;' -or
         $nativePathPreviewText -match '(?m)^\s*pub\s+(?!unsafe\s+extern\s+"C")' -or
@@ -1211,7 +1508,7 @@ if (Test-Path $parserHostProgram) {
             $pathPreviewEnd - $pathPreviewMatch.Index)
         $pathPreviewName = $pathPreviewMatch.Groups["name"].Value
         if ($expectedPathPreviewExports -notcontains $pathPreviewName -or
-            $pathPreviewBody -notmatch '(?s)->\s*i32\s*\{\s*ffi_boundary\(\|\|') {
+            $pathPreviewBody -notmatch '(?s)->\s*i32\s*\{\s*(?://[^\r\n]*\r?\n\s*)*ffi_boundary\(\|\|') {
             Add-Failure "$pathPreviewName must contain panics before returning across the Rust FFI boundary"
         }
     }
@@ -1219,8 +1516,239 @@ if (Test-Path $parserHostProgram) {
         $nativePathPreviewText -notmatch '\b(?:ffi_boundary|optional_utf8_arg|utf8_arg|write_json_out)\b') {
         Add-Failure "ffi::path_preview lost its explicit bounded adapter dependencies"
     }
-    if (@(Get-Content -LiteralPath $nativePathPreviewPath).Count -gt 320) {
-        Add-Failure "The focused ffi::path_preview module grew beyond 320 lines"
+    if ($nativePathPreviewText -notmatch '(?m)^#\[cfg\(test\)\]\r?\nmod tests;\s*$') {
+        Add-Failure "ffi::path_preview lost its focused child-module boundary tests"
+    }
+    # The executable FFI behavior fixture owns path argument/output/cancellation
+    # contracts with per-export mutations. Preserve real-provider unit tests;
+    # their names/line counts are not a behavior proof. Ownership and first-statement
+    # panic rules above and compiler safety contracts remain independent gates.
+    if ($nativeFfiModuleText -notmatch '#!\[deny\(unsafe_op_in_unsafe_fn\)\]' -or
+        $nativePreviewText -notmatch '#!\[forbid\(unsafe_code\)\]') {
+        Add-Failure "Compiler-enforced FFI unsafe operations and safe preview modules must remain enabled"
+    }
+    # Path and borrowed-HANDLE probing share one provider. Keep filesystem/cache/classification
+    # mechanics out of lib.rs while the public ABI remains a thin, bounded panic-safe adapter.
+    if ($nativeFfiModuleText -notmatch '(?m)^pub\(crate\) mod file_probe;\s*$' -or
+        $nativePreviewText -notmatch '(?m)^pub\(crate\) mod file_probe;\s*$') {
+        Add-Failure "Rust file probing must remain composed through ffi::file_probe and preview::file_probe"
+    }
+    if ($nativeLibText -notmatch
+            '(?m)^pub\(crate\) use ffi::file_probe::ql_probe_file;\s*$') {
+        Add-Failure "lib.rs must retain the crate-private ffi::file_probe re-export"
+    }
+    $fileProbeFfiExports = [regex]::Matches(
+        $nativeFileProbeFfiText,
+        '(?m)^pub\s+unsafe\s+extern\s+"C"\s+fn\s+(?<name>[A-Za-z0-9_]+)\s*\(')
+    $fileProbeFfiNoMangleCount = [regex]::Matches(
+        $nativeFileProbeFfiText,
+        '(?m)^\s*#\[no_mangle\]\s*$').Count
+    if ($fileProbeFfiExports.Count -ne 1 -or
+        $fileProbeFfiNoMangleCount -ne 1 -or
+        $fileProbeFfiExports[0].Groups["name"].Value -ne "ql_probe_file" -or
+        $nativeFileProbeFfiText -match
+            '(?m)^\s*(?:pub(?:\([^)]+\))?\s+)?use\s+[^;\r\n]*::\*[^;\r\n]*;' -or
+        $nativeFileProbeFfiText -match '(?m)^\s*pub\s+(?!unsafe\s+extern\s+"C")' -or
+        $nativeFileProbeFfiText -match
+            '(?m)^\s*pub\s+(?:unsafe\s+)?extern\s+"(?!C")') {
+        Add-Failure "ffi::file_probe must expose exactly one unsafe C ABI entry point"
+    }
+    if ($nativeFileProbeFfiText -notmatch
+            'ql_probe_file\([\s\S]*ffi_boundary\(\|\|[\s\S]*utf8_arg\([^\r\n]*MAX_FFI_STRING_BYTES\)[\s\S]*preview::file_probe::probe_path_json\([\s\S]*out\.is_null\(\)\s*\|\|\s*out_cap\s*<\s*bytes\.len\(\)[\s\S]*return\s+-\(bytes\.len\(\)\s+as\s+i32\)[\s\S]*copy_nonoverlapping\(' -or
+        $nativeLibText -match
+            '(?m)^pub\s+unsafe\s+extern\s+"C"\s+fn\s+ql_probe_file\s*\(') {
+        Add-Failure "ffi::file_probe lost its bounded path, panic, required-size, or copy contract"
+    }
+    $fileProbeProviderExports = [regex]::Matches(
+        $nativeFileProbeProviderText,
+        '(?m)^pub\(crate\)\s+fn\s+(?<name>[A-Za-z0-9_]+)\s*\(')
+    $fileProbeProviderNames = @(
+        $fileProbeProviderExports | ForEach-Object { $_.Groups["name"].Value })
+    if ($fileProbeProviderExports.Count -ne 2 -or
+        @($fileProbeProviderNames | Sort-Object -Unique).Count -ne 2 -or
+        $fileProbeProviderNames -notcontains "probe_path_json" -or
+        $fileProbeProviderNames -notcontains "probe_reader_json" -or
+        $nativeFileProbeProviderText -match
+            '(?m)^\s*(?:pub(?:\([^)]+\))?\s+)?use\s+[^;\r\n]*::\*[^;\r\n]*;' -or
+        $nativeFileProbeProviderText -match '#\[no_mangle\]' -or
+        $nativeFileProbeProviderText -match
+            'pub(?:\([^)]+\))?\s+(?:unsafe\s+)?extern\s+"C"' -or
+        $nativeFileProbeProviderText -match '(?m)^pub\s+') {
+        Add-Failure "preview::file_probe must expose only its two crate-private path and HANDLE providers"
+    }
+    if ($nativeFileProbeProviderText -notmatch
+            '(?m)^const\s+PROBE_CACHE_MAX:\s*usize\s*=\s*500;\s*$' -or
+        $nativeFileProbeProviderText -notmatch
+            'entry\.modified\s*==\s*precise_modified\s*&&\s*entry\.size\s*==\s*size' -or
+        $nativeFileProbeProviderText -notmatch
+            'min_by_key\(\|\(_, entry\)\| entry\.sequence\)' -or
+        $nativeFileProbeProviderText -notmatch 'let mut prefix = \[0u8; 64\];' -or
+        $nativeFileProbeProviderText -notmatch 'fn\s+classify\s*\(' -or
+        $nativeFileProbeProviderText -notmatch 'probe_image_animation_reader\(' -or
+        $nativeFileProbeProviderText -notmatch 'is_text_file\(' -or
+        $nativeHandlePreviewText -notmatch
+            'preview::file_probe::probe_reader_json\(') {
+        Add-Failure "File probing lost its cache, bounded prefix, classifier, animation, or HANDLE sharing contract"
+    }
+    foreach ($movedFileProbeDefinition in @(
+            'struct\s+ProbeCacheEntry',
+            'static\s+PROBE_CACHE',
+            'fn\s+probe_cache\s*\(',
+            'fn\s+probe_json\s*\(',
+            'fn\s+probe_reader_json\s*\(',
+            'fn\s+classify\s*\(',
+            'fn\s+json_escape\s*\(')) {
+        if ($nativeLibText -match "(?m)^$movedFileProbeDefinition") {
+            Add-Failure "lib.rs must not retain file-probe implementation: $movedFileProbeDefinition"
+        }
+    }
+    foreach ($fileProbeTest in @(
+            'classify_accepts_known_and_sniffed_config_text',
+            'classify_routes_svg_to_image_preview',
+            'classify_routes_sqlite_auxiliary_suffixes_to_database_preview',
+            'classify_requires_rar_magic_instead_of_trusting_the_extension',
+            'classify_accepts_known_text_file_names_with_empty_content',
+            'classify_accepts_utf16_windows_config_text',
+            'classify_does_not_treat_binary_prefixes_as_text',
+            'probe_cache_invalidates_when_file_changes_within_one_second')) {
+        if ($nativeFileProbeTestsText -notmatch "fn\s+$fileProbeTest\s*\(") {
+            Add-Failure "preview::file_probe lost focused test: $fileProbeTest"
+        }
+    }
+    if (@(Get-Content -LiteralPath $nativeFileProbeFfiPath).Count -gt 90) {
+        Add-Failure "The focused ffi::file_probe module grew beyond 90 lines"
+    }
+    if (@(Get-Content -LiteralPath $nativeFileProbeProviderPath).Count -gt 380) {
+        Add-Failure "The focused preview::file_probe module grew beyond 380 lines"
+    }
+    if (@(Get-Content -LiteralPath $nativeFileProbeTestsPath).Count -gt 180) {
+        Add-Failure "The focused preview::file_probe tests grew beyond 180 lines"
+    }
+    # Keep the legacy/cancelable/sized path raster ABI together over the bounded decoder, with
+    # HANDLE raster and waveform packet contracts isolated in the focused child module.
+    if ($nativeFfiModuleText -notmatch '(?m)^pub\(crate\) mod static_image;\s*$') {
+        Add-Failure "Rust path-based static-image decoding must remain in ffi::static_image"
+    }
+    $expectedStaticImagePathExports = @(
+        "ql_decode_image",
+        "ql_decode_image_cancelable",
+        "ql_decode_image_sized_cancelable")
+    $expectedStaticImageHandleExports = @(
+        "ql_decode_image_handle",
+        "ql_decode_image_with_waveform_handle")
+    $expectedStaticImageExports = @(
+        $expectedStaticImagePathExports + $expectedStaticImageHandleExports)
+    $staticImagePathExports = [regex]::Matches(
+        $nativeStaticImageFfiText,
+        '(?m)^pub\s+unsafe\s+extern\s+"C"\s+fn\s+(?<name>[A-Za-z0-9_]+)\s*\(')
+    $staticImagePathExportNames = @(
+        $staticImagePathExports | ForEach-Object { $_.Groups["name"].Value })
+    $staticImagePathNoMangleCount = [regex]::Matches(
+        $nativeStaticImageFfiText,
+        '(?m)^\s*#\[no_mangle\]\s*$').Count
+    if ($nativeStaticImageFfiText -notmatch '(?m)^mod handle;\s*$' -or
+        $nativeStaticImageFfiText -notmatch
+            '(?m)^pub\(crate\) use handle::\{ql_decode_image_handle,\s*ql_decode_image_with_waveform_handle\};\s*$' -or
+        $staticImagePathExports.Count -ne $expectedStaticImagePathExports.Count -or
+        $staticImagePathNoMangleCount -ne $expectedStaticImagePathExports.Count -or
+        @($staticImagePathExportNames | Sort-Object -Unique).Count -ne
+            $expectedStaticImagePathExports.Count -or
+        $nativeStaticImageFfiText -match
+            '(?m)^\s*(?:pub(?:\([^)]+\))?\s+)?use\s+[^;\r\n]*::\*[^;\r\n]*;' -or
+        $nativeStaticImageFfiText -match '(?m)^\s*pub\s+(?!unsafe\s+extern\s+"C")' -or
+        $nativeStaticImageFfiText -match
+            '(?m)^\s*pub\s+(?:unsafe\s+)?extern\s+"(?!C")') {
+        Add-Failure "ffi::static_image must expose exactly three unsafe path-based C ABI entry points"
+    }
+    foreach ($staticImagePathExport in $expectedStaticImagePathExports) {
+        if ($staticImagePathExportNames -notcontains $staticImagePathExport) {
+            Add-Failure "ffi::static_image lost expected export: $staticImagePathExport"
+        }
+        if ($nativeLibText -match
+            "(?m)^pub\s+unsafe\s+extern\s+`"C`"\s+fn\s+$staticImagePathExport\s*\(") {
+            Add-Failure "$staticImagePathExport must remain in ffi::static_image, not lib.rs"
+        }
+    }
+    $staticImagePathReExportMatch = [regex]::Match(
+        $nativeLibText,
+        '(?ms)^pub\(crate\)\s+use\s+ffi::static_image::\{(?<items>.*?)\};')
+    if (-not $staticImagePathReExportMatch.Success) {
+        Add-Failure "lib.rs must retain the crate-private ffi::static_image re-export block"
+    }
+    else {
+        $staticImagePathReExportNames = @(
+            [regex]::Matches(
+                $staticImagePathReExportMatch.Groups["items"].Value,
+                '\b[A-Za-z_][A-Za-z0-9_]*\b') |
+                ForEach-Object { $_.Value })
+        if ($staticImagePathReExportNames.Count -ne $expectedStaticImageExports.Count -or
+            @($staticImagePathReExportNames | Sort-Object -Unique).Count -ne
+                $expectedStaticImageExports.Count) {
+            Add-Failure "lib.rs ffi::static_image re-export must contain exactly five exports"
+        }
+        foreach ($staticImageExport in $expectedStaticImageExports) {
+            if ($staticImagePathReExportNames -notcontains $staticImageExport) {
+                Add-Failure "lib.rs ffi::static_image re-export lost: $staticImageExport"
+            }
+        }
+    }
+    if ($nativeStaticImageFfiText -notmatch
+            'ql_decode_image\([\s\S]*ffi_boundary\(\|\|\s*unsafe\s*\{\s*ql_decode_image_cancelable\(' -or
+        $nativeStaticImageFfiText -notmatch
+            'ql_decode_image_cancelable\([\s\S]*ffi_boundary\(\|\|\s*unsafe\s*\{[\s\S]*ql_decode_image_sized_cancelable\(' -or
+        $nativeStaticImageFfiText -notmatch
+            'ql_decode_image_sized_cancelable\([\s\S]*ffi_boundary\(\|\|[\s\S]*utf8_arg\([^\r\n]*MAX_FFI_STRING_BYTES\)[\s\S]*decode_image_bgra\([\s\S]*cancel_requested\(cancel_cb\)[\s\S]*let total = 28 \+ bgra\.len\(\);[\s\S]*out\.is_null\(\)\s*\|\|\s*out_cap\s*<\s*total[\s\S]*copy_nonoverlapping\(' -or
+        $nativeStaticImageFfiText -notmatch
+            'fn\s+path_image_exports_reject_oversized_paths_before_dereference\s*\(') {
+        Add-Failure "ffi::static_image lost its wrapper, bounded path, cancellation, or packet-copy contract"
+    }
+    if (@(Get-Content -LiteralPath $nativeStaticImageFfiPath).Count -gt 150) {
+        Add-Failure "The focused ffi::static_image module grew beyond 150 lines"
+    }
+    $staticImageHandleExports = [regex]::Matches(
+        $nativeStaticImageHandleText,
+        '(?m)^pub\s+unsafe\s+extern\s+"C"\s+fn\s+(?<name>[A-Za-z0-9_]+)\s*\(')
+    $staticImageHandleExportNames = @(
+        $staticImageHandleExports | ForEach-Object { $_.Groups["name"].Value })
+    $staticImageHandleNoMangleCount = [regex]::Matches(
+        $nativeStaticImageHandleText,
+        '(?m)^\s*#\[no_mangle\]\s*$').Count
+    if ($staticImageHandleExports.Count -ne $expectedStaticImageHandleExports.Count -or
+        $staticImageHandleNoMangleCount -ne $expectedStaticImageHandleExports.Count -or
+        @($staticImageHandleExportNames | Sort-Object -Unique).Count -ne
+            $expectedStaticImageHandleExports.Count -or
+        $nativeStaticImageHandleText -match
+            '(?m)^\s*(?:pub(?:\([^)]+\))?\s+)?use\s+[^;\r\n]*::\*[^;\r\n]*;' -or
+        $nativeStaticImageHandleText -match '(?m)^\s*pub\s+(?!unsafe\s+extern\s+"C")' -or
+        $nativeStaticImageHandleText -match
+            '(?m)^\s*pub\s+(?:unsafe\s+)?extern\s+"(?!C")') {
+        Add-Failure "ffi::static_image::handle must expose exactly two unsafe HANDLE C ABI entry points"
+    }
+    foreach ($staticImageHandleExport in $expectedStaticImageHandleExports) {
+        if ($staticImageHandleExportNames -notcontains $staticImageHandleExport) {
+            Add-Failure "ffi::static_image::handle lost expected export: $staticImageHandleExport"
+        }
+        if ($nativeLibText -match
+            "(?m)^pub\s+unsafe\s+extern\s+`"C`"\s+fn\s+$staticImageHandleExport\s*\(") {
+            Add-Failure "$staticImageHandleExport must remain in ffi::static_image::handle, not lib.rs"
+        }
+    }
+    if ($nativeStaticImageHandleText -notmatch
+            'ql_decode_image_handle\([\s\S]*ffi_boundary\(\|\|\s*unsafe[\s\S]*out_required\.is_null\(\)[\s\S]*expected_length\s*>\s*256\s*\*\s*1024\s*\*\s*1024[\s\S]*reopen_handle_input_v2\([\s\S]*MAX_SVG_INPUT_BYTES[\s\S]*preflight_native_image_packet_length\([\s\S]*false[\s\S]*write_image_packet\(' -or
+        $nativeStaticImagePacketText -notmatch
+            'pub\(crate\)\s+unsafe\s+fn\s+write_image_packet\([\s\S]*checked_mul\(packet\.height\s+as\s+usize\)[\s\S]*IMAGE_PACKET_HEADER_BYTES\.checked_add\([\s\S]*packet\.bgra\.len\(\)\s*==\s*raster_bytes[\s\S]*\*out_required\s*=\s*total[\s\S]*total\s*>\s*out_cap[\s\S]*copy_nonoverlapping\(' -or
+        $nativeStaticImageHandleText -notmatch
+            'ql_decode_image_with_waveform_handle\([\s\S]*ffi_boundary\(\|\|\s*unsafe[\s\S]*out_required\.is_null\(\)[\s\S]*reopen_handle_input_v2\([\s\S]*decode_svg_bgra_bytes_with_waveform\([\s\S]*preflight_native_image_packet_length\([\s\S]*true[\s\S]*write_image_waveform_packet\(' -or
+        $nativeStaticImageHandleText -notmatch
+            'fn\s+write_image_waveform_packet\([\s\S]*checked_mul\(packet\.height\s+as\s+usize\)[\s\S]*packet\.density\.len\(\)\s*!=\s*IMAGE_WAVEFORM_DENSITY_BYTES[\s\S]*MAX_IMAGE_WAVEFORM_PACKET_BYTES[\s\S]*\*out_required\s*=\s*total[\s\S]*copy_nonoverlapping\(' -or
+        $nativeStaticImageHandleText -notmatch
+            'fn\s+image_handle_exports_reject_null_required_before_handle_access\s*\(' -or
+        $nativeLibText -match '(?m)^struct\s+ImageWaveformPacket' -or
+        $nativeLibText -match '(?m)^unsafe\s+fn\s+write_image_waveform_packet\s*\(') {
+        Add-Failure "Static-image HANDLE decoding lost its reopen, preflight, cancellation, or checked packet contract"
+    }
+    if (@(Get-Content -LiteralPath $nativeStaticImageHandlePath).Count -gt 440) {
+        Add-Failure "The focused ffi::static_image::handle module grew beyond 440 lines"
     }
     # Highlight tokenization crosses the ABI with its own bounded adapter; scan that module
     # independently so the export keeps an explicit panic boundary and packet contract.
@@ -1295,99 +1823,520 @@ if (Test-Path $parserHostProgram) {
         $nativeCommonText -notmatch 'pub\(crate\)\s+fn\s+ffi_void_boundary\(body:\s*impl\s+FnOnce\(\)\)\s*\{\s*let\s+_\s*=\s*catch_unwind\(AssertUnwindSafe\(body\)\);\s*\}') {
         Add-Failure "Rust FFI panic boundaries must map i32 exports to INTERNAL and contain void-export panics"
     }
-    foreach ($entryPoint in @(
+
+    # Foundational read-only HANDLE adapters and their pointer validation live together. Scan the
+    # focused source so moving exports cannot hide a lost panic, ownership, or output boundary.
+    $expectedHandlePreviewExports = @(
+        "ql_probe_file_handle",
+        "ql_extract_pdf_text_handle",
+        "ql_preview_image_metadata_handle")
+    $handlePreviewExports = [regex]::Matches(
+        $nativeHandlePreviewText,
+        '(?m)^pub\s+unsafe\s+extern\s+"C"\s+fn\s+(?<name>[A-Za-z0-9_]+)\s*\(')
+    if ($handlePreviewExports.Count -ne $expectedHandlePreviewExports.Count -or
+        $nativeHandlePreviewText -match '(?m)^\s*(?:pub(?:\([^)]+\))?\s+)?use\s+[^;\r\n]*::\*[^;\r\n]*;' -or
+        $nativeHandlePreviewText -match '(?m)^\s*pub\s+(?!unsafe\s+extern\s+"C")' -or
+        $nativeHandlePreviewText -match '(?m)^\s*pub\s+(?:unsafe\s+)?extern\s+"(?!C")') {
+        Add-Failure "ffi::handle_preview must expose exactly three unsafe C ABI entry points and explicit crate-private helpers"
+    }
+    foreach ($handlePreviewHelper in @(
+            "reopen_handle_input_v2",
+            "preview_handle_v2",
+            "reader_preview_status")) {
+        $handlePreviewHelperPattern = '(?m)^pub\(crate\)\s+(?:unsafe\s+)?fn\s+' +
+            [regex]::Escape($handlePreviewHelper) + '(?:<[^>]*>)?\s*\('
+        if ($nativeHandlePreviewText -notmatch $handlePreviewHelperPattern) {
+            Add-Failure "ffi::handle_preview lost shared boundary helper: $handlePreviewHelper"
+        }
+        $rootHandlePreviewHelperPattern = '(?m)^(?:pub\(crate\)\s+)?(?:unsafe\s+)?fn\s+' +
+            [regex]::Escape($handlePreviewHelper) + '(?:<[^>]*>)?\s*\('
+        if ($nativeLibText -match $rootHandlePreviewHelperPattern) {
+            Add-Failure "$handlePreviewHelper must remain in ffi::handle_preview, not lib.rs"
+        }
+    }
+    foreach ($handlePreviewName in $expectedHandlePreviewExports) {
+        $handlePreviewSignature = "pub unsafe extern `"C`" fn $handlePreviewName("
+        $handlePreviewStart = $nativeHandlePreviewText.IndexOf(
+            $handlePreviewSignature,
+            [StringComparison]::Ordinal)
+        $handlePreviewEnd = if ($handlePreviewStart -ge 0) {
+            $nextHandlePreviewExport = $nativeHandlePreviewText.IndexOf(
+                "#[no_mangle]",
+                $handlePreviewStart + $handlePreviewSignature.Length,
+                [StringComparison]::Ordinal)
+            if ($nextHandlePreviewExport -ge 0) {
+                $nextHandlePreviewExport
+            }
+            else {
+                $nativeHandlePreviewText.Length
+            }
+        }
+        else {
+            -1
+        }
+        $handlePreviewBody = if ($handlePreviewStart -ge 0 -and
+            $handlePreviewEnd -gt $handlePreviewStart) {
+            $nativeHandlePreviewText.Substring(
+                $handlePreviewStart,
+                $handlePreviewEnd - $handlePreviewStart)
+        }
+        else {
+            ""
+        }
+        if ($handlePreviewBody -notmatch 'ffi_boundary\(\|\|\s*unsafe' -or
+            $handlePreviewBody -notmatch 'preview_handle_v2\(') {
+            Add-Failure "$handlePreviewName must contain panics and use the shared ABI 2 HANDLE contract"
+        }
+        if ($nativeLibText -match [regex]::Escape($handlePreviewSignature)) {
+            Add-Failure "$handlePreviewName must remain in ffi::handle_preview, not lib.rs"
+        }
+    }
+    if ($nativeHandlePreviewText -notmatch 'owned_utf8_arg\([\s\S]*MAX_LOGICAL_NAME_BYTES' -or
+        $nativeHandlePreviewText -notmatch 'Path::new\(&logical_name\)[\s\S]*\.file_name\(\)' -or
+        $nativeHandlePreviewText -notmatch 'native_input::reopen_borrowed_disk_file\(source_handle,\s*expected_length\)' -or
+        $nativeHandlePreviewText -notmatch 'out_required\.is_null\(\)[\s\S]*\*out_required\s*=\s*0[\s\S]*out_buf\.is_null\(\)\s*&&\s*out_cap\s*!=\s*0' -or
+        $nativeHandlePreviewText -notmatch 'write_v2_out\(json\.as_bytes\(\),\s*out_buf,\s*out_cap,\s*out_required\)') {
+        Add-Failure "ffi::handle_preview lost its bounded logical-name, HANDLE ownership, or output contract"
+    }
+    # Textual and metadata HANDLE routes are thin consumers of the shared ABI 2 boundary. Keep
+    # their format-specific closures together and independently guarded from the composition root.
+    $expectedHandleStructuredExports = @(
         "ql_preview_text_handle",
         "ql_preview_executable_handle",
         "ql_preview_torrent_handle",
-        "ql_preview_mail_handle",
-        "ql_preview_sqlite_handles",
-        "ql_preview_archive_handle",
-        "ql_preview_office_handle",
-        "ql_preview_ebook_handle"
-        "ql_preview_image_metadata_handle"
-        "ql_probe_file_handle"
-    )) {
-        $signature = "pub unsafe extern `"C`" fn $entryPoint("
-        $entryStart = $nativeLibText.IndexOf($signature, [StringComparison]::Ordinal)
-        $entryEnd = if ($entryStart -ge 0) {
-            $nextExport = $nativeLibText.IndexOf(
-                "#[no_mangle]", $entryStart + $signature.Length, [StringComparison]::Ordinal)
-            if ($nextExport -ge 0) { $nextExport } else { $nativeLibText.Length }
-        } else {
+        "ql_preview_mail_handle")
+    $handleStructuredExports = [regex]::Matches(
+        $nativeHandleStructuredText,
+        '(?m)^pub\s+unsafe\s+extern\s+"C"\s+fn\s+(?<name>[A-Za-z0-9_]+)\s*\(')
+    if ($handleStructuredExports.Count -ne $expectedHandleStructuredExports.Count -or
+        $nativeHandleStructuredText -match '(?m)^\s*(?:pub(?:\([^)]+\))?\s+)?use\s+[^;\r\n]*::\*[^;\r\n]*;' -or
+        $nativeHandleStructuredText -match '(?m)^\s*pub\s+(?!unsafe\s+extern\s+"C")' -or
+        $nativeHandleStructuredText -match '(?m)^\s*pub\s+(?:unsafe\s+)?extern\s+"(?!C")') {
+        Add-Failure "ffi::handle_structured must expose exactly four unsafe C ABI entry points"
+    }
+    foreach ($handleStructuredName in $expectedHandleStructuredExports) {
+        $handleStructuredSignature = "pub unsafe extern `"C`" fn $handleStructuredName("
+        $handleStructuredStart = $nativeHandleStructuredText.IndexOf(
+            $handleStructuredSignature,
+            [StringComparison]::Ordinal)
+        $handleStructuredEnd = if ($handleStructuredStart -ge 0) {
+            $nextHandleStructuredExport = $nativeHandleStructuredText.IndexOf(
+                "#[no_mangle]",
+                $handleStructuredStart + $handleStructuredSignature.Length,
+                [StringComparison]::Ordinal)
+            if ($nextHandleStructuredExport -ge 0) {
+                $nextHandleStructuredExport
+            }
+            else {
+                $nativeHandleStructuredText.Length
+            }
+        }
+        else {
             -1
         }
-        $entryBody = if ($entryStart -ge 0 -and $entryEnd -gt $entryStart) {
-            $nativeLibText.Substring($entryStart, $entryEnd - $entryStart)
-        } else {
+        $handleStructuredBody = if ($handleStructuredStart -ge 0 -and
+            $handleStructuredEnd -gt $handleStructuredStart) {
+            $nativeHandleStructuredText.Substring(
+                $handleStructuredStart,
+                $handleStructuredEnd - $handleStructuredStart)
+        }
+        else {
             ""
         }
-        if ($entryBody -notmatch 'ffi_boundary\(\|\|\s*unsafe' -or
-            $entryBody -notmatch 'preview_handle_v2\(') {
-            Add-Failure "$entryPoint must contain panics and use the shared ABI 2 HANDLE contract"
+        if ($handleStructuredBody -notmatch 'ffi_boundary\(\|\|\s*unsafe' -or
+            $handleStructuredBody -notmatch 'preview_handle_v2\(') {
+            Add-Failure "$handleStructuredName must contain panics and use the shared ABI 2 HANDLE contract"
         }
-        if ($entryPoint -eq "ql_preview_mail_handle" -and
-            $entryBody -notmatch 'preview::render_mail_reader\(\s*file,\s*logical_name,\s*expected_length,\s*modified_unix,\s*cancel_cb,\s*\)\s*\.map_err\(reader_preview_status\)') {
-            Add-Failure "ql_preview_mail_handle must pass the exact reopened HANDLE reader, length, metadata, and cancellation callback into Rust mail parsing"
+        if ($nativeLibText -match [regex]::Escape($handleStructuredSignature)) {
+            Add-Failure "$handleStructuredName must remain in ffi::handle_structured, not lib.rs"
         }
     }
-    foreach ($entryPoint in @(
+    # Structured HANDLE forwarding, text-empty/typed statuses, cancellation and
+    # cleanup are checked by the compiled behavior fixture below, not source shape.
+
+    # Container-backed JSON HANDLE routes remain thin consumers of the shared ABI 2 boundary.
+    $expectedHandleContainerExports = @(
+        "ql_preview_archive_handle",
+        "ql_preview_package_handle",
+        "ql_preview_office_handle",
+        "ql_preview_ebook_handle")
+    $handleContainerExports = [regex]::Matches(
+        $nativeHandleContainerText,
+        '(?m)^pub\s+unsafe\s+extern\s+"C"\s+fn\s+(?<name>[A-Za-z0-9_]+)\s*\(')
+    if ($handleContainerExports.Count -ne $expectedHandleContainerExports.Count -or
+        $nativeHandleContainerText -match '(?m)^\s*(?:pub(?:\([^)]+\))?\s+)?use\s+[^;\r\n]*::\*[^;\r\n]*;' -or
+        $nativeHandleContainerText -match '(?m)^\s*pub\s+(?!unsafe\s+extern\s+"C")' -or
+        $nativeHandleContainerText -match '(?m)^\s*pub\s+(?:unsafe\s+)?extern\s+"(?!C")') {
+        Add-Failure "ffi::handle_container must expose exactly four unsafe C ABI entry points"
+    }
+    foreach ($handleContainerName in $expectedHandleContainerExports) {
+        $handleContainerSignature = "pub unsafe extern `"C`" fn $handleContainerName("
+        $handleContainerStart = $nativeHandleContainerText.IndexOf(
+            $handleContainerSignature,
+            [StringComparison]::Ordinal)
+        $handleContainerEnd = if ($handleContainerStart -ge 0) {
+            $nextHandleContainerExport = $nativeHandleContainerText.IndexOf(
+                "#[no_mangle]",
+                $handleContainerStart + $handleContainerSignature.Length,
+                [StringComparison]::Ordinal)
+            if ($nextHandleContainerExport -ge 0) {
+                $nextHandleContainerExport
+            }
+            else {
+                $nativeHandleContainerText.Length
+            }
+        }
+        else {
+            -1
+        }
+        $handleContainerBody = if ($handleContainerStart -ge 0 -and
+            $handleContainerEnd -gt $handleContainerStart) {
+            $nativeHandleContainerText.Substring(
+                $handleContainerStart,
+                $handleContainerEnd - $handleContainerStart)
+        }
+        else {
+            ""
+        }
+        if ($handleContainerBody -notmatch 'ffi_boundary\(\|\|\s*unsafe' -or
+            $handleContainerBody -notmatch 'preview_handle_v2\(') {
+            Add-Failure "$handleContainerName must contain panics and use the shared ABI 2 HANDLE contract"
+        }
+        if ($nativeLibText -match [regex]::Escape($handleContainerSignature)) {
+            Add-Failure "$handleContainerName must remain in ffi::handle_container, not lib.rs"
+        }
+    }
+    # Container forwarding, reader-status mapping and cancellation are covered by the
+    # compiled HANDLE behavior fixture below, rather than test-name/line-count rules.
+
+    # Database path compatibility and multi-HANDLE SQLite adapters share one focused FFI module.
+    $expectedDatabaseFfiExports = @(
+        "ql_preview_database_cancelable",
+        "ql_preview_sqlite_handles")
+    $databaseFfiExports = [regex]::Matches(
+        $nativeDatabaseFfiText,
+        '(?m)^pub\s+unsafe\s+extern\s+"C"\s+fn\s+(?<name>[A-Za-z0-9_]+)\s*\(')
+    if ($databaseFfiExports.Count -ne $expectedDatabaseFfiExports.Count -or
+        $nativeDatabaseFfiText -match '(?m)^\s*(?:pub(?:\([^)]+\))?\s+)?use\s+[^;\r\n]*::\*[^;\r\n]*;' -or
+        $nativeDatabaseFfiText -match '(?m)^\s*pub\s+(?!unsafe\s+extern\s+"C")' -or
+        $nativeDatabaseFfiText -match '(?m)^\s*pub\s+(?:unsafe\s+)?extern\s+"(?!C")') {
+        Add-Failure "ffi::database must expose exactly two unsafe C ABI entry points"
+    }
+    foreach ($databaseFfiName in $expectedDatabaseFfiExports) {
+        $databaseFfiSignature = "pub unsafe extern `"C`" fn $databaseFfiName("
+        $databaseFfiStart = $nativeDatabaseFfiText.IndexOf(
+            $databaseFfiSignature,
+            [StringComparison]::Ordinal)
+        $databaseFfiEnd = if ($databaseFfiStart -ge 0) {
+            $nextDatabaseFfiExport = $nativeDatabaseFfiText.IndexOf(
+                "#[no_mangle]",
+                $databaseFfiStart + $databaseFfiSignature.Length,
+                [StringComparison]::Ordinal)
+            if ($nextDatabaseFfiExport -ge 0) {
+                $nextDatabaseFfiExport
+            }
+            else {
+                $nativeDatabaseFfiText.Length
+            }
+        }
+        else {
+            -1
+        }
+        $databaseFfiBody = if ($databaseFfiStart -ge 0 -and
+            $databaseFfiEnd -gt $databaseFfiStart) {
+            $nativeDatabaseFfiText.Substring(
+                $databaseFfiStart,
+                $databaseFfiEnd - $databaseFfiStart)
+        }
+        else {
+            ""
+        }
+        if ($databaseFfiBody -notmatch 'ffi_boundary\(\|\|') {
+            Add-Failure "$databaseFfiName must contain panics at the focused Rust FFI boundary"
+        }
+        if ($nativeLibText -match [regex]::Escape($databaseFfiSignature)) {
+            Add-Failure "$databaseFfiName must remain in ffi::database, not lib.rs"
+        }
+        if ($databaseFfiName -eq "ql_preview_sqlite_handles" -and
+            ($databaseFfiBody -notmatch 'ffi_boundary\(\|\|\s*unsafe' -or
+                $databaseFfiBody -notmatch 'preview_handle_v2\(')) {
+            Add-Failure "ql_preview_sqlite_handles lost its shared HANDLE ownership or panic boundary"
+        }
+    }
+    if ($nativeLibText -notmatch '(?m)^pub\(crate\) use ffi::database::\{ql_preview_database_cancelable,\s*ql_preview_sqlite_handles\};\s*$') {
+        Add-Failure "ffi::database lost its crate-private re-export"
+    }
+    # Actual path/SQLite exports, companion tuple/reader routing, all three real
+    # byte limits, cancellation, output and cleanup are checked by the compiled
+    # HANDLE behavior fixture below. Keep native unit tests and ownership policies.
+    # Office and package Hero extraction owns all seven path/HANDLE ABI exports. Keep the path
+    # compatibility surface panic-bounded and the HANDLE surface pinned to caller-owned buffers.
+    $expectedHeroImageExports = @(
+        "ql_extract_package_icon",
+        "ql_extract_package_icon_cancelable",
+        "ql_extract_office_image",
+        "ql_extract_office_image_cancelable",
         "ql_extract_office_image_handle",
         "ql_extract_office_layout_image_handle",
-        "ql_extract_package_icon_handle"
-    )) {
-        $signature = "pub unsafe extern `"C`" fn $entryPoint("
-        $entryStart = $nativeLibText.IndexOf($signature, [StringComparison]::Ordinal)
-        $entryEnd = if ($entryStart -ge 0) {
-            $nextExport = $nativeLibText.IndexOf(
-                "#[no_mangle]", $entryStart + $signature.Length, [StringComparison]::Ordinal)
-            if ($nextExport -ge 0) { $nextExport } else { $nativeLibText.Length }
-        } else {
+        "ql_extract_package_icon_handle")
+    $heroImageExports = [regex]::Matches(
+        $nativeHeroImageText,
+        '(?m)^pub\s+unsafe\s+extern\s+"C"\s+fn\s+(?<name>[A-Za-z0-9_]+)\s*\(')
+    $heroImageNoMangleCount = [regex]::Matches(
+        $nativeHeroImageText,
+        '(?m)^\s*#\[no_mangle\]\s*$').Count
+    if ($heroImageExports.Count -ne $expectedHeroImageExports.Count -or
+        $heroImageNoMangleCount -ne $expectedHeroImageExports.Count -or
+        $nativeHeroImageText -match
+            '(?m)^\s*(?:pub(?:\([^)]+\))?\s+)?use\s+[^;\r\n]*::\*[^;\r\n]*;' -or
+        $nativeHeroImageText -match '(?m)^\s*pub\s+(?!unsafe\s+extern\s+"C")' -or
+        $nativeHeroImageText -match '(?m)^\s*pub\s+(?:unsafe\s+)?extern\s+"(?!C")') {
+        Add-Failure "ffi::hero_image must expose exactly seven unsafe C ABI entry points"
+    }
+    $heroImageReExportMatch = [regex]::Match(
+        $nativeLibText,
+        '(?ms)^pub\(crate\)\s+use\s+ffi::hero_image::\{(?<items>.*?)\};')
+    if (-not $heroImageReExportMatch.Success) {
+        Add-Failure "lib.rs must retain the crate-private ffi::hero_image re-export block"
+    }
+    else {
+        $heroImageReExportNames = @(
+            [regex]::Matches(
+                $heroImageReExportMatch.Groups["items"].Value,
+                '\b[A-Za-z_][A-Za-z0-9_]*\b') |
+                ForEach-Object { $_.Value })
+        if ($heroImageReExportNames.Count -ne $expectedHeroImageExports.Count -or
+            @($heroImageReExportNames | Sort-Object -Unique).Count -ne
+                $expectedHeroImageExports.Count) {
+            Add-Failure "lib.rs ffi::hero_image re-export must contain exactly seven exports"
+        }
+        foreach ($heroImageName in $expectedHeroImageExports) {
+            if ($heroImageReExportNames -notcontains $heroImageName) {
+                Add-Failure "lib.rs ffi::hero_image re-export lost: $heroImageName"
+            }
+        }
+    }
+    $pathHeroImageExports = @(
+        "ql_extract_package_icon",
+        "ql_extract_package_icon_cancelable",
+        "ql_extract_office_image",
+        "ql_extract_office_image_cancelable")
+    $handleHeroImageExports = @(
+        "ql_extract_office_image_handle",
+        "ql_extract_office_layout_image_handle",
+        "ql_extract_package_icon_handle")
+    foreach ($heroImageName in $expectedHeroImageExports) {
+        $heroImageSignature = "pub unsafe extern `"C`" fn $heroImageName("
+        $heroImageStart = $nativeHeroImageText.IndexOf(
+            $heroImageSignature,
+            [StringComparison]::Ordinal)
+        $heroImageEnd = if ($heroImageStart -ge 0) {
+            $nextHeroImageExport = $nativeHeroImageText.IndexOf(
+                "#[no_mangle]",
+                $heroImageStart + $heroImageSignature.Length,
+                [StringComparison]::Ordinal)
+            if ($nextHeroImageExport -ge 0) {
+                $nextHeroImageExport
+            }
+            else {
+                $nativeHeroImageText.Length
+            }
+        }
+        else {
             -1
         }
-        $entryBody = if ($entryStart -ge 0 -and $entryEnd -gt $entryStart) {
-            $nativeLibText.Substring($entryStart, $entryEnd - $entryStart)
-        } else {
+        $heroImageBody = if ($heroImageStart -ge 0 -and
+            $heroImageEnd -gt $heroImageStart) {
+            $nativeHeroImageText.Substring(
+                $heroImageStart,
+                $heroImageEnd - $heroImageStart)
+        }
+        else {
             ""
         }
-        if ($entryBody -notmatch 'ffi_boundary\(\|\|\s*unsafe' -or
-            $entryBody -notmatch 'reopen_handle_input_v2\(' -or
-            $entryBody -notmatch 'write_raster_packet_v2\(' -or
-            $entryBody -match 'Vec::with_capacity\(\s*8\s*\+\s*bgra\.len\(\)\s*\)') {
-            Add-Failure "$entryPoint must write checked raster bytes directly into the caller section without an aggregate packet Vec"
+        if ($heroImageBody -notmatch 'ffi_boundary\(\|\|') {
+            Add-Failure "$heroImageName must contain panics at the focused Hero FFI boundary"
+        }
+        if ($nativeLibText -match [regex]::Escape($heroImageSignature)) {
+            Add-Failure "$heroImageName must remain in ffi::hero_image, not lib.rs"
+        }
+        if ($pathHeroImageExports -contains $heroImageName -and
+            ($heroImageBody -notmatch 'utf8_arg\(' -or
+                $heroImageBody -notmatch 'write_raster_packet\(')) {
+            Add-Failure "$heroImageName lost its bounded path or checked raster output contract"
+        }
+        if ($handleHeroImageExports -contains $heroImageName -and
+            ($heroImageBody -notmatch 'ffi_boundary\(\|\|\s*unsafe' -or
+                $heroImageBody -notmatch 'reopen_handle_input_v2\(' -or
+                $heroImageBody -notmatch 'write_raster_packet_v2\(' -or
+                $heroImageBody -match 'Vec::with_capacity\(\s*8\s*\+\s*bgra\.len\(\)\s*\)')) {
+            Add-Failure "$heroImageName must write checked raster bytes directly into the caller section without an aggregate packet Vec"
         }
     }
-    if ($nativeLibText -notmatch 'fn\s+checked_raster_packet_length\([\s\S]*bgra_len\s*!=\s*expected_bgra_len' -or
-        $nativeLibText -notmatch 'fn\s+write_raster_packet_v2\([\s\S]*QL_ERROR_INTERNAL' -or
-        $nativeLibText -notmatch 'enum\s+AnimationPacketError\s*\{[\s\S]*Internal,[\s\S]*LimitExceeded' -or
+    if ($nativeHeroImageText -notmatch 'MAX_OFFICE_IMAGE_REF_BYTES' -or
+        $nativeHeroImageText -notmatch 'preview::MAX_OFFICE_LAYOUT_IMAGE_DIMENSION' -or
+        $nativeHeroImageTestsText -notmatch
+            'fn\s+hero_exports_cancel_before_file_access\s*\(' -or
+        $nativeHeroImageTestsText -notmatch
+            'fn\s+handle_hero_exports_cancel_before_handle_access\s*\(') {
+        Add-Failure "ffi::hero_image lost its Office image bounds or pre-access cancellation tests"
+    }
+    if (@(Get-Content -LiteralPath $nativeHeroImagePath).Count -gt 320) {
+        Add-Failure "The focused ffi::hero_image module grew beyond 320 lines"
+    }
+    if (@(Get-Content -LiteralPath $nativeHeroImageTestsPath).Count -gt 120) {
+        Add-Failure "The focused ffi::hero_image tests grew beyond 120 lines"
+    }
+    $expectedThumbnailFfiExports = @(
+        "ql_get_thumbnail",
+        "ql_get_thumbnail_cancelable",
+        "ql_get_thumbnail_cancelable_with_flags")
+    $thumbnailFfiExports = [regex]::Matches(
+        $nativeThumbnailFfiText,
+        '(?m)^pub\s+unsafe\s+extern\s+"C"\s+fn\s+(?<name>[A-Za-z0-9_]+)\s*\(')
+    $thumbnailFfiNoMangleCount = [regex]::Matches(
+        $nativeThumbnailFfiText,
+        '(?m)^\s*#\[no_mangle\]\s*$').Count
+    if ($thumbnailFfiExports.Count -ne $expectedThumbnailFfiExports.Count -or
+        $thumbnailFfiNoMangleCount -ne $expectedThumbnailFfiExports.Count -or
+        $nativeThumbnailFfiText -match
+            '(?m)^\s*(?:pub(?:\([^)]+\))?\s+)?use\s+[^;\r\n]*::\*[^;\r\n]*;' -or
+        $nativeThumbnailFfiText -match '(?m)^\s*pub\s+(?!unsafe\s+extern\s+"C")' -or
+        $nativeThumbnailFfiText -match '(?m)^\s*pub\s+(?:unsafe\s+)?extern\s+"(?!C")') {
+        Add-Failure "ffi::thumbnail must expose exactly three unsafe C ABI entry points"
+    }
+    foreach ($thumbnailFfiName in $expectedThumbnailFfiExports) {
+        $thumbnailFfiSignature = "pub unsafe extern `"C`" fn $thumbnailFfiName("
+        if ($nativeThumbnailFfiText.IndexOf(
+                $thumbnailFfiSignature,
+                [StringComparison]::Ordinal) -lt 0) {
+            Add-Failure "ffi::thumbnail lost expected export: $thumbnailFfiName"
+        }
+        if ($nativeLibText -match [regex]::Escape($thumbnailFfiSignature)) {
+            Add-Failure "$thumbnailFfiName must remain in ffi::thumbnail, not lib.rs"
+        }
+    }
+    if ($nativeThumbnailFfiText -notmatch
+            'ql_get_thumbnail_cancelable_with_flags\(path_utf8, path_len, size, 0, out, out_cap, None\)' -or
+        $nativeThumbnailFfiText -notmatch 'ffi_boundary\(\|\|\s*unsafe' -or
+        $nativeThumbnailFfiText -notmatch 'utf8_arg\([^\r\n]*MAX_FFI_STRING_BYTES\)' -or
+        $nativeThumbnailFfiText -notmatch 'win32::shell_thumbnail::request\(' -or
+        $nativeThumbnailFfiText -notmatch 'ThumbnailError::InvalidFlags' -or
+        $nativeThumbnailFfiText -notmatch 'ThumbnailError::LimitExceeded' -or
+        $nativeThumbnailFfiText -notmatch 'ThumbnailError::Cancelled' -or
+        $nativeThumbnailFfiText -notmatch 'ThumbnailError::Unavailable' -or
+        $nativeThumbnailFfiText -notmatch 'write_raster_packet\(') {
+        Add-Failure "ffi::thumbnail lost its panic, path, typed-error, or checked packet boundary"
+    }
+    # Thumbnail pointer, typed-error, cancellation, and packet behavior is
+    # exercised by the executable rust-ffi-behavior fixture and mutations.
+    if (@(Get-Content -LiteralPath $nativeThumbnailFfiPath).Count -gt 140) {
+        Add-Failure "The focused ffi::thumbnail module grew beyond 140 lines"
+    }
+    $rasterPacketExports = [regex]::Matches(
+        $nativeRasterPacketText,
+        '(?m)^pub\(crate\)\s+(?:unsafe\s+)?fn\s+(?<name>[A-Za-z0-9_]+)\s*\(')
+    if ($rasterPacketExports.Count -ne 2 -or
+        $nativeRasterPacketText -match '(?m)^\s*(?:pub(?:\([^)]+\))?\s+)?use\s+[^;\r\n]*::\*[^;\r\n]*;' -or
+        $nativeRasterPacketText -match '#\[no_mangle\]' -or
+        $nativeRasterPacketText -match 'pub(?:\([^)]+\))?\s+(?:unsafe\s+)?extern\s+"C"' -or
+        $nativeRasterPacketText -notmatch 'fn\s+checked_raster_packet_length\([\s\S]*bgra_len\s*!=\s*expected_bgra_len' -or
+        $nativeRasterPacketText -notmatch 'pub\(crate\)\s+unsafe\s+fn\s+write_raster_packet_v2\([\s\S]*QL_ERROR_INTERNAL' -or
+        $nativeLibText -match '(?m)^(?:pub\(crate\)\s+)?(?:unsafe\s+)?fn\s+(?:checked_raster_packet_length|write_checked_raster_packet|write_raster_packet|write_raster_packet_v2)\s*\(' -or
+        $nativeLibText -match '(?m)^pub\(crate\) use ffi::raster_packet::') {
+        Add-Failure "Checked Hero raster packet writers must remain bounded and private to ffi::raster_packet"
+    }
+    if ($nativeLibText -notmatch 'enum\s+AnimationPacketError\s*\{[\s\S]*Internal,[\s\S]*LimitExceeded' -or
         $nativeLibText -notmatch 'Err\(AnimationPacketError::Internal\)\s*=>\s*return\s+QL_ERROR_INTERNAL') {
-        Add-Failure "Native animation and Hero packet writers must distinguish internal layout failures and validate exact BGRA geometry"
+        Add-Failure "Native animation packet writers must distinguish internal layout failures from output limits"
     }
-    $archiveEntrySignature = 'pub unsafe extern "C" fn ql_extract_archive_entry_to_output_handle('
-    $archiveEntryStart = $nativeLibText.IndexOf($archiveEntrySignature, [StringComparison]::Ordinal)
-    $archiveEntryEnd = if ($archiveEntryStart -ge 0) {
-        $nextExport = $nativeLibText.IndexOf(
-            "#[no_mangle]", $archiveEntryStart + $archiveEntrySignature.Length, [StringComparison]::Ordinal)
-        if ($nextExport -ge 0) { $nextExport } else { $nativeLibText.Length }
-    } else {
-        -1
+    $expectedArchiveEntryFfiExports = @(
+        "ql_extract_archive_entry",
+        "ql_extract_archive_entry_cancelable",
+        "ql_extract_archive_entry_handle",
+        "ql_extract_archive_entry_to_output_handle")
+    $archiveEntryFfiExports = [regex]::Matches(
+        $nativeArchiveEntryFfiText,
+        '(?m)^pub\s+unsafe\s+extern\s+"C"\s+fn\s+(?<name>[A-Za-z0-9_]+)\s*\(')
+    $archiveEntryFfiNoMangleCount = [regex]::Matches(
+        $nativeArchiveEntryFfiText,
+        '(?m)^\s*#\[no_mangle\]\s*$').Count
+    if ($archiveEntryFfiExports.Count -ne $expectedArchiveEntryFfiExports.Count -or
+        $archiveEntryFfiNoMangleCount -ne $expectedArchiveEntryFfiExports.Count -or
+        $nativeArchiveEntryFfiText -match
+            '(?m)^\s*(?:pub(?:\([^)]+\))?\s+)?use\s+[^;\r\n]*::\*[^;\r\n]*;' -or
+        $nativeArchiveEntryFfiText -match '(?m)^\s*pub\s+(?!unsafe\s+extern\s+"C")' -or
+        $nativeArchiveEntryFfiText -match
+            '(?m)^\s*pub\s+(?:unsafe\s+)?extern\s+"(?!C")') {
+        Add-Failure "ffi::archive_entry must expose exactly four unsafe C ABI entry points"
     }
-    $archiveEntryBody = if ($archiveEntryStart -ge 0 -and $archiveEntryEnd -gt $archiveEntryStart) {
-        $nativeLibText.Substring($archiveEntryStart, $archiveEntryEnd - $archiveEntryStart)
-    } else {
-        ""
+    $archiveEntryReExportMatch = [regex]::Match(
+        $nativeLibText,
+        '(?ms)^pub\(crate\)\s+use\s+ffi::archive_entry::\{(?<items>.*?)\};')
+    if (-not $archiveEntryReExportMatch.Success) {
+        Add-Failure "lib.rs must retain the crate-private ffi::archive_entry re-export block"
     }
-    if ($archiveEntryBody -notmatch 'ffi_boundary\(\|\|\s*unsafe' -or
-        $archiveEntryBody -notmatch 'reopen_handle_input_v2\(' -or
-        $archiveEntryBody -notmatch 'reopen_borrowed_disk_file_for_output\(output_handle,\s*0\)' -or
-        $archiveEntryBody -notmatch 'extract_archive_entry_to_writer_reader\(' -or
-        $archiveEntryBody -notmatch 'output_capacity' -or
-        $archiveEntryBody -notmatch 'output\.metadata\(\)[\s\S]*metadata\.len\(\)\s*==\s*written' -or
-        $archiveEntryBody -notmatch '\*out_written\s*=\s*written' -or
-        $archiveEntryBody -notmatch 'QL_OK') {
-        Add-Failure "ql_extract_archive_entry_to_output_handle must contain panics and stream into the validated caller output HANDLE"
+    else {
+        $archiveEntryReExportNames = @(
+            [regex]::Matches(
+                $archiveEntryReExportMatch.Groups["items"].Value,
+                '\b[A-Za-z_][A-Za-z0-9_]*\b') |
+                ForEach-Object { $_.Value })
+        if ($archiveEntryReExportNames.Count -ne $expectedArchiveEntryFfiExports.Count -or
+            @($archiveEntryReExportNames | Sort-Object -Unique).Count -ne
+                $expectedArchiveEntryFfiExports.Count) {
+            Add-Failure "lib.rs ffi::archive_entry re-export must contain exactly four unique exports"
+        }
+        foreach ($archiveEntryFfiName in $expectedArchiveEntryFfiExports) {
+            if ($archiveEntryReExportNames -notcontains $archiveEntryFfiName) {
+                Add-Failure "lib.rs ffi::archive_entry re-export lost: $archiveEntryFfiName"
+            }
+        }
     }
-    $nativePreviewPath = Join-Path $Root "native/quicklook_next_native/src/preview.rs"
-    $nativePreviewText = Get-Content -LiteralPath $nativePreviewPath -Raw
+    foreach ($archiveEntryFfiName in $expectedArchiveEntryFfiExports) {
+        $archiveEntryFfiSignature = "pub unsafe extern `"C`" fn $archiveEntryFfiName("
+        if ($nativeArchiveEntryFfiText.IndexOf(
+                $archiveEntryFfiSignature,
+                [StringComparison]::Ordinal) -lt 0) {
+            Add-Failure "ffi::archive_entry lost expected export: $archiveEntryFfiName"
+        }
+        if ($nativeLibText -match [regex]::Escape($archiveEntryFfiSignature)) {
+            Add-Failure "$archiveEntryFfiName must remain in ffi::archive_entry, not lib.rs"
+        }
+    }
+    if ($nativeArchiveEntryFfiText -notmatch
+            'ql_extract_archive_entry\([\s\S]*ffi_boundary\(\|\|\s*\{[\s\S]*utf8_arg\([\s\S]*MAX_FFI_STRING_BYTES[\s\S]*extract_archive_entry_to_temp\([\s\S]*write_json_out\(' -or
+        $nativeArchiveEntryFfiText -notmatch
+            'ql_extract_archive_entry_cancelable\([\s\S]*ffi_boundary\(\|\|\s*\{[\s\S]*cancel_requested\(cancel_cb\)[\s\S]*utf8_arg\([\s\S]*extract_archive_entry_to_temp\([\s\S]*write_json_out\(') {
+        Add-Failure "Archive entry path exports lost panic containment, bounded UTF-8, temp extraction, or checked output"
+    }
+    if ($nativeArchiveEntryFfiText -notmatch
+            'ql_extract_archive_entry_handle\([\s\S]*ffi_boundary\(\|\|\s*unsafe[\s\S]*out_required\.is_null\(\)[\s\S]*\*out_required\s*=\s*0[\s\S]*MAX_ARCHIVE_ENTRY_NAME_BYTES[\s\S]*reopen_handle_input_v2\([\s\S]*extract_archive_entry_to_temp_reader\([\s\S]*discard_archive_extract_path\([\s\S]*write_v2_out\(') {
+        Add-Failure "Archive entry temp HANDLE export lost validation, entry bounds, cleanup, or v2 output negotiation"
+    }
+    if ($nativeArchiveEntryFfiText -notmatch
+            'ql_extract_archive_entry_to_output_handle\([\s\S]*ffi_boundary\(\|\|\s*unsafe[\s\S]*out_written\.is_null\(\)[\s\S]*\*out_written\s*=\s*0[\s\S]*source_handle\s*==\s*output_handle[\s\S]*output_capacity\s*>\s*preview::MAX_ARCHIVE_EXTRACT_BYTES[\s\S]*MAX_ARCHIVE_ENTRY_NAME_BYTES[\s\S]*reopen_handle_input_v2\([\s\S]*reopen_borrowed_disk_file_for_output\(output_handle,\s*0\)[\s\S]*output\.set_len\(0\)[\s\S]*extract_archive_entry_to_writer_reader\([\s\S]*metadata\.len\(\)\s*==\s*written[\s\S]*\*out_written\s*=\s*written[\s\S]*QL_OK') {
+        Add-Failure "Archive entry output HANDLE export lost capacity, independent reopen, zeroing, streaming, or final-length validation"
+    }
+    if ($nativeLibText -match '(?m)^const\s+MAX_ARCHIVE_ENTRY_NAME_BYTES' -or
+        $nativeArchiveEntryFfiText -notmatch
+            '(?m)^const\s+MAX_ARCHIVE_ENTRY_NAME_BYTES:\s*usize\s*=\s*u16::MAX as usize;\s*$') {
+        Add-Failure "The archive entry-name bound must remain private to ffi::archive_entry"
+    }
+    if ($nativeArchiveEntryFfiTestsText -notmatch
+            'fn\s+archive_entry_export_honors_cancellation_before_file_access\s*\(' -or
+        $nativeLibText -notmatch
+            'fn\s+archive_entry_output_handle_streams_without_moving_caller_positions\s*\(' -or
+        $nativeLibText -notmatch
+            'fn\s+archive_entry_output_handle_rejects_invalid_outputs_limits_and_cancellation\s*\(') {
+        Add-Failure "Archive entry FFI lost pre-access cancellation or caller-HANDLE integration coverage"
+    }
+    if (@(Get-Content -LiteralPath $nativeArchiveEntryFfiPath).Count -gt 320) {
+        Add-Failure "The focused ffi::archive_entry module grew beyond 320 lines"
+    }
+    if (@(Get-Content -LiteralPath $nativeArchiveEntryFfiTestsPath).Count -gt 80) {
+        Add-Failure "The focused ffi::archive_entry tests grew beyond 80 lines"
+    }
     $nativeAnimationProbePath =
         Join-Path $Root "native/quicklook_next_native/src/preview/animation_probe.rs"
     $nativeAnimationProbeText = if (Test-Path -LiteralPath $nativeAnimationProbePath) {
@@ -1534,61 +2483,66 @@ if (Test-Path $parserHostProgram) {
         Add-Failure "Rust archive extraction must retain a bounded checked reader-to-writer pipeline"
     }
 
-    $capabilitiesBody = [regex]::Match(
-        $nativeLibText,
-        'pub extern "C" fn ql_capabilities\(\)\s*->\s*u64\s*\{[\s\S]*?\}').Value
-    if ($nativeLibText -notmatch 'QL_FEATURE_HANDLE_SQLITE_SNAPSHOT:\s*u64\s*=\s*1\s*<<\s*3' -or
-        $nativeLibText -notmatch 'QL_FEATURE_HANDLE_ARCHIVE:\s*u64\s*=\s*1\s*<<\s*4' -or
-        $nativeLibText -notmatch 'QL_FEATURE_HANDLE_OFFICE:\s*u64\s*=\s*1\s*<<\s*5' -or
-        $nativeLibText -notmatch 'QL_FEATURE_HANDLE_EBOOK:\s*u64\s*=\s*1\s*<<\s*6' -or
-        $nativeLibText -notmatch 'QL_FEATURE_HANDLE_ARCHIVE_ENTRY:\s*u64\s*=\s*1\s*<<\s*7' -or
-        $nativeLibText -notmatch 'QL_FEATURE_HANDLE_STATIC_IMAGE:\s*u64\s*=\s*1\s*<<\s*8' -or
-        $nativeLibText -notmatch 'QL_FEATURE_HANDLE_SVG:\s*u64\s*=\s*1\s*<<\s*9' -or
-        $nativeLibText -notmatch 'QL_FEATURE_HANDLE_GIF:\s*u64\s*=\s*1\s*<<\s*10' -or
-        $nativeLibText -notmatch 'QL_FEATURE_HANDLE_PACKAGE:\s*u64\s*=\s*1\s*<<\s*11' -or
-        $nativeLibText -notmatch 'QL_FEATURE_HANDLE_PACKAGE_ICON:\s*u64\s*=\s*1\s*<<\s*12' -or
-        $nativeLibText -notmatch 'QL_FEATURE_HANDLE_PROBE:\s*u64\s*=\s*1\s*<<\s*13' -or
-        $nativeLibText -notmatch 'QL_FEATURE_HANDLE_RASTER_IMAGE:\s*u64\s*=\s*1\s*<<\s*14' -or
-        $nativeLibText -notmatch 'QL_FEATURE_HANDLE_ANIMATION:\s*u64\s*=\s*1\s*<<\s*15' -or
-        $nativeLibText -notmatch 'QL_FEATURE_HANDLE_OFFICE_LAYOUT_IMAGE:\s*u64\s*=\s*1\s*<<\s*16' -or
-        $nativeLibText -notmatch 'QL_FEATURE_HANDLE_IMAGE_WAVEFORM:\s*u64\s*=\s*1\s*<<\s*17' -or
-        $nativeLibText -notmatch 'QL_FEATURE_HANDLE_ARCHIVE_ENTRY_OUTPUT:\s*u64\s*=\s*1\s*<<\s*18' -or
-        $nativeLibText -notmatch 'QL_FEATURE_HANDLE_IMAGE_METADATA:\s*u64\s*=\s*1\s*<<\s*19' -or
-        $nativeLibText -notmatch 'QL_FEATURE_DIRECT_GIF_ANIMATION_OUTPUT:\s*u64\s*=\s*1\s*<<\s*20' -or
-        $nativeLibText -notmatch 'QL_FEATURE_HANDLE_MAIL:\s*u64\s*=\s*1\s*<<\s*21' -or
-        $capabilitiesBody -notmatch '\bQL_FEATURE_HANDLE_ARCHIVE\b' -or
-        $capabilitiesBody -notmatch '\bQL_FEATURE_HANDLE_OFFICE\b' -or
-        $capabilitiesBody -notmatch '\bQL_FEATURE_HANDLE_EBOOK\b' -or
-        $capabilitiesBody -notmatch '\bQL_FEATURE_HANDLE_ARCHIVE_ENTRY\b' -or
-        $capabilitiesBody -notmatch '\bQL_FEATURE_HANDLE_STATIC_IMAGE\b' -or
-        $capabilitiesBody -notmatch '\bQL_FEATURE_HANDLE_SVG\b' -or
-        $capabilitiesBody -notmatch '\bQL_FEATURE_HANDLE_GIF\b' -or
-        $capabilitiesBody -notmatch '\bQL_FEATURE_HANDLE_PACKAGE\b' -or
-        $capabilitiesBody -notmatch '\bQL_FEATURE_HANDLE_PACKAGE_ICON\b' -or
-        $capabilitiesBody -notmatch '\bQL_FEATURE_HANDLE_PROBE\b' -or
-        $capabilitiesBody -notmatch '\bQL_FEATURE_HANDLE_RASTER_IMAGE\b' -or
-        $capabilitiesBody -notmatch '\bQL_FEATURE_HANDLE_ANIMATION\b' -or
-        $capabilitiesBody -notmatch '\bQL_FEATURE_HANDLE_OFFICE_LAYOUT_IMAGE\b' -or
-        $capabilitiesBody -notmatch '\bQL_FEATURE_HANDLE_ARCHIVE_ENTRY_OUTPUT\b' -or
-        $capabilitiesBody -notmatch '\bQL_FEATURE_HANDLE_IMAGE_METADATA\b' -or
-        $capabilitiesBody -notmatch '\bQL_FEATURE_DIRECT_GIF_ANIMATION_OUTPUT\b' -or
-        $capabilitiesBody -notmatch '\bQL_FEATURE_HANDLE_MAIL\b' -or
-        $nativeLibText -notmatch 'QL_ERROR_LIMIT_EXCEEDED:\s*i32\s*=\s*-9') {
-        Add-Failure "Rust must advertise HANDLE capability bits 3-21 and retain LIMIT_EXCEEDED"
+    # Exact capability return values are evaluated by the Rust compiler, not body text.
+    if ($nativeAbiGeneratedText -notmatch 'QL_FEATURE_HANDLE_SQLITE_SNAPSHOT:\s*u64\s*=\s*1\s*<<\s*3' -or
+        $nativeAbiGeneratedText -notmatch 'QL_FEATURE_HANDLE_ARCHIVE:\s*u64\s*=\s*1\s*<<\s*4' -or
+        $nativeAbiGeneratedText -notmatch 'QL_FEATURE_HANDLE_OFFICE:\s*u64\s*=\s*1\s*<<\s*5' -or
+        $nativeAbiGeneratedText -notmatch 'QL_FEATURE_HANDLE_EBOOK:\s*u64\s*=\s*1\s*<<\s*6' -or
+        $nativeAbiGeneratedText -notmatch 'QL_FEATURE_HANDLE_ARCHIVE_ENTRY:\s*u64\s*=\s*1\s*<<\s*7' -or
+        $nativeAbiGeneratedText -notmatch 'QL_FEATURE_HANDLE_STATIC_IMAGE:\s*u64\s*=\s*1\s*<<\s*8' -or
+        $nativeAbiGeneratedText -notmatch 'QL_FEATURE_HANDLE_SVG:\s*u64\s*=\s*1\s*<<\s*9' -or
+        $nativeAbiGeneratedText -notmatch 'QL_FEATURE_HANDLE_GIF:\s*u64\s*=\s*1\s*<<\s*10' -or
+        $nativeAbiGeneratedText -notmatch 'QL_FEATURE_HANDLE_PACKAGE:\s*u64\s*=\s*1\s*<<\s*11' -or
+        $nativeAbiGeneratedText -notmatch 'QL_FEATURE_HANDLE_PACKAGE_ICON:\s*u64\s*=\s*1\s*<<\s*12' -or
+        $nativeAbiGeneratedText -notmatch 'QL_FEATURE_HANDLE_PROBE:\s*u64\s*=\s*1\s*<<\s*13' -or
+        $nativeAbiGeneratedText -notmatch 'QL_FEATURE_HANDLE_RASTER_IMAGE:\s*u64\s*=\s*1\s*<<\s*14' -or
+        $nativeAbiGeneratedText -notmatch 'QL_FEATURE_HANDLE_ANIMATION:\s*u64\s*=\s*1\s*<<\s*15' -or
+        $nativeAbiGeneratedText -notmatch 'QL_FEATURE_HANDLE_OFFICE_LAYOUT_IMAGE:\s*u64\s*=\s*1\s*<<\s*16' -or
+        $nativeAbiGeneratedText -notmatch 'QL_FEATURE_HANDLE_IMAGE_WAVEFORM:\s*u64\s*=\s*1\s*<<\s*17' -or
+        $nativeAbiGeneratedText -notmatch 'QL_FEATURE_HANDLE_ARCHIVE_ENTRY_OUTPUT:\s*u64\s*=\s*1\s*<<\s*18' -or
+        $nativeAbiGeneratedText -notmatch 'QL_FEATURE_HANDLE_IMAGE_METADATA:\s*u64\s*=\s*1\s*<<\s*19' -or
+        $nativeAbiGeneratedText -notmatch 'QL_FEATURE_DIRECT_GIF_ANIMATION_OUTPUT:\s*u64\s*=\s*1\s*<<\s*20' -or
+        $nativeAbiGeneratedText -notmatch 'QL_FEATURE_HANDLE_MAIL:\s*u64\s*=\s*1\s*<<\s*21' -or
+        $nativeAbiGeneratedText -notmatch 'QL_FEATURE_HANDLE_PDF_TEXT:\s*u64\s*=\s*1\s*<<\s*22' -or
+        $nativeAbiGeneratedText -notmatch 'QL_ERROR_LIMIT_EXCEEDED:\s*i32\s*=\s*-9') {
+        Add-Failure "Rust must advertise HANDLE capability bits 3-22 and retain LIMIT_EXCEEDED"
+    }
+    $nativePdfTextPath = Join-Path $Root "native/quicklook_next_native/src/preview/pdf_text.rs"
+    if (-not (Test-Path -LiteralPath $nativePdfTextPath -PathType Leaf)) {
+        Add-Failure "Missing Rust PDF text source: $nativePdfTextPath"
+    }
+    else {
+        $nativePdfText = Get-Content -LiteralPath $nativePdfTextPath -Raw
+        if ($nativePdfText -notmatch 'MAX_PDF_TEXT_INPUT_BYTES:\s*u64\s*=\s*128\s*\*\s*1024\s*\*\s*1024' -or
+            $nativePdfText -notmatch 'MAX_PDF_TEXT_PAGES:\s*usize\s*=\s*2_048' -or
+            $nativePdfText -notmatch 'MAX_PDF_TEXT_TOTAL_BYTES:\s*usize\s*=\s*1024\s*\*\s*1024' -or
+            $nativePdfText -notmatch 'LoadOptions::with_max_decompressed_size\(' -or
+            $nativePdfText -notmatch 'extract_text_with_limit\(' -or
+            $nativePdfText -notmatch 'check_cancelled\(cancel_cb\)') {
+            Add-Failure "Rust PDF text extraction must retain explicit input, page, decompression, text, and cancellation bounds"
+        }
     }
     $nativeOfficeTypesPath = Join-Path $Root "native/quicklook_next_native/src/preview/types.rs"
     $nativeOfficeTypesText = Get-Content -LiteralPath $nativeOfficeTypesPath -Raw
     if ($nativeOfficeTypesText -notmatch 'image_ref:\s*Option<String>' -or
         $nativeOfficeTypesText -notmatch 'image_byte_length:\s*Option<u64>' -or
+        $nativeOfficeTypesText -notmatch 'represented_page_count:\s*usize' -or
+        $nativeOfficeTypesText -notmatch 'total_page_count:\s*usize' -or
+        $nativeOfficeTypesText -notmatch 'page_limit:\s*usize' -or
         $nativeOfficeTypesText -match 'image_base64') {
-        Add-Failure "Current Rust Office layout JSON must contain image refs and lengths, never inline Base64 payloads"
+        Add-Failure "Current Rust Office layout JSON must contain bounded coverage metadata plus image refs and lengths, never inline Base64 payloads"
     }
-    if ($nativeLibText -notmatch 'Path::new\(&logical_name\)[\s\S]*?\.file_name\(\)' -or
-        $nativeLibText -match 'fs::File::open\(\s*&?\s*logical_name\b') {
+    if ($nativeHandlePreviewText -notmatch
+            'Path::new\(&logical_name\)[\s\S]*?\.file_name\(\)' -or
+        $nativeHandlePreviewText -match 'fs::File::open\(\s*&?\s*logical_name\b') {
         Add-Failure "Native HANDLE logical names must be reduced to basenames and never opened as paths"
     }
-    if (([regex]::Matches($nativeLibText, 'probe_image_animation_reader\(')).Count -lt 2 -or
-        ([regex]::Matches($nativeLibText, '\\"isAnimated\\"')).Count -lt 2) {
+    if (([regex]::Matches(
+                $nativeFileProbeProviderText,
+                'probe_image_animation_reader\(')).Count -lt 2 -or
+        ([regex]::Matches(
+                $nativeFileProbeProviderText,
+                '\\"isAnimated\\"')).Count -lt 2) {
         Add-Failure "Rust path and HANDLE probes must share bounded GIF/WebP/APNG animation metadata"
     }
 }
@@ -1596,84 +2550,119 @@ if (Test-Path $parserHostProgram) {
 $mainWindowPath = Join-Path $Root "src/QuickLook.Next.App/MainWindow.xaml.cs"
 if (Test-Path $mainWindowPath) {
     $mainWindowText = Get-Content -LiteralPath $mainWindowPath -Raw
+    $inputText = Get-Content -LiteralPath (Join-Path $Root "src/QuickLook.Next.App/PreviewInputPreparer.cs") -Raw
+    $hostOpenerText = Get-Content -LiteralPath (Join-Path $Root "src/QuickLook.Next.App/PreviewHostOpener.cs") -Raw
+    $coordinatorText = Get-Content -LiteralPath (Join-Path $Root "src/QuickLook.Next.App/PreviewCoordinator.cs") -Raw
+    $navigationText = Get-Content -LiteralPath (Join-Path $Root "src/QuickLook.Next.App/PreviewNavigationWorkflow.cs") -Raw
+    $hostServicesText = Get-Content -LiteralPath (Join-Path $Root "src/QuickLook.Next.App/PreviewHostServices.cs") -Raw
+    $contentLoaderText = Get-Content -LiteralPath (Join-Path $Root "src/QuickLook.Next.App/PreviewContentLoader.cs") -Raw
+    $openingText = $mainWindowText + $inputText + $hostOpenerText + $coordinatorText + $navigationText + $hostServicesText + $contentLoaderText
     $preparePreviewProbe = [regex]::Match(
-        $mainWindowText,
-        'private\s+\(\s*FileProbe\s+Probe,[\s\S]*?\)\s+PreparePreviewProbe\([\s\S]*?(?=\r?\n\s*private static FileProbe BuildProbe\()').Value
+        $inputText,
+        'public\s+PreparedPreviewInput\s+Prepare\([\s\S]*?(?=\r?\n\s*private static FileProbe BuildProbe\()').Value
     if ([string]::IsNullOrWhiteSpace($preparePreviewProbe) -or
         $preparePreviewProbe -notmatch 'if\s*\(metadataOnly\)[\s\S]*FallbackFileProbe\.CreateMetadataOnlyProbe\(path\)[\s\S]*"cloud-metadata"' -or
-        $preparePreviewProbe -notmatch 'if\s*\(Directory\.Exists\(path\)\)[\s\S]*_native\.ProbeFile\(path\)[\s\S]*"path-directory"' -or
-        $preparePreviewProbe -notmatch 'if\s*\(!_native\.SupportsHandleProbe\)[\s\S]*_native\.ProbeFile\(path\)[\s\S]*"path-compatibility"' -or
+        $preparePreviewProbe -notmatch 'if\s*\(Directory\.Exists\(path\)\)[\s\S]*native\.ProbeFile\(path\)[\s\S]*"path-directory"' -or
+        $preparePreviewProbe -notmatch 'if\s*\(!native\.SupportsHandleProbe\)[\s\S]*native\.ProbeFile\(path\)[\s\S]*"path-compatibility"' -or
         $preparePreviewProbe -notmatch 'WindowsHandleTransfer\.OpenPinnedReadOnlyFile\(path\)' -or
-        $preparePreviewProbe -notmatch 'reason=pin-failed[\s\S]*_native\.ProbeFile\(path\)[\s\S]*"path-compatibility"' -or
-        $preparePreviewProbe -notmatch '_native\.ProbeFileHandle\(\s*pinned\.Handle,\s*pinned\.Length,\s*path\)' -or
+        $preparePreviewProbe -notmatch 'reason=pin-failed[\s\S]*native\.ProbeFile\(path\)[\s\S]*"path-compatibility"' -or
+        $preparePreviewProbe -notmatch 'native\.ProbeFileHandle\(\s*pinned\.Handle,\s*pinned\.Length,\s*path\)' -or
         $preparePreviewProbe -notmatch 'probe\.Size\s*!=\s*pinned\.Length' -or
-        $preparePreviewProbe -notmatch 'return\s*\(probe,\s*pinned\.Handle,\s*pinned\.Length,\s*"pinned-handle"\)' -or
+        $preparePreviewProbe -notmatch 'return\s+new PreparedPreviewInput\(path,\s*probe,\s*pinned\.Handle,\s*pinned\.Length,\s*"pinned-handle"\)' -or
         $preparePreviewProbe -notmatch 'catch\s*\{\s*pinned\.Handle\.Dispose\(\);\s*throw;') {
         Add-Failure "Ordinary local files must pin once, use HANDLE probing as authority, and reserve path probing for explicit cloud, directory, capability, or pin-failure fallbacks"
     }
-    if (([regex]::Matches($mainWindowText, '_native\.ProbeFileHandle\(')).Count -ne 1 -or
-        ([regex]::Matches($mainWindowText, 'WindowsHandleTransfer\.OpenPinnedReadOnlyFile\(path\)')).Count -ne 1 -or
-        $mainWindowText -notmatch 'preparedProbe\s*=\s*await Task\.Run\([\s\S]{0,180}PreparePreviewProbe\(path,\s*mayRequireHydration\)[\s\S]{0,220}pinnedPreviewHandle\s*=\s*preparedProbe\.Handle' -or
-        $mainWindowText -notmatch 'finally\s*\{\s*pinnedPreviewHandle\?\.Dispose\(\);') {
+    if (([regex]::Matches($openingText, '\.ProbeFileHandle\(')).Count -ne 1 -or
+        ([regex]::Matches($openingText, 'WindowsHandleTransfer\.OpenPinnedReadOnlyFile\(path\)')).Count -ne 1 -or
+        $mainWindowText -notmatch 'new PreviewNavigationWorkflow\(\s*_previewCoordinator, this,' -or
+        $mainWindowText -notmatch '_native\.Start\(_navigation\.Post\)' -or
+        $navigationText -notmatch 'coordinator\.OpenAsync\(target, path, source, receivedAt: receivedAt\)' -or
+        $navigationText -notmatch 'coordinator\.OpenAsync\(target, path, PreviewNavigationSource\.WindowNavigation, archiveEntry\)' -or
+        $coordinatorText -notmatch 'using var input = await Task\.Run\(\(\) => inputs\.Prepare\(path, mayRequireHydration\), session\.Token\);\s*if \(!Session\.IsCurrent\(session\)\) return;' -or
+        $inputText -notmatch 'TakeSource\(\)\s*=> Interlocked\.Exchange\(ref _handle, null\)' -or
+        $inputText -notmatch 'void Dispose\(\)\s*\{\s*_pdfText\?\.Dispose\(\);\s*_pdfText = null;\s*Interlocked\.Exchange\(ref _handle, null\)\?\.Dispose\(\);') {
         Add-Failure "App preview routing must consume one authoritative early HANDLE probe and release any source not transferred to a host"
     }
-    if ($mainWindowText -notmatch 'parserSource\s*=\s*pinnedPreviewHandle;\s*pinnedPreviewHandle\s*=\s*null;[\s\S]{0,180}BeginPinnedParserOpen\(\s*path,\s*probe,\s*parserSource,\s*pinnedPreviewLength\)' -or
-        $mainWindowText -notmatch 'rasterSource\s*=\s*pinnedPreviewHandle;\s*pinnedPreviewHandle\s*=\s*null;[\s\S]{0,180}BeginPinnedRasterOpen\(\s*path,\s*probe,\s*rasterSource,\s*pinnedPreviewLength,') {
+    if ($coordinatorText -notmatch 'target\.BeginHost\(input, decision\)' -or
+        $mainWindowText -notmatch 'IPreviewOpenTarget\.BeginHost\([^)]*\)\s*=> _hosts\.BeginHost\(input, decision, _hdrDisplayCapability\.Capability, _imageRefresh\);' -or
+        $hostServicesText -notmatch 'PreviewHostOpener\.BeginParser\(_parser!, input, timeout\)' -or
+        $hostServicesText -notmatch 'PreviewHostOpener\.BeginRaster\(\s*Raster, input, timeout, target\.Width, target\.Height, decision\.PrepareAnimation\)' -or
+        $hostOpenerText -notmatch 'BeginPinnedParserOpen\(parser, input\.Path, input\.Probe, input\.TakeSource\(\), input\.Length\)' -or
+        $hostOpenerText -notmatch 'BeginPinnedRasterOpen\(\s*raster, input\.Path, input\.Probe, input\.TakeSource\(\), input\.Length,') {
         Add-Failure "ParserHost and RasterHost must receive the same pinned identity used by the authoritative HANDLE probe"
     }
-    if ($mainWindowText -notmatch 'else if\s*\(pinnedPreviewHandle\s+is\s+not\s+null\)[\s\S]{0,500}BeginPinnedParserOpen' -or
-        $mainWindowText -notmatch 'else\s*\{\s*\(parserRequestId,\s*parserCompletion\)\s*=\s*_parserSupervisor!\.BeginOpen\(path,\s*probe\);' -or
-        $mainWindowText -notmatch 'else if\s*\(pinnedPreviewHandle\s+is\s+null\)\s*\{\s*\(requestId,\s*completion\)\s*=\s*_supervisor!\.BeginOpen\(') {
+    if ($hostOpenerText -notmatch 'input\.IsPinned\s*\? BeginPinnedParserOpen\([^\r\n]*\)\s*: parser\.BeginOpen\(input\.Path, input\.Probe,' -or
+        $hostOpenerText -notmatch 'if \(input\.IsPinned\)\s*\{[^}]*BeginPinnedRasterOpen[^}]*return new\([^}]*\}\s*var \(id, completion\) = raster\.BeginOpen\(\s*input\.Path, input\.Probe,') {
         Add-Failure "Local path-based host opens must remain an explicit compatibility fallback only when no pinned source exists"
     }
-    if ($mainWindowText -notmatch 'PreviewRoute\s+route\s*=\s*PreviewRoutePlanner\.Plan\(\s*probe\.Kind' -or
-        $mainWindowText -notmatch 'AnimatedImagePreviewPresenter\.CreateRenderPlan\(probe\)' -or
-        $mainWindowText -notmatch 'route\s*=\s*PreviewRoutePlanner\.Plan\(probe\.Kind') {
+    $routePlannerText = Get-Content -LiteralPath (Join-Path $Root "src/QuickLook.Next.Core/PreviewRoutePlanner.cs") -Raw
+    if ($coordinatorText -notmatch 'FileProbe probe = input\.Probe;[\s\S]{0,500}decision = PreviewRoutePlanner\.PlanForProbe\(probe, mayRequireHydration, target\.ReducedMotion\);\s*await DispatchAsync\(target, session, input, decision, timing\)' -or
+        $coordinatorText -notmatch 'PreviewRoute route = decision\.Route;[\s\S]*if \(decision\.PrepareAnimation\)' -or
+        $routePlannerText -notmatch 'PlanForProbe\(FileProbe probe,[\s\S]{0,500}probe\.IsAnimated is not false[\s\S]{0,250}Plan\(probe\.Kind, mayRequireHydration, forceRaster: staticOnly \|\| prepareAnimation\)' -or
+        $routePlannerText -match 'File\.OpenRead\(|TryReadAnimated(Size|PngSize|WebPSize)') {
         Add-Failure "Local animation routing must be finalized from the authoritative early HANDLE probe"
     }
     $pinnedParserOpen = [regex]::Match(
-        $mainWindowText,
-        'private\s+\(string RequestId,\s*Task<ControlMessage> Completion\)\s+BeginPinnedParserOpen\([\s\S]*?(?=\r?\n\s*private static bool IsSqliteMainDatabase\()').Value
+        $hostOpenerText,
+        'private static\s+\(string RequestId,\s*Task<ControlMessage> Completion\)\s+BeginPinnedParserOpen\([\s\S]*?(?=\r?\n\s*private static bool IsSqliteMainDatabase\()').Value
     if ($pinnedParserOpen -notmatch 'SafeFileHandle\s+pinnedHandle,\s*long\s+pinnedLength' -or
-        $pinnedParserOpen -match '_native\.ProbeFile(?:Handle)?\(|OpenPinnedReadOnlyFile\(path\)' -or
+        $pinnedParserOpen -match '\.ProbeFile(?:Handle)?\(|OpenPinnedReadOnlyFile\(path\)' -or
         $pinnedParserOpen -notmatch 'if\s*\(IsSqliteMainDatabase\(path,\s*verifiedProbe\)\)\s*\{\s*wal\s*=\s*WindowsHandleTransfer\.TryOpenPinnedReadOnlyFile\(\s*path\s*\+\s*"-wal"\s*\);\s*shm\s*=\s*WindowsHandleTransfer\.TryOpenPinnedReadOnlyFile\(\s*path\s*\+\s*"-shm"\s*\);\s*\}' -or
-        $pinnedParserOpen -notmatch 'return _parserSupervisor!\.BeginOpenSqliteHandles\(' -or
+        $pinnedParserOpen -notmatch 'return parser\.BeginOpenSqliteHandles\(' -or
         $pinnedParserOpen -notmatch 'finally[\s\S]*pinnedHandle\.Dispose\(\)') {
         Add-Failure "Only the App may derive pinned -wal/-shm companions and send the dedicated SQLite snapshot"
     }
     $pinnedRasterOpen = [regex]::Match(
-        $mainWindowText,
-        'private\s+\(string RequestId,\s*Task<ControlMessage> Completion\)\s+BeginPinnedRasterOpen\([\s\S]*?(?=\r?\n\s*private string ResolveAppIconPath\()').Value
+        $hostOpenerText,
+        'private static\s+\(string RequestId,\s*Task<ControlMessage> Completion\)\s+BeginPinnedRasterOpen\([\s\S]*?\z').Value
     if ($pinnedRasterOpen -notmatch 'SafeFileHandle\s+pinnedHandle,\s*long\s+pinnedLength' -or
-        $pinnedRasterOpen -match '_native\.ProbeFile(?:Handle)?\(|OpenPinnedReadOnlyFile\(path\)' -or
-        $pinnedRasterOpen -notmatch 'return _supervisor!\.BeginPinnedOpen\(\s*path,\s*verifiedProbe,\s*pinnedHandle,' -or
+        $pinnedRasterOpen -match '\.ProbeFile(?:Handle)?\(|OpenPinnedReadOnlyFile\(path\)' -or
+        $pinnedRasterOpen -notmatch 'return raster\.BeginPinnedOpen\(\s*path,\s*verifiedProbe,\s*pinnedHandle,' -or
         $pinnedRasterOpen -notmatch 'finally[\s\S]*pinnedHandle\.Dispose\(\)') {
         Add-Failure "RasterHost must consume the already-probed pinned source without reopening or reprobeing its path"
     }
-    if ($mainWindowText -notmatch 'bool\s+isParentBoundArchiveListing\s*=\s*listing\s+is\s+not\s+null\s*&&\s*string\.IsNullOrWhiteSpace\(listing\.RootPath\)[\s\S]*string\.Equals\(_currentProbe\?\.Kind,\s*"archive",\s*StringComparison\.OrdinalIgnoreCase\)[\s\S]*string\.Equals\(_currentProbe\?\.Kind,\s*"ebook",\s*StringComparison\.OrdinalIgnoreCase\)' -or
-        $mainWindowText -notmatch 'string\?\s+archiveParentRequestId\s*=\s*isParentBoundArchiveListing\s*\?\s*currentParserPreviewRequestId\s*:\s*null' -or
-        $mainWindowText -notmatch 'ExtractArchiveEntryAsync\(\s*listing\.RootPath,\s*row\.Path,\s*archiveParentRequestId,') {
+    $childWorkflowPath = Join-Path $Root "src/QuickLook.Next.App/PreviewChildResourceWorkflow.cs"
+    $childLoaderPath = Join-Path $Root "src/QuickLook.Next.App/PreviewChildResourceLoader.cs"
+    $childWorkflowText = if (Test-Path $childWorkflowPath) { Get-Content -LiteralPath $childWorkflowPath -Raw } else { "" }
+    $childLoaderText = if (Test-Path $childLoaderPath) { Get-Content -LiteralPath $childLoaderPath -Raw } else { "" }
+    if ($childWorkflowText -notmatch 'bool\s+isParentBoundArchiveListing\s*=\s*listing\s+is\s+not\s+null\s*&&\s*string\.IsNullOrWhiteSpace\(listing\.RootPath\)\s*&&\s*\(string\.Equals\(probeKind,\s*"archive",\s*StringComparison\.OrdinalIgnoreCase\)\s*\|\|\s*string\.Equals\(probeKind,\s*"ebook",\s*StringComparison\.OrdinalIgnoreCase\)\)' -or
+        $childWorkflowText -notmatch 'string\?\s+archiveParentRequestId\s*=\s*ResolveArchiveParentRequestId\(' -or
+        $childLoaderText -notmatch 'PreviewListingItemAsync\([\s\S]{0,600}PreviewChildResourceWorkflow\.OpenListingItemAsync\([\s\S]{0,400}ExtractArchiveEntryAsync\(') {
         Add-Failure "Direct HANDLE archive listing clicks must send the current parent request ID while anchored compatibility listings remain path-based"
     }
     $listingPreviewMethod = [regex]::Match(
-        $mainWindowText,
-        'private\s+async\s+Task\s+PreviewListingItemAsync\([\s\S]*?(?=\r?\n\s*private\s+async\s+Task<ImageSource\?>)').Value
-    if ($listingPreviewMethod -notmatch 'int\s+generation\s*=\s*_previewSession\.Generation' -or
-        $listingPreviewMethod -notmatch 'CancellationToken\s+token\s*=\s*CurrentPreviewToken' -or
-        ([regex]::Matches($listingPreviewMethod, 'IsPreviewGenerationCurrent\(generation,\s*token\)')).Count -lt 3 -or
-        $listingPreviewMethod -notmatch 'ReleaseArchiveEntryAsync\(archiveHandoff\)') {
+        $childWorkflowText,
+        'public\s+static\s+async\s+Task\s+OpenListingItemAsync<THandoff>\([\s\S]*\z').Value
+    if ($mainWindowText -notmatch 'new\s+ListingPreviewPresenter\([\s\S]{0,600}childResources\.PreviewListingItemAsync' -or
+        $listingPreviewMethod -notmatch 'int\s+generation\s*=\s*session\.Generation' -or
+        $listingPreviewMethod -notmatch 'CancellationToken\s+token\s*=\s*session\.Token' -or
+        ([regex]::Matches($listingPreviewMethod, 'session\.IsCurrent\(generation,\s*token\)')).Count -lt 3 -or
+        $listingPreviewMethod -notmatch 'await\s+releaseArchiveEntry\(handoff\)' -or
+        $childLoaderText -notmatch 'ReleaseArchiveEntryAsync\(handoff\)') {
         Add-Failure "Archive listing clicks must retain their generation/token and release stale handoffs"
     }
-    if ($mainWindowText -notmatch 'new\s+OfficePreviewPresenter\([\s\S]{0,500}LoadOfficeLayoutImageAsync\)' -or
-        $mainWindowText -notmatch 'LoadOfficeLayoutImageAsync\([\s\S]*_previewSession\.IsCurrentRequest\(parentPreviewRequestId\)[\s\S]*ExtractOfficeImageAsync\(') {
+    if ($mainWindowText -notmatch 'new\s+OfficePreviewPresenter\([\s\S]{0,500}childResources\.LoadOfficeLayoutImageAsync\)' -or
+        $childWorkflowText -notmatch 'LoadOfficeImageAsync<TResult>\([\s\S]*session\.IsCurrentRequest\(parentPreviewRequestId\)' -or
+        $childLoaderText -notmatch 'LoadOfficeLayoutImageAsync\([\s\S]*PreviewChildResourceWorkflow\.LoadOfficeImageAsync\([\s\S]*ExtractOfficeImageAsync\(') {
         Add-Failure "MainWindow must bind lazy Office layout images to the current retained ParserHost preview"
     }
-    if ($mainWindowText -notmatch 'LoadImageMetadataAsync\([\s\S]*_supervisor!\.GetImageMetadataAsync\(\s*previewRequestId,[\s\S]*IsPreviewGenerationCurrent\(generation,\s*token\)[\s\S]*_previewSession\.IsCurrentPath\(path\)' -or
-        $mainWindowText -match 'GetImagePropertiesAsync\(' -or
-        $mainWindowText -match 'RetrieveImagePropertiesAsync\(' -or
-        $mainWindowText -match 'ShouldSupplementNativeImageMetadata\(' -or
-        $mainWindowText -match 'TryPreviewImageMetadata\(' -or
-        $mainWindowText -match 'System\.(?:Image|Photo|GPS)\.') {
+    $sidecarSchedulerPath = Join-Path $Root "src/QuickLook.Next.App/ImageSidecarScheduler.cs"
+    $sidecarSchedulerText = if (Test-Path $sidecarSchedulerPath) { Get-Content -LiteralPath $sidecarSchedulerPath -Raw } else { "" }
+    $imageRendererText = Get-Content -LiteralPath (Join-Path $Root "src/QuickLook.Next.App/PreviewImageRenderer.cs") -Raw
+    $contentViewText = Get-Content -LiteralPath (Join-Path $Root "src/QuickLook.Next.App/PreviewContentView.cs") -Raw
+    $chromeText = Get-Content -LiteralPath (Join-Path $Root "src/QuickLook.Next.App/PreviewChromePresenter.cs") -Raw
+    $metadataSources = $mainWindowText + $imageRendererText + $contentViewText + $chromeText
+    if ($mainWindowText -notmatch 'var sidecars = new ImageSidecarScheduler\([\s\S]{0,180}_hosts\.Raster, _imageSidecarController, _exifPresenter\);' -or
+        $mainWindowText -notmatch 'new PreviewImageRenderer\([\s\S]{0,220}_imageRefresh, sidecars,' -or
+        $contentViewText -notmatch 'layout\.ResizeForPreview\(bounds, result\);\s*if \(raster\)\s*images\.ScheduleAfterResize\(ready\)' -or
+        $imageRendererText -notmatch 'ScheduleAfterResize\([\s\S]{0,600}sidecars\.Schedule\(ready\)' -or
+        $imageRendererText -notmatch 'dispatcher\.TryEnqueue\([\s\S]{0,100}!session\.IsCurrent\(generation, token\) \|\| !session\.IsCurrentRequest\(ready\.RequestId\)\)\s*return;\s*raster\.UpdateLayout\(\)' -or
+        $sidecarSchedulerText -notmatch 'LoadImageMetadataAsync\([\s\S]*GetImageMetadataAsync\(\s*previewRequestId,[\s\S]*session\.IsCurrent\(generation,\s*token\)[\s\S]*session\.IsCurrentPath\(path\)' -or
+        $metadataSources -match 'GetImagePropertiesAsync\(' -or
+        $metadataSources -match 'RetrieveImagePropertiesAsync\(' -or
+        $metadataSources -match 'ShouldSupplementNativeImageMetadata\(' -or
+        $metadataSources -match 'TryPreviewImageMetadata\(' -or
+        $metadataSources -match 'System\.(?:Image|Photo|GPS)\.') {
         Add-Failure "App image metadata must come from the retained RasterHost child request, never a path-based Windows Property Handler"
     }
 }
@@ -1711,7 +2700,6 @@ if (Test-Path $animatedPresenterPath) {
     $animatedPresenterText = Get-Content -LiteralPath $animatedPresenterPath -Raw
     if ($animatedPresenterText -match 'File\.OpenRead\(' -or
         $animatedPresenterText -match 'TryReadAnimated(Size|PngSize|WebPSize)' -or
-        $animatedPresenterText -notmatch 'CreateRenderPlan\(FileProbe\s+probe\)[\s\S]{0,500}probe\.IsAnimated' -or
         $animatedPresenterText -notmatch 'frames\.TryWriteFrame\(index,\s*stream\)' -or
         $animatedPresenterText -match 'DispatcherTimer' -or
         $animatedPresenterText -notmatch '_nativePlaybackOffsetMilliseconds\s*=\s*Math\.Max\(0,\s*initialElapsedMilliseconds\)[\s\S]*Stopwatch\.StartNew\(\)[\s\S]*GetFrameIndex\(GetPlaybackElapsedMilliseconds\(\)\)' -or
@@ -1813,7 +2801,8 @@ if (Test-Path $rasterHostRoot) {
         $rasterHostText -notmatch 'SupportsGeneralHandleAnimation' -or
         $rasterHostText -notmatch 'probe\.IsAnimated\s+is\s+false' -or
         $rasterHostText -notmatch 'TryAcquire\(\s*RetainedRasterOperations\.Animation' -or
-        $rasterHostText -notmatch 'RetainedRasterSource' -or
+        $rasterHostText -notmatch 'new\s+RasterPreviewSession\(\s*sourceHandle,\s*sourceLength,' -or
+        $rasterHostText -notmatch 'RetainedRasterSourceLease' -or
         $rasterHostText -notmatch 'TryAcquire\(\s*RetainedRasterOperations\.StaticImage') {
         Add-Failure "RasterHost local images must use retained leases with HANDLE-backed system/native decoders"
     }
@@ -1969,15 +2958,36 @@ if (-not (Test-Path -LiteralPath $shellProtocolPath)) {
 }
 $mainWindowShellPath = Join-Path $Root "src/QuickLook.Next.App/MainWindow.xaml.cs"
 if (Test-Path $mainWindowShellPath) {
+    $previewSessionState = Get-Content -LiteralPath (Join-Path $Root "src/QuickLook.Next.App/PreviewSession.cs") -Raw
+    if ($previewSessionState -notmatch 'IsCurrentContent\(PreviewSessionSnapshot snapshot\)\s*=> IsCurrentContent\(snapshot\.Path, snapshot\.Generation, snapshot\.Token\)' -or
+        $previewSessionState -notmatch 'IsCurrentContent\(string path, int generation, CancellationToken token\)\s*=> PendingPath is null && IsCurrent\(generation, token\) && IsCurrentPath\(path\)') {
+        Add-Failure "Deferred content updates must match the current committed generation and path."
+    }
+    $thumbnailWorkflow = Get-Content -LiteralPath (Join-Path $Root "src/QuickLook.Next.App/CloudThumbnailWorkflow.cs") -Raw
     $mainWindowShellText = Get-Content -LiteralPath $mainWindowShellPath -Raw
-    if ($mainWindowShellText -notmatch 'result\s+is\s+PreviewError[\s\S]*mayRequireHydration[\s\S]*probe\.Kind\.Equals\("image"[\s\S]*ShellBrokerSupervisor[\s\S]*GetThumbnailAsync') {
+    if ($coordinatorText -notmatch 'result is PreviewError error\)\s*\{\s*if \(!parser && MayRequireHydration && !input\.IsPinned\s*&& probe\.Kind\.Equals\("image"[\s\S]{0,140}target\.TryCloudThumbnailAsync\(session, request\.RequestId\)' -or
+        $mainWindowShellText -notmatch 'IPreviewOpenTarget\.TryCloudThumbnailAsync[\s\S]{0,120}=> _cloudThumbnail\.TryShowAsync\(session, requestId\)' -or
+        $mainWindowShellText -notmatch 'new CloudThumbnailWorkflow\(\s*_previewSession, _hosts\.GetCloudThumbnailAsync, AttachCloudThumbnail, RevealCloudThumbnail\)' -or
+        $thumbnailWorkflow -notmatch 'bool IsCurrent\(\) => state\.IsCurrentContent\(session\) && state\.IsCurrentRequest\(requestId\)' -or
+        $thumbnailWorkflow -notmatch 'await fetch\(session, requestId\);\s*if \(!IsCurrent\(\) \|\| image is null\) return false;[\s\S]{0,220}if \(!attach\(ready, image\)\)' -or
+        $thumbnailWorkflow -notmatch 'await \(buildWaveform \?\? BuildWaveformAsync\)\(image, session\.Token\);\s*if \(!IsCurrent\(\)\) return false;\s*reveal\(ready, waveform\)' -or
+        $hostServicesText -notmatch 'GetCloudThumbnailAsync\([\s\S]{0,200}new ShellBrokerSupervisor[\s\S]{0,200}EnsureStartedAsync\(session\.Token\);\s*if \(!coordinator\.Session\.IsCurrent\(session\) \|\| !coordinator\.Session\.IsCurrentRequest\(requestId\)\)\s*return null;\s*return await _shellBroker\.GetThumbnailAsync\(session\.Path, 512, session\.Token\)') {
         Add-Failure "ShellBroker fallback must be limited to explicit cloud/legacy path image failures"
     }
-    if ($mainWindowShellText -notmatch 'CloudFileAvailability\.RequiresHydration[\s\S]*ConfirmCloudHydrationAsync' -or
-        $mainWindowShellText -notmatch '_modalDialogGate\.WaitAsync\(cancellationToken\)' -or
-        $mainWindowShellText -notmatch 'ContentDialog[\s\S]*CloudDownloadConsentTitle[\s\S]*DownloadForPreview' -or
-        $mainWindowShellText -notmatch 'cancellationToken\.Register\([\s\S]*dialog\.Hide' -or
-        $mainWindowShellText -notmatch 'OnDeletePreviewFileClick[\s\S]*_modalDialogGate\.WaitAsync\(\)[\s\S]*dialog\.ShowAsync\(\)[\s\S]*_modalDialogGate\.Release\(\)') {
+    $cloudControllerText = Get-Content -LiteralPath (Join-Path $Root "src/QuickLook.Next.App/CloudPreviewController.cs") -Raw
+    $dialogsText = Get-Content -LiteralPath (Join-Path $Root "src/QuickLook.Next.App/PreviewDialogs.cs") -Raw
+    $fileActionsText = Get-Content -LiteralPath (Join-Path $Root "src/QuickLook.Next.App/PreviewFileActions.cs") -Raw
+    $fileWorkflowText = Get-Content -LiteralPath (Join-Path $Root "src/QuickLook.Next.App/PreviewFileActionWorkflow.cs") -Raw
+    if ($mainWindowShellText -notmatch 'new CloudPreviewController\(\s*_previewSession, _dialogs\.ConfirmCloudHydrationAsync,' -or
+        $mainWindowShellText -notmatch 'new PreviewFileActions\(\s*_previewSession, _dialogs,' -or
+        $mainWindowShellText -notmatch '_cloudPreview\.EnsureAvailableAsync\(session, availability\)' -or
+        $cloudControllerText -notmatch 'availability != CloudFileAvailability\.Local\)\s*\{\s*if \(!await confirmHydration\(path, previewToken\)' -or
+        $dialogsText -notmatch 'ConfirmCloudHydrationAsync\([^\r\n]*\s*=> ConfirmAsync\(\s*UiStrings\.CloudDownloadConsentTitle[\s\S]{0,300}UiStrings\.DownloadForPreview, token\)' -or
+        $dialogsText -notmatch 'ConfirmDeleteAsync\([^\r\n]*\s*=> ConfirmAsync\(\s*UiStrings\.DeleteFileTitle[\s\S]{0,200}UiStrings\.MoveToRecycleBin, token\)' -or
+        $dialogsText -notmatch '_modalDialogGate\.WaitAsync\(cancellationToken\)[\s\S]*new ContentDialog[\s\S]*dialog\.ShowAsync\(\)[\s\S]*cancellationToken\.Register\([\s\S]*dialog\.Hide[\s\S]*finally[\s\S]*_modalDialogGate\.Release\(\)' -or
+        $mainWindowShellText -notmatch 'OnDeletePreviewFileClick[\s\S]{0,100}_files\.DeleteAsync\(\)' -or
+        $fileActionsText -notmatch 'PreviewFileActionWorkflow\.DeleteAsync\([\s\S]{0,200}dialogs\.ConfirmDeleteAsync[\s\S]{0,200}FileSystem\.DeleteFile\(path, UIOption\.OnlyErrorDialogs, RecycleOption\.SendToRecycleBin\)' -or
+        $fileWorkflowText -notmatch 'await confirmDelete\(snapshot\.Path, snapshot\.Token\)[\s\S]{0,100}!session\.IsCurrentContent\(snapshot\)[\s\S]{0,160}deleteFile\(snapshot\.Path\)') {
         Add-Failure "Cloud hydration must require one serialized, cancellable, localized consent dialog"
     }
 }
@@ -2098,19 +3108,38 @@ if ((Test-Path $englishResources) -and (Test-Path $chineseResources)) {
     }
 
     $mainWindowCode = Join-Path $Root "src\QuickLook.Next.App\MainWindow.xaml.cs"
-    if (Test-Path $mainWindowCode) {
+    $revealControllerCode = Join-Path $Root "src\QuickLook.Next.App\PreviewRevealController.cs"
+    $revealViewCode = Join-Path $Root "src\QuickLook.Next.App\PreviewRevealView.cs"
+    $revealPolicyCode = Join-Path $Root "src\QuickLook.Next.App\PreviewRevealPolicy.cs"
+    if ((Test-Path $mainWindowCode) -and (Test-Path $revealControllerCode) -and (Test-Path $revealViewCode) -and (Test-Path $revealPolicyCode)) {
         $mainWindowCodeText = Get-Content -LiteralPath $mainWindowCode -Raw
-        if ($mainWindowCodeText -notmatch 'void AnnouncePreviewLifecycle\(' -or
-            $mainWindowCodeText -notmatch 'RaiseNotificationEvent\(' -or
-            $mainWindowCodeText -notmatch '"preview\.lifecycle"' -or
-            $mainWindowCodeText -notmatch 'AutomationNotificationKind\.Other' -or
-            $mainWindowCodeText -notmatch 'AutomationNotificationKind\.ActionCompleted' -or
-            $mainWindowCodeText -notmatch 'AutomationNotificationKind\.ActionAborted' -or
-            $mainWindowCodeText -notmatch '_previewSession\.Generation != generation' -or
-            $mainWindowCodeText -notmatch 'isError \? ErrorText : PreviewContentHost' -or
-            $mainWindowCodeText -notmatch 'AutomationNotificationProcessing\.ImportantMostRecent') {
+        $revealControllerText = Get-Content -LiteralPath $revealControllerCode -Raw
+        $revealViewText = Get-Content -LiteralPath $revealViewCode -Raw
+        $revealPolicyText = Get-Content -LiteralPath $revealPolicyCode -Raw
+        if ($mainWindowCodeText -notmatch '_revealView\s*=\s*new\s+PreviewRevealView\(\s*_previewSession,' -or
+            $mainWindowCodeText -notmatch '_reveal\s*=\s*new\s+PreviewRevealController\([^;]*_revealView,' -or
+            $mainWindowCodeText -notmatch 'new PreviewSearchController\([^;]*_revealView\.AnnounceLifecycle' -or
+            $mainWindowCodeText -notmatch 'new PreviewSurfaceReceiver\([\s\S]{0,550}?TryShowErrorPreview,\s*_revealView\.AnnounceLifecycle\);' -or
+            $revealControllerText -notmatch 'if \(CanReuseWindow\)\s*\{[^{}]*view\.AnnounceLoading\(\);' -or
+            $revealControllerText -notmatch 'ShowWindow\(\s*activate: PreviewRevealPolicy\.ShouldActivateLoadingShell[^;]*;\s*view\.AnnounceLoading\(\);' -or
+            $revealControllerText -notmatch 'view\.ShowContent\(finalContent\);' -or
+            $revealViewText -notmatch 'AnnounceLoading\(\)\s*\{\s*AnnounceLifecycle\(\s*LoadingRing,' -or
+            $revealViewText -notmatch 'void AnnounceLifecycle\(' -or
+            $revealViewText -notmatch 'RaiseNotificationEvent\(' -or
+            $revealViewText -notmatch '"preview\.lifecycle"' -or
+            $revealViewText -notmatch 'AutomationNotificationKind\.Other' -or
+            $revealViewText -notmatch 'AutomationNotificationKind\.ActionCompleted' -or
+            $revealViewText -notmatch 'AutomationNotificationKind\.ActionAborted' -or
+            $revealViewText -notmatch 'session\.Generation != generation' -or
+            $revealViewText -notmatch 'PreviewRevealPolicy\.ResolveAnnouncement\(' -or
+            $revealViewText -notmatch 'AnnounceLifecycle\(\s*ErrorText,' -or
+            $revealViewText -notmatch 'AnnounceLifecycle\(\s*PreviewContentHost,' -or
+            $revealViewText -notmatch 'AutomationNotificationProcessing\.ImportantMostRecent' -or
+            $revealPolicyText -notmatch 'PreviewRevealAnnouncement ResolveAnnouncement\(') {
             Add-Failure "Preview loading, success, and failure must raise explicit accessibility notifications"
         }
+    } else {
+        Add-Failure "Missing preview lifecycle source for accessibility checks"
     }
 }
 
@@ -2158,6 +3187,20 @@ if (-not (Test-Path -LiteralPath $rustModuleBoundaryTest -PathType Leaf)) {
 Invoke-CheckedScript -Path $rustModuleBoundaryTest -Arguments @{ Root = $Root } `
     -FailureMessage "Rust module-boundary tests failed"
 
+$rustFfiBehaviorTest = Join-Path $PSScriptRoot "test-rust-ffi-behavior.ps1"
+if (-not (Test-Path -LiteralPath $rustFfiBehaviorTest -PathType Leaf)) {
+    throw "Missing Rust FFI behavior contract test: $rustFfiBehaviorTest"
+}
+Invoke-CheckedScript -Path $rustFfiBehaviorTest -Arguments @{ Root = $Root } `
+    -FailureMessage "Rust FFI behavior contracts failed"
+
+$rustHandlePreviewBehaviorTest = Join-Path $PSScriptRoot "test-rust-handle-preview-behavior.ps1"
+if (-not (Test-Path -LiteralPath $rustHandlePreviewBehaviorTest -PathType Leaf)) {
+    throw "Missing Rust HANDLE preview behavior contract test: $rustHandlePreviewBehaviorTest"
+}
+Invoke-CheckedScript -Path $rustHandlePreviewBehaviorTest -Arguments @{ Root = $Root } `
+    -FailureMessage "Rust HANDLE preview behavior contracts failed"
+
 $supervisedHostErrorUiTest = Join-Path $PSScriptRoot "test-supervised-host-error-ui.ps1"
 if (-not (Test-Path -LiteralPath $supervisedHostErrorUiTest -PathType Leaf)) {
     throw "Missing supervised host error UI guard: $supervisedHostErrorUiTest"
@@ -2168,6 +3211,10 @@ Invoke-CheckedScript -Path $supervisedHostErrorUiTest -Arguments @{ Root = $Root
 $checkedInvocationTest = Join-Path $PSScriptRoot "test-checked-invocation.ps1"
 Invoke-CheckedScript -Path $checkedInvocationTest -Arguments @{ Root = $Root } `
     -FailureMessage "Checked child-script invocation tests failed"
+
+$previewBaselineTest = Join-Path $PSScriptRoot "test-measure-preview-baseline.ps1"
+Invoke-CheckedScript -Path $previewBaselineTest -Arguments @{ Root = $Root } `
+    -FailureMessage "Preview baseline extractor tests failed"
 
 $staleCallbackGuard = Join-Path $PSScriptRoot "guard-stale-callbacks.ps1"
 Invoke-CheckedScript -Path $staleCallbackGuard -Arguments @{ Root = $Root } `
@@ -2193,6 +3240,10 @@ $textSearchContractTest = Join-Path $PSScriptRoot "test-text-search-contract.ps1
 Invoke-CheckedScript -Path $textSearchContractTest -Arguments @{ Root = $Root } `
     -FailureMessage "Text-search contract guard failed"
 
+$pdfTextSearchContractTest = Join-Path $PSScriptRoot "test-pdf-text-search-contract.ps1"
+Invoke-CheckedScript -Path $pdfTextSearchContractTest -Arguments @{ Root = $Root } `
+    -FailureMessage "PDF text-search contract guard failed"
+
 $cloudProgressUiTest = Join-Path $PSScriptRoot "test-cloud-progress-ui.ps1"
 Invoke-CheckedScript -Path $cloudProgressUiTest -Arguments @{ Root = $Root } `
     -FailureMessage "CloudProgress UI guard failed"
@@ -2200,6 +3251,18 @@ Invoke-CheckedScript -Path $cloudProgressUiTest -Arguments @{ Root = $Root } `
 $pdfPageFailureUiTest = Join-Path $PSScriptRoot "test-pdf-page-failure-ui.ps1"
 Invoke-CheckedScript -Path $pdfPageFailureUiTest -Arguments @{ Root = $Root } `
     -FailureMessage "PDF page-failure UI guard failed"
+
+$pdfDocumentStateUiTest = Join-Path $PSScriptRoot "test-pdf-document-state-ui.ps1"
+Invoke-CheckedScript -Path $pdfDocumentStateUiTest -Arguments @{ Root = $Root } `
+    -FailureMessage "PDF document-state UI guard failed"
+
+$officeCoverageUiTest = Join-Path $PSScriptRoot "test-office-coverage-ui.ps1"
+Invoke-CheckedScript -Path $officeCoverageUiTest -Arguments @{ Root = $Root } `
+    -FailureMessage "Office coverage UI guard failed"
+
+$previewErrorDiagnosticsUiTest = Join-Path $PSScriptRoot "test-preview-error-diagnostics-ui.ps1"
+Invoke-CheckedScript -Path $previewErrorDiagnosticsUiTest -Arguments @{ Root = $Root } `
+    -FailureMessage "Preview error diagnostics UI guard failed"
 
 $packMsixVersionTest = Join-Path $PSScriptRoot "test-pack-msix-version.ps1"
 Invoke-CheckedScript -Path $packMsixVersionTest -Arguments @{ Root = $Root } `

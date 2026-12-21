@@ -10,12 +10,9 @@ using QuickLook.Next.Core;
 
 namespace QuickLook.Next.App;
 
-internal sealed class RasterPreviewPresenter
+internal sealed class RasterPreviewPresenter : IImageInputTarget
 {
     private const double MinImageZoom = 0.1;
-    private const double MaxImageZoom = 12.0;
-    private const double InfoRailWidth = 246;
-    private const double ToolbarHeight = 162;
 
     private readonly Border _previewRoot;
     private readonly Image _fallbackImage;
@@ -24,7 +21,10 @@ internal sealed class RasterPreviewPresenter
     private CompositeTransform? _fallbackTransform;
     private uint _surfaceWidth;
     private uint _surfaceHeight;
+    private int _sourceWidth;
+    private int _sourceHeight;
     private double _zoom = 1.0;
+    private bool _isFitMode = true;
     private double _panX;
     private double _panY;
     private bool _isPanning;
@@ -41,33 +41,31 @@ internal sealed class RasterPreviewPresenter
 
     public bool HasSurface => _sprite is not null || _fallbackImage.Source is not null;
 
-    public RasterPreviewResult Render(PreviewReady ready, (double Width, double Height) maxContent)
+    /// <summary>Raised after a user zoom; the owner may request a larger decode.</summary>
+    public event Action? ZoomChanged;
+    public Action<ImageZoomPreset>? ZoomPresetChanged { get; init; }
+
+    public PreviewRenderResult Render(PreviewReady ready, (double Width, double Height) maxContent)
     {
         ResetView();
+        _sourceWidth = ready.SourceWidth;
+        _sourceHeight = ready.SourceHeight;
 
-        double w = ready.PreferredWidth;
-        double h = ready.PreferredHeight;
-        double width;
-        double height;
-        if (w > 0 && h > 0)
-        {
-            double imageMaxWidth = Math.Max(1, maxContent.Width - InfoRailWidth);
-            double imageMaxHeight = Math.Max(1, maxContent.Height - ToolbarHeight);
-            double scale = Math.Min(1.0, Math.Min(imageMaxWidth / w, imageMaxHeight / h));
-            width = w * scale + InfoRailWidth;
-            height = h * scale + ToolbarHeight;
-        }
-        else
-        {
-            width = w + InfoRailWidth;
-            height = h + ToolbarHeight;
-        }
-
-        return new RasterPreviewResult(UiStrings.BuildPreviewStatus(ready.Kind, ready.Title), width, height);
+        return PreviewWindowBounds.FitRaster(
+            UiStrings.BuildPreviewStatus(ready.Kind, ready.Title), ready.PreferredWidth, ready.PreferredHeight, maxContent);
     }
 
     public bool AttachSurface(Compositor compositor, PreviewSurface surface, out string? error)
     {
+        if (!PreviewSurfaceFormats.IsKnown(surface.Format)
+            || (surface.IsHdr is { } declaredHdr
+                && declaredHdr != PreviewSurfaceFormats.IsHdr(surface.Format)))
+        {
+            CompositionInterop.CloseSharedHandle((nint)surface.SharedHandle);
+            error = "surface format is unsupported or inconsistent";
+            return false;
+        }
+
         var (compSurface, hr) = CompositionInterop.CreateSurfaceForHandle(compositor, (nint)surface.SharedHandle);
         if (hr < 0 || compSurface is null)
         {
@@ -75,22 +73,20 @@ internal sealed class RasterPreviewPresenter
             return false;
         }
 
-        ElementCompositionPreview.SetElementChildVisual(_previewRoot, null);
-        _fallbackImage.Source = null;
-        _fallbackImage.Visibility = Visibility.Collapsed;
-        _fallbackImage.RenderTransform = null;
-        _fallbackImage.Clip = null;
-        _fallbackTransform = null;
-        DisposeSprite();
-
         var brush = compositor.CreateSurfaceBrush(compSurface);
         brush.Stretch = CompositionStretch.Fill;
         var sprite = compositor.CreateSpriteVisual();
         sprite.Brush = brush;
+        ElementCompositionPreview.SetElementChildVisual(_previewRoot, sprite);
+        _fallbackImage.Source = null;
+        _fallbackImage.Visibility = Visibility.Collapsed;
+        _fallbackImage.RenderTransform = null;
+        _fallbackTransform = null;
+        DisposeSprite();
+
         _sprite = sprite;
         _surfaceWidth = surface.Width;
         _surfaceHeight = surface.Height;
-        ElementCompositionPreview.SetElementChildVisual(_previewRoot, sprite);
         error = null;
         return true;
     }
@@ -123,11 +119,12 @@ internal sealed class RasterPreviewPresenter
         _fallbackImage.Source = null;
         _fallbackImage.Visibility = Visibility.Collapsed;
         _fallbackImage.RenderTransform = null;
-        _fallbackImage.Clip = null;
         _fallbackTransform = null;
         _previewRoot.Clip = null;
         _surfaceWidth = 0;
         _surfaceHeight = 0;
+        _sourceWidth = 0;
+        _sourceHeight = 0;
         ResetView();
     }
 
@@ -163,10 +160,6 @@ internal sealed class RasterPreviewPresenter
         }
         else if (_fallbackTransform is not null)
         {
-            _fallbackImage.Clip = new RectangleGeometry
-            {
-                Rect = new Windows.Foundation.Rect(0, 0, availableWidth, availableHeight),
-            };
             _fallbackTransform.ScaleX = _zoom;
             _fallbackTransform.ScaleY = _zoom;
             _fallbackTransform.TranslateX = _panX;
@@ -177,17 +170,21 @@ internal sealed class RasterPreviewPresenter
 
     public void UpdateZoomLabel()
     {
-        if (Math.Abs(_zoom - 1.0) < 0.01)
+        if (_isFitMode && Math.Abs(_zoom - 1.0) < 0.01)
         {
             _zoomText.Text = UiStrings.FitZoom;
+            ZoomPresetChanged?.Invoke(ImageZoomPreset.Fit);
             return;
         }
 
-        _zoomText.Text = $"{ActualScale() * 100:0}%";
+        double scale = SourceScale();
+        _zoomText.Text = $"{scale * 100:0}%";
+        ZoomPresetChanged?.Invoke(RasterZoomPolicy.ResolveActivePreset(_isFitMode, scale));
     }
 
     public void ResetView()
     {
+        _isFitMode = true;
         _zoom = 1.0;
         _panX = 0;
         _panY = 0;
@@ -198,8 +195,10 @@ internal sealed class RasterPreviewPresenter
     public void ZoomBy(double factor)
     {
         if (!HasSurface) return;
-        _zoom = Math.Clamp(_zoom * factor, MinImageZoom, MaxImageZoom);
+        _isFitMode = false;
+        _zoom = Math.Clamp(_zoom * factor, MinImageZoom, MaxZoom());
         UpdateLayout();
+        ZoomChanged?.Invoke();
     }
 
     private void ZoomAt(double factor, Windows.Foundation.Point point)
@@ -207,25 +206,44 @@ internal sealed class RasterPreviewPresenter
         if (!HasSurface)
             return;
 
+        _isFitMode = false;
         double previousZoom = _zoom;
-        _zoom = Math.Clamp(_zoom * factor, MinImageZoom, MaxImageZoom);
+        _zoom = Math.Clamp(_zoom * factor, MinImageZoom, MaxZoom());
         double appliedFactor = _zoom / previousZoom;
         double centerX = _previewRoot.ActualWidth / 2;
         double centerY = _previewRoot.ActualHeight / 2;
         _panX = (point.X - centerX) * (1 - appliedFactor) + _panX * appliedFactor;
         _panY = (point.Y - centerY) * (1 - appliedFactor) + _panY * appliedFactor;
         UpdateLayout();
+        ZoomChanged?.Invoke();
     }
 
     public void SetZoom(double zoom)
     {
         if (!HasSurface) return;
+        _isFitMode = false;
         double fitScale = FitScale();
-        _zoom = Math.Clamp(zoom / Math.Max(0.001, fitScale), MinImageZoom, MaxImageZoom);
+        // Zoom percentages refer to source pixels when the host reported the source size.
+        double target = HasSource()
+            ? RasterZoomPolicy.ZoomForSourceScale(zoom, fitScale, _surfaceWidth, _sourceWidth)
+            : zoom / Math.Max(0.001, fitScale);
+        _zoom = Math.Clamp(target, MinImageZoom, MaxZoom());
         _panX = 0;
         _panY = 0;
         UpdateLayout();
+        ZoomChanged?.Invoke();
     }
+
+    /// <summary>
+    /// The decode box that would sharpen the current view, or null when the surface already holds
+    /// enough pixels. <paramref name="rasterizationScale"/> converts DIPs to physical pixels.
+    /// </summary>
+    public (uint Width, uint Height)? LargerDecodeTarget(double rasterizationScale)
+        => HasSurface && _sprite is not null
+            ? RasterZoomPolicy.LargerDecodeTarget(
+                _sourceWidth, _sourceHeight, _surfaceWidth, _surfaceHeight,
+                ActualScale() * Math.Max(1.0, rasterizationScale))
+            : null;
 
     public void SetActualSize()
         => SetZoom(1.0);
@@ -320,6 +338,15 @@ internal sealed class RasterPreviewPresenter
 
     private double ActualScale()
         => FitScale() * _zoom;
-}
 
-internal readonly record struct RasterPreviewResult(string Status, double Width, double Height);
+    private bool HasSource()
+        => RasterZoomPolicy.IsPlausibleSource(_sourceWidth, _sourceHeight, _surfaceWidth, _surfaceHeight);
+
+    private double SourceScale()
+        => HasSource()
+            ? RasterZoomPolicy.SourceScale(_zoom, FitScale(), _surfaceWidth, _sourceWidth)
+            : ActualScale();
+
+    private double MaxZoom()
+        => RasterZoomPolicy.MaxZoomFor(FitScale(), _surfaceWidth, HasSource() ? _sourceWidth : 0);
+}

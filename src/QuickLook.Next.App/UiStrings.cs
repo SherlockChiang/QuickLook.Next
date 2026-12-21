@@ -6,6 +6,17 @@ internal static class UiStrings
 {
     private static readonly Lazy<Microsoft.Windows.ApplicationModel.Resources.ResourceLoader?> Loader = new(CreateLoader);
 
+    public static (string Title, string Message) PreviewFailureText(PreviewFailure failure)
+        => failure.Kind switch
+        {
+            PreviewFailureKind.TimedOut => (PreviewTimedOutTitle, PreviewTimedOutMessage),
+            PreviewFailureKind.Service => (PreviewServiceUnavailableTitle, PreviewServiceUnavailableMessage),
+            PreviewFailureKind.Surface => (PreviewDisplayFailedTitle, PreviewDisplayFailedMessage),
+            PreviewFailureKind.CodecRequired => (ImageCodecRequiredTitle, Format(ImageCodecRequiredMessageFormat, failure.FormatDisplayName)),
+            PreviewFailureKind.DecodeFailed => (ImageDecodeFailedTitle, ImageDecodeFailedMessage),
+            _ => (PreviewContentFailedTitle, PreviewContentFailedMessage),
+        };
+
     public static string AppName => Get(nameof(AppName));
     public static string Ready => Get(nameof(Ready));
     public static string ReadyKind => Get(nameof(ReadyKind));
@@ -35,6 +46,8 @@ internal static class UiStrings
     public static string ImageDecodeFailedTitle => Get(nameof(ImageDecodeFailedTitle));
     public static string ImageDecodeFailedMessage => Get(nameof(ImageDecodeFailedMessage));
     public static string RetryPreview => Get(nameof(RetryPreview));
+    public static string CopyDiagnostics => Get(nameof(CopyDiagnostics));
+    public static string DiagnosticsCopied => Get(nameof(DiagnosticsCopied));
     public static string PathCopied => Get(nameof(PathCopied));
     public static string FileCopied => Get(nameof(FileCopied));
     public static string NoExifData => Get(nameof(NoExifData));
@@ -61,6 +74,9 @@ internal static class UiStrings
     public static string PageCountFormat => Get(nameof(PageCountFormat));
     public static string PdfPageTimedOutStatusFormat => Get(nameof(PdfPageTimedOutStatusFormat));
     public static string PdfPageFailedStatusFormat => Get(nameof(PdfPageFailedStatusFormat));
+    public static string PdfDocumentEmptyStatus => Get(nameof(PdfDocumentEmptyStatus));
+    public static string PdfDocumentPartialStatusFormat => Get(nameof(PdfDocumentPartialStatusFormat));
+    public static string PdfDocumentFailedStatus => Get(nameof(PdfDocumentFailedStatus));
 
     public static string TrayShowPreview => Get(nameof(TrayShowPreview));
     public static string TraySettings => Get(nameof(TraySettings));
@@ -82,6 +98,12 @@ internal static class UiStrings
     public static string SettingsGeneralDescription => Get(nameof(SettingsGeneralDescription));
     public static string SettingsAutoStart => Get(nameof(SettingsAutoStart));
     public static string SettingsAutoStartDescription => Get(nameof(SettingsAutoStartDescription));
+    public static string SettingsWindowLevel => Get(nameof(SettingsWindowLevel));
+    public static string SettingsWindowLevelDescription => Get(nameof(SettingsWindowLevelDescription));
+    public static string SettingsWindowLevelStandard => Get(nameof(SettingsWindowLevelStandard));
+    public static string SettingsWindowLevelAlwaysOnTop => Get(nameof(SettingsWindowLevelAlwaysOnTop));
+    public static string SettingsCloseOnFocusLoss => Get(nameof(SettingsCloseOnFocusLoss));
+    public static string SettingsCloseOnFocusLossDescription => Get(nameof(SettingsCloseOnFocusLossDescription));
     public static string SettingsLanguage => Get(nameof(SettingsLanguage));
     public static string SettingsLanguageDescription => Get(nameof(SettingsLanguageDescription));
     public static string SettingsSystemLanguage => Get(nameof(SettingsSystemLanguage));
@@ -159,6 +181,21 @@ internal static class UiStrings
     public static string TextSearchNextMatch => Get(nameof(TextSearchNextMatch));
     public static string TextSearchClose => Get(nameof(TextSearchClose));
     public static string TextSearchCountFormat => Get(nameof(TextSearchCountFormat));
+    public static string PdfSearchPlaceholder => Get(nameof(PdfSearchPlaceholder));
+    public static string PdfSearchAccessibleName => Get(nameof(PdfSearchAccessibleName));
+    public static string PdfSearchPreviousMatch => Get(nameof(PdfSearchPreviousMatch));
+    public static string PdfSearchNextMatch => Get(nameof(PdfSearchNextMatch));
+    public static string PdfSearchClose => Get(nameof(PdfSearchClose));
+    public static string PdfSearchLoading => Get(nameof(PdfSearchLoading));
+    public static string PdfSearchUnavailable => Get(nameof(PdfSearchUnavailable));
+    public static string PdfSearchNoText => Get(nameof(PdfSearchNoText));
+    public static string PdfSearchEncrypted => Get(nameof(PdfSearchEncrypted));
+    public static string PdfSearchFailed => Get(nameof(PdfSearchFailed));
+    public static string PdfSearchTruncated => Get(nameof(PdfSearchTruncated));
+    public static string PdfSearchPartialFormat => Get(nameof(PdfSearchPartialFormat));
+    public static string PdfCopyPageText => Get(nameof(PdfCopyPageText));
+    public static string PdfPageTextCopied => Get(nameof(PdfPageTextCopied));
+    public static string PdfPageTextUnavailable => Get(nameof(PdfPageTextUnavailable));
     public static string TextPreviewTruncated => Get(nameof(TextPreviewTruncated));
     public static string TextPreviewTruncatedAtCharacterCountFormat => Get(nameof(TextPreviewTruncatedAtCharacterCountFormat));
     public static string SyntaxHighlightingCharacterLimitFormat => Get(nameof(SyntaxHighlightingCharacterLimitFormat));
@@ -208,6 +245,9 @@ internal static class UiStrings
     public static string OfficeSlideAccessibleNameFormat => Get(nameof(OfficeSlideAccessibleNameFormat));
     public static string OfficeSheetAccessibleNameFormat => Get(nameof(OfficeSheetAccessibleNameFormat));
     public static string OfficePageAccessibleNameFormat => Get(nameof(OfficePageAccessibleNameFormat));
+    public static string OfficeSlideCoverageFormat => Get(nameof(OfficeSlideCoverageFormat));
+    public static string OfficeSheetCoverageFormat => Get(nameof(OfficeSheetCoverageFormat));
+    public static string OfficePageCoverageFormat => Get(nameof(OfficePageCoverageFormat));
     public static string OfficeColumnHeaderAccessibleNameFormat => Get(nameof(OfficeColumnHeaderAccessibleNameFormat));
     public static string OfficeRowHeaderAccessibleNameFormat => Get(nameof(OfficeRowHeaderAccessibleNameFormat));
     public static string OfficeCellAccessibleNameFormat => Get(nameof(OfficeCellAccessibleNameFormat));

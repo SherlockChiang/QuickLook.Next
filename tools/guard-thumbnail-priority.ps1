@@ -15,14 +15,22 @@ Write-Host "root: $Root"
 
 $appRoot = Join-Path $Root "src/QuickLook.Next.App"
 $mainWindowPath = Join-Path $appRoot "MainWindow.xaml.cs"
+$heroPresenterPath = Join-Path $appRoot "PreviewHeroPresenter.cs"
+$heroPolicyPath = Join-Path $appRoot "PreviewHeroPolicy.cs"
+$childLoaderPath = Join-Path $appRoot "PreviewChildResourceLoader.cs"
+$surfaceReceiverPath = Join-Path $appRoot "PreviewSurfaceReceiver.cs"
 $sidecarPath = Join-Path $appRoot "ImageSidecarController.cs"
 $schedulerPath = Join-Path $appRoot "NativeThumbnailScheduler.cs"
-$nativeFfiPath = Join-Path $Root "native/quicklook_next_native/src/lib.rs"
+$nativeFfiPath = Join-Path $Root "native/quicklook_next_native/src/ffi/thumbnail.rs"
 $nativeShellPath = Join-Path (
     $Root) "native/quicklook_next_native/src/win32/shell_thumbnail.rs"
 
 foreach ($path in @(
         $mainWindowPath,
+        $heroPresenterPath,
+        $heroPolicyPath,
+        $childLoaderPath,
+        $surfaceReceiverPath,
         $sidecarPath,
         $schedulerPath,
         $nativeFfiPath,
@@ -34,11 +42,15 @@ foreach ($path in @(
 
 if (Test-Path $mainWindowPath) {
     $mainWindowText = Get-Content -LiteralPath $mainWindowPath -Raw
-    if ($mainWindowText -match '_native\.TryGetThumbnail\(') {
+    $childLoaderText = if (Test-Path $childLoaderPath) { Get-Content -LiteralPath $childLoaderPath -Raw } else { "" }
+    $heroPresenterText = if (Test-Path $heroPresenterPath) { Get-Content -LiteralPath $heroPresenterPath -Raw } else { "" }
+    if ($mainWindowText -match '_native\.TryGetThumbnail\(' -or
+        $childLoaderText -match '_native\.TryGetThumbnail\(') {
         Add-Failure "MainWindow must route native thumbnails through NativeThumbnailScheduler"
     }
-    if ($mainWindowText -notmatch 'NativeThumbnailPriority\.Foreground') {
-        Add-Failure "MainWindow does not mark current-preview thumbnails as foreground"
+    if ($childLoaderText -notmatch 'NativeThumbnailPriority\.Foreground' -or
+        $heroPresenterText -notmatch 'NativeThumbnailPriority\.Foreground') {
+        Add-Failure "Current-preview listing icons and hero thumbnails must use foreground priority"
     }
     if ($mainWindowText -notmatch 'NativeThumbnailPriority\.Background') {
         Add-Failure "MainWindow does not mark filmstrip thumbnails as background"
@@ -46,10 +58,18 @@ if (Test-Path $mainWindowPath) {
     if ($mainWindowText -notmatch 'NativeThumbnailPriority\.Background, cacheOnly: true') {
         Add-Failure "Automatic filmstrip thumbnails must use the Shell cache only"
     }
-    if ($mainWindowText -notmatch '(?s)LoadAsync\(\s*path,\s*32,\s*NativeThumbnailPriority\.Foreground,\s*cacheOnly:\s*true') {
+    if ($mainWindowText -notmatch 'new\s+ListingPreviewPresenter\([\s\S]{0,600}childResources\.LoadListingIconAsync\)' -or
+        $childLoaderText -notmatch '(?s)LoadAsync\(\s*path,\s*32,\s*NativeThumbnailPriority\.Foreground,\s*cacheOnly:\s*true') {
         Add-Failure "Automatic listing thumbnails must use the Shell cache only"
     }
-    if (($mainWindowText | Select-String -Pattern 'NativeThumbnailPriority\.Foreground, cacheOnly: false' -AllMatches).Matches.Count -lt 3) {
+    $heroPresenterText = if (Test-Path $heroPresenterPath) { Get-Content -LiteralPath $heroPresenterPath -Raw } else { "" }
+    $heroPolicyText = if (Test-Path $heroPolicyPath) { Get-Content -LiteralPath $heroPolicyPath -Raw } else { "" }
+    if ($mainWindowText -notmatch 'CreateHeroPresenter\(thumbnailScheduler\),[\s\S]{0,800}CreateHeroPresenter\(NativeThumbnailScheduler thumbnailScheduler\)\s*=> new PreviewHeroPresenter\([\s\S]{0,200}thumbnailScheduler' -or
+        $heroPresenterText -match '_native\.TryGetThumbnail\(' -or
+        $heroPresenterText -notmatch 'case\s+PreviewHeroKind\.Package:[\s\S]{0,600}NativeThumbnailPriority\.Foreground,\s*cacheOnly:\s*false' -or
+        $heroPresenterText -notmatch 'case\s+PreviewHeroKind\.Executable:\s*case\s+PreviewHeroKind\.Certificate:[\s\S]{0,200}NativeThumbnailPriority\.Foreground,\s*cacheOnly:\s*false' -or
+        $heroPolicyText -notmatch 'PreviewHeroKind\.Package\s+or\s+PreviewHeroKind\.Executable\s*=>\s*512' -or
+        $heroPolicyText -notmatch 'PreviewHeroKind\.Certificate\s*=>\s*256') {
         Add-Failure "Explicit package, executable, and certificate heroes must retain foreground thumbnail generation"
     }
 }
@@ -59,6 +79,17 @@ if (Test-Path $sidecarPath) {
     if ($sidecarText -notmatch 'Task<NativeRasterImage\?>') {
         Add-Failure "ImageSidecarController thumbnail loader must stay async so background work can yield to foreground"
     }
+    if ($sidecarText -match 'CloudFileStatus\.MayRequireHydration|new\s+FileInfo') {
+        Add-Failure "Filmstrip metadata and cloud state must be collected off the UI thread."
+    }
+    if ($sidecarText -notmatch 'await\s+ThumbnailFileSnapshots\.ReadAsync') {
+        Add-Failure "Filmstrip thumbnails must use bounded asynchronous file snapshots."
+    }
+}
+
+$cacheText = Get-Content -LiteralPath (Join-Path $appRoot "ImageThumbnailCache.cs") -Raw
+if ($cacheText -match 'FileInfo|\bFile\.(Get|Open|Read|Exists)|Directory\.|CloudFileStatus') {
+    Add-Failure "UI thumbnail-cache lookups must not perform filesystem I/O."
 }
 
 if (Test-Path $schedulerPath) {
@@ -102,6 +133,28 @@ if ((Test-Path $nativeFfiPath) -and (Test-Path $nativeShellPath)) {
     if ($nativeFfiText -notmatch 'win32::shell_thumbnail::request\(') {
         Add-Failure "Native thumbnail exports must delegate to the bounded Win32 module"
     }
+}
+
+$protocolText = Get-Content -LiteralPath (Join-Path $Root 'src/QuickLook.Next.Core/Protocol.cs') -Raw
+$builderText = Get-Content -LiteralPath (Join-Path $Root 'src/QuickLook.Next.RasterHost/ImageThumbnailBuilder.cs') -Raw
+$rasterText = Get-Content -LiteralPath (Join-Path $Root 'src/QuickLook.Next.RasterHost/RasterImagePublisher.cs') -Raw
+if ($protocolText -notmatch 'MaxEdge = 96' -or
+    $protocolText -notmatch 'Bgra.Length == Width \* Height \* 4' -or
+    $builderText -notmatch 'cancellationToken.ThrowIfCancellationRequested\(\)' -or
+    $builderText -match '\bFile\.|\bDirectory\.|TryDecode') {
+    Add-Failure 'Current-image thumbnails must sample bounded existing pixels without opening or decoding another file.'
+}
+$hostServicesText = Get-Content -LiteralPath (Join-Path $appRoot "PreviewHostServices.cs") -Raw
+$surfaceReceiverText = if (Test-Path $surfaceReceiverPath) { Get-Content -LiteralPath $surfaceReceiverPath -Raw } else { "" }
+if ($rasterText -notmatch '(?s)surfacePublishGate.Release\(\);.*ImageThumbnailBuilder.Create.*sessions\.IsCurrent\(parent\).*SendAsync\(thumbnail, cancellationToken\)' -or
+    $mainWindowText -notmatch '_hosts\.Attach\(surfaceReceiver, _imageRefresh\);' -or
+    $hostServicesText -notmatch 'Raster\.ImageThumbnailReceived\s*\+=\s*receiver\.OnImageThumbnailReceived' -or
+    $surfaceReceiverText -notmatch 'void OnImageThumbnailReceived[\s\S]{0,240}?IsCurrentRequest\(message\.RequestId\)[\s\S]{0,180}?HasValidPixels\(\)') {
+    Add-Failure 'Thumbnail sidecars must follow surface publication and retain cancellation/current-request validation.'
+}
+if ($sidecarText -notmatch '(?s)void Clear\(\).*?_previewThumbnail = null' -or
+    $sidecarText -notmatch 'PreviewThumbnailFor\(path\) \?\? source') {
+    Add-Failure 'Active surface thumbnails must clear on reset and take precedence over Shell cache batches.'
 }
 
 if ($failures.Count -gt 0) {

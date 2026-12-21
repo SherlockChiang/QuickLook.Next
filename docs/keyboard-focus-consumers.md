@@ -17,19 +17,62 @@ so new keys can be added against the same contract instead of reverse-engineerin
    stops afterwards because the native hook only acts while Explorer is the foreground window.
 4. `PreviewSession.ShouldActivateWindow` / `ShouldFocusContent` allow initial `ExplorerOpen` and
    `WindowNavigation` focus; `ExplorerSwitch` never calls `Activate()` or moves element focus.
-5. The window controller may use a transient `HWND_TOPMOST` pulse to recover z-order on reveal or
-   resize, but immediately demotes the window with `HWND_NOTOPMOST`; preview visibility must not
-   leave the window permanently system-topmost.
+5. The standard window-level mode raises with `HWND_NOTOPMOST`, keeping the preview in the ordinary
+   application band without a transient system-topmost state. The explicit always-on-top mode uses
+   `HWND_TOPMOST` until the preview is hidden or the preference returns to standard.
+6. Optional focus-loss close is evaluated on a low-priority dispatcher callback so transient
+   activation changes can settle. It is suppressed while QuickLook Next settings or modal UI owns
+   the interaction and never changes the initial `ExplorerOpen` focus-transfer contract.
+
+## Navigation lifecycle
+
+`PreviewNavigationWorkflow` dispatches native intents on the window thread. During a switch,
+it compares the Explorer selection with the pending destination before consulting the last
+committed path. Selecting A while B is still opening returns to A. In-window navigation and
+close both cancel a queued Explorer switch. The original Explorer selection remains the
+anchor for in-window navigation until Explorer selects a different item.
+
+`PreviewCoordinator` owns the active request and archive handoff. Closing cancels frame
+callbacks, resets the presenters, detaches the request and hides the window before waiting
+for host cleanup. Multiple close requests for the same generation share that work, including
+a close raised synchronously by a control during reset. Each renderer clears its own
+presenters. If a control fails, cleanup still attempts the remaining steps and waits for
+the detached request before releasing its archive entry. A new navigation during reset
+keeps its own request and window visibility.
+
+Tray Exit and window destruction stop navigation permanently. Queued opens are ignored
+and rejected archive handoffs are disposed. Shutdown waits for the active close before
+stopping the host services and skips focus restoration on a destroyed window.
+`PreviewNavigationLifecycleTests` exercises these transitions with controlled host replies.
+
+`PreviewPresentationController` checks the committed generation, path and host request
+before rendering and again before revealing the window. If rendering starts a new
+navigation, the previous preview cannot activate the window or start an animation upgrade.
+Declined or deferred cloud downloads can commit metadata only for the pending selection.
+That reveal never requests activation. `CloudThumbnailWorkflow` rechecks the raster request
+after retrieving the thumbnail and after computing its waveform.
+
+`PreviewContentView` applies the selected renderer's window bounds for both measurement
+and resize. `PreviewWindowLayout` can raise a visible window during resize without
+activating it. `PreviewDocumentRenderer` checks `ShouldFocusContent` before passing
+focus to the text presenter. `PreviewImageRenderer` checks the generation, cancellation
+token and request ID before updating the image layout on the dispatcher. The header and
+details rail share one metadata snapshot per render through `PreviewChromePresenter`.
+
+`PreviewErrorPresenter` queues focus for Retry or Open File after showing the error.
+When the callback runs, `PreviewErrorController` checks both the bound error and the
+session's focus policy. A replacement error or an Explorer switch invalidates the move.
 
 ## Consumer matrix
 
 | Input | Explorer owns keyboard focus | Preview window owns keyboard focus |
 | --- | --- | --- |
-| Space | Hook toggles the preview: close when visible, open otherwise (`WM_QL_PREVIEW` / `WM_QL_CLOSE`) | `ClosePreviewFromKeyboard` unless the focused element uses Space |
-| Arrow keys | Delayed selection switch: generation-checked 80 ms timer re-reads the Explorer selection (`WM_QL_SWITCH_DELAYED`) | In-preview content navigation (filmstrip siblings, list views) |
+| Space | Hook toggles the preview: close when visible, open otherwise (`WM_QL_PREVIEW` / `WM_QL_CLOSE`) | `PreviewKeyboardRouter.CloseFromKeyboard` unless the focused element uses Space |
+| Arrow keys | Delayed selection switch: generation-checked 80 ms timer re-reads the active Explorer tab or desktop selection (`WM_QL_SWITCH_DELAYED`) | PDF Left/Up and Right/Down move by whole pages; bare Left/Right during image preview tunnel at `RootGrid.PreviewKeyDown` (unless modal, search, or text input is active) so filmstrip/rail controls cannot swallow image switching; other arrow keys navigate neighboring images or files when unhandled by the focused control |
+| Page Up / Page Down | — | PDF previous/next page |
 | Mouse click on an Explorer item | Delayed selection switch (`mouse_proc`) | Ownership transfer to the preview window |
-| Esc | Close preview (`WM_QL_CLOSE`) | The hook closes the preview only when no text input in the preview has focus; the text search or filter box dismisses itself first without closing the preview |
-| Ctrl+F | — (the hook ignores chords) | Text search (`OpenTextSearch`) or listing filter (`FocusFilter`) |
+| Esc | Close a visible preview (`WM_QL_CLOSE`) unless an Explorer text input has focus | WinUI controls/search bars dismiss themselves first; the root event or HWND-only focus fallback calls `PreviewKeyboardRouter.TryHandleWindowEscape` |
+| Ctrl+F | — (the hook ignores chords) | Text or PDF search (`OpenTextSearch` or `OpenPdfSearch`) or listing filter (`FocusFilter`) |
 | F3 / Shift+F3 | — | Search next/previous |
 | + / - (OEM or numpad) | Zoom in/out (`WM_QL_ZOOM_IN` / `WM_QL_ZOOM_OUT`) | — |
 | F5 | Reload preview (bare key; works for either owner) | Same |
@@ -37,11 +80,13 @@ so new keys can be added against the same contract instead of reverse-engineerin
 
 ## Guardrails
 
-- Hook-driven keys require no modifiers, suppress text inputs
+- Hook-driven keys require no modifiers, suppress Shell text inputs
   (`foreground_text_input_active` class check for Edit/RichEdit on the foreground window's
-  focus), and — except F5/F11 and Esc — additionally require Explorer to be the foreground
-  window. Esc is checked against the actual focus owner so dismissing the preview's own search
-  or filter box never also closes the preview.
+  focus), and — except F5/F11 — additionally require Explorer to be the foreground
+  window or the desktop Shell view. The hook never emits Esc close outside those views: Win32 class names do not identify
+  text input focus inside XAML. Preview-window Esc is owned by the App: XAML routes control
+  dismissal, while `PreviewKeyboardHook` handles HWND-only focus after image transitions. A
+  handled HWND Esc is consumed (including repeats) so it cannot dismiss both search and preview.
 - Switch messages carry `PREVIEW_VISIBILITY_GENERATION`. The pump re-validates with
   `accepts_switch_event` before arming the 80 ms timer, and `switch_timer_proc` re-checks
   `SWITCH_GENERATION` and `PREVIEW_VISIBLE` at fire time. Hiding posts `WM_QL_CANCEL_SWITCH`;
@@ -51,11 +96,26 @@ so new keys can be added against the same contract instead of reverse-engineerin
 - Duplicate close intents (hook and window key handling can both fire for one physical key)
   are deduplicated by `_keyboardCloseQueued` and the duplicate open/close reveal guard in
   `MainWindow`.
+- PDF page keys are also observed from the nested `ScrollViewer` after its class handling. The
+  window subclass routes bare navigation keys when the top-level HWND owns focus. Repeats
+  resolve from `PreviewSession.ActivePath`; one lookup per preview generation is in flight.
+- Preview-owned sibling navigation follows the source Shell view's display order (its sort,
+  grouping and folders) when the preview came from Explorer or the desktop, so preview arrows
+  and Explorer arrows agree. `ql_shell_neighbor` walks `IFolderView::Item` indices on the Shell
+  STA, which match `SVGIO_FLAG_VIEWORDER` (checked by an ignored live test), and selects the
+  result in that view. Image previews skip non-image items. The lookup is bounded to 20,000
+  view items and 600 ms; when the view cannot answer, navigation falls back to the loaded
+  filmstrip or the bounded name-sorted folder listing, so the first arrow can work before the
+  filmstrip appears.
+- Other preview-owned selection changes, such as filmstrip clicks, also select and focus the
+  file within the original Shell view. Shell selection changes apply only while the preview
+  owns foreground focus and the same Shell view is still active. Closing a foreground preview
+  returns focus to its source window if it is still visible.
 
 ## Code pointers
 
 - Hook thread, key classification, and switch timer: `native/quicklook_next_native/src/lib.rs`
   (`keyboard_proc`, `mouse_proc`, `hook_thread`, `switch_timer_proc`, `accepts_switch_event`).
-- Preview-window key handling: `src/QuickLook.Next.App/MainWindow.xaml.cs` (`OnRootGridKeyDown`).
+- Preview-window key handling: `src/QuickLook.Next.App/PreviewKeyboardRouter.cs` (`OnRootGridPreviewKeyDown`, `OnRootGridKeyDown`) and `src/QuickLook.Next.App/PreviewKeyboardPolicy.cs`.
 - Focus policy: `src/QuickLook.Next.App/PreviewSession.cs`.
 - Window activation styles: `src/QuickLook.Next.App/PreviewWindowController.cs`.

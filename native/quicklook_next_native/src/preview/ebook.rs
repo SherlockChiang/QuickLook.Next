@@ -254,7 +254,10 @@ fn read_ebook_zip_text<R: Read + Seek>(
             }
             Err(_) => continue,
         };
-        if !entry.name().replace('\\', "/").eq_ignore_ascii_case(name) {
+        if !entry
+            .name()
+            .is_ok_and(|entry_name| entry_name.replace('\\', "/").eq_ignore_ascii_case(name))
+        {
             continue;
         }
         if entry.size() > max_size {
@@ -351,7 +354,10 @@ fn find_epub_opf_path<R: Read + Seek>(
             }
             continue;
         };
-        let name = entry.name().replace('\\', "/");
+        let Ok(entry_name) = entry.name() else {
+            continue;
+        };
+        let name = entry_name.replace('\\', "/");
         if name.to_ascii_lowercase().ends_with(".opf") {
             return Ok(Some(name));
         }
@@ -409,13 +415,13 @@ fn parse_epub_opf_with_context(
                 }
             }
             Ok(Event::Text(e)) if in_metadata && !current_meta.is_empty() => {
-                current_meta_value.push_str(&xml_unescape_bytes(e.as_ref()));
+                current_meta_value.push_str(&xml_unescape_str(e.as_ref()));
             }
             Ok(Event::GeneralRef(e)) if in_metadata && !current_meta.is_empty() => {
                 current_meta_value.push_str(&xml_general_ref(e.as_ref()));
             }
             Ok(Event::CData(e)) if in_metadata && !current_meta.is_empty() => {
-                current_meta_value.push_str(&String::from_utf8_lossy(e.as_ref()));
+                current_meta_value.push_str(e.as_ref());
             }
             Ok(Event::End(e)) => {
                 let name = local_xml_name(e.name().as_ref());
@@ -580,13 +586,13 @@ fn extract_xhtml_markdown_with_context(
                 }
             }
             Ok(Event::Text(e)) if in_body && ignored_depth == 0 => {
-                current_block.push_str(&xml_unescape_bytes(e.as_ref()));
+                current_block.push_str(&xml_unescape_str(e.as_ref()));
             }
             Ok(Event::GeneralRef(e)) if in_body && ignored_depth == 0 => {
                 current_block.push_str(&xml_general_ref(e.as_ref()));
             }
             Ok(Event::CData(e)) if in_body && ignored_depth == 0 => {
-                current_block.push_str(&String::from_utf8_lossy(e.as_ref()));
+                current_block.push_str(e.as_ref());
             }
             Ok(Event::End(e)) => {
                 let name = local_xml_name(e.name().as_ref());
@@ -763,7 +769,7 @@ fn render_fb2_reader<R: Read>(
                 }
             }
             Ok(Event::Text(e)) => {
-                let value = xml_unescape_bytes(e.as_ref());
+                let value = xml_unescape_str(e.as_ref());
                 if in_body {
                     current_block.push_str(&value);
                 } else if in_title_info && !current_meta.is_empty() {
@@ -779,11 +785,11 @@ fn render_fb2_reader<R: Read>(
                 }
             }
             Ok(Event::CData(e)) => {
-                let value = String::from_utf8_lossy(e.as_ref());
+                let value = e.as_ref();
                 if in_body {
-                    current_block.push_str(&value);
+                    current_block.push_str(value);
                 } else if in_title_info && !current_meta.is_empty() {
-                    current_meta_value.push_str(&value);
+                    current_meta_value.push_str(value);
                 }
             }
             Ok(Event::End(e)) => {

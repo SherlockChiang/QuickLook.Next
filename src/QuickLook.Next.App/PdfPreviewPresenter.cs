@@ -14,6 +14,11 @@ namespace QuickLook.Next.App;
 
 internal sealed class PdfPreviewPresenter
 {
+    public event Action<int>? CurrentPageChanged;
+
+    public bool IsVisible => _scrollViewer.Visibility == Visibility.Visible;
+    public void FocusContent() => _scrollViewer.Focus(FocusState.Programmatic);
+
     private enum PdfPageState
     {
         Requested,
@@ -38,15 +43,19 @@ internal sealed class PdfPreviewPresenter
     private readonly Button _previousButton;
     private readonly Button _nextButton;
     private readonly TextBlock _pageIndicator;
+    private readonly Border _documentStatePanel;
+    private readonly TextBlock _documentStateText;
     private readonly DispatcherQueue _dispatcherQueue;
     private readonly Func<Compositor?> _compositorProvider;
     private readonly Func<RasterHostSupervisor?> _supervisorProvider;
+    private readonly PdfViewportUpdateScheduler _viewportUpdates;
 
     private readonly Dictionary<int, Border> _pageHosts = new();
     private readonly HashSet<int> _requestedPages = new();
     private readonly Dictionary<int, PdfPageState> _pageStates = new();
     private readonly Dictionary<int, long> _pageGenerations = new();
     private readonly Dictionary<int, long> _pageLastTouched = new();
+    private readonly HashSet<int> _failedPages = new();
 
     private string? _requestId;
     private double _scale = 1.0;
@@ -67,6 +76,8 @@ internal sealed class PdfPreviewPresenter
         Button previousButton,
         Button nextButton,
         TextBlock pageIndicator,
+        Border documentStatePanel,
+        TextBlock documentStateText,
         DispatcherQueue dispatcherQueue,
         Func<Compositor?> compositorProvider,
         Func<RasterHostSupervisor?> supervisorProvider)
@@ -77,22 +88,44 @@ internal sealed class PdfPreviewPresenter
         _previousButton = previousButton;
         _nextButton = nextButton;
         _pageIndicator = pageIndicator;
+        _documentStatePanel = documentStatePanel;
+        _documentStateText = documentStateText;
         _dispatcherQueue = dispatcherQueue;
         _compositorProvider = compositorProvider;
         _supervisorProvider = supervisorProvider;
+        _viewportUpdates = new PdfViewportUpdateScheduler(
+            callback => _dispatcherQueue.TryEnqueue(DispatcherQueuePriority.Normal, () => callback()),
+            RequestVisiblePages);
         _pagesPanel.Spacing = 0;
-        _scrollViewer.ViewChanged += (_, _) => RequestVisiblePages();
-        _scrollViewer.SizeChanged += (_, _) => RequestVisiblePages();
+        _scrollViewer.ViewChanged += (_, _) => QueueVisiblePageRequest();
+        _scrollViewer.SizeChanged += (_, _) => QueueVisiblePageRequest();
     }
 
-    public PdfPreviewResult Render(string requestId, PreviewReady ready, (double Width, double Height) maxContent)
+    public PreviewRenderResult Render(string requestId, PreviewReady ready, (double Width, double Height) maxContent)
     {
         Clear();
         _requestId = requestId;
         _currentPageIndex = 0;
         int version = _renderVersion;
 
-        _pageCount = Math.Max(1, ready.PageCount);
+        _pageCount = Math.Max(0, ready.PageCount);
+        if (_pageCount == 0)
+        {
+            // Host responses are untrusted; Windows.Data.Pdf normally rejects zero-page inputs
+            // before RasterHost can publish a ready result, but the App must not invent page one.
+            _pageDisplayWidths = [];
+            _pageDisplayHeights = [];
+            _pageTopOffsets = [];
+            _scrollViewer.ChangeView(null, 0, null, disableAnimation: true);
+            _pagerBar.Visibility = Visibility.Collapsed;
+            UpdatePager();
+            UpdateDocumentState();
+            return new PreviewRenderResult(
+                UiStrings.PdfDocumentEmptyStatus,
+                Math.Min(maxContent.Width, 640),
+                Math.Min(maxContent.Height, 420));
+        }
+
         double pageWidth = Math.Max(1, ready.PageWidth > 0 ? ready.PageWidth : ready.PreferredWidth);
         double pageHeight = Math.Max(1, ready.PageHeight > 0 ? ready.PageHeight : ready.PreferredHeight);
         PdfPageGeometry[]? geometries = ready.PdfPageGeometries;
@@ -128,12 +161,13 @@ internal sealed class PdfPreviewPresenter
         _scrollViewer.ChangeView(null, 0, null, disableAnimation: true);
         _pagerBar.Visibility = _pageCount > 1 ? Visibility.Visible : Visibility.Collapsed;
         UpdatePager();
+        UpdateDocumentState();
         Task.Delay(100).ContinueWith(_ => _dispatcherQueue.TryEnqueue(() =>
         {
             if (version == _renderVersion)
                 RequestVisiblePages();
         }));
-        return new PdfPreviewResult(
+        return new PreviewRenderResult(
             UiStrings.BuildPreviewStatus(ready.Kind, ready.Title),
             Math.Min(maxContent.Width, _pageDisplayWidths[0] + 64),
             Math.Min(maxContent.Height, _pageDisplayHeights[0] + 96));
@@ -142,6 +176,15 @@ internal sealed class PdfPreviewPresenter
     public bool AttachSurface(PreviewSurface surface, out string? error)
     {
         error = null;
+        if (!PreviewSurfaceFormats.IsKnown(surface.Format)
+            || (surface.IsHdr is { } declaredHdr
+                && declaredHdr != PreviewSurfaceFormats.IsHdr(surface.Format)))
+        {
+            CompositionInterop.CloseSharedHandle((nint)surface.SharedHandle);
+            error = "surface format is unsupported or inconsistent";
+            return false;
+        }
+
         Compositor? compositor = _compositorProvider();
         if (compositor is null || !_pageHosts.TryGetValue(surface.PageIndex, out var pageHost))
         {
@@ -166,14 +209,15 @@ internal sealed class PdfPreviewPresenter
         if (hr < 0 || compSurface is null)
         {
             error = $"pdf page failed 0x{hr:X8}";
-            SetPageState(surface.PageIndex, PdfPageState.Failed);
-            ShowPageFailure(pageHost, surface.PageIndex, timedOut: false);
+            MarkPageFailed(pageHost, surface.PageIndex, timedOut: false);
             return false;
         }
 
         TouchPage(surface.PageIndex);
         SetPageState(surface.PageIndex, PdfPageState.Rendered);
+        _failedPages.Remove(surface.PageIndex);
         ClearPageVisualState(pageHost);
+        UpdateDocumentState();
 
         var brush = compositor.CreateSurfaceBrush(compSurface);
         brush.Stretch = CompositionStretch.Fill;
@@ -195,13 +239,13 @@ internal sealed class PdfPreviewPresenter
             || !_pageHosts.TryGetValue(error.PageIndex, out Border? pageHost))
             return false;
 
-        SetPageState(error.PageIndex, PdfPageState.Failed);
-        ShowPageFailure(pageHost, error.PageIndex, error.TimedOut);
+        MarkPageFailed(pageHost, error.PageIndex, error.TimedOut);
         return true;
     }
 
     public void RequestVisiblePages()
     {
+        _viewportUpdates.Reset();
         RasterHostSupervisor? supervisor = _supervisorProvider();
         if (supervisor is null || _requestId is null || _scrollViewer.Visibility != Visibility.Visible)
             return;
@@ -246,14 +290,20 @@ internal sealed class PdfPreviewPresenter
         TrimSurfaceCache(renderFirst, renderLast);
     }
 
-    public void GoToPreviousPage()
+    public bool GoToPreviousPage()
         => ScrollToPage(_currentPageIndex - 1);
 
-    public void GoToNextPage()
+    public bool GoToNextPage()
         => ScrollToPage(_currentPageIndex + 1);
+
+    public bool GoToPage(int pageIndex)
+        => ScrollToPage(pageIndex);
+
+    public int CurrentPageIndex => _currentPageIndex;
 
     public void Clear()
     {
+        _viewportUpdates.Reset();
         string? requestId = _requestId;
         RasterHostSupervisor? supervisor = requestId is null ? null : _supervisorProvider();
         foreach (int pageIndex in _requestedPages.ToArray())
@@ -268,6 +318,7 @@ internal sealed class PdfPreviewPresenter
         _pageStates.Clear();
         _pageGenerations.Clear();
         _pageLastTouched.Clear();
+        _failedPages.Clear();
         _touchTick = 0;
         _currentPageIndex = 0;
         _pageCount = 0;
@@ -279,18 +330,25 @@ internal sealed class PdfPreviewPresenter
         _renderVersion++;
         _pagerBar.Visibility = Visibility.Collapsed;
         UpdatePager();
+        UpdateDocumentState();
     }
 
-    private void ScrollToPage(int pageIndex)
+    private bool ScrollToPage(int pageIndex)
     {
-        if (_pageCount == 0)
-            return;
+        if (_pageCount == 0 || pageIndex < 0 || pageIndex >= _pageCount)
+            return false;
 
-        pageIndex = Math.Clamp(pageIndex, 0, _pageCount - 1);
         double targetOffset = PagePanelTopPadding + _pageTopOffsets[pageIndex];
         SetCurrentPage(pageIndex);
         _scrollViewer.ChangeView(null, targetOffset, null, disableAnimation: false);
         RequestVisiblePages();
+        return true;
+    }
+
+    private void QueueVisiblePageRequest()
+    {
+        if (_requestId is not null)
+            _viewportUpdates.Queue();
     }
 
     private void SetCurrentPage(int pageIndex)
@@ -311,6 +369,7 @@ internal sealed class PdfPreviewPresenter
 
         _currentPageIndex = pageIndex;
         UpdatePager();
+        CurrentPageChanged?.Invoke(pageIndex);
     }
 
     private void UpdatePager()
@@ -505,6 +564,43 @@ internal sealed class PdfPreviewPresenter
         _pageStates[pageIndex] = state;
     }
 
+    private void MarkPageFailed(Border host, int pageIndex, bool timedOut)
+    {
+        SetPageState(pageIndex, PdfPageState.Failed);
+        _failedPages.Add(pageIndex);
+        ShowPageFailure(host, pageIndex, timedOut);
+        UpdateDocumentState();
+    }
+
+    private void UpdateDocumentState()
+    {
+        PdfDocumentNotice state = _requestId is null
+            ? new(PdfDocumentNoticeKind.None, 0, 0)
+            : PdfDocumentStatePolicy.Evaluate(_pageCount, _failedPages.Count);
+        string message = state.Kind switch
+        {
+            PdfDocumentNoticeKind.Empty => UiStrings.PdfDocumentEmptyStatus,
+            PdfDocumentNoticeKind.Partial => UiStrings.Format(
+                UiStrings.PdfDocumentPartialStatusFormat,
+                state.FailedPages,
+                state.PageCount),
+            PdfDocumentNoticeKind.Failed => UiStrings.PdfDocumentFailedStatus,
+            _ => "",
+        };
+        _documentStateText.Text = message;
+        AutomationProperties.SetName(_documentStateText, message);
+        AutomationProperties.SetHelpText(_documentStatePanel, message);
+        _documentStatePanel.VerticalAlignment = state.Kind == PdfDocumentNoticeKind.Empty
+            ? VerticalAlignment.Center
+            : VerticalAlignment.Top;
+        _documentStatePanel.Margin = state.Kind == PdfDocumentNoticeKind.Empty
+            ? new Thickness(24)
+            : new Thickness(24, 72, 24, 0);
+        _documentStatePanel.Visibility = string.IsNullOrEmpty(message)
+            ? Visibility.Collapsed
+            : Visibility.Visible;
+    }
+
     private static void ShowPageFailure(Border host, int pageIndex, bool timedOut)
     {
         ClearPageVisualState(host);
@@ -555,5 +651,3 @@ internal sealed class PdfPreviewPresenter
             .ThenBy(index => scrollingDown ? index : -index);
     }
 }
-
-internal readonly record struct PdfPreviewResult(string Status, double Width, double Height);

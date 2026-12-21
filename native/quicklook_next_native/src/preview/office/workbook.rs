@@ -11,10 +11,11 @@ mod tests;
 use super::super::{
     attr_bool, attr_f64, attr_value, file_name, local_xml_name, normalize_hex_color,
     normalize_zip_target, office_preview_json_with_layout, read_office_zip_text,
-    truncate_preview_text, xml_general_ref, xml_unescape_bytes, OfficeCellDto, OfficeContext,
+    truncate_preview_text, xml_general_ref, xml_unescape_str, OfficeCellDto, OfficeContext,
     OfficeLayoutDto, OfficeLayoutItemDto, OfficePageDto, OfficeResult, MAX_OFFICE_LAYOUT_IMAGES,
     OFFICE_EMUS_PER_DIP,
 };
+use super::count_numbered_parts;
 use super::image::{append_office_media_summary, office_media_entries};
 use super::layout::{
     image_item_from_relationship, parse_relationships, part_base_dir, rels_path_for_part,
@@ -84,6 +85,7 @@ fn build_xlsx_layout<R: Read + Seek>(
     zip: &mut ZipArchive<R>,
     shared_strings: &[String],
 ) -> OfficeResult<Option<OfficeLayoutDto>> {
+    let total_page_count = count_numbered_parts(context, zip, "xl/worksheets/", "sheet")?;
     let mut pages = Vec::new();
     let mut image_budget = MAX_OFFICE_LAYOUT_IMAGES;
     let styles = read_office_zip_text(context, zip, "xl/styles.xml", 4 * 1024 * 1024)?
@@ -144,10 +146,14 @@ fn build_xlsx_layout<R: Read + Seek>(
 
     let width = pages.iter().map(|p| p.width).fold(0.0, f64::max);
     let height = pages.first().map(|p| p.height).unwrap_or(420.0);
+    let represented_page_count = pages.len();
     Ok(Some(OfficeLayoutDto {
         layout_kind: "workbook".to_string(),
         width,
         height,
+        represented_page_count,
+        total_page_count: total_page_count.max(represented_page_count),
+        page_limit: MAX_OFFICE_SHEETS,
         pages,
     }))
 }
@@ -283,14 +289,12 @@ fn parse_worksheet_layout_cells(
                 }
             }
             Ok(Event::Text(e)) if in_value || in_inline_text => {
-                cell_value.push_str(&xml_unescape_bytes(e.as_ref()))
+                cell_value.push_str(&xml_unescape_str(e.as_ref()))
             }
             Ok(Event::GeneralRef(e)) if in_value || in_inline_text => {
                 cell_value.push_str(&xml_general_ref(e.as_ref()))
             }
-            Ok(Event::CData(e)) if in_value || in_inline_text => {
-                cell_value.push_str(&String::from_utf8_lossy(e.as_ref()))
-            }
+            Ok(Event::CData(e)) if in_value || in_inline_text => cell_value.push_str(e.as_ref()),
             Ok(Event::Eof) => break,
             Err(_) => break,
             _ => {}
@@ -786,7 +790,7 @@ fn parse_xlsx_drawing_items<R: Read + Seek>(
                 }
             }
             Ok(Event::Text(e)) if in_anchor && !marker.is_empty() && !current_tag.is_empty() => {
-                let value = xml_unescape_bytes(e.as_ref())
+                let value = xml_unescape_str(e.as_ref())
                     .trim()
                     .parse::<usize>()
                     .unwrap_or(0);
@@ -1071,9 +1075,9 @@ fn parse_shared_strings(context: &OfficeContext, xml: &str) -> OfficeResult<Vec<
                     in_si = false;
                 }
             }
-            Ok(Event::Text(e)) if in_t => current.push_str(&xml_unescape_bytes(e.as_ref())),
+            Ok(Event::Text(e)) if in_t => current.push_str(&xml_unescape_str(e.as_ref())),
             Ok(Event::GeneralRef(e)) if in_t => current.push_str(&xml_general_ref(e.as_ref())),
-            Ok(Event::CData(e)) if in_t => current.push_str(&String::from_utf8_lossy(e.as_ref())),
+            Ok(Event::CData(e)) if in_t => current.push_str(e.as_ref()),
             Ok(Event::Eof) => break,
             Err(_) => break,
             _ => {}
@@ -1181,14 +1185,12 @@ fn parse_worksheet_rows(
                 }
             }
             Ok(Event::Text(e)) if in_value || in_inline_text => {
-                cell_value.push_str(&xml_unescape_bytes(e.as_ref()))
+                cell_value.push_str(&xml_unescape_str(e.as_ref()))
             }
             Ok(Event::GeneralRef(e)) if in_value || in_inline_text => {
                 cell_value.push_str(&xml_general_ref(e.as_ref()))
             }
-            Ok(Event::CData(e)) if in_value || in_inline_text => {
-                cell_value.push_str(&String::from_utf8_lossy(e.as_ref()))
-            }
+            Ok(Event::CData(e)) if in_value || in_inline_text => cell_value.push_str(e.as_ref()),
             Ok(Event::Eof) => break,
             Err(_) => break,
             _ => {}

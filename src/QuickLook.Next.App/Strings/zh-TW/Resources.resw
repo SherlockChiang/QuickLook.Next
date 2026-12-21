@@ -13,7 +13,7 @@
     <value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
   </resheader>
   <data name="AppName" xml:space="preserve">
-    <value>QuickLook Next</value>
+    <value>Lumpeek</value>
   </data>
   <data name="AppDescription" xml:space="preserve">
     <value>在檔案總管中按空白鍵預覽檔案。</value>
@@ -38,6 +38,9 @@
   </data>
   <data name="PauseAnimation" xml:space="preserve">
     <value>暫停動畫</value>
+  </data>
+  <data name="AnimationFramesTruncated" xml:space="preserve">
+    <value>為維持預覽穩定性，動畫影格已限制</value>
   </data>
   <data name="ShowPreviewDetails" xml:space="preserve">
     <value>顯示預覽詳細資料</value>
@@ -118,7 +121,7 @@
     <value>隨 Windows 啟動</value>
   </data>
   <data name="TrayExit" xml:space="preserve">
-    <value>結束 QuickLook Next</value>
+    <value>結束 Lumpeek</value>
   </data>
   <data name="AutoStartEnableFailed" xml:space="preserve">
     <value>無法啟用隨 Windows 啟動</value>
@@ -133,13 +136,31 @@
     <value>一般</value>
   </data>
   <data name="SettingsGeneralDescription" xml:space="preserve">
-    <value>選擇 QuickLook Next 在 Windows 中的運作方式。</value>
+    <value>選擇 Lumpeek 在 Windows 中的運作方式。</value>
   </data>
   <data name="SettingsAutoStart" xml:space="preserve">
     <value>隨 Windows 啟動</value>
   </data>
   <data name="SettingsAutoStartDescription" xml:space="preserve">
-    <value>登入後，讓 QuickLook Next 持續在通知區域中待命。</value>
+    <value>登入後，讓 Lumpeek 持續在通知區域中待命。</value>
+  </data>
+  <data name="SettingsWindowLevel" xml:space="preserve">
+    <value>預覽視窗層級</value>
+  </data>
+  <data name="SettingsWindowLevelDescription" xml:space="preserve">
+    <value>標準模式只在需要時將視窗置於檔案總管上方；永遠置頂會讓預覽在關閉前保持在其他應用程式上方。</value>
+  </data>
+  <data name="SettingsWindowLevelStandard" xml:space="preserve">
+    <value>標準</value>
+  </data>
+  <data name="SettingsWindowLevelAlwaysOnTop" xml:space="preserve">
+    <value>永遠置頂</value>
+  </data>
+  <data name="SettingsCloseOnFocusLoss" xml:space="preserve">
+    <value>焦點移開時關閉預覽</value>
+  </data>
+  <data name="SettingsCloseOnFocusLossDescription" xml:space="preserve">
+    <value>其他應用程式取得焦點後隱藏預覽；Lumpeek 的設定和對話框不會觸發關閉。</value>
   </data>
   <data name="SettingsLanguage" xml:space="preserve">
     <value>語言</value>
@@ -208,7 +229,7 @@
     <value>需要重新啟動</value>
   </data>
   <data name="SettingsRestartMessage" xml:space="preserve">
-    <value>請從系統匣結束 QuickLook Next，再重新啟動以套用語言。</value>
+    <value>請從系統匣結束 Lumpeek，再重新啟動以套用語言。</value>
   </data>
   <data name="SettingsAbout" xml:space="preserve">
     <value>關於</value>
@@ -220,7 +241,7 @@
     <value>版本 {0}</value>
   </data>
   <data name="SettingsProjectSource" xml:space="preserve">
-    <value>QuickLook Next 是在 GitHub 上開發的開放原始碼專案。本專案發行的組建來自下方的程式碼存放庫。</value>
+    <value>Lumpeek 是在 GitHub 上開發的開放原始碼專案。本專案發行的組建來自下方的程式碼存放庫。</value>
   </data>
   <data name="SettingsOpenGitHub" xml:space="preserve">
     <value>開啟 GitHub 專案</value>
@@ -238,7 +259,7 @@
     <value>有可用更新</value>
   </data>
   <data name="UpdateAvailableMessageFormat" xml:space="preserve">
-    <value>QuickLook Next {0} 已可使用。您目前使用的是 {1}。請使用「檢視發行版本」下載。</value>
+    <value>Lumpeek {0} 已可使用。您目前使用的是 {1}。請使用「檢視發行版本」下載。</value>
   </data>
   <data name="UpdateUpToDateTitle" xml:space="preserve">
     <value>您已是最新版本</value>
@@ -277,7 +298,7 @@
     <value>重試快速鍵</value>
   </data>
   <data name="SettingsLicenseNotice" xml:space="preserve">
-    <value>QuickLook Next 的原始碼與資產採用 MIT 授權條款。第三方元件仍適用各自的授權與聲明。</value>
+    <value>Lumpeek 的原始碼與資產採用 MIT 授權條款。第三方元件仍適用各自的授權與聲明。</value>
   </data>
   <data name="SettingsDiagnostics" xml:space="preserve">
     <value>診斷</value>
@@ -307,13 +328,13 @@
     <value>診斷套件未儲存</value>
   </data>
   <data name="DiagnosticsFailedMessage" xml:space="preserve">
-    <value>QuickLook Next 無法建立診斷套件。</value>
+    <value>Lumpeek 無法建立診斷套件。</value>
   </data>
   <data name="SettingsSaveFailed" xml:space="preserve">
     <value>設定未儲存</value>
   </data>
   <data name="SettingsSaveFailedMessage" xml:space="preserve">
-    <value>QuickLook Next 無法儲存此設定。</value>
+    <value>Lumpeek 無法儲存此設定。</value>
   </data>
   <data name="ListingReading" xml:space="preserve">
     <value>正在讀取資料夾……</value>
@@ -322,7 +343,7 @@
     <value>無法讀取此資料夾</value>
   </data>
   <data name="StartupFailedMessage" xml:space="preserve">
-    <value>QuickLook Next 無法正常啟動。</value>
+    <value>Lumpeek 無法正常啟動。</value>
   </data>
   <data name="MovedToRecycleBin" xml:space="preserve">
     <value>已移至資源回收筒</value>
@@ -445,13 +466,13 @@
     <value>內嵌影像預覽</value>
   </data>
   <data name="WelcomeTitle" xml:space="preserve">
-    <value>歡迎使用 QuickLook Next</value>
+    <value>歡迎使用 Lumpeek</value>
   </data>
   <data name="WelcomeHeading" xml:space="preserve">
     <value>預覽檔案，不中斷工作流程</value>
   </data>
   <data name="WelcomeIntroduction" xml:space="preserve">
-    <value>QuickLook Next 正在通知區域中執行，可隨時預覽檔案總管中的檔案。</value>
+    <value>Lumpeek 正在通知區域中執行，可隨時預覽檔案總管中的檔案。</value>
   </data>
   <data name="WelcomeOpenShortcut" xml:space="preserve">
     <value>1. 在檔案總管中選取檔案，然後按空白鍵。</value>
@@ -463,7 +484,7 @@
     <value>預覽保持開啟時，可在檔案總管中使用方向鍵切換檔案。</value>
   </data>
   <data name="WelcomeTrayBehavior" xml:space="preserve">
-    <value>關閉預覽後，QuickLook Next 仍會在通知區域中執行。</value>
+    <value>關閉預覽後，Lumpeek 仍會在通知區域中執行。</value>
   </data>
   <data name="WelcomeHelpHint" xml:space="preserve">
     <value>您可以隨時從「設定」中的「說明與快速鍵」重新開啟本指南。</value>
@@ -662,7 +683,7 @@
     <value>{0} 內嵌影像預覽</value>
   </data>
   <data name="AppBrandText.Text" xml:space="preserve">
-    <value>QuickLook Next</value>
+    <value>Lumpeek</value>
   </data>
   <data name="InfoTabText.Text" xml:space="preserve">
     <value>資訊</value>
@@ -1033,4 +1054,27 @@
   <data name="ImageMetadataFlashRedEyeReduction" xml:space="preserve"><value>防紅眼</value></data>
   <data name="ImageMetadataFlashReturnDetected" xml:space="preserve"><value>偵測到回光</value></data>
   <data name="ImageMetadataFlashReturnNotDetected" xml:space="preserve"><value>未偵測到回光</value></data>
+  <data name="PdfSearchPlaceholder" xml:space="preserve"><value>在 PDF 中尋找</value></data>
+  <data name="PdfSearchAccessibleName" xml:space="preserve"><value>在 PDF 預覽中尋找</value></data>
+  <data name="PdfSearchPreviousMatch" xml:space="preserve"><value>上一個 PDF 文字相符項目</value></data>
+  <data name="PdfSearchNextMatch" xml:space="preserve"><value>下一個 PDF 文字相符項目</value></data>
+  <data name="PdfSearchClose" xml:space="preserve"><value>關閉 PDF 搜尋</value></data>
+  <data name="PdfSearchLoading" xml:space="preserve"><value>正在讀取可搜尋文字…</value></data>
+  <data name="PdfSearchUnavailable" xml:space="preserve"><value>此 PDF 無法使用文字搜尋。</value></data>
+  <data name="PdfSearchNoText" xml:space="preserve"><value>找不到可搜尋文字。</value></data>
+  <data name="PdfSearchEncrypted" xml:space="preserve"><value>此 PDF 已加密，無法搜尋其中的文字。</value></data>
+  <data name="PdfSearchFailed" xml:space="preserve"><value>無法讀取 PDF 文字。</value></data>
+  <data name="PdfSearchTruncated" xml:space="preserve"><value>為遵守預覽限制，可搜尋文字已截斷。</value></data>
+  <data name="PdfSearchPartialFormat" xml:space="preserve"><value>可搜尋文字不完整；有 {0:N0} 頁無法讀取。</value></data>
+  <data name="PdfCopyPageText" xml:space="preserve"><value>複製目前頁面文字</value></data>
+  <data name="PdfPageTextCopied" xml:space="preserve"><value>已複製頁面文字</value></data>
+  <data name="PdfPageTextUnavailable" xml:space="preserve"><value>目前頁面沒有可搜尋文字。</value></data>
+  <data name="PdfDocumentEmptyStatus" xml:space="preserve"><value>此 PDF 不包含可預覽的頁面。</value></data>
+  <data name="PdfDocumentPartialStatusFormat" xml:space="preserve"><value>共有 {1:N0} 頁，其中 {0:N0} 頁無法轉譯。</value></data>
+  <data name="PdfDocumentFailedStatus" xml:space="preserve"><value>無法轉譯此 PDF 的任何頁面。</value></data>
+  <data name="OfficeSlideCoverageFormat" xml:space="preserve"><value>正在顯示 {1:N0} 張投影片中的 {0:N0} 張（預覽上限 {2:N0} 張）。</value></data>
+  <data name="OfficeSheetCoverageFormat" xml:space="preserve"><value>正在顯示 {1:N0} 個工作表中的 {0:N0} 個（預覽上限 {2:N0} 個）。</value></data>
+  <data name="OfficePageCoverageFormat" xml:space="preserve"><value>正在顯示 {1:N0} 個近似頁面中的 {0:N0} 個（預覽上限 {2:N0} 個）。</value></data>
+  <data name="CopyDiagnostics" xml:space="preserve"><value>複製診斷資訊</value></data>
+  <data name="DiagnosticsCopied" xml:space="preserve"><value>診斷資訊已複製。</value></data>
 </root>

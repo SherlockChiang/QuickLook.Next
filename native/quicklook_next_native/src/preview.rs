@@ -3,6 +3,8 @@
 //! These replace the equivalent .NET plugins with pure-Rust implementations callable directly
 //! from the App via C ABI, bypassing the .NET plugin pipeline entirely.
 
+#![forbid(unsafe_code)]
+
 use std::fs;
 use std::io::{Read, Seek};
 use std::path::Path;
@@ -23,6 +25,7 @@ mod dump;
 mod ebook;
 mod elf;
 mod executable;
+pub(crate) mod file_probe;
 mod folder;
 mod font;
 mod highlight;
@@ -31,9 +34,13 @@ mod mail;
 mod media;
 mod office;
 mod package;
+mod pdf_text;
 mod text;
 mod torrent;
 mod types;
+
+#[cfg(test)]
+mod reader_properties;
 
 pub(crate) use animation_probe::probe_image_animation_reader;
 #[cfg(test)]
@@ -85,6 +92,7 @@ pub(crate) use package::{
     extract_package_icon_bgra, extract_package_icon_bgra_reader, render_package_reader,
 };
 use package::{is_package_path, render_package};
+pub(crate) use pdf_text::render_pdf_text_reader;
 pub(crate) use text::{is_text, is_text_file, render_text, render_text_reader};
 use torrent::parse_bencode;
 pub use torrent::{render_torrent, render_torrent_reader};
@@ -281,7 +289,10 @@ fn read_zip_text<R: Read + Seek>(
 
     for i in 0..zip.len().min(MAX_OFFICE_ZIP_ENTRIES) {
         let mut entry = zip.by_index(i).ok()?;
-        if !entry.name().replace('\\', "/").eq_ignore_ascii_case(name) {
+        if !entry
+            .name()
+            .is_ok_and(|entry_name| entry_name.replace('\\', "/").eq_ignore_ascii_case(name))
+        {
             continue;
         }
         if entry.size() > max_size {
@@ -430,19 +441,12 @@ fn normalize_preview_lines(text: &str) -> String {
         .join("\n")
 }
 
-fn local_xml_name(bytes: &[u8]) -> String {
-    let name = std::str::from_utf8(bytes).unwrap_or("");
+fn local_xml_name(name: &str) -> String {
     name.rsplit(':').next().unwrap_or(name).to_ascii_lowercase()
 }
 
-fn xml_unescape_bytes(bytes: &[u8]) -> String {
-    let s = String::from_utf8_lossy(bytes);
-    xml_unescape_str(&s)
-}
-
-fn xml_general_ref(bytes: &[u8]) -> String {
-    let entity = String::from_utf8_lossy(bytes);
-    decode_xml_entity(&entity)
+fn xml_general_ref(entity: &str) -> String {
+    decode_xml_entity(entity)
         .map(|value| value.to_string())
         .unwrap_or_else(|| format!("&{entity};"))
 }
@@ -596,7 +600,10 @@ fn read_office_zip_bytes<R: Read + Seek>(
             Ok(entry) => entry,
             Err(_) => return Ok(None),
         };
-        if !entry.name().replace('\\', "/").eq_ignore_ascii_case(name) {
+        if !entry
+            .name()
+            .is_ok_and(|entry_name| entry_name.replace('\\', "/").eq_ignore_ascii_case(name))
+        {
             continue;
         }
         if entry.size() > max_size {

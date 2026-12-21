@@ -82,7 +82,7 @@ internal sealed class ListingPreviewPresenter
         };
     }
 
-    public ListingPreviewResult Render(PreviewReady ready, (double Width, double Height) maxContent)
+    public PreviewRenderResult Render(PreviewReady ready, (double Width, double Height) maxContent)
     {
         _currentListing = ready.Listing;
         _currentPath = "";
@@ -90,7 +90,7 @@ internal sealed class ListingPreviewPresenter
         RenderListing();
         var size = EstimatePreviewSize(maxContent);
         string title = ready.Listing?.RootName ?? ready.Title;
-        return new ListingPreviewResult(UiStrings.BuildPreviewStatus(ready.Kind, title), size.Width, size.Height);
+        return new PreviewRenderResult(UiStrings.BuildPreviewStatus(ready.Kind, title), size.Width, size.Height);
     }
 
     public void Reset()
@@ -472,7 +472,7 @@ internal sealed class ListingPreviewPresenter
             int folders = visibleItems.Count(i => i.IsFolder);
             int files = visibleItems.Count - folders;
             long bytes = TotalFileBytes(visibleItems);
-            summary = UiStrings.Format(UiStrings.ListingSummaryFormat, files, folders, MainWindow.FormatBytes(bytes));
+            summary = UiStrings.Format(UiStrings.ListingSummaryFormat, files, folders, PreviewMetadataFormatter.FormatBytes(bytes));
         }
 
         int encrypted = string.IsNullOrEmpty(_currentPath) && _filterBox.Text.Trim().Length == 0
@@ -498,7 +498,7 @@ internal sealed class ListingPreviewPresenter
             UiStrings.ListingSummaryFormat,
             files,
             folders,
-            MainWindow.FormatBytes(TotalFileBytes(listing.Items)));
+            PreviewMetadataFormatter.FormatBytes(TotalFileBytes(listing.Items)));
         return listing.IsPartial ? summary + UiStrings.ListingPartialSuffix : summary;
     }
 
@@ -537,5 +537,3 @@ internal sealed class ListingPreviewPresenter
         return path.Length > 0 && !path.EndsWith('/') ? path + "/" : path;
     }
 }
-
-internal readonly record struct ListingPreviewResult(string Status, double Width, double Height);

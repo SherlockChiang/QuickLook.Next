@@ -9,9 +9,12 @@ internal sealed class PreviewPanelController
     private readonly FrameworkElement _animatedImagePreviewRoot;
     private readonly FrameworkElement _pdfScrollViewer;
     private readonly FrameworkElement _pdfPagerBar;
+    private readonly FrameworkElement _pdfSearchBar;
+    private readonly FrameworkElement _pdfDocumentStatePanel;
     private readonly FrameworkElement _textPreviewContainer;
     private readonly FrameworkElement _tableScrollViewer;
     private readonly FrameworkElement _officeScrollViewer;
+    private readonly FrameworkElement _officeCoveragePanel;
     private readonly FrameworkElement _mediaPreviewElement;
     private readonly FrameworkElement _listingPanel;
     private readonly FrameworkElement _errorPanel;
@@ -25,9 +28,12 @@ internal sealed class PreviewPanelController
         FrameworkElement animatedImagePreviewRoot,
         FrameworkElement pdfScrollViewer,
         FrameworkElement pdfPagerBar,
+        FrameworkElement pdfSearchBar,
+        FrameworkElement pdfDocumentStatePanel,
         FrameworkElement textPreviewContainer,
         FrameworkElement tableScrollViewer,
         FrameworkElement officeScrollViewer,
+        FrameworkElement officeCoveragePanel,
         FrameworkElement mediaPreviewElement,
         FrameworkElement listingPanel,
         FrameworkElement errorPanel,
@@ -40,9 +46,12 @@ internal sealed class PreviewPanelController
         _animatedImagePreviewRoot = animatedImagePreviewRoot;
         _pdfScrollViewer = pdfScrollViewer;
         _pdfPagerBar = pdfPagerBar;
+        _pdfSearchBar = pdfSearchBar;
+        _pdfDocumentStatePanel = pdfDocumentStatePanel;
         _textPreviewContainer = textPreviewContainer;
         _tableScrollViewer = tableScrollViewer;
         _officeScrollViewer = officeScrollViewer;
+        _officeCoveragePanel = officeCoveragePanel;
         _mediaPreviewElement = mediaPreviewElement;
         _listingPanel = listingPanel;
         _errorPanel = errorPanel;
@@ -58,9 +67,12 @@ internal sealed class PreviewPanelController
         _animatedImagePreviewRoot.Visibility = Visibility.Collapsed;
         _pdfScrollViewer.Visibility = Visibility.Collapsed;
         _pdfPagerBar.Visibility = Visibility.Collapsed;
+        _pdfSearchBar.Visibility = Visibility.Collapsed;
+        _pdfDocumentStatePanel.Visibility = Visibility.Collapsed;
         _textPreviewContainer.Visibility = Visibility.Collapsed;
         _tableScrollViewer.Visibility = Visibility.Collapsed;
         _officeScrollViewer.Visibility = Visibility.Collapsed;
+        _officeCoveragePanel.Visibility = Visibility.Collapsed;
         _mediaPreviewElement.Visibility = Visibility.Collapsed;
         _listingPanel.Visibility = Visibility.Collapsed;
     }
@@ -76,10 +88,23 @@ internal sealed class PreviewPanelController
         _errorPanel.Visibility = Visibility.Collapsed;
     }
 
-    public void ShowRaster()
+    public void Show(PreviewRenderer renderer)
     {
         HideAllCorePanels();
-        _previewRoot.Visibility = Visibility.Visible;
+        FrameworkElement panel = renderer switch
+        {
+            PreviewRenderer.Raster => _previewRoot,
+            PreviewRenderer.Pdf => _pdfScrollViewer,
+            PreviewRenderer.Text => _textPreviewContainer,
+            PreviewRenderer.Table => _tableScrollViewer,
+            PreviewRenderer.Office => _officeScrollViewer,
+            PreviewRenderer.Media => _mediaPreviewElement,
+            PreviewRenderer.Listing => _listingPanel,
+            _ => throw new ArgumentOutOfRangeException(nameof(renderer)),
+        };
+        panel.Visibility = Visibility.Visible;
+        if (renderer == PreviewRenderer.Pdf)
+            _pdfPagerBar.Visibility = Visibility.Visible;
     }
 
     public void ShowAnimatedImage()
@@ -88,62 +113,27 @@ internal sealed class PreviewPanelController
         _animatedImagePreviewRoot.Visibility = Visibility.Visible;
     }
 
-    public void ShowPdf()
+    public void ApplyRasterLayout(bool show, bool compact, bool compactRailOpen)
     {
-        HideAllCorePanels();
-        _pdfScrollViewer.Visibility = Visibility.Visible;
-        _pdfPagerBar.Visibility = Visibility.Visible;
-    }
-
-    public void ShowText()
-    {
-        HideAllCorePanels();
-        _textPreviewContainer.Visibility = Visibility.Visible;
-    }
-
-    public void ShowTable()
-    {
-        HideAllCorePanels();
-        _tableScrollViewer.Visibility = Visibility.Visible;
-    }
-
-    public void ShowOffice()
-    {
-        HideAllCorePanels();
-        _officeScrollViewer.Visibility = Visibility.Visible;
-    }
-
-    public void ShowMedia()
-    {
-        HideAllCorePanels();
-        _mediaPreviewElement.Visibility = Visibility.Visible;
-    }
-
-    public void ShowListing()
-    {
-        HideAllCorePanels();
-        _listingPanel.Visibility = Visibility.Visible;
-    }
-
-    public void ToggleRasterTools(bool show, bool showPreviewInfoRail = true)
-    {
+        const double ContentMargin = PreviewWindowBounds.ContentMargin;
+        bool showPreviewInfoRail = !compact || compactRailOpen;
+        double rightMargin = PreviewWindowBounds.RasterRightMargin(show, compact);
+        double bottomMargin = show ? PreviewWindowBounds.ToolbarHeight : ContentMargin;
+        _previewRoot.Margin = new Thickness(ContentMargin, 0, rightMargin, bottomMargin);
+        _animatedImagePreviewRoot.Margin = _previewRoot.Margin;
+        _imagePreviewToolbar.Margin = new Thickness(ContentMargin, 0, rightMargin, ContentMargin);
+        _imageFilmstrip.Margin = new Thickness(ContentMargin, 0, rightMargin, 78);
         _previewInfoRail.Visibility = show && showPreviewInfoRail ? Visibility.Visible : Visibility.Collapsed;
         _imagePreviewToolbar.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
         if (!show)
             _imageFilmstrip.Visibility = Visibility.Collapsed;
     }
 
-    public void ResetChromeVisibility()
-    {
-        _previewInfoRail.Visibility = Visibility.Collapsed;
-        _imagePreviewToolbar.Visibility = Visibility.Collapsed;
-        _imageFilmstrip.Visibility = Visibility.Collapsed;
-        _previewRoot.Margin = new Thickness(14, 0, 14, 14);
-    }
+    public void ResetChromeVisibility() => ApplyRasterLayout(false, false, false);
 
     public void ResetPreviewState()
     {
-        ShowRaster(); // Default state before content loads
+        Show(PreviewRenderer.Raster); // Default state before content loads
         ResetChromeVisibility();
         HideError();
         _officePagesPanel.Children.Clear();

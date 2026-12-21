@@ -1,3 +1,5 @@
+using QuickLook.Next.Contracts;
+
 namespace QuickLook.Next.Core;
 
 public enum PreviewRoute
@@ -9,8 +11,21 @@ public enum PreviewRoute
     RasterHost,
 }
 
+public readonly record struct PreviewRouteDecision(PreviewRoute Route, bool PrepareAnimation);
+
 public static class PreviewRoutePlanner
 {
+    // Use the same authoritative probe for both the host choice and the optional frame upgrade.
+    public static PreviewRouteDecision PlanForProbe(FileProbe probe, bool mayRequireHydration, bool reducedMotion)
+    {
+        bool staticOnly = reducedMotion || mayRequireHydration;
+        bool prepareAnimation = !staticOnly
+            && probe.Kind.Equals("image", StringComparison.OrdinalIgnoreCase)
+            && probe.IsAnimated is not false
+            && probe.Extension.ToLowerInvariant() is ".gif" or ".webp" or ".png";
+        return new(Plan(probe.Kind, mayRequireHydration, forceRaster: staticOnly || prepareAnimation), prepareAnimation);
+    }
+
     public static PreviewRoute Plan(string? kind, bool mayRequireHydration, bool forceRaster)
     {
         if (mayRequireHydration)

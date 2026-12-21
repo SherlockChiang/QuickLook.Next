@@ -273,5 +273,5 @@ catch {
     throw "Version synchronization failed; all prior writes were rolled back. $($writeFailure.Exception.Message)"
 }
 
-Write-Host "QuickLook Next version: $targetVersion" -ForegroundColor Green
+Write-Host "Lumpeek version: $targetVersion" -ForegroundColor Green
 Write-Output $targetVersion
