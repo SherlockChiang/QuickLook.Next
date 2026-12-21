@@ -87,6 +87,29 @@ public sealed class RasterZoomPolicyTests
         Assert.Equal((0u, 0u), (plainHdr.TargetWidth, plainHdr.TargetHeight));
     }
 
+    [Theory]
+    [InlineData(true, 1.0, nameof(ImageZoomPreset.Fit))]
+    [InlineData(true, 0.5, nameof(ImageZoomPreset.Fit))]
+    [InlineData(false, 0.5, nameof(ImageZoomPreset.Percent50))]
+    [InlineData(false, 0.514, nameof(ImageZoomPreset.Percent50))]
+    [InlineData(false, 0.486, nameof(ImageZoomPreset.Percent50))]
+    [InlineData(false, 0.52, nameof(ImageZoomPreset.Custom))]
+    [InlineData(false, 1.0, nameof(ImageZoomPreset.Percent100))]
+    [InlineData(false, 0.986, nameof(ImageZoomPreset.Percent100))]
+    [InlineData(false, 1.014, nameof(ImageZoomPreset.Percent100))]
+    [InlineData(false, 1.15, nameof(ImageZoomPreset.Custom))]
+    [InlineData(false, 2.0, nameof(ImageZoomPreset.Percent200))]
+    [InlineData(false, 1.986, nameof(ImageZoomPreset.Percent200))]
+    [InlineData(false, 2.014, nameof(ImageZoomPreset.Percent200))]
+    [InlineData(false, 2.5, nameof(ImageZoomPreset.Custom))]
+    public void ResolveActivePreset_matches_fit_mode_or_source_scale_with_tolerance(
+        bool isFitMode,
+        double sourceScale,
+        string expectedName)
+        => Assert.Equal(
+            Enum.Parse<ImageZoomPreset>(expectedName),
+            RasterZoomPolicy.ResolveActivePreset(isFitMode, sourceScale));
+
     [Fact]
     public void Zoom_refresh_target_and_ready_source_size_round_trip_and_default_for_legacy_peers()
     {

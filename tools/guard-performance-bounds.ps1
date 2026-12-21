@@ -458,35 +458,39 @@ Require-Pattern $officePresenter 'NativeAbi\.MaxOfficeImageSourceBytes[\s\S]*Nat
     "Office layout image source and raster bounds must be validated before UI upload."
 $mainWindow = Join-Path $Root "src/QuickLook.Next.App/MainWindow.xaml.cs"
 $mainWindowXaml = Join-Path $Root "src/QuickLook.Next.App/MainWindow.xaml"
-Require-Pattern $mainWindowXaml '<Border\s+[^>]*x:Name="PreviewRoot"[^>]*Background="\{ThemeResource PreviewHeroSurfaceBrush\}"[^>]*/>' `
-    "Static image letterboxing must use the window glass surface."
-Require-Pattern $mainWindowXaml '<Border\s+[^>]*x:Name="AnimatedImagePreviewRoot"[^>]*Background="\{ThemeResource PreviewHeroSurfaceBrush\}"[^>]*>' `
-    "Animated image letterboxing must use the window glass surface."
+Require-Pattern $mainWindowXaml '<Border\s+[^>]*x:Name="PreviewRoot"[^>]*Background="Transparent"[^>]*>\s*<Image\s+x:Name="RasterFallbackImage"[^>]*/>\s*</Border>' `
+    "The static image and bitmap fallback must share one transparent viewport."
+Require-Pattern $mainWindowXaml '<Border\s+[^>]*x:Name="AnimatedImagePreviewRoot"[^>]*Background="Transparent"[^>]*>' `
+    "Animated images must show the same window background as static images."
+Require-Pattern $mainWindowXaml '<Border\s+[^>]*x:Name="PreviewInfoRail"[^>]*Width="246"[^>]*Margin="0,0,14,82"' `
+    "The docked rail width and outer margin must match the image layout budget."
+Require-Pattern (Join-Path $Root "src/QuickLook.Next.App/PreviewPanelController.cs") 'rightMargin = PreviewWindowBounds\.RasterRightMargin\(show, compact\);[\s\S]*?_previewRoot\.Margin = new Thickness\(ContentMargin, 0, rightMargin, bottomMargin\);\s*_animatedImagePreviewRoot\.Margin = _previewRoot\.Margin;[\s\S]*?_imagePreviewToolbar\.Margin = new Thickness\(ContentMargin, 0, rightMargin,[\s\S]*?_imageFilmstrip\.Margin = new Thickness\(ContentMargin, 0, rightMargin,' `
+    "Image viewports, toolbar and filmstrip must share the docked rail gap."
 $appearanceController = Join-Path $Root "src/QuickLook.Next.App/PreviewAppearanceController.cs"
 Require-Pattern $mainWindow '_appearance\s*=\s*new\s+PreviewAppearanceController\([\s\S]*_appearance\.Attach\(\)' `
     "MainWindow must attach PreviewAppearanceController for theme and accessibility visuals."
-Require-Pattern (Join-Path $Root "src/QuickLook.Next.App/PreviewAppearancePolicy.cs") 'ResolveLetterboxBrushKey\(bool prefersReducedTransparency\)\s*=>\s*prefersReducedTransparency\s*\?\s*"PreviewSurfaceBrush"\s*:\s*"PreviewHeroSurfaceBrush"' `
-    "Reduced transparency must select the opaque image background."
-$letterboxPattern = 'void\s+ApplyImageLetterboxBackgrounds\(\)[\s\S]*?RootGrid\.Resources\.ThemeDictionaries\[themeKey\]' +
-    '[\s\S]*?string\s+brushKey\s*=\s*PreviewAppearancePolicy\.ResolveLetterboxBrushKey\(PrefersReducedTransparency\);' +
-    '\s*background\s*=\s*themeResources\[brushKey\]\s+as\s+Brush;' +
-    '[\s\S]*?background\s*\?\?=[\s\S]*?Microsoft\.UI\.Colors\.Transparent' +
-    '[\s\S]*?PreviewRoot\.Background\s*=\s*background;\s*AnimatedImagePreviewRoot\.Background\s*=\s*background;'
-Require-Pattern $appearanceController $letterboxPattern `
-    "Image letterboxing must use the window backdrop with an accessible reduced-transparency fallback."
+$windowBackgroundPattern = 'void\s+ApplyWindowBackground\(\)[\s\S]*?PreviewAppearancePolicy\.ResolveWindowBackground\(' +
+    '\s*IsHighContrast, window\.SystemBackdrop is not null, RootGrid\.ActualTheme == ElementTheme\.Light\);' +
+    '\s*RootGrid\.Background = new SolidColorBrush\(background switch[\s\S]*?Backdrop => Colors\.Transparent,' +
+    '\s*PreviewWindowBackground\.HighContrast => _uiSettings\.GetColorValue\(UIColorType\.Background\),' +
+    '\s*PreviewWindowBackground\.Light => Colors\.White,\s*_ => ColorHelper\.FromArgb\(255,'
+Require-Pattern $appearanceController $windowBackgroundPattern `
+    "Paint the window once with Mica or an opaque theme and high-contrast fallback."
+Require-Pattern $appearanceController 'window\.SystemBackdrop = PrefersReducedTransparency \? null : new MicaBackdrop\(\);' `
+    "Reduced transparency must disable the window backdrop."
 # Keep the handler and the initial refresh separate so neither call can satisfy both checks.
 $themeSubscription = '(?m)^\s*RootGrid\.ActualThemeChanged\s*\+=\s*\([^)]*\)\s*=>\s*\{'
-$refreshVisuals = '\s*UpdateTitleBarColors\(\);\s*ApplyImageLetterboxBackgrounds\(\);'
+$refreshVisuals = '\s*UpdateTitleBarColors\(\);\s*ApplyWindowBackground\(\);'
 Require-Pattern $appearanceController ($themeSubscription + $refreshVisuals) `
-    "Image letterboxing must refresh inside the XAML theme change handler."
+    "Window background must refresh inside the XAML theme change handler."
 Require-Pattern $appearanceController ($themeSubscription + '[^{}]*\};' + $refreshVisuals) `
-    "Image letterboxing must initialize after subscribing to XAML theme changes."
-Require-Pattern $appearanceController 'ApplyAccessibilityVisuals\(\)[\s\S]*?TrySetBackdrop\(\);\s*\r?\n\s*ApplyImageLetterboxBackgrounds\(\)' `
-    "Image letterboxing must refresh when transparency or high-contrast settings change."
-Require-Pattern $mainWindow '(?s)^(?!.*PreviewRoot\.Background\s*=\s*new\s+SolidColorBrush\([^)]*(?:Colors\.)?Black)(?!.*AnimatedImagePreviewRoot\.Background\s*=\s*new\s+SolidColorBrush\([^)]*(?:Colors\.)?Black).*$' `
-    "Image preview roots must not restore an opaque black letterbox at runtime."
-Require-Pattern $appearanceController '(?s)^(?!.*PreviewRoot\.Background\s*=\s*new\s+SolidColorBrush\([^)]*(?:Colors\.)?Black)(?!.*AnimatedImagePreviewRoot\.Background\s*=\s*new\s+SolidColorBrush\([^)]*(?:Colors\.)?Black).*$' `
-    "PreviewAppearanceController must not restore an opaque black letterbox at runtime."
+    "Window background must initialize after subscribing to XAML theme changes."
+Require-Pattern $appearanceController 'ApplyAccessibilityVisuals\(\)[\s\S]*?TrySetBackdrop\(\);\s*\r?\n\s*ApplyWindowBackground\(\)' `
+    "Window background must refresh when transparency or high-contrast settings change."
+foreach ($sourceFile in @($mainWindow, $appearanceController, (Join-Path $Root 'src/QuickLook.Next.App/RasterPreviewPresenter.cs'), (Join-Path $Root 'src/QuickLook.Next.App/AnimatedImagePreviewPresenter.cs'))) {
+    Require-Pattern $sourceFile '(?s)^(?!.*PreviewRoot\.Background\s*=).*$' `
+        "Do not paint an extra background on the image viewport in $sourceFile."
+}
 $hostPrewarmer = Join-Path $Root "src/QuickLook.Next.App/PreviewHostPrewarmer.cs"
 $hostServices = Join-Path $Root "src/QuickLook.Next.App/PreviewHostServices.cs"
 Require-Pattern $mainWindow '_hosts\.PrewarmAsync\(_lifetimeCts\.Token\)' `

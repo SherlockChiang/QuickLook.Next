@@ -1,5 +1,7 @@
 namespace QuickLook.Next.App;
 
+internal enum PreviewWindowBackground { Backdrop, HighContrast, Light, Dark }
+
 internal static class PreviewAppearancePolicy
 {
     public static bool PrefersReducedTransparency(bool isHighContrast, bool advancedEffectsEnabled)
@@ -13,13 +15,12 @@ internal static class PreviewAppearancePolicy
             _ => !animationsEnabled,
         };
 
-    public static string ResolveThemeDictionaryKey(bool isHighContrast, bool isLightTheme)
+    public static PreviewWindowBackground ResolveWindowBackground(
+        bool isHighContrast, bool hasBackdrop, bool isLightTheme)
         => isHighContrast
-            ? "HighContrast"
-            : isLightTheme ? "Light" : "Dark";
-
-    public static string ResolveLetterboxBrushKey(bool prefersReducedTransparency)
-        => prefersReducedTransparency ? "PreviewSurfaceBrush" : "PreviewHeroSurfaceBrush";
+            ? PreviewWindowBackground.HighContrast
+            : hasBackdrop ? PreviewWindowBackground.Backdrop
+            : isLightTheme ? PreviewWindowBackground.Light : PreviewWindowBackground.Dark;
 
     public static string ResolveTrayIconFileName(bool isLightTheme)
         => isLightTheme ? "QuickLookNextLight.ico" : "QuickLookNextDark.ico";

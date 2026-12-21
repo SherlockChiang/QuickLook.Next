@@ -24,6 +24,7 @@ internal sealed class RasterPreviewPresenter : IImageInputTarget
     private int _sourceWidth;
     private int _sourceHeight;
     private double _zoom = 1.0;
+    private bool _isFitMode = true;
     private double _panX;
     private double _panY;
     private bool _isPanning;
@@ -42,6 +43,7 @@ internal sealed class RasterPreviewPresenter : IImageInputTarget
 
     /// <summary>Raised after a user zoom; the owner may request a larger decode.</summary>
     public event Action? ZoomChanged;
+    public Action<ImageZoomPreset>? ZoomPresetChanged { get; init; }
 
     public PreviewRenderResult Render(PreviewReady ready, (double Width, double Height) maxContent)
     {
@@ -79,7 +81,6 @@ internal sealed class RasterPreviewPresenter : IImageInputTarget
         _fallbackImage.Source = null;
         _fallbackImage.Visibility = Visibility.Collapsed;
         _fallbackImage.RenderTransform = null;
-        _fallbackImage.Clip = null;
         _fallbackTransform = null;
         DisposeSprite();
 
@@ -118,7 +119,6 @@ internal sealed class RasterPreviewPresenter : IImageInputTarget
         _fallbackImage.Source = null;
         _fallbackImage.Visibility = Visibility.Collapsed;
         _fallbackImage.RenderTransform = null;
-        _fallbackImage.Clip = null;
         _fallbackTransform = null;
         _previewRoot.Clip = null;
         _surfaceWidth = 0;
@@ -160,10 +160,6 @@ internal sealed class RasterPreviewPresenter : IImageInputTarget
         }
         else if (_fallbackTransform is not null)
         {
-            _fallbackImage.Clip = new RectangleGeometry
-            {
-                Rect = new Windows.Foundation.Rect(0, 0, availableWidth, availableHeight),
-            };
             _fallbackTransform.ScaleX = _zoom;
             _fallbackTransform.ScaleY = _zoom;
             _fallbackTransform.TranslateX = _panX;
@@ -174,17 +170,21 @@ internal sealed class RasterPreviewPresenter : IImageInputTarget
 
     public void UpdateZoomLabel()
     {
-        if (Math.Abs(_zoom - 1.0) < 0.01)
+        if (_isFitMode && Math.Abs(_zoom - 1.0) < 0.01)
         {
             _zoomText.Text = UiStrings.FitZoom;
+            ZoomPresetChanged?.Invoke(ImageZoomPreset.Fit);
             return;
         }
 
-        _zoomText.Text = $"{SourceScale() * 100:0}%";
+        double scale = SourceScale();
+        _zoomText.Text = $"{scale * 100:0}%";
+        ZoomPresetChanged?.Invoke(RasterZoomPolicy.ResolveActivePreset(_isFitMode, scale));
     }
 
     public void ResetView()
     {
+        _isFitMode = true;
         _zoom = 1.0;
         _panX = 0;
         _panY = 0;
@@ -195,6 +195,7 @@ internal sealed class RasterPreviewPresenter : IImageInputTarget
     public void ZoomBy(double factor)
     {
         if (!HasSurface) return;
+        _isFitMode = false;
         _zoom = Math.Clamp(_zoom * factor, MinImageZoom, MaxZoom());
         UpdateLayout();
         ZoomChanged?.Invoke();
@@ -205,6 +206,7 @@ internal sealed class RasterPreviewPresenter : IImageInputTarget
         if (!HasSurface)
             return;
 
+        _isFitMode = false;
         double previousZoom = _zoom;
         _zoom = Math.Clamp(_zoom * factor, MinImageZoom, MaxZoom());
         double appliedFactor = _zoom / previousZoom;
@@ -219,6 +221,7 @@ internal sealed class RasterPreviewPresenter : IImageInputTarget
     public void SetZoom(double zoom)
     {
         if (!HasSurface) return;
+        _isFitMode = false;
         double fitScale = FitScale();
         // Zoom percentages refer to source pixels when the host reported the source size.
         double target = HasSource()

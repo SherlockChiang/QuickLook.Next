@@ -6,7 +6,9 @@ internal readonly record struct PreviewRenderResult(string Status, double Width,
 
 internal readonly record struct PreviewWindowBounds(double MaxWidth, double MaxHeight, double MinContentWidth = 0)
 {
-    public const double InfoRailWidth = 246;
+    public const double ContentMargin = 14;
+    private const double InfoRailWidth = 246;
+    private const double DockedRailSpace = InfoRailWidth + ContentMargin;
     public const double ToolbarHeight = 162;
     private const double MinRasterChromeContentWidth = 760;
 
@@ -24,8 +26,11 @@ internal readonly record struct PreviewWindowBounds(double MaxWidth, double MaxH
 
     public double ContentWidth(double width) => Math.Max(width, MinContentWidth);
 
+    public static double RasterRightMargin(bool show, bool compact)
+        => ContentMargin + (show && !compact ? DockedRailSpace : 0);
+
     private static (double Width, double Height) ImageArea((double Width, double Height) maxContent)
-        => (Math.Max(1, maxContent.Width - InfoRailWidth), Math.Max(1, maxContent.Height - ToolbarHeight));
+        => (Math.Max(1, maxContent.Width - DockedRailSpace), Math.Max(1, maxContent.Height - ToolbarHeight));
 
     public static (uint Width, uint Height) DecodeTarget((double Width, double Height) maxContent)
     {
@@ -40,6 +45,6 @@ internal readonly record struct PreviewWindowBounds(double MaxWidth, double MaxH
         double scale = width > 0 && height > 0
             ? Math.Min(1, Math.Min(area.Width / width, area.Height / height))
             : 1;
-        return new(status, width * scale + InfoRailWidth, height * scale + ToolbarHeight);
+        return new(status, width * scale + DockedRailSpace, height * scale + ToolbarHeight);
     }
 }

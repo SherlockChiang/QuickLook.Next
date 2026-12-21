@@ -39,23 +39,19 @@ public sealed class PreviewAppearancePolicyTests
     }
 
     [Theory]
-    [InlineData(true, true, "HighContrast")]
-    [InlineData(true, false, "HighContrast")]
-    [InlineData(false, true, "Light")]
-    [InlineData(false, false, "Dark")]
-    public void ResolveThemeDictionaryKeySelectsExpectedTheme(
+    [InlineData(true, true, true, "HighContrast")]
+    [InlineData(true, false, false, "HighContrast")]
+    [InlineData(false, true, true, "Backdrop")]
+    [InlineData(false, true, false, "Backdrop")]
+    [InlineData(false, false, true, "Light")]
+    [InlineData(false, false, false, "Dark")]
+    public void Window_background_uses_the_active_backdrop_or_an_accessible_solid_color(
         bool isHighContrast,
+        bool hasBackdrop,
         bool isLightTheme,
         string expected)
-        => Assert.Equal(expected, PreviewAppearancePolicy.ResolveThemeDictionaryKey(isHighContrast, isLightTheme));
-
-    [Theory]
-    [InlineData(true, "PreviewSurfaceBrush")]
-    [InlineData(false, "PreviewHeroSurfaceBrush")]
-    public void ResolveLetterboxBrushKeySelectsOpaqueOrTranslucentBrush(
-        bool prefersReducedTransparency,
-        string expected)
-        => Assert.Equal(expected, PreviewAppearancePolicy.ResolveLetterboxBrushKey(prefersReducedTransparency));
+        => Assert.Equal(expected, PreviewAppearancePolicy.ResolveWindowBackground(
+            isHighContrast, hasBackdrop, isLightTheme).ToString());
 
     [Theory]
     [InlineData(true, "QuickLookNextLight.ico")]

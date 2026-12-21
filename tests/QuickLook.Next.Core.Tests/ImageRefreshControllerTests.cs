@@ -14,7 +14,13 @@ public sealed class ImageRefreshControllerTests
         var controller = new ImageRefreshController(session, default, () => host, () => true, () => (2000, 1000));
         controller.Begin("image", false);
 
-        await Task.WhenAll(controller.ScheduleDisplayAsync(), controller.ScheduleZoomAsync());
+        // The WinUI dispatcher serializes both debounce continuations. Keep both timers
+        // pending together without letting the test runner execute their callbacks in parallel.
+        var dispatcher = new ConcurrentExclusiveSchedulerPair();
+        await Task.Factory.StartNew(
+            () => Task.WhenAll(controller.ScheduleDisplayAsync(), controller.ScheduleZoomAsync()),
+            CancellationToken.None, TaskCreationOptions.DenyChildAttach, dispatcher.ExclusiveScheduler).Unwrap();
+        dispatcher.Complete();
         Assert.Equal(2, host.Sent.Count);
         Assert.Equal([1L, 2L], host.Sent.Select(request => request.ImageGeneration));
         Assert.True(host.Sent[1].HdrDisplayEnabled);

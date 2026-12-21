@@ -3,7 +3,7 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:local="using:QuickLook.Next.App">
-    <!-- Transparent root so the window's Mica/Acrylic backdrop shows through (margins & image letterbox). -->
+    <!-- The window paints a single background behind margins and image letterboxing. -->
     <Grid x:Name="RootGrid" Background="Transparent" UseLayoutRounding="True">
         <Grid.Resources>
             <ResourceDictionary>
@@ -35,15 +35,15 @@
                     <Setter Property="BorderThickness" Value="0" />
                     <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}" />
                 </Style>
-                <Style x:Key="PreviewZoomPresetButtonStyle" TargetType="Button">
-                    <Setter Property="Width" Value="46" />
-                    <Setter Property="Height" Value="40" />
+                <Style x:Key="PreviewZoomPresetButtonStyle" TargetType="ToggleButton">
+                    <Setter Property="Width" Value="50" />
+                    <Setter Property="Height" Value="34" />
                     <Setter Property="Padding" Value="0" />
-                    <Setter Property="CornerRadius" Value="16" />
-                    <Setter Property="Background" Value="{ThemeResource PreviewHeroSurfaceBrush}" />
-                    <Setter Property="BorderBrush" Value="{ThemeResource PreviewSurfaceBorderBrush}" />
-                    <Setter Property="BorderThickness" Value="0" />
-                    <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}" />
+                    <Setter Property="CornerRadius" Value="5" />
+                    <Setter Property="BorderThickness" Value="1" />
+                    <Setter Property="BorderBrush" Value="{ThemeResource ControlStrokeColorDefaultBrush}" />
+                    <Setter Property="FontSize" Value="12" />
+                    <Setter Property="UseLayoutRounding" Value="True" />
                 </Style>
                 <ControlTemplate x:Key="ListingFolderColorIconTemplate" TargetType="ContentControl">
                     <Viewbox Stretch="Uniform">
@@ -193,21 +193,21 @@
             <Border x:Name="PreviewRoot"
                     x:Uid="PreviewRoot"
                     Margin="14,0,14,14"
-                    Background="{ThemeResource PreviewHeroSurfaceBrush}"
+                    Background="Transparent"
                     AutomationProperties.Name="Image preview surface"
-                    AutomationProperties.HelpText="Use the mouse wheel to zoom, drag to pan, or hold Shift and press an arrow key to pan." />
-            <Image x:Name="RasterFallbackImage"
-                   Margin="14,0,14,14"
-                   HorizontalAlignment="Stretch"
-                   VerticalAlignment="Stretch"
-                   IsHitTestVisible="False"
-                   Stretch="Uniform"
-                   Visibility="Collapsed" />
+                    AutomationProperties.HelpText="Use the mouse wheel to zoom, drag to pan, or hold Shift and press an arrow key to pan.">
+                <Image x:Name="RasterFallbackImage"
+                       HorizontalAlignment="Stretch"
+                       VerticalAlignment="Stretch"
+                       IsHitTestVisible="False"
+                       Stretch="Uniform"
+                       Visibility="Collapsed" />
+            </Border>
             <Border x:Name="AnimatedImagePreviewRoot"
                     x:Uid="AnimatedImagePreviewRoot"
                     Visibility="Collapsed"
                     Margin="14,0,14,14"
-                    Background="{ThemeResource PreviewHeroSurfaceBrush}"
+                    Background="Transparent"
                     AutomationProperties.Name="Animated image preview"
                     AutomationProperties.HelpText="Use the mouse wheel to zoom, drag to pan, or hold Shift and press an arrow key to pan.">
                 <Grid>
@@ -957,7 +957,7 @@
                     Height="58"
                     HorizontalAlignment="Stretch"
                     VerticalAlignment="Bottom"
-                    Margin="14,0,260,14"
+                    Margin="14,0,274,14"
                     Padding="12,0"
                     Background="{ThemeResource PreviewFloatingSurfaceBrush}"
                     BorderBrush="{ThemeResource PreviewSurfaceBorderBrush}"
@@ -992,23 +992,20 @@
                                 AutomationProperties.Name="Zoom in">
                             <FontIcon Glyph="&#xE8A3;" FontSize="15" />
                         </Button>
-                        <Button x:Uid="FitToWindowButton"
-                                Click="OnImageZoomFitClick"
-                                Style="{StaticResource PreviewIconButtonStyle}"
-                                AutomationProperties.Name="Fit to window">
-                            <FontIcon Glyph="&#xE740;" FontSize="15" />
-                        </Button>
                     </StackPanel>
-                    <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="6">
-                        <Button x:Uid="ZoomPreset50Button" Tag="0.5" Click="OnImageZoomPresetClick" Style="{StaticResource PreviewZoomPresetButtonStyle}" AutomationProperties.Name="Set zoom to 50 percent">
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="4">
+                        <ToggleButton x:Name="ZoomFit" x:Uid="FitToWindowButton" Width="Auto" MinWidth="68" Padding="10,0" IsChecked="True"
+                                      Click="OnImageZoomFitClick"
+                                      Style="{StaticResource PreviewZoomPresetButtonStyle}" AutomationProperties.Name="Fit to window" />
+                        <ToggleButton x:Name="Zoom50" x:Uid="ZoomPreset50Button" Tag="0.5" Click="OnImageZoomPresetClick" Style="{StaticResource PreviewZoomPresetButtonStyle}" AutomationProperties.Name="Set zoom to 50 percent">
                             <TextBlock x:Uid="ZoomPreset50Text" Text="50%" FontSize="12" />
-                        </Button>
-                        <Button x:Uid="ZoomPreset100Button" Width="52" Tag="1" Click="OnImageZoomPresetClick" Style="{StaticResource PreviewZoomPresetButtonStyle}" BorderBrush="{ThemeResource AccentFillColorDefaultBrush}" BorderThickness="1" AutomationProperties.Name="Set zoom to 100 percent">
+                        </ToggleButton>
+                        <ToggleButton x:Name="Zoom100" x:Uid="ZoomPreset100Button" Tag="1" Click="OnImageZoomPresetClick" Style="{StaticResource PreviewZoomPresetButtonStyle}" AutomationProperties.Name="Set zoom to 100 percent">
                             <TextBlock x:Uid="ZoomPreset100Text" Text="100%" FontSize="12" />
-                        </Button>
-                        <Button x:Uid="ZoomPreset200Button" Tag="2" Click="OnImageZoomPresetClick" Style="{StaticResource PreviewZoomPresetButtonStyle}" AutomationProperties.Name="Set zoom to 200 percent">
+                        </ToggleButton>
+                        <ToggleButton x:Name="Zoom200" x:Uid="ZoomPreset200Button" Tag="2" Click="OnImageZoomPresetClick" Style="{StaticResource PreviewZoomPresetButtonStyle}" AutomationProperties.Name="Set zoom to 200 percent">
                             <TextBlock x:Uid="ZoomPreset200Text" Text="200%" FontSize="12" />
-                        </Button>
+                        </ToggleButton>
                     </StackPanel>
                     <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                         <ToggleButton x:Name="CompactInfoRailToggle"
@@ -1023,18 +1020,6 @@
                                 Style="{StaticResource PreviewIconButtonStyle}">
                             <FontIcon x:Name="ImageAnimationPlaybackIcon" Glyph="&#xE769;" FontSize="15" />
                         </Button>
-                        <Button x:Uid="ActualSizeButton"
-                                Click="OnImageActualSizeClick"
-                                Style="{StaticResource PreviewIconButtonStyle}"
-                                AutomationProperties.Name="Show image at actual size">
-                            <FontIcon Glyph="&#xE8A9;" FontSize="15" />
-                        </Button>
-                        <Button x:Uid="ResetViewButton"
-                                Click="OnImageZoomFitClick"
-                                Style="{StaticResource PreviewIconButtonStyle}"
-                                AutomationProperties.Name="Reset view">
-                            <FontIcon Glyph="&#xE72C;" FontSize="15" />
-                        </Button>
                     </StackPanel>
                 </Grid>
             </Border>
@@ -1044,7 +1029,7 @@
                     Height="76"
                     HorizontalAlignment="Stretch"
                     VerticalAlignment="Bottom"
-                    Margin="14,0,260,78"
+                    Margin="14,0,274,78"
                     Padding="10,0"
                     Background="{ThemeResource PreviewFloatingSurfaceBrush}"
                     BorderBrush="{ThemeResource PreviewSurfaceBorderBrush}"

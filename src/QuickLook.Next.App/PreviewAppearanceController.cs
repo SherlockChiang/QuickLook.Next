@@ -12,9 +12,7 @@ namespace QuickLook.Next.App;
 
 internal sealed class PreviewAppearanceController(
     Window window,
-    FrameworkElement RootGrid,
-    Border PreviewRoot,
-    Border AnimatedImagePreviewRoot,
+    Grid RootGrid,
     PreviewWindowLayout layout,
     DispatcherQueue dispatcherQueue,
     Func<string?> getAnimationSetting,
@@ -48,17 +46,17 @@ internal sealed class PreviewAppearanceController(
         RootGrid.ActualThemeChanged += (_, _) =>
         {
             UpdateTitleBarColors();
-            ApplyImageLetterboxBackgrounds();
+            ApplyWindowBackground();
             onThemeChanged();
         };
         UpdateTitleBarColors();
-        ApplyImageLetterboxBackgrounds();
+        ApplyWindowBackground();
     }
 
     private void ApplyAccessibilityVisuals()
     {
         TrySetBackdrop();
-        ApplyImageLetterboxBackgrounds();
+        ApplyWindowBackground();
         UpdateTitleBarColors();
         refreshPresenters();
     }
@@ -75,27 +73,17 @@ internal sealed class PreviewAppearanceController(
         }
     }
 
-    private void ApplyImageLetterboxBackgrounds()
+    private void ApplyWindowBackground()
     {
-        Brush? background = null;
-        try
+        var background = PreviewAppearancePolicy.ResolveWindowBackground(
+            IsHighContrast, window.SystemBackdrop is not null, RootGrid.ActualTheme == ElementTheme.Light);
+        RootGrid.Background = new SolidColorBrush(background switch
         {
-            string themeKey = PreviewAppearancePolicy.ResolveThemeDictionaryKey(
-                IsHighContrast,
-                RootGrid.ActualTheme == ElementTheme.Light);
-            if (RootGrid.Resources.ThemeDictionaries[themeKey] is ResourceDictionary themeResources)
-            {
-                string brushKey = PreviewAppearancePolicy.ResolveLetterboxBrushKey(PrefersReducedTransparency);
-                background = themeResources[brushKey] as Brush;
-            }
-        }
-        catch { }
-
-        background ??= new SolidColorBrush(PrefersReducedTransparency
-            ? RootGrid.ActualTheme == ElementTheme.Light ? Colors.White : ColorHelper.FromArgb(255, 31, 31, 31)
-            : Microsoft.UI.Colors.Transparent);
-        PreviewRoot.Background = background;
-        AnimatedImagePreviewRoot.Background = background;
+            PreviewWindowBackground.Backdrop => Colors.Transparent,
+            PreviewWindowBackground.HighContrast => _uiSettings.GetColorValue(UIColorType.Background),
+            PreviewWindowBackground.Light => Colors.White,
+            _ => ColorHelper.FromArgb(255, 31, 31, 31),
+        });
     }
 
     private void UpdateTitleBarColors()

@@ -24,6 +24,7 @@ internal sealed class AnimatedImagePreviewPresenter : IImageInputTarget
     private double _sourceWidth;
     private double _sourceHeight;
     private double _zoom = 1.0;
+    private bool _isFitMode = true;
     private double _panX;
     private double _panY;
     private bool _isPanning;
@@ -71,6 +72,7 @@ internal sealed class AnimatedImagePreviewPresenter : IImageInputTarget
     public bool CanTogglePlayback => _nativeFrames?.FrameCount > 1 && _nativeFrameClock is not null;
     public bool IsPlaybackPaused { get; private set; }
     public Action<ImageWaveform>? WaveformChanged { get; init; }
+    public Action<ImageZoomPreset>? ZoomPresetChanged { get; init; }
 
     public PreviewRenderResult RenderNativeFrames(
         string path,
@@ -348,17 +350,21 @@ internal sealed class AnimatedImagePreviewPresenter : IImageInputTarget
 
     public void UpdateZoomLabel()
     {
-        if (Math.Abs(_zoom - 1.0) < 0.01)
+        if (_isFitMode && Math.Abs(_zoom - 1.0) < 0.01)
         {
             _zoomText.Text = UiStrings.FitZoom;
+            ZoomPresetChanged?.Invoke(ImageZoomPreset.Fit);
             return;
         }
 
-        _zoomText.Text = $"{ActualScale() * 100:0}%";
+        double scale = ActualScale();
+        _zoomText.Text = $"{scale * 100:0}%";
+        ZoomPresetChanged?.Invoke(RasterZoomPolicy.ResolveActivePreset(_isFitMode, scale));
     }
 
     public void ResetView()
     {
+        _isFitMode = true;
         _zoom = 1.0;
         _panX = 0;
         _panY = 0;
@@ -370,6 +376,7 @@ internal sealed class AnimatedImagePreviewPresenter : IImageInputTarget
     {
         if (_image.Source is null)
             return;
+        _isFitMode = false;
         _zoom = Math.Clamp(_zoom * factor, MinZoom, MaxZoom);
         UpdateLayout();
     }
@@ -379,6 +386,7 @@ internal sealed class AnimatedImagePreviewPresenter : IImageInputTarget
         if (_image.Source is null)
             return;
 
+        _isFitMode = false;
         double previousZoom = _zoom;
         _zoom = Math.Clamp(_zoom * factor, MinZoom, MaxZoom);
         double appliedFactor = _zoom / previousZoom;
@@ -393,6 +401,7 @@ internal sealed class AnimatedImagePreviewPresenter : IImageInputTarget
     {
         if (_image.Source is null)
             return;
+        _isFitMode = false;
         double fitScale = FitScale();
         _zoom = Math.Clamp(zoom / Math.Max(0.001, fitScale), MinZoom, MaxZoom);
         _panX = 0;

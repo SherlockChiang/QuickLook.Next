@@ -32,17 +32,26 @@ public sealed class PreviewWindowBoundsTests
     }
 
     [Theory]
-    [InlineData(1600, 400, 1046, 362)]
-    [InlineData(400, 1200, 446, 762)]
-    [InlineData(800, 600, 1046, 762)]
-    [InlineData(20, 10, 266, 172)]
-    [InlineData(0, 0, 246, 162)]
+    [InlineData(1600, 400, 1060, 362)]
+    [InlineData(400, 1200, 460, 762)]
+    [InlineData(800, 600, 1060, 762)]
+    [InlineData(20, 10, 280, 172)]
+    [InlineData(0, 0, 260, 162)]
     public void Raster_fit_preserves_aspect_without_upscaling_and_adds_chrome_once(
         double width, double height, double expectedWidth, double expectedHeight)
     {
-        var result = PreviewWindowBounds.FitRaster("image", width, height, (1046, 762));
+        var result = PreviewWindowBounds.FitRaster("image", width, height, (1060, 762));
         Assert.Equal(new PreviewRenderResult("image", expectedWidth, expectedHeight), result);
     }
+
+    [Theory]
+    [InlineData(true, false, 274)]
+    [InlineData(true, true, 14)]
+    [InlineData(false, false, 14)]
+    [InlineData(false, true, 14)]
+    public void Only_a_docked_rail_reserves_its_width_and_a_gap_beyond_the_outer_margin(
+        bool show, bool compact, double expected)
+        => Assert.Equal(expected, PreviewWindowBounds.RasterRightMargin(show, compact));
 
     [Fact]
     public void Small_images_reserve_toolbar_space_without_widening_media_or_documents()
@@ -57,12 +66,12 @@ public sealed class PreviewWindowBoundsTests
     [Fact]
     public void Decode_target_rounds_up_only_after_reserving_the_same_space_as_the_image()
     {
-        var available = (Width: 1046.25, Height: 762.75);
+        var available = (Width: 1060.25, Height: 762.75);
         Assert.Equal((801u, 601u), PreviewWindowBounds.DecodeTarget(available));
         var result = PreviewWindowBounds.FitRaster("", 1600, 800, available);
-        Assert.Equal(1046.25, result.Width);
+        Assert.Equal(1060.25, result.Width);
         Assert.Equal(562.125, result.Height);
         Assert.Equal((1u, 1u), PreviewWindowBounds.DecodeTarget((200, 120)));
-        Assert.Equal(new PreviewRenderResult("", 247, 163), PreviewWindowBounds.FitRaster("", 2, 2, (200, 120)));
+        Assert.Equal(new PreviewRenderResult("", 261, 163), PreviewWindowBounds.FitRaster("", 2, 2, (200, 120)));
     }
 }

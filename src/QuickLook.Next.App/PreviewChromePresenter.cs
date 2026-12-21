@@ -14,7 +14,8 @@ internal sealed class PreviewChromePresenter(
     PreviewInfoRailPresenter rail,
     PreviewHeader header,
     PreviewDetails details,
-    TextBlock zoom)
+    TextBlock zoom,
+    Action<ImageZoomPreset>? setZoomPreset = null)
 {
     public void ShowLoading(string path)
     {
@@ -55,5 +56,6 @@ internal sealed class PreviewChromePresenter(
         details.Dimensions.Text = details.Size.Text = details.Type.Text =
             details.Modified.Text = details.Path.Text = UiStrings.EmptyValue;
         zoom.Text = UiStrings.FitZoom;
+        setZoomPreset?.Invoke(ImageZoomPreset.Fit);
     }
 }

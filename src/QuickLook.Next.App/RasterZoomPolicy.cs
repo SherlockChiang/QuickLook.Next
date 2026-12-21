@@ -2,6 +2,15 @@ using QuickLook.Next.Core;
 
 namespace QuickLook.Next.App;
 
+internal enum ImageZoomPreset
+{
+    Custom,
+    Fit,
+    Percent50,
+    Percent100,
+    Percent200,
+}
+
 /// <summary>
 /// Zoom bounds and decode upgrades for static raster previews. The first surface is decoded for
 /// the window; zooming past its pixels asks RasterHost for a larger decode of the same object.
@@ -19,6 +28,20 @@ internal static class RasterZoomPolicy
     /// <summary>A larger decode must add at least this factor along one edge.</summary>
     public const double MinUpgradeGain = 1.05;
     private const int MaxSourceEdge = 1_000_000;
+    private const double PresetMatchTolerance = 0.015;
+
+    public static ImageZoomPreset ResolveActivePreset(bool isFitMode, double sourceScale)
+    {
+        if (isFitMode)
+            return ImageZoomPreset.Fit;
+        if (Math.Abs(sourceScale - 0.5) <= PresetMatchTolerance)
+            return ImageZoomPreset.Percent50;
+        if (Math.Abs(sourceScale - 1.0) <= PresetMatchTolerance)
+            return ImageZoomPreset.Percent100;
+        if (Math.Abs(sourceScale - 2.0) <= PresetMatchTolerance)
+            return ImageZoomPreset.Percent200;
+        return ImageZoomPreset.Custom;
+    }
 
     /// <summary>Host-reported source sizes are used only when consistent with the surface.</summary>
     public static bool IsPlausibleSource(int sourceWidth, int sourceHeight, uint surfaceWidth, uint surfaceHeight)

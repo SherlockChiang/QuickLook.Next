@@ -102,8 +102,6 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
         _appearance = new PreviewAppearanceController(
             this,
             RootGrid,
-            PreviewRoot,
-            AnimatedImagePreviewRoot,
             _layout,
             DispatcherQueue,
             () => AppSettings.Current.Animation,
@@ -120,7 +118,10 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
             DispatcherQueue, _layout.GetAppWindow, () => _layout.IsFullscreen, OnPreviewDisplayChanged);
 
         _textPresenter = CreateTextPreviewPresenter();
-        _rasterPresenter = new RasterPreviewPresenter(PreviewRoot, RasterFallbackImage, ImageZoomText);
+        _rasterPresenter = new RasterPreviewPresenter(PreviewRoot, RasterFallbackImage, ImageZoomText)
+        {
+            ZoomPresetChanged = ApplyZoomPreset,
+        };
         _imageRefresh = new ImageRefreshController(
             _previewSession, _lifetimeCts.Token, () => _hosts.Raster,
             () => _reveal?.IsVisible == true && _reveal?.IsRevealPending != true && PreviewRoot.Visibility == Visibility.Visible
@@ -134,6 +135,7 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
             ImageZoomText)
         {
             WaveformChanged = waveform => _imageWaveformPresenter.Show(waveform),
+            ZoomPresetChanged = ApplyZoomPreset,
         };
         _imageInput = new PreviewImageInput(
             RootGrid, PreviewContentHost, PreviewRoot, AnimatedImagePreviewRoot, ImageFilmstrip, ImageFilmstripList,
@@ -181,7 +183,8 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
             this, _previewCoordinator, _infoRail,
             new(PreviewTitleText, PreviewMetaText, PreviewKindPillText, StatusText),
             new(PreviewDimensionsText, PreviewSizeText, PreviewTypeText, PreviewModifiedText, PreviewPathText),
-            ImageZoomText);
+            ImageZoomText,
+            ApplyZoomPreset);
         _contentView = CreateContentView(thumbnailScheduler, childResources);
         _cloudPreview = new CloudPreviewController(
             _previewSession, _dialogs.ConfirmCloudHydrationAsync,
@@ -297,6 +300,7 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
         LabelButton(ErrorCopyDiagnosticsButton, UiStrings.CopyDiagnostics);
         ListingFilterBox.PlaceholderText = UiStrings.ListingFilterPlaceholder;
         AutomationProperties.SetName(ListingFilterBox, UiStrings.ListingFilterAccessibleName);
+        ZoomFit.Content = UiStrings.FitZoom;
     }
 
     private PreviewPanelController CreatePreviewPanelController()
@@ -692,8 +696,21 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
 
     private void OnImageZoomOutClick(object sender, RoutedEventArgs e) => _imageInput.Active?.ZoomBy(1.0 / 1.15);
     private void OnImageZoomInClick(object sender, RoutedEventArgs e) => _imageInput.Active?.ZoomBy(1.15);
-    private void OnImageZoomFitClick(object sender, RoutedEventArgs e) => _imageInput.Active?.ResetView();
-    private void OnImageActualSizeClick(object sender, RoutedEventArgs e) => _imageInput.Active?.SetActualSize();
+    private void OnImageZoomFitClick(object sender, RoutedEventArgs e)
+    {
+        if (_imageInput.Active is { } active)
+            active.ResetView();
+        else
+            ApplyZoomPreset(ImageZoomPreset.Fit);
+    }
+
+    private void ApplyZoomPreset(ImageZoomPreset preset)
+    {
+        ZoomFit.IsChecked = preset == ImageZoomPreset.Fit;
+        Zoom50.IsChecked = preset == ImageZoomPreset.Percent50;
+        Zoom100.IsChecked = preset == ImageZoomPreset.Percent100;
+        Zoom200.IsChecked = preset == ImageZoomPreset.Percent200;
+    }
 
     private void OnImageAnimationPlaybackClick(object sender, RoutedEventArgs e)
     {
@@ -717,8 +734,16 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
 
     private void OnImageZoomPresetClick(object sender, RoutedEventArgs e)
     {
-        if (sender is Button { Tag: string raw } && double.TryParse(raw, out double zoom))
-            _imageInput.Active?.SetZoom(zoom);
+        if (sender is not FrameworkElement { Tag: string raw }
+            || !double.TryParse(raw, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double zoom))
+        {
+            return;
+        }
+
+        if (_imageInput.Active is { } active)
+            active.SetZoom(zoom);
+        else
+            ApplyZoomPreset(ImageZoomPreset.Fit);
     }
 
     private async void OnPreviousImageClick(object sender, RoutedEventArgs e)

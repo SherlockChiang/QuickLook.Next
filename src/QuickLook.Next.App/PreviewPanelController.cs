@@ -113,12 +113,11 @@ internal sealed class PreviewPanelController
         _animatedImagePreviewRoot.Visibility = Visibility.Visible;
     }
 
-    private const double ContentMargin = 14;
-
     public void ApplyRasterLayout(bool show, bool compact, bool compactRailOpen)
     {
+        const double ContentMargin = PreviewWindowBounds.ContentMargin;
         bool showPreviewInfoRail = !compact || compactRailOpen;
-        double rightMargin = show && !compact ? PreviewWindowBounds.InfoRailWidth + ContentMargin : ContentMargin;
+        double rightMargin = PreviewWindowBounds.RasterRightMargin(show, compact);
         double bottomMargin = show ? PreviewWindowBounds.ToolbarHeight : ContentMargin;
         _previewRoot.Margin = new Thickness(ContentMargin, 0, rightMargin, bottomMargin);
         _animatedImagePreviewRoot.Margin = _previewRoot.Margin;
