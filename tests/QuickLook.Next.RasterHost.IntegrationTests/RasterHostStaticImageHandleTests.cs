@@ -1131,6 +1131,10 @@ public sealed class RasterHostStaticImageHandleTests(ITestOutputHelper output)
         PreviewReady? ready = null;
         PreviewImageWaveform? waveform = null;
         PreviewImageThumbnail? thumbnail = null;
+        // Match RasterHostSupervisor: keep draining sidecars while release writes are
+        // pending. A stale close can wait behind the host's thumbnail publication.
+        Task? canceledRelease = null;
+        Task? currentRelease = null;
         while (surface is null || ready is null || waveform is null || thumbnail is null)
         {
             ControlMessage message = await channel.ReceiveAsync(cancellationToken)
@@ -1142,7 +1146,8 @@ public sealed class RasterHostStaticImageHandleTests(ITestOutputHelper output)
                 switch (message)
                 {
                     case PreviewSurface canceledSurface when canceledSurface.RequestId == canceledRequestId:
-                        await channel.SendAsync(new PreviewSurfaceRelease(canceledSurface.TransferId), cancellationToken);
+                        Assert.Null(canceledRelease);
+                        canceledRelease = channel.SendAsync(new PreviewSurfaceRelease(canceledSurface.TransferId), cancellationToken);
                         continue;
                     case PreviewReady canceledReady when canceledReady.RequestId == canceledRequestId:
                     case PreviewImageWaveform canceledWaveform when canceledWaveform.RequestId == canceledRequestId:
@@ -1160,7 +1165,8 @@ public sealed class RasterHostStaticImageHandleTests(ITestOutputHelper output)
                     WindowsHandleTransfer.DuplicateHandleFromProcess(host.SafeHandle, surface.SharedHandle),
                     ownsHandle: true);
                 Assert.False(localSurfaceHandle.IsInvalid);
-                await channel.SendAsync(
+                Assert.Null(currentRelease);
+                currentRelease = channel.SendAsync(
                     new PreviewSurfaceRelease(surface.TransferId),
                     cancellationToken);
             }
@@ -1173,6 +1179,8 @@ public sealed class RasterHostStaticImageHandleTests(ITestOutputHelper output)
             }
         }
 
+        Assert.NotNull(currentRelease);
+        await Task.WhenAll(currentRelease, canceledRelease ?? Task.CompletedTask);
         Assert.Equal(requestId, ready.RequestId);
         Assert.Equal(requestId, surface.RequestId);
         Assert.Equal(requestId, waveform.RequestId);

@@ -312,7 +312,20 @@ public sealed class ShellBrokerIntegrationTests
             try { Channel.Dispose(); } catch { }
             try { _pipe.Dispose(); } catch { }
             await StopHostAsync(Host);
-            Directory.Delete(WritableRoot, recursive: true);
+            // Windows may still hold the log briefly after process exit. Retry only
+            // sharing violations and let persistent locks fail the test.
+            for (int retry = 0; ; retry++)
+            {
+                try
+                {
+                    Directory.Delete(WritableRoot, recursive: true);
+                    break;
+                }
+                catch (IOException ex) when (ex.HResult == unchecked((int)0x80070020) && retry < 10)
+                {
+                    await Task.Delay(100);
+                }
+            }
         }
 
         private static Process StartHost(string pipeName, string token, string writableRoot)
