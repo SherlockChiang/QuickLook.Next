@@ -36,7 +36,7 @@
           DependsOnTargets="ValidateNativeBuildInputs"
           Inputs="@(QuickLookNativeInput)"
           Outputs="$(QuickLookNativeDll);$(QuickLookNativeBuildStamp)">
-    <Message Text="Building QuickLook Next native DLL with Cargo" Importance="high" />
+    <Message Text="Building Lumpeek native DLL with Cargo" Importance="high" />
     <Exec Command="&quot;$(QuickLookNativeCargoExecutable)&quot; build --workspace --release --locked --target &quot;$(QuickLookNativeTargetTriple)&quot; --manifest-path &quot;$(QuickLookNativeManifest)&quot;"
           WorkingDirectory="$(QuickLookNativeSourceRoot)"
           EnvironmentVariables="CARGO_TARGET_DIR=$(QuickLookNativeTargetDir);QUICKLOOK_NEXT_NATIVE_OUTPUT=$(QuickLookNativeDll)" />

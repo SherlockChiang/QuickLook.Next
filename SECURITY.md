@@ -1,6 +1,6 @@
 # Security Policy
 
-QuickLook Next previews untrusted files and uses native parsers, Windows codecs, and isolated helper
+Lumpeek previews untrusted files and uses native parsers, Windows codecs, and isolated helper
 processes. Please report security problems privately so maintainers can investigate before details or
 malicious samples become public.
 
@@ -23,7 +23,7 @@ Older releases may receive guidance, but users should expect to update to the ne
 
 Include, when available:
 
-- Affected QuickLook Next version or commit.
+- Affected Lumpeek version or commit.
 - Windows version and architecture.
 - The affected preview format and route (`App`, `ParserHost`, `RasterHost`, or `ShellBroker`).
 - Reproduction steps, expected behavior, and observed security impact.

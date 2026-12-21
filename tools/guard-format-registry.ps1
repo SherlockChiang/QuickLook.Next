@@ -54,10 +54,10 @@ Require-Pattern (Join-Path $Root "native/quicklook_next_native/src/rar_listing.r
     'RAR4_SIGNATURE[\s\S]*RAR5_SIGNATURE[\s\S]*pub fn scan_rar<R:\s*Read\s*\+\s*Seek>' `
     "RAR listing support must retain signature validation and the header-only Read+Seek scanner."
 
-$rasterProgram = Join-Path $Root "src/QuickLook.Next.RasterHost/Program.cs"
+$imagePipeline = Join-Path $Root "src/QuickLook.Next.RasterHost/ImageDecodePipeline.cs"
 $nativeDecoder = Join-Path $Root "src/QuickLook.Next.RasterHost/NativeImageDecoder.cs"
 foreach ($extension in $registry.imageAliases.jpeg) {
-    Require-Pattern $rasterProgram ([regex]::Escape('"' + $extension + '"')) "RasterHost system preference omits JPEG alias $extension."
+    Require-Pattern $imagePipeline ([regex]::Escape('"' + $extension + '"')) "RasterHost system preference omits JPEG alias $extension."
     Require-Pattern $nativeDecoder ([regex]::Escape('"' + $extension + '"')) "Native decoder policy omits JPEG alias $extension."
 }
 

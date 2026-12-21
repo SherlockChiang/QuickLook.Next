@@ -1,0 +1,90 @@
+using System.Diagnostics;
+using System.IO;
+using Microsoft.VisualBasic.FileIO;
+using Windows.ApplicationModel.DataTransfer;
+using Windows.Storage;
+using QuickLook.Next.Core;
+
+namespace QuickLook.Next.App;
+
+internal sealed class PreviewFileActions(
+    PreviewSession session, PreviewDialogs dialogs, ImageSidecarController sidecars,
+    Func<string, Task> preview, Func<Task> close, Action<string> showStatus)
+{
+    public void OpenCurrent(bool revealInExplorer)
+    {
+        if (session.TryBeginFileAction(out var snapshot))
+            Open(snapshot.Path, revealInExplorer);
+    }
+
+    public void Open(string? path, bool revealInExplorer)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+            return;
+
+        try
+        {
+            bool file = File.Exists(path);
+            if (!file && !Directory.Exists(path))
+                return;
+            var start = new ProcessStartInfo { FileName = path, UseShellExecute = true };
+            if (revealInExplorer && file)
+            {
+                start.FileName = "explorer.exe";
+                start.Arguments = "/select,\"" + path + "\"";
+            }
+            using var process = Process.Start(start);
+            if (session.TryBeginFileAction(out var snapshot) && session.IsCurrentPath(path))
+                RefreshFilmstrip(snapshot);
+        }
+        catch (Exception ex)
+        {
+            DiagLog.Write("App", "open preview path failed: " + ex.Message);
+        }
+    }
+
+    public Task CopyAsync()
+        => PreviewFileActionWorkflow.CopyAsync(
+            session,
+            File.Exists,
+            static async (path, token) =>
+            {
+                var item = await StorageFile.GetFileFromPathAsync(path).AsTask(token);
+                var package = new DataPackage { RequestedOperation = DataPackageOperation.Copy };
+                package.SetStorageItems([item]);
+                return package;
+            },
+            static path =>
+            {
+                var package = new DataPackage();
+                package.SetText(path);
+                return package;
+            },
+            Clipboard.SetContent,
+            showStatus,
+            RefreshFilmstrip,
+            UiStrings.FileCopied,
+            UiStrings.PathCopied,
+            static ex => DiagLog.Write("App", "copy preview file failed: " + ex.Message));
+
+    public Task DeleteAsync()
+        => PreviewFileActionWorkflow.DeleteAsync(
+            session,
+            File.Exists,
+            dialogs.ConfirmDeleteAsync,
+            sidecars.NextPathAfterDelete,
+            static path => FileSystem.DeleteFile(path, UIOption.OnlyErrorDialogs, RecycleOption.SendToRecycleBin),
+            sidecars.RemovePath,
+            showStatus,
+            preview,
+            close,
+            UiStrings.MovedToRecycleBin,
+            UiStrings.Get("DeleteFileFailed"),
+            static ex => DiagLog.Write("App", "delete preview file failed: " + ex.Message));
+
+    private void RefreshFilmstrip(PreviewSessionSnapshot snapshot)
+    {
+        if (ShellNavigationController.IsImagePath(snapshot.Path) && File.Exists(snapshot.Path))
+            _ = sidecars.LoadFilmstripAsync(snapshot.Path, snapshot.Generation, snapshot.Token);
+    }
+}

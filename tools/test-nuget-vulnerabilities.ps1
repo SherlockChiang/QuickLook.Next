@@ -3,7 +3,14 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-$output = & dotnet list (Join-Path $Root "QuickLook.Next.slnx") package --vulnerable --include-transitive --format json
+$Root = (Resolve-Path -LiteralPath $Root).Path
+& (Join-Path $PSScriptRoot "use-pinned-dotnet.ps1") -RepositoryRoot $Root
+$solution = Join-Path $Root "QuickLook.Next.slnx"
+& dotnet restore $solution --locked-mode -p:NuGetAudit=true "-warnAsError:NU1900,NU1905" --verbosity quiet
+if ($LASTEXITCODE -ne 0) {
+    throw "Locked restore or NuGet advisory source check failed with exit code $LASTEXITCODE."
+}
+$output = & dotnet list $solution package --no-restore --vulnerable --include-transitive --format json
 if ($LASTEXITCODE -ne 0) {
     throw "NuGet vulnerability audit failed with exit code $LASTEXITCODE."
 }

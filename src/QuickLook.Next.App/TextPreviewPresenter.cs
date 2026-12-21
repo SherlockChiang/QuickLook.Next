@@ -101,7 +101,7 @@ internal sealed class TextPreviewPresenter
         _markdownListView.SizeChanged += OnMarkdownListViewSizeChanged;
     }
 
-    public TextPreviewResult Render(
+    public PreviewRenderResult Render(
         PreviewReady ready,
         (double Width, double Height) maxContent,
         bool wrap,
@@ -169,18 +169,23 @@ internal sealed class TextPreviewPresenter
 
         ApplyOutlineVisibility();
         if (focusContent)
-        {
-            FrameworkElement focusTarget = isStructuredMarkdown
-                ? _markdownListView
-                : useLineList
-                    ? _textListView
-                    : _textBlock;
-            focusTarget.Focus(FocusState.Programmatic);
-        }
+            FocusContent();
         var size = EstimateTextPreviewSize(text, ready.TextFormat, wrap, maxContent);
         if (_outlineItems.Count > 0)
             size = (Math.Min(maxContent.Width, size.Width + OutlineWidth + OutlineGap), size.Height);
-        return new TextPreviewResult(UiStrings.BuildPreviewStatus(ready.Kind, ready.Title), size.Width, size.Height);
+        return new PreviewRenderResult(UiStrings.BuildPreviewStatus(ready.Kind, ready.Title), size.Width, size.Height);
+    }
+
+    public bool IsVisible => _textPreviewContainer.Visibility == Visibility.Visible;
+
+    public void FocusContent()
+    {
+        FrameworkElement target = _markdownListView.Visibility == Visibility.Visible
+            ? _markdownListView
+            : _textListView.Visibility == Visibility.Visible
+                ? _textListView
+                : _textBlock;
+        target.Focus(FocusState.Programmatic);
     }
 
     private async Task RenderContentAsync(PreviewReady ready, string text, bool useLineList, int renderVersion)
@@ -2081,5 +2086,3 @@ internal readonly record struct RealizedMarkdownItem(
     ListViewItem Container,
     ContentControl Host,
     IReadOnlyList<VirtualMarkdownSearchTarget> Targets);
-
-internal readonly record struct TextPreviewResult(string Status, double Width, double Height);

@@ -1,5 +1,5 @@
 name: Package Release
-description: Build, test, sign, and stage one QuickLook Next release channel.
+description: Build, test, sign, and stage one Lumpeek release channel.
 
 inputs:
   channel:

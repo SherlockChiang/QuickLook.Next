@@ -16,6 +16,9 @@ internal sealed class PdfPreviewPresenter
 {
     public event Action<int>? CurrentPageChanged;
 
+    public bool IsVisible => _scrollViewer.Visibility == Visibility.Visible;
+    public void FocusContent() => _scrollViewer.Focus(FocusState.Programmatic);
+
     private enum PdfPageState
     {
         Requested,
@@ -98,7 +101,7 @@ internal sealed class PdfPreviewPresenter
         _scrollViewer.SizeChanged += (_, _) => QueueVisiblePageRequest();
     }
 
-    public PdfPreviewResult Render(string requestId, PreviewReady ready, (double Width, double Height) maxContent)
+    public PreviewRenderResult Render(string requestId, PreviewReady ready, (double Width, double Height) maxContent)
     {
         Clear();
         _requestId = requestId;
@@ -117,7 +120,7 @@ internal sealed class PdfPreviewPresenter
             _pagerBar.Visibility = Visibility.Collapsed;
             UpdatePager();
             UpdateDocumentState();
-            return new PdfPreviewResult(
+            return new PreviewRenderResult(
                 UiStrings.PdfDocumentEmptyStatus,
                 Math.Min(maxContent.Width, 640),
                 Math.Min(maxContent.Height, 420));
@@ -164,7 +167,7 @@ internal sealed class PdfPreviewPresenter
             if (version == _renderVersion)
                 RequestVisiblePages();
         }));
-        return new PdfPreviewResult(
+        return new PreviewRenderResult(
             UiStrings.BuildPreviewStatus(ready.Kind, ready.Title),
             Math.Min(maxContent.Width, _pageDisplayWidths[0] + 64),
             Math.Min(maxContent.Height, _pageDisplayHeights[0] + 96));
@@ -648,5 +651,3 @@ internal sealed class PdfPreviewPresenter
             .ThenBy(index => scrollingDown ? index : -index);
     }
 }
-
-internal readonly record struct PdfPreviewResult(string Status, double Width, double Height);

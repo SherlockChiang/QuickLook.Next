@@ -56,6 +56,18 @@ internal sealed class PreviewWindowController
             $"window apply level={_windowLevelProvider()}; ok={applied}; lastError={Marshal.GetLastWin32Error()}");
     }
 
+    public void RaiseForExplorerMove(nint explorerWindow)
+    {
+        if (explorerWindow != 0 && GetForegroundWindow() == explorerWindow)
+            Raise(activate: false);
+    }
+
+    public void RestoreShellFocusIfOwned(nint shellWindow)
+    {
+        if (shellWindow != 0 && GetForegroundWindow() == _hwndProvider() && IsWindowVisible(shellWindow))
+            SetForegroundWindow(shellWindow);
+    }
+
     public void Activate()
     {
         nint hwnd = _hwndProvider();
@@ -190,6 +202,10 @@ internal sealed class PreviewWindowController
 
     [DllImport("user32.dll")]
     private static extern nint GetForegroundWindow();
+
+    [DllImport("user32.dll", ExactSpelling = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool IsWindowVisible(nint hwnd);
 
     [DllImport("user32.dll")]
     private static extern uint GetWindowThreadProcessId(nint hWnd, out uint processId);

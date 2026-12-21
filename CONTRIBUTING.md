@@ -1,8 +1,8 @@
-# Contributing To QuickLook Next
+# Contributing To Lumpeek
 
 ## Current Contribution Status
 
-QuickLook Next is licensed under the [MIT License](LICENSE). Bug reports, feature requests, design
+Lumpeek is licensed under the [MIT License](LICENSE). Bug reports, feature requests, design
 discussion, documentation, translations, tests, and focused code contributions are welcome.
 
 By submitting a contribution, you represent that you have the right to submit it and agree that your
@@ -239,6 +239,6 @@ pull-request title for ordinary work; that prefix is reserved for the stable rel
 
 ## Bug Reports
 
-Public bug reports should include Windows and QuickLook Next versions, file type and approximate size,
+Public bug reports should include Windows and Lumpeek versions, file type and approximate size,
 expected and actual behavior, and reproducible steps. Redact paths and logs. Do not upload private
 documents. Undisclosed vulnerabilities belong in the process described by [`SECURITY.md`](SECURITY.md).

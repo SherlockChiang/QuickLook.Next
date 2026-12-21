@@ -1,4 +1,4 @@
-# QuickLook Next
+# Lumpeek
 
 [项目网站](https://sherlockchiang.github.io/QuickLook.Next/) · [English](README.md)
 
@@ -7,18 +7,20 @@
 [![最新版本](https://img.shields.io/github/v/release/SherlockChiang/QuickLook.Next?display_name=tag&sort=semver)](https://github.com/SherlockChiang/QuickLook.Next/releases/latest)
 ![Windows 10 和 11](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4?logo=windows)
 ![架构](https://img.shields.io/badge/architecture-x64-555555)
-[![Microsoft Store](https://img.shields.io/badge/Microsoft%20Store-certified-107C10?logo=microsoft)](https://apps.microsoft.com/detail/9PM0XKBFJC6R)
+[![Microsoft Store](https://img.shields.io/badge/Microsoft%20Store-listing-107C10?logo=microsoft)](https://apps.microsoft.com/detail/9PM0XKBFJC6R)
 
 Microsoft Store 版本使用 Microsoft 分配的 Store 身份并由 Microsoft 签名。
 下方 GitHub Releases 提供签名侧载包和直接下载渠道。
 
 <a href="https://apps.microsoft.com/detail/9PM0XKBFJC6R?hl=zh-cn&amp;gl=CN">
-  <img src="https://get.microsoft.com/images/en-us%20dark.svg" width="200" alt="从 Microsoft Store 获取 QuickLook Next" />
+  <img src="https://get.microsoft.com/images/en-us%20dark.svg" width="200" alt="从 Microsoft Store 获取 Lumpeek" />
 </a>
 
-![QuickLook Next 正在预览自己的应用图](docs/images/quicklook-next-hero.png)
+![Lumpeek 空格键预览示意图](website/public/hero.png)
 
-QuickLook Next 是快速、原生的 Windows 文件预览工具。WinUI 3 界面、Rust 解析、GPU 合成图片表面和隔离辅助进程共同保障预览流畅性与安全性。
+Lumpeek 是独立开发的 Windows 文件预览工具。选中照片按空格，就能沿着胶片栏浏览同一文件夹的图片，放大检查对焦，在同一个窗口查看 EXIF 和 RGB 波形。Rust 核心负责识别格式和提取元数据，独立进程处理复杂文件，Windows 通过 GPU 合成图像。
+
+本项目原名 QuickLook Next。仓库地址、包身份和安装包文件名保持不变，已有安装可以原地升级。
 
 [访问沉浸式项目网站 →](https://sherlockchiang.github.io/QuickLook.Next/)
 
@@ -26,12 +28,12 @@ QuickLook Next 是快速、原生的 Windows 文件预览工具。WinUI 3 界面
 
 1. 从[最新版本](https://github.com/SherlockChiang/QuickLook.Next/releases/latest)下载 `QuickLook.Next-Installer-*-win-x64.zip`。
 2. 解压 ZIP，运行 `Install-ZH-CN.cmd`。
-3. 同意管理员提示，完成安装，然后从开始菜单启动 **QuickLook Next**。
+3. 同意管理员提示，完成安装，然后从开始菜单启动 **Lumpeek**。
 4. 在文件资源管理器中选中文件，按 **空格键**。
 
 安装程序包含已签名的 MSIX 和对应的项目开发证书。Windows 需要管理员确认，才能信任用于侧载的证书。该签名属于开发签名，不是商业 Authenticode 信任，因此 Windows 仍可能对安装脚本显示安全提示。
 
-## 为什么选择 QuickLook Next？
+## 为什么选择 Lumpeek？
 
 - **一键预览：** 按 `空格键` 打开或关闭预览，通过方向键跟随资源管理器选中项。
 - **完整图片体验：** 缩放和平移图片，查看 EXIF、色彩信息和波形，并通过底部胶片栏浏览相邻图片。
@@ -55,7 +57,7 @@ QuickLook Next 是快速、原生的 Windows 文件预览工具。WinUI 3 界面
 | 重置图片视图 | `Home` 或 `Ctrl+0` |
 | 浏览相邻图片 | 图片预览获得焦点时按 `Left` / `Right` |
 
-焦点位于文本框、按钮、列表项、开关或滑块时，空格键会保留 Windows 控件的标准行为。关闭预览只会隐藏窗口，QuickLook Next 仍在系统托盘中等待使用。
+焦点位于文本框、按钮、列表项、开关或滑块时，空格键会保留 Windows 控件的标准行为。关闭预览只会隐藏窗口，Lumpeek 仍在系统托盘中等待使用。
 
 ## 支持的内容
 
@@ -70,14 +72,15 @@ QuickLook Next 是快速、原生的 Windows 文件预览工具。WinUI 3 界面
 | 文件夹 | 有安全数量限制的目录列表和按优先级加载的缩略图 |
 
 部分格式依赖 Windows 可选解码器。Office 预览不会运行 Microsoft Office、宏、公式重算、嵌入脚本或浏览器引擎，因此复杂文档的版式可能与 Office 本身不同。
+旧版二进制 Office 文件（`.doc`、`.xls`、`.ppt`）只显示文件信息。另存为 `.docx`、`.xlsx` 或 `.pptx` 后即可预览内容。
 
 ## 云端文件
 
-QuickLook Next 会区分已下载的云端文件和仅在线占位文件：
+Lumpeek 会区分已下载的云端文件和仅在线占位文件：
 
 - 已下载的 OneDrive 等云端文件与本地文件使用相同的完整预览路径。
 - 仅在线文件会先显示明确的下载状态。
-- 下载完成后，QuickLook Next 会重新探测真实内容并打开正确的预览。
+- 下载完成后，Lumpeek 会重新探测真实内容并打开正确的预览。
 - 下载可以取消并有超时限制，不会留下隐藏的后台读取。
 - 无法安全确认可用性时，非图片格式会保留元数据视图，而不是回退成 Shell 文件图标。
 
@@ -106,10 +109,10 @@ Get-Content "$($zip.FullName).sha256"
 
 ### 按空格键没有反应
 
-- 确认 QuickLook Next 正在运行且系统托盘图标存在。
+- 确认 Lumpeek 正在运行且系统托盘图标存在。
 - 将 Windows 文件资源管理器切换到前台并选中文件。
 - 结束文件重命名或资源管理器文本框输入；程序会有意在这些场景保留空格键。
-- 退出可能也在监听空格键的旧版 QuickLook 或 QuickLook Next。
+- 退出其他也在监听空格键的预览工具。
 
 ### 预览只显示元数据或部分结果
 
@@ -120,7 +123,7 @@ Get-Content "$($zip.FullName).sha256"
 
 ### 反馈问题
 
-请[创建 Issue](https://github.com/SherlockChiang/QuickLook.Next/issues)，说明 Windows 和 QuickLook Next 版本、文件类型和大致大小、预期与实际结果、复现步骤及相关日志。请勿上传隐私文件。当前贡献状态和维护者工程流程参见 [`CONTRIBUTING.md`](CONTRIBUTING.md)。
+请[创建 Issue](https://github.com/SherlockChiang/QuickLook.Next/issues)，说明 Windows 和 Lumpeek 版本、文件类型和大致大小、预期与实际结果、复现步骤及相关日志。请勿上传隐私文件。当前贡献状态和维护者工程流程参见 [`CONTRIBUTING.md`](CONTRIBUTING.md)。
 
 <details>
 <summary><strong>从源码构建</strong></summary>
@@ -172,4 +175,4 @@ Pull Request 会运行 CI；贡献和验证要求参见 [`CONTRIBUTING.md`](CONT
 
 ## 许可证
 
-QuickLook Next 的原创源代码和资产采用 [MIT License](LICENSE)。随附的第三方组件仍适用其各自的许可证和声明。
+Lumpeek 的原创源代码和资产采用 [MIT License](LICENSE)。随附的第三方组件仍适用其各自的许可证和声明。
