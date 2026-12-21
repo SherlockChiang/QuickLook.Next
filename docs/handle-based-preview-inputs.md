@@ -309,9 +309,10 @@ packets, `ql_decode_image_with_waveform_handle` for single-pass RGB density, and
 `ql_extract_pdf_text_handle` is a lazy ParserHost follow-up over an App-retained reopen of the
 same pinned PDF object. Rust caps input at 128 MiB, object count at 250,000, extraction at 2,048
 pages, per-page decompression at 8 MiB, per-page text at 64 KiB, and aggregate text at 1 MiB.
-It uses `lopdf 0.44` with default features disabled: the crate is MIT licensed, actively
+It uses `lopdf 0.47` with default features disabled: the crate is MIT licensed, actively
 maintained, adds no native runtime, and provides the decompression-limited page extraction API
-needed to avoid an ad-hoc PDF parser. The tradeoff is additional Rust code size and transient
+needed to avoid an ad-hoc PDF parser. Brotli streams use the same decompressed output limits.
+The tradeoff is additional Rust code size and transient
 ParserHost memory only after a user invokes PDF search or copy; the raster first-page path is
 unchanged.
 `ql_extract_archive_entry_handle` remains as an ABI-compatible legacy temp-path export but is not
