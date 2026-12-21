@@ -33,6 +33,20 @@ Write-Host "root: $Root"
 
 $xaml = Read-RequiredFile "src/QuickLook.Next.App/MainWindow.xaml"
 $mainWindow = Read-RequiredFile "src/QuickLook.Next.App/MainWindow.xaml.cs"
+$keyboardRouter = Read-RequiredFile "src/QuickLook.Next.App/PreviewKeyboardRouter.cs"
+$keyboardPolicy = Read-RequiredFile "src/QuickLook.Next.App/PreviewKeyboardPolicy.cs"
+$search = Read-RequiredFile "src/QuickLook.Next.App/PreviewSearchController.cs"
+$bar = Read-RequiredFile "src/QuickLook.Next.App/PreviewSearchBar.cs"
+Require-Pattern $mainWindow 'new\(PdfSearchBar, PdfSearchBox, PdfSearchCountText, PdfSearchPreviousButton, PdfSearchNextButton\)' `
+    "Pdf search must bind its own bar, query, count and navigation controls."
+Require-Pattern $bar 'void Open\(\)\s*\{\s*root\.Visibility = Visibility\.Visible;\s*queryBox\.Focus\(FocusState\.Programmatic\);\s*queryBox\.SelectAll\(\);' `
+    "Opening search must show the search row and focus its query box."
+Require-Pattern $mainWindow 'public MainWindow\(\)\s*\{(?:(?!AttachPreviewEvents\(\);)[\s\S])*?_search = new PreviewSearchController\([^;]*_pdfPresenter,[^;]*\);[\s\S]*?_contentView = CreateContentView\(thumbnailScheduler, childResources\);[\s\S]*?AttachPreviewEvents\(\);' `
+    "MainWindow must attach search after creating its presenters."
+Require-Pattern $mainWindow 'void AttachPreviewEvents\(\)\s*\{[^{}]*_search\.Attach\(\);' `
+    "Preview initialization must attach the shared search controller."
+Require-Pattern $search 'void Attach\(\)\s*\{\s*ApplyTextSearchState\(default\);\s*ApplyPdfSearchState\(pdfTextController\.State\);\s*pdfPresenter\.CurrentPageChanged \+= _ => ApplyPdfSearchState\(pdfTextController\.State\);' `
+    "Search must initialize both bars and refresh copy availability when the PDF page changes."
 $controller = Read-RequiredFile "src/QuickLook.Next.App/PdfTextController.cs"
 $presenter = Read-RequiredFile "src/QuickLook.Next.App/PdfPreviewPresenter.cs"
 $uiStrings = Read-RequiredFile "src/QuickLook.Next.App/UiStrings.cs"
@@ -60,45 +74,86 @@ if ($xaml.Length -gt 0) {
         "PDF search match counts must remain a polite accessibility live region."
 }
 
-if ($mainWindow.Length -gt 0) {
-    $requirements = @(
-        @('PdfScrollViewer\.Visibility\s*==\s*Visibility\.Visible[\s\S]{0,180}?controlDown[\s\S]{0,120}?VirtualKey\.F[\s\S]{0,120}?OpenPdfSearch\(\)',
-            "Ctrl+F must open PDF search only for a visible PDF preview."),
-        @('PdfSearchBar\.Visibility\s*==\s*Visibility\.Visible[\s\S]{0,180}?VirtualKey\.F3[\s\S]{0,160}?MovePdfSearch\(shiftDown\s*\?\s*-1\s*:\s*1\)',
-            "F3 and Shift+F3 must navigate PDF matches while search is open."),
-        @('OnPdfSearchBoxKeyDown[\s\S]{0,420}?VirtualKey\.Enter[\s\S]{0,120}?MovePdfSearch\(shiftDown\s*\?\s*-1\s*:\s*1\)',
-            "Enter and Shift+Enter must navigate PDF matches in both directions."),
-        @('OnPdfSearchBoxKeyDown[\s\S]{0,620}?VirtualKey\.Escape[\s\S]{0,100}?ClosePdfSearch\(\)',
-            "Escape must close PDF search from the query box."),
-        @('PdfSearchBar\.Visibility\s*==\s*Visibility\.Visible[\s\S]{0,160}?VirtualKey\.Escape[\s\S]{0,100}?ClosePdfSearch\(\)',
-            "Escape must close PDF search when another search control has focus."),
-        @('OpenPdfSearch\(\)[\s\S]{0,520}?PdfSearchBar\.Visibility\s*=\s*Visibility\.Visible[\s\S]{0,320}?EnsurePdfSearchLoadedAsync\(navigateCurrent:\s*true\)',
-            "Opening PDF search must be the lazy text-extraction trigger."),
-        @('Task<bool>\s+EnsurePdfSearchLoadedAsync\(bool navigateCurrent\)[\s\S]{0,820}?_previewSession\.Generation[\s\S]{0,220}?EnsureLoadedAsync\(cancellationToken\)[\s\S]{0,260}?IsPreviewGenerationCurrent\(generation,\s*cancellationToken\)[\s\S]{0,140}?return\s+false',
-            "PDF text completion must remain bound to the current preview generation."),
-        @('NavigateToPdfSearchMatch\(PdfTextSearchState state\)[\s\S]{0,180}?state\.PageIndex\s*>=\s*0[\s\S]{0,100}?_pdfPresenter\?\.GoToPage\(state\.PageIndex\)',
-            "PDF search results must navigate through PdfPreviewPresenter.GoToPage."),
-        @('OnPdfCopyPageTextClick[\s\S]{0,520}?!await EnsurePdfSearchLoadedAsync\(navigateCurrent:\s*false\)[\s\S]{0,120}?return;[\s\S]{0,260}?CurrentPageIndex[\s\S]{0,120}?_pdfTextController\.GetPageText\(pageIndex\)[\s\S]{0,450}?package\.SetText\(text\)',
-            "PDF copy must use only extracted text for the presenter's current page."),
-        @('ResetPdfSearchUi\(\)[\s\S]{0,520}?_pdfTextController\.Clear\(\)[\s\S]{0,140}?ApplyPdfSearchState',
-            "PDF reset must cancel extraction and release the retained source through PdfTextController.Clear."),
-        @('rasterSource\s*=\s*pinnedPreviewHandle;[\s\S]{0,520}?pdfTextSourceHandle\s*=\s*WindowsHandleTransfer\.ReopenReadOnlyFile\(\s*rasterSource,\s*pinnedPreviewLength\)[\s\S]{0,420}?BeginPinnedRasterOpen\(',
-            "The exact PDF sidecar HANDLE must be reopened before RasterHost takes ownership of the pinned source."),
-        @('PreviewReady\s*\{\s*Kind:\s*"pdf"\s*\}[\s\S]{0,180}?pdfTextSourceHandle\s+is\s+not\s+null[\s\S]{0,180}?_pdfTextController\.SetSource\(pdfTextSourceHandle,\s*pinnedPreviewLength,\s*path\)',
-            "Only a successful PDF preview may transfer the retained sidecar HANDLE to the text controller.")
+if ($mainWindow.Length -gt 0 -and $keyboardRouter.Length -gt 0 -and $keyboardPolicy.Length -gt 0 -and $search.Length -gt 0) {
+    $mainWindowRequirements = @(
+        @('RootGrid\.KeyDown \+= _keyboard\.OnRootGridKeyDown;',
+            "MainWindow must wire RootGrid key routing through PreviewKeyboardRouter."),
+        @('OnPdfSearchBoxKeyDown\([^\r\n]*\)\s*=>\s*_search\.OnPdfSearchBoxKeyDown\(e,\s*PreviewKeyboardRouter\.IsVirtualKeyDown\(Windows\.System\.VirtualKey\.Shift\)\)',
+            "PDF search box keys must forward to PreviewSearchController."),
+        @('OnPdfCopyPageTextClick\([^\r\n]*\)\s*=>\s*await\s+_search\.CopyPdfPageTextAsync\(\)',
+            "PDF page-text copy must forward to PreviewSearchController."),
+        @('IPreviewOpenTarget\.Present\([\s\S]{0,220}=> _presentation\.Present\(_contentView, session, input, ready, decision, _hosts\.ExtractAnimationAsync\)',
+            "MainWindow must delegate preview preparation and reveal to the presentation controller."),
+        @('_contentView = CreateContentView\(thumbnailScheduler, childResources\);[\s\S]*?new PreviewDocumentRenderer\(\s*_previewSession, _reveal, _pdfPresenter,[\s\S]{0,250}var sidecars = new ImageSidecarScheduler\([\s\S]{0,420}new PreviewContentView\([^;]*documents, images\)',
+            "The content view must dispatch document rendering through the configured PDF presenter.")
     )
-    foreach ($requirement in $requirements) {
+    foreach ($requirement in $mainWindowRequirements) {
         Require-Pattern $mainWindow $requirement[0] $requirement[1]
     }
 
-    $showPdfMatch = [regex]::Match(
-        $mainWindow,
-        'private\s+string\s+ShowPdfDocument\([\s\S]*?(?=\r?\n\s*private\s+string\s+ShowTextPreview\()')
-    if (-not $showPdfMatch.Success) {
-        Add-Failure "Could not isolate ShowPdfDocument to verify lazy text extraction."
+    $keyboardPolicyRequirements = @(
+        @('if\s*\(context\.PdfPreviewVisible\)\s*\{\s*if\s*\(context\.ControlDown\s*&&\s*key\s*==\s*PreviewKeyKind\.F\)\s*return\s+PreviewKeyCommand\.OpenPdfSearch;',
+            "Ctrl+F must open PDF search only for a visible PDF preview."),
+        @('context\.PdfSearchOpen[\s\S]{0,180}?PreviewKeyKind\.F3[\s\S]{0,180}?MovePdfSearchPrevious[\s\S]{0,120}?MovePdfSearchNext',
+            "F3 and Shift+F3 must navigate PDF matches while search is open."),
+        @('context\.PdfSearchOpen[\s\S]{0,160}?PreviewKeyKind\.Escape[\s\S]{0,120}?ClosePdfSearch',
+            "Escape must close PDF search when another search control has focus.")
+    )
+    foreach ($requirement in $keyboardPolicyRequirements) {
+        Require-Pattern $keyboardPolicy $requirement[0] $requirement[1]
     }
-    elseif ($showPdfMatch.Value -match 'PdfText|EnsurePdfSearchLoaded|ExtractPdfText|ParserHost') {
-        Add-Failure "ShowPdfDocument must not start PDF text extraction on the first-render path."
+
+    $keyboardRouterRequirements = @(
+        @('PreviewKeyCommand\.OpenPdfSearch:\s*search\.OpenPdfSearch\(\)',
+            "Router must open PDF search through PreviewSearchController."),
+        @('PreviewKeyCommand\.MovePdfSearchNext:\s*search\.MovePdfSearch\(1\)[\s\S]{0,160}?PreviewKeyCommand\.MovePdfSearchPrevious:\s*search\.MovePdfSearch\(-1\)',
+            "Router must navigate PDF matches forward and backward."),
+        @('PreviewKeyCommand\.ClosePdfSearch:\s*search\.ClosePdfSearch\(\)',
+            "Router must close PDF search through PreviewSearchController.")
+    )
+    foreach ($requirement in $keyboardRouterRequirements) {
+        Require-Pattern $keyboardRouter $requirement[0] $requirement[1]
+    }
+
+    $searchRequirements = @(
+        @('OnPdfSearchBoxKeyDown\([^\r\n]*\)[\s\S]{0,420}?VirtualKey\.Enter[\s\S]{0,120}?MovePdfSearch\(shiftDown\s*\?\s*-1\s*:\s*1\)',
+            "Enter and Shift+Enter must navigate PDF matches in both directions."),
+        @('OnPdfSearchBoxKeyDown\([^\r\n]*\)[\s\S]{0,620}?VirtualKey\.Escape[\s\S]{0,100}?ClosePdfSearch\(\)',
+            "Escape must close PDF search from the query box."),
+        @('OpenPdfSearch\(\)[\s\S]{0,520}?pdfBar\.Open\(\)[\s\S]{0,320}?EnsurePdfSearchLoadedAsync\(navigateCurrent:\s*true\)',
+            "Opening PDF search must be the lazy text-extraction trigger."),
+        @('Task<bool>\s+EnsurePdfSearchLoadedAsync\(bool navigateCurrent\)[\s\S]{0,820}?session\.Generation[\s\S]{0,220}?EnsureLoadedAsync\(cancellationToken\)[\s\S]{0,260}?session\.IsCurrent\(generation,\s*cancellationToken\)[\s\S]{0,140}?return\s+false',
+            "PDF text completion must remain bound to the current preview generation."),
+        @('NavigateToPdfSearchMatch\(PdfTextSearchState state\)[\s\S]{0,180}?state\.PageIndex\s*>=\s*0[\s\S]{0,100}?pdfPresenter\.GoToPage\(state\.PageIndex\)',
+            "PDF search results must navigate through PdfPreviewPresenter.GoToPage."),
+        @('CopyPdfPageTextAsync\(\)[\s\S]{0,520}?!await EnsurePdfSearchLoadedAsync\(navigateCurrent:\s*false\)[\s\S]{0,120}?return;[\s\S]{0,260}?CurrentPageIndex[\s\S]{0,120}?pdfTextController\.GetPageText\(pageIndex\)[\s\S]{0,450}?package\.SetText\(text\)',
+            "PDF copy must use only extracted text for the presenter's current page."),
+        @('OnPdfSearchTextChanged\(\)\s*\{\s*if \(pdfBar\.IsClearing\)\s*return;',
+            "PDF search must ignore changes from clearing its query."),
+        @('ClosePdfSearch\(\)\s*\{\s*pdfBar\.Close\(\);\s*ApplyPdfSearchState\(pdfTextController\.ClearSearch\(\)\);\s*pdfPresenter\.FocusContent\(\);',
+            "Closing the PDF bar must clear only the query and return focus to the document."),
+        @('ResetPdfSearchUi\(\)\s*\{\s*pdfBar\.Close\(\);\s*pdfTextController\.Clear\(\)[\s\S]{0,140}?ApplyPdfSearchState',
+            "PDF reset must cancel extraction and release the retained source through PdfTextController.Clear.")
+    )
+    foreach ($requirement in $searchRequirements) {
+        Require-Pattern $search $requirement[0] $requirement[1]
+    }
+
+    $presentation = Read-RequiredFile "src/QuickLook.Next.App/PreviewPresentationController.cs"
+    Require-Pattern $presentation 'view\.Render\(Prepare\(input, ready, decision\.Route\), ready\);[\s\S]{0,120}view\.Reveal\(' "Rendering must use the prepared PDF source before revealing the document."
+    Require-Pattern $presentation 'bool raster = route == PreviewRoute\.RasterHost;\s*if \(raster && ready\.Kind == "pdf"\)\s*input\.TransferPdfTextSource\(pdfText\)' "Only a successful PDF preview may transfer the retained sidecar HANDLE to the text controller."
+    $inputText = Read-RequiredFile "src/QuickLook.Next.App/PreviewInputPreparer.cs"
+    $opener = Read-RequiredFile "src/QuickLook.Next.App/PreviewHostOpener.cs"
+    Require-Pattern $inputText 'RetainPdfTextSource\(\)\s*\{\s*if \(!Probe\.Kind\.Equals\("pdf"[\s\S]{0,120}Length > NativeAbi\.MaxPdfTextInputBytes[\s\S]{0,180}source = _handle[\s\S]{0,200}_pdfText = WindowsHandleTransfer\.ReopenReadOnlyFile\(source, Length\)' "The PDF sidecar must reopen the exact size-limited pinned source."
+    Require-Pattern $opener 'input\.RetainPdfTextSource\(\);\s*var pinned = BeginPinnedRasterOpen\(\s*raster, input\.Path, input\.Probe, input\.TakeSource\(\)' "The PDF sidecar must be reopened before RasterHost takes ownership."
+    Require-Pattern $inputText 'controller\.SetSource\(_pdfText, Length, Path\);\s*_pdfText = null;' "Transfer sidecar ownership once."
+
+    $contentView = Read-RequiredFile "src/QuickLook.Next.App/PreviewContentView.cs"
+    $documents = Read-RequiredFile "src/QuickLook.Next.App/PreviewDocumentRenderer.cs"
+    Require-Pattern $contentView 'documents\.Render\(renderer, ready, maxContent\)' "Prepared documents must reach the document renderer."
+    Require-Pattern $documents 'PreviewRenderer\.Pdf => pdf\.Render\(ready\.RequestId, ready, maxContent\)' "PDF rendering must use the prepared request."
+    if (($contentView + $documents) -match 'PdfText|EnsurePdfSearchLoaded|ExtractPdfText|ParserHost') {
+        Add-Failure "PDF first render must not start text extraction."
     }
 }
 

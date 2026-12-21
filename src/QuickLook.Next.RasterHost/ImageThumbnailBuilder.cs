@@ -10,7 +10,7 @@ internal static class ImageThumbnailBuilder
     {
         cancellationToken.ThrowIfCancellationRequested();
         // Match the host's decoded surface bound before any multiplication or indexing.
-        if (image.Width is <= 0 or > 2048 || image.Height is <= 0 or > 2048
+        if (!PreviewRasterBudget.IsValid(image.Width, image.Height)
             || image.Bgra.Length != image.Width * image.Height * 4)
             return null;
 

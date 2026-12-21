@@ -148,8 +148,8 @@ runner's processor count and the xUnit parallelism it implies.
 | Finding | Evidence | Outcome |
 |---|---|---|
 | Native HANDLE decode deadline under contention | Alone under CPU load, the SVG test failed 3/6 times. The host log showed no native result, then a system-codec failure, because WIC has no SVG decoder. In full parallel runs it failed 1 in 8-10 runs. | By design, a decode past the 2.5 s deadline fails. That timeout previously wrote nothing to the host log; it now logs `native HANDLE image decode timed out`. The deadline is unchanged. |
-| Gate wait escaped the deadline handler | `TryDecodeHandleAsync` awaited its decode gate outside the handler. A request queued behind a canceled decode therefore surfaced its timeout as `OperationCanceledException`. The open worker logged "open canceled" and sent no reply, which matches the 45 s failure. Parallel runs: 1/8 before the fix, 0/10 after. | Fixed in `0c27790`. Two tests hold the gate and cover both deadline and caller cancellation. Moving the wait back outside the handler makes the deadline test fail. |
-| `E26-04` handle growth | Thread counts now accompany the budget (`d71cd90`). Five local failures: 411→425 handles with 23→26 or 23→27 threads, 416→431 with 23→26 or 24→27, and 422→437 with 24→27. That is 3.5-5 handles per added thread. Runs without thread growth showed no handle growth. | The growth matches late runtime thread creation, not per-preview handle retention. The budget, cycle counts and assertion are unchanged. |
+| Gate wait escaped the deadline handler | `TryDecodeHandleAsync` awaited its decode gate outside the handler. A request queued behind a canceled decode therefore surfaced its timeout as `OperationCanceledException`. The open worker logged "open canceled" and sent no reply, which matches the 45 s failure. Parallel runs: 1/8 before the fix, 0/10 after. | Fixed in `7b36b8d`. Two tests hold the gate and cover both deadline and caller cancellation. Moving the wait back outside the handler makes the deadline test fail. |
+| `E26-04` handle growth | Thread counts now accompany the budget (`fb58765`). Five local failures: 411→425 handles with 23→26 or 23→27 threads, 416→431 with 23→26 or 24→27, and 422→437 with 24→27. That is 3.5-5 handles per added thread. Runs without thread growth showed no handle growth. | The growth matches late runtime thread creation, not per-preview handle retention. The budget, cycle counts and assertion are unchanged. |
 | Test parallelism | Serialized runs (`xUnit.ParallelizeTestCollections=false`) failed 2/8, all `E26-04`. | Parallelism alone does not explain the flakes. The setting was not changed. |
 | Early pipe closure in the metadata child-lease test | Eight runs of the test alone under CPU load passed. | Not reproduced. When the pipe closes before an expected reply, integration tests now report the RasterHost exit code. Codes 31-33 identify the drain watchdogs. |
 
@@ -162,6 +162,44 @@ been inserted before `requestId`. Moving `host` after the page generation
 restored that shape without changing the guard. The complete architecture guard
 with `-SkipDist` then passed, and so did `git diff --check`. Rust code is
 unchanged, so the Rust gates were not rerun.
+
+### Explorer display placement
+
+The native selection intent includes the Explorer window used for the selection.
+A new preview opens on that display, with the Windows primary display as the
+fallback for a missing source. While a preview is open, it moves when the source
+Explorer window changes displays. Fullscreen preview and the close-on-focus-loss
+setting retain their existing behavior.
+
+Manual testing found that the first build placed the preview offscreen on the
+left-hand display. On this machine both Windows App SDK and Win32 reported the
+left work area at desktop X = -3072. Adding the display origin again produced
+X = -4808 for a 400-pixel test window. Placement now uses the Win32 work area in
+desktop coordinates. A hidden test window using the production placement and
+resize methods reached both monitors at 192 and 96 DPI while preserving the
+foreground window.
+
+On 2026-12-10, the user confirmed that Space in Explorer opened the preview on
+the secondary display and that the open preview followed the same Explorer
+window when dragged across displays. The user then reported that the remaining
+interactive checks also passed: HDR/SDR display after the move, Explorer
+keeping focus during the drag, and content fit across displays with different
+DPI. No automated test covers display tracking yet.
+
+### 2026-12-17 paired RasterHost handle samples
+
+The repeated image HANDLE test now records the handle and thread counts from each
+cycle together, with elapsed milliseconds from the start of the loop. Separate
+maxima can fall in different cycles. Detailed test output includes 40 entries
+in the form `cycle@ms=handles/threads`. Cycles 57–64 form the baseline and 65–96
+form the measured window. The raw peak growth budget remains 12 handles. Thread
+counts do not adjust the budget or trigger a retry.
+
+Ten focused runs before instrumentation passed. With the paired samples, ten
+further runs with the test process tree restricted to four logical processors
+passed. Measured peak growth over the baseline ranged from 0 to 5 handles.
+Both runs with growth of 5 showed one additional thread at the handle peak.
+This sample did not reproduce the previous failures. E26-04 remains open.
 
 ## October external review: host lookup and FFI contracts
 
@@ -1062,15 +1100,12 @@ https://builds.dotnet.microsoft.com/dotnet/Sdk/10.0.302/dotnet-sdk-10.0.302-win-
 7d170ed75fa9af34c00646621d92011dbd71943952e2787cd15df9be78e6452b55dadef34d7eff77b802e6af4959e071a55855ac649afeac70901c3a2a258716
 ```
 
-In a repository-root PowerShell session, select that installation for the
-current process and its children only:
+The release and NuGet audit scripts select that installation automatically when
+it exists. For direct `dotnet` commands, select it in the repository-root
+PowerShell session for the current process and its children:
 
 ```powershell
-$ErrorActionPreference = 'Stop'
-$localSdk = (Resolve-Path -LiteralPath './artifacts/tools/dotnet-10.0.302').Path
-$env:DOTNET_ROOT = $localSdk
-$env:DOTNET_ROOT_X64 = $localSdk
-$env:PATH = $localSdk + [IO.Path]::PathSeparator + $env:PATH
+./tools/use-pinned-dotnet.ps1 -RepositoryRoot .
 dotnet --version
 ```
 

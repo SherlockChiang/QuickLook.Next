@@ -2,15 +2,15 @@ import "./style.css";
 
 const translations = {
   en: {
-    title: "QuickLook Next — Instant previews for Windows",
+    title: "Lumpeek — Instant previews for Windows",
     description:
-      "QuickLook Next is a fast, native Windows file previewer. Select a file in Explorer, press Space, and see it instantly.",
+      "Lumpeek is a fast, native Windows file previewer. Select a file in Explorer, press Space, and see it instantly.",
     skip: "Skip to content",
     navFeatures: "Features",
     navFormats: "Formats",
     navArchitecture: "Architecture",
     navGithub: "GitHub",
-    heroAlt: "QuickLook Next previewing its application artwork",
+    heroAlt: "Lumpeek illustration showing the Space key and a file preview",
     eyebrow: "Native Windows preview",
     heroHeadline: "Select a file. Press Space. See it instantly.",
     heroBody:
@@ -24,7 +24,7 @@ const translations = {
     featuresKicker: "Designed around flow",
     featuresTitle: "Stay in Explorer. Keep moving.",
     featuresBody:
-      "QuickLook Next turns previewing into a lightweight reflex, with rich views that never pull you away from the files you are organizing.",
+      "Browse the filmstrip, zoom in to check focus, and inspect EXIF data and the RGB waveform in one window.",
     featureOneTitle: "One key, instant context",
     featureOneBody:
       "Open and close with Space, then follow Explorer selections with the arrow keys while the preview stays ready.",
@@ -43,7 +43,7 @@ const translations = {
     flowKicker: "The whole interaction",
     flowTitle: "Preview at the speed of thought.",
     flowBody:
-      "The workflow is intentionally small. QuickLook Next handles the complexity behind a familiar Windows interaction.",
+      "Select a file in Explorer and press Space. Use the arrow keys to keep browsing.",
     flowOne: "Select",
     flowOneBody: "Choose any supported file in Explorer.",
     flowTwo: "Press Space",
@@ -74,15 +74,15 @@ const translations = {
     privacy: "Privacy",
   },
   zh: {
-    title: "QuickLook Next — Windows 原生文件快速预览",
+    title: "Lumpeek — Windows 原生文件快速预览",
     description:
-      "QuickLook Next 是快速、原生的 Windows 文件预览工具。在资源管理器中选中文件，按下空格键，立即查看。",
+      "Lumpeek 是快速、原生的 Windows 文件预览工具。在资源管理器中选中文件，按下空格键，立即查看。",
     skip: "跳到主要内容",
     navFeatures: "功能",
     navFormats: "格式",
     navArchitecture: "架构",
     navGithub: "GitHub",
-    heroAlt: "QuickLook Next 正在预览自己的应用图",
+    heroAlt: "Lumpeek 空格键预览示意图",
     eyebrow: "Windows 原生预览",
     heroHeadline: "选中文件。按下空格。立即预览。",
     heroBody: "面向 Windows 文件资源管理器的快速原生预览体验，由 WinUI 3、Rust 和 GPU 合成表面驱动。",
@@ -94,7 +94,7 @@ const translations = {
     statRender: "流畅渲染",
     featuresKicker: "围绕工作流设计",
     featuresTitle: "留在资源管理器，继续向前。",
-    featuresBody: "QuickLook Next 让预览成为自然反应，以丰富视图呈现内容，不把你从正在整理的文件中拉走。",
+    featuresBody: "沿着胶片栏切换图片，放大检查对焦，在同一个窗口查看 EXIF 和 RGB 波形。",
     featureOneTitle: "一个按键，立即获得上下文",
     featureOneBody: "按空格键打开或关闭预览，再用方向键跟随资源管理器的选中项，预览始终就绪。",
     featureTwoTitle: "真正理解图片",
@@ -107,7 +107,7 @@ const translations = {
     featureFiveBody: "高对比度、减少动态效果、键盘导航、多显示器 DPI 和云文件状态都是产品行为的一部分。",
     flowKicker: "完整交互只有三步",
     flowTitle: "以思考的速度预览。",
-    flowBody: "工作流刻意保持简单。QuickLook Next 在熟悉的 Windows 操作背后处理全部复杂性。",
+    flowBody: "在资源管理器中选中文件，按下空格键，再用方向键继续浏览。",
     flowOne: "选中",
     flowOneBody: "在资源管理器中选择任意受支持文件。",
     flowTwo: "按下空格",

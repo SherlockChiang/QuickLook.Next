@@ -72,6 +72,12 @@ foreach ($locale in $supportedLocales) {
         }
         $map[$key] = $value
     }
+    if ($map["AppName"] -cne "Lumpeek" -or $map["AppBrandText.Text"] -cne $map["AppName"]) {
+        Add-Failure "$locale must use the reserved Store name Lumpeek for both the package and window branding"
+    }
+    if ($map.Values -match 'QuickLook Next') {
+        Add-Failure "$locale still contains the former product name"
+    }
     $resourceMaps[$locale] = $map
 }
 
@@ -183,7 +189,6 @@ if ($resourceMaps.ContainsKey("en-US")) {
                 }
 
                 $isAllowedTechnicalLiteral =
-                    $value -eq "QuickLook Next" -or
                     $value -in @("R", "G", "B") -or
                     $value -notmatch '[A-Za-z\p{IsCJKUnifiedIdeographs}]'
                 if (-not $isAllowedTechnicalLiteral) {
@@ -238,7 +243,11 @@ $manifestLocales = @(
         ForEach-Object { $_.Groups[1].Value }
 )
 Assert-ExactLocaleSet "AppxManifest.xml" $manifestLocales
-if ($manifestText -notmatch 'DisplayName="ms-resource:AppName"' -or
+[xml]$manifest = $manifestText
+$application = $manifest.Package.Applications.Application
+if ($manifest.Package.Properties.DisplayName -cne "ms-resource:AppName" -or
+    $application.VisualElements.DisplayName -cne "ms-resource:AppName" -or
+    $application.Extensions.Extension.StartupTask.DisplayName -cne "ms-resource:AppName" -or
     $manifestText -notmatch 'Description="ms-resource:AppDescription"') {
     Add-Failure "MSIX display name and description must use localized resources"
 }

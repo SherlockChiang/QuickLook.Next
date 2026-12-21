@@ -2,6 +2,7 @@ using System.Runtime.InteropServices;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using QuickLook.Next.Core;
+using Windows.System;
 
 namespace QuickLook.Next.App;
 
@@ -22,6 +23,7 @@ internal sealed class PreviewKeyboardHook : IDisposable
     private readonly Func<bool> _shouldHandleSpace;
     private readonly Action _onSpace;
     private readonly Func<bool> _onEscape;
+    private readonly Func<VirtualKey, bool> _onNavigation;
     private readonly Func<int, int, int, bool> _onMouseWheel;
     private readonly SUBCLASSPROC _subclassProc;
     private readonly nuint _subclassId;
@@ -35,12 +37,14 @@ internal sealed class PreviewKeyboardHook : IDisposable
         Func<bool> shouldHandleSpace,
         Action onSpace,
         Func<bool> onEscape,
+        Func<VirtualKey, bool> onNavigation,
         Func<int, int, int, bool> onMouseWheel)
     {
         _hwnd = hwnd;
         _shouldHandleSpace = shouldHandleSpace;
         _onSpace = onSpace;
         _onEscape = onEscape;
+        _onNavigation = onNavigation;
         _onMouseWheel = onMouseWheel;
         _subclassProc = WndProc;
         _subclassId = (nuint)GetHashCode();
@@ -81,6 +85,10 @@ internal sealed class PreviewKeyboardHook : IDisposable
             if (handled)
                 return 0;
         }
+
+        if (msg == WM_KEYDOWN && GetFocus() == hwnd && !ModifierKeyDown()
+            && _onNavigation((VirtualKey)(int)wParam))
+            return 0;
 
         if (msg == WM_MOUSEWHEEL)
         {
@@ -148,6 +156,9 @@ internal sealed class PreviewKeyboardHook : IDisposable
 
     [DllImport("user32.dll")]
     private static extern short GetKeyState(int nVirtKey);
+
+    [DllImport("user32.dll", ExactSpelling = true)]
+    private static extern nint GetFocus();
 
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]

@@ -1,0 +1,50 @@
+namespace QuickLook.Next.App;
+
+// Presenter sizes and the available client area are both in DIPs. The window
+// sizer applies the current display constraints and DPI when committing a size.
+internal readonly record struct PreviewRenderResult(string Status, double Width, double Height);
+
+internal readonly record struct PreviewWindowBounds(double MaxWidth, double MaxHeight, double MinContentWidth = 0)
+{
+    public const double ContentMargin = 14;
+    private const double InfoRailWidth = 246;
+    private const double DockedRailSpace = InfoRailWidth + ContentMargin;
+    public const double ToolbarHeight = 162;
+    private const double MinRasterChromeContentWidth = 760;
+
+    public static PreviewWindowBounds Text => new(1440, 1000);
+    public static PreviewWindowBounds Raster => new(1320, 900, MinRasterChromeContentWidth);
+
+    public static PreviewWindowBounds For(PreviewRenderer renderer) => renderer switch
+    {
+        PreviewRenderer.Raster => Raster,
+        PreviewRenderer.Media => new(Raster.MaxWidth, Raster.MaxHeight),
+        PreviewRenderer.Pdf => new(1040, 900),
+        PreviewRenderer.Text or PreviewRenderer.Office or PreviewRenderer.Listing or PreviewRenderer.Table => Text,
+        _ => throw new ArgumentOutOfRangeException(nameof(renderer)),
+    };
+
+    public double ContentWidth(double width) => Math.Max(width, MinContentWidth);
+
+    public static double RasterRightMargin(bool show, bool compact)
+        => ContentMargin + (show && !compact ? DockedRailSpace : 0);
+
+    private static (double Width, double Height) ImageArea((double Width, double Height) maxContent)
+        => (Math.Max(1, maxContent.Width - DockedRailSpace), Math.Max(1, maxContent.Height - ToolbarHeight));
+
+    public static (uint Width, uint Height) DecodeTarget((double Width, double Height) maxContent)
+    {
+        var (width, height) = ImageArea(maxContent);
+        return ((uint)Math.Ceiling(width), (uint)Math.Ceiling(height));
+    }
+
+    public static PreviewRenderResult FitRaster(
+        string status, double width, double height, (double Width, double Height) maxContent)
+    {
+        var area = ImageArea(maxContent);
+        double scale = width > 0 && height > 0
+            ? Math.Min(1, Math.Min(area.Width / width, area.Height / height))
+            : 1;
+        return new(status, width * scale + DockedRailSpace, height * scale + ToolbarHeight);
+    }
+}

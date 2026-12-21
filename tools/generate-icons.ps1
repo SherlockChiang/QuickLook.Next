@@ -254,4 +254,4 @@ foreach ($size in @(16, 20, 24, 30, 32, 36, 40, 44, 48, 60, 64, 72, 80, 96, 256)
     Save-Png $size "Light" (Join-Path $outputDir "Square44x44Logo.targetsize-$($size)_altform-lightunplated.png")
 }
 
-Write-Host "Generated QuickLook Next icons in $outputDir"
+Write-Host "Generated Lumpeek icons in $outputDir"

@@ -6,6 +6,17 @@ internal static class UiStrings
 {
     private static readonly Lazy<Microsoft.Windows.ApplicationModel.Resources.ResourceLoader?> Loader = new(CreateLoader);
 
+    public static (string Title, string Message) PreviewFailureText(PreviewFailure failure)
+        => failure.Kind switch
+        {
+            PreviewFailureKind.TimedOut => (PreviewTimedOutTitle, PreviewTimedOutMessage),
+            PreviewFailureKind.Service => (PreviewServiceUnavailableTitle, PreviewServiceUnavailableMessage),
+            PreviewFailureKind.Surface => (PreviewDisplayFailedTitle, PreviewDisplayFailedMessage),
+            PreviewFailureKind.CodecRequired => (ImageCodecRequiredTitle, Format(ImageCodecRequiredMessageFormat, failure.FormatDisplayName)),
+            PreviewFailureKind.DecodeFailed => (ImageDecodeFailedTitle, ImageDecodeFailedMessage),
+            _ => (PreviewContentFailedTitle, PreviewContentFailedMessage),
+        };
+
     public static string AppName => Get(nameof(AppName));
     public static string Ready => Get(nameof(Ready));
     public static string ReadyKind => Get(nameof(ReadyKind));

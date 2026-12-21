@@ -43,7 +43,7 @@ $windowsSdks = @(Get-ChildItem -LiteralPath $sdkLibRoot -Directory -ErrorAction 
 Add-Check 'Windows SDK libraries' ($windowsSdks.Count -gt 0) (($windowsSdks | ForEach-Object Name) -join ', ')
 $checks | Format-Table -AutoSize -Wrap
 if ($sdkFound -and $dotnet -eq $localDotnet) {
-    Write-Host 'Select the local SDK using the process-scoped environment setup in docs/verification-baseline.md (Pinned Local Toolchain).'
+    Write-Host 'The release and NuGet audit scripts select the local SDK automatically. For direct dotnet commands, run tools/use-pinned-dotnet.ps1 -RepositoryRoot . from the repository root.'
 }
 if (@($checks | Where-Object { -not $_.Passed }).Count -gt 0) { exit 1 }
 Write-Host 'Development prerequisites are available. No downloads, installs, or settings changes were performed.'

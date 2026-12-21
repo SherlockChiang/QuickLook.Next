@@ -68,7 +68,8 @@ Require-Pattern $timing 'CurrentPhase\s*\{\s*get;\s*private set;\s*\}[\s\S]{0,26
 
 Require-Pattern $xaml 'x:Name="ErrorActionsPanel"[\s\S]{0,3000}?x:Name="ErrorCopyDiagnosticsButton"[\s\S]{0,500}?Click="OnCopyErrorDiagnosticsClick"' `
     "The error panel must expose a stable Copy Diagnostics action."
-Require-Pattern $mainWindow 'CreatePreviewFailureDiagnostics\([\s\S]{0,1500}?PreviewFailureDiagnostics\.Create\([\s\S]{0,600}?timing\?\.CurrentPhase[\s\S]{0,300}?timing\?\.CorrelationId[\s\S]{0,300}?ApplicationVersion\.Current[\s\S]{0,300}?probe\?\.Extension[\s\S]{0,200}?probe\?\.Kind[\s\S]{0,200}?probe\?\.Size' `
+$errorController = Read-RequiredFile "src/QuickLook.Next.App/PreviewErrorController.cs"
+Require-Pattern $errorController 'CreatePreviewFailureDiagnostics\([\s\S]{0,1500}?PreviewFailureDiagnostics\.Create\([\s\S]{0,600}?timing\?\.CurrentPhase[\s\S]{0,300}?timing\?\.CorrelationId[\s\S]{0,300}?ApplicationVersion\.Current[\s\S]{0,300}?probe\?\.Extension[\s\S]{0,200}?probe\?\.Kind[\s\S]{0,200}?probe\?\.Size' `
     "The App must build diagnostics from lifecycle state and Rust FileProbe metadata."
 
 $copyHandler = [regex]::Match(
@@ -78,9 +79,12 @@ if ([string]::IsNullOrWhiteSpace($copyHandler)) {
     Add-Failure "The Copy Diagnostics click handler is missing."
 }
 else {
-    Require-Pattern $copyHandler 'IsCurrentError\(context\)[\s\S]{0,600}?PreviewFailureDiagnostics\.Serialize\(context\.Diagnostics\)[\s\S]{0,240}?Clipboard\.SetContent' `
+    $serialize = [regex]::Match($errorController, 'public string\? SerializeCurrentDiagnostics\(\)[\s\S]*?;').Value
+    Require-Pattern $serialize 'Session\.IsCurrentError\(context\)\s*\? PreviewFailureDiagnostics\.Serialize\(context\.Diagnostics\)\s*: null;' `
+        "Only current diagnostics may be serialized."
+    Require-Pattern $copyHandler '_errors\.SerializeCurrentDiagnostics\(\) is not \{ \} diagnostics[\s\S]{0,160}package\.SetText\(diagnostics\)[\s\S]{0,100}Clipboard\.SetContent' `
         "Copy Diagnostics must revalidate and serialize only the bound current-error snapshot."
-    if ($copyHandler -match '(?i)\.Path\b|CurrentPath|ActivePath|ErrorActionPath|FileName|ErrorText\.Text|PreviewTitleText\.Text') {
+    if (($copyHandler + $serialize) -match '(?i)\.Path\b|CurrentPath|ActivePath|ErrorActionPath|FileName|ErrorText\.Text|PreviewTitleText\.Text') {
         Add-Failure "Copy Diagnostics must not read a path, file name, localized error message, or title."
     }
 }

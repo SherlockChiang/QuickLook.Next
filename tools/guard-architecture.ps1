@@ -241,7 +241,7 @@ $apiRules = @(
         Name = "File.OpenRead"
         Pattern = '(?<![A-Za-z0-9_])(?:System\.IO\.)?File\.OpenRead'
         Allowed = @(
-            "src/QuickLook.Next.App/MainWindow.xaml.cs",
+            "src/QuickLook.Next.App/PreviewInputPreparer.cs",
             "src/QuickLook.Next.RasterHost/NativeImageDecoder.cs",
             "src/QuickLook.Next.RasterHost/SystemImageDecoder.cs",
             "plugins/QuickLook.Next.Plugin.Text/TextProvider.cs",
@@ -2550,84 +2550,119 @@ if (Test-Path $parserHostProgram) {
 $mainWindowPath = Join-Path $Root "src/QuickLook.Next.App/MainWindow.xaml.cs"
 if (Test-Path $mainWindowPath) {
     $mainWindowText = Get-Content -LiteralPath $mainWindowPath -Raw
+    $inputText = Get-Content -LiteralPath (Join-Path $Root "src/QuickLook.Next.App/PreviewInputPreparer.cs") -Raw
+    $hostOpenerText = Get-Content -LiteralPath (Join-Path $Root "src/QuickLook.Next.App/PreviewHostOpener.cs") -Raw
+    $coordinatorText = Get-Content -LiteralPath (Join-Path $Root "src/QuickLook.Next.App/PreviewCoordinator.cs") -Raw
+    $navigationText = Get-Content -LiteralPath (Join-Path $Root "src/QuickLook.Next.App/PreviewNavigationWorkflow.cs") -Raw
+    $hostServicesText = Get-Content -LiteralPath (Join-Path $Root "src/QuickLook.Next.App/PreviewHostServices.cs") -Raw
+    $contentLoaderText = Get-Content -LiteralPath (Join-Path $Root "src/QuickLook.Next.App/PreviewContentLoader.cs") -Raw
+    $openingText = $mainWindowText + $inputText + $hostOpenerText + $coordinatorText + $navigationText + $hostServicesText + $contentLoaderText
     $preparePreviewProbe = [regex]::Match(
-        $mainWindowText,
-        'private\s+\(\s*FileProbe\s+Probe,[\s\S]*?\)\s+PreparePreviewProbe\([\s\S]*?(?=\r?\n\s*private static FileProbe BuildProbe\()').Value
+        $inputText,
+        'public\s+PreparedPreviewInput\s+Prepare\([\s\S]*?(?=\r?\n\s*private static FileProbe BuildProbe\()').Value
     if ([string]::IsNullOrWhiteSpace($preparePreviewProbe) -or
         $preparePreviewProbe -notmatch 'if\s*\(metadataOnly\)[\s\S]*FallbackFileProbe\.CreateMetadataOnlyProbe\(path\)[\s\S]*"cloud-metadata"' -or
-        $preparePreviewProbe -notmatch 'if\s*\(Directory\.Exists\(path\)\)[\s\S]*_native\.ProbeFile\(path\)[\s\S]*"path-directory"' -or
-        $preparePreviewProbe -notmatch 'if\s*\(!_native\.SupportsHandleProbe\)[\s\S]*_native\.ProbeFile\(path\)[\s\S]*"path-compatibility"' -or
+        $preparePreviewProbe -notmatch 'if\s*\(Directory\.Exists\(path\)\)[\s\S]*native\.ProbeFile\(path\)[\s\S]*"path-directory"' -or
+        $preparePreviewProbe -notmatch 'if\s*\(!native\.SupportsHandleProbe\)[\s\S]*native\.ProbeFile\(path\)[\s\S]*"path-compatibility"' -or
         $preparePreviewProbe -notmatch 'WindowsHandleTransfer\.OpenPinnedReadOnlyFile\(path\)' -or
-        $preparePreviewProbe -notmatch 'reason=pin-failed[\s\S]*_native\.ProbeFile\(path\)[\s\S]*"path-compatibility"' -or
-        $preparePreviewProbe -notmatch '_native\.ProbeFileHandle\(\s*pinned\.Handle,\s*pinned\.Length,\s*path\)' -or
+        $preparePreviewProbe -notmatch 'reason=pin-failed[\s\S]*native\.ProbeFile\(path\)[\s\S]*"path-compatibility"' -or
+        $preparePreviewProbe -notmatch 'native\.ProbeFileHandle\(\s*pinned\.Handle,\s*pinned\.Length,\s*path\)' -or
         $preparePreviewProbe -notmatch 'probe\.Size\s*!=\s*pinned\.Length' -or
-        $preparePreviewProbe -notmatch 'return\s*\(probe,\s*pinned\.Handle,\s*pinned\.Length,\s*"pinned-handle"\)' -or
+        $preparePreviewProbe -notmatch 'return\s+new PreparedPreviewInput\(path,\s*probe,\s*pinned\.Handle,\s*pinned\.Length,\s*"pinned-handle"\)' -or
         $preparePreviewProbe -notmatch 'catch\s*\{\s*pinned\.Handle\.Dispose\(\);\s*throw;') {
         Add-Failure "Ordinary local files must pin once, use HANDLE probing as authority, and reserve path probing for explicit cloud, directory, capability, or pin-failure fallbacks"
     }
-    if (([regex]::Matches($mainWindowText, '_native\.ProbeFileHandle\(')).Count -ne 1 -or
-        ([regex]::Matches($mainWindowText, 'WindowsHandleTransfer\.OpenPinnedReadOnlyFile\(path\)')).Count -ne 1 -or
-        $mainWindowText -notmatch 'preparedProbe\s*=\s*await Task\.Run\([\s\S]{0,180}PreparePreviewProbe\(path,\s*mayRequireHydration\)[\s\S]{0,220}pinnedPreviewHandle\s*=\s*preparedProbe\.Handle' -or
-        $mainWindowText -notmatch 'finally\s*\{\s*pdfTextSourceHandle\?\.Dispose\(\);\s*pinnedPreviewHandle\?\.Dispose\(\);') {
+    if (([regex]::Matches($openingText, '\.ProbeFileHandle\(')).Count -ne 1 -or
+        ([regex]::Matches($openingText, 'WindowsHandleTransfer\.OpenPinnedReadOnlyFile\(path\)')).Count -ne 1 -or
+        $mainWindowText -notmatch 'new PreviewNavigationWorkflow\(\s*_previewCoordinator, this,' -or
+        $mainWindowText -notmatch '_native\.Start\(_navigation\.Post\)' -or
+        $navigationText -notmatch 'coordinator\.OpenAsync\(target, path, source, receivedAt: receivedAt\)' -or
+        $navigationText -notmatch 'coordinator\.OpenAsync\(target, path, PreviewNavigationSource\.WindowNavigation, archiveEntry\)' -or
+        $coordinatorText -notmatch 'using var input = await Task\.Run\(\(\) => inputs\.Prepare\(path, mayRequireHydration\), session\.Token\);\s*if \(!Session\.IsCurrent\(session\)\) return;' -or
+        $inputText -notmatch 'TakeSource\(\)\s*=> Interlocked\.Exchange\(ref _handle, null\)' -or
+        $inputText -notmatch 'void Dispose\(\)\s*\{\s*_pdfText\?\.Dispose\(\);\s*_pdfText = null;\s*Interlocked\.Exchange\(ref _handle, null\)\?\.Dispose\(\);') {
         Add-Failure "App preview routing must consume one authoritative early HANDLE probe and release any source not transferred to a host"
     }
-    if ($mainWindowText -notmatch 'parserSource\s*=\s*pinnedPreviewHandle;\s*pinnedPreviewHandle\s*=\s*null;[\s\S]{0,180}BeginPinnedParserOpen\(\s*path,\s*probe,\s*parserSource,\s*pinnedPreviewLength\)' -or
-        $mainWindowText -notmatch 'rasterSource\s*=\s*pinnedPreviewHandle;\s*pinnedPreviewHandle\s*=\s*null;[\s\S]{0,1200}BeginPinnedRasterOpen\(\s*path,\s*probe,\s*rasterSource,\s*pinnedPreviewLength,') {
+    if ($coordinatorText -notmatch 'target\.BeginHost\(input, decision\)' -or
+        $mainWindowText -notmatch 'IPreviewOpenTarget\.BeginHost\([^)]*\)\s*=> _hosts\.BeginHost\(input, decision, _hdrDisplayCapability\.Capability, _imageRefresh\);' -or
+        $hostServicesText -notmatch 'PreviewHostOpener\.BeginParser\(_parser!, input, timeout\)' -or
+        $hostServicesText -notmatch 'PreviewHostOpener\.BeginRaster\(\s*Raster, input, timeout, target\.Width, target\.Height, decision\.PrepareAnimation\)' -or
+        $hostOpenerText -notmatch 'BeginPinnedParserOpen\(parser, input\.Path, input\.Probe, input\.TakeSource\(\), input\.Length\)' -or
+        $hostOpenerText -notmatch 'BeginPinnedRasterOpen\(\s*raster, input\.Path, input\.Probe, input\.TakeSource\(\), input\.Length,') {
         Add-Failure "ParserHost and RasterHost must receive the same pinned identity used by the authoritative HANDLE probe"
     }
-    if ($mainWindowText -notmatch 'else if\s*\(pinnedPreviewHandle\s+is\s+not\s+null\)[\s\S]{0,500}BeginPinnedParserOpen' -or
-        $mainWindowText -notmatch 'else\s*\{\s*\(parserRequestId,\s*parserCompletion\)\s*=\s*_parserSupervisor!\.BeginOpen\(path,\s*probe\);' -or
-        $mainWindowText -notmatch 'else if\s*\(pinnedPreviewHandle\s+is\s+null\)\s*\{\s*\(requestId,\s*completion\)\s*=\s*_supervisor!\.BeginOpen\(') {
+    if ($hostOpenerText -notmatch 'input\.IsPinned\s*\? BeginPinnedParserOpen\([^\r\n]*\)\s*: parser\.BeginOpen\(input\.Path, input\.Probe,' -or
+        $hostOpenerText -notmatch 'if \(input\.IsPinned\)\s*\{[^}]*BeginPinnedRasterOpen[^}]*return new\([^}]*\}\s*var \(id, completion\) = raster\.BeginOpen\(\s*input\.Path, input\.Probe,') {
         Add-Failure "Local path-based host opens must remain an explicit compatibility fallback only when no pinned source exists"
     }
-    if ($mainWindowText -notmatch 'PreviewRoute\s+route\s*=\s*PreviewRoutePlanner\.Plan\(\s*probe\.Kind' -or
-        $mainWindowText -notmatch 'AnimatedImagePreviewPresenter\.CreateRenderPlan\(probe\)' -or
-        $mainWindowText -notmatch 'route\s*=\s*PreviewRoutePlanner\.Plan\(probe\.Kind') {
+    $routePlannerText = Get-Content -LiteralPath (Join-Path $Root "src/QuickLook.Next.Core/PreviewRoutePlanner.cs") -Raw
+    if ($coordinatorText -notmatch 'FileProbe probe = input\.Probe;[\s\S]{0,500}decision = PreviewRoutePlanner\.PlanForProbe\(probe, mayRequireHydration, target\.ReducedMotion\);\s*await DispatchAsync\(target, session, input, decision, timing\)' -or
+        $coordinatorText -notmatch 'PreviewRoute route = decision\.Route;[\s\S]*if \(decision\.PrepareAnimation\)' -or
+        $routePlannerText -notmatch 'PlanForProbe\(FileProbe probe,[\s\S]{0,500}probe\.IsAnimated is not false[\s\S]{0,250}Plan\(probe\.Kind, mayRequireHydration, forceRaster: staticOnly \|\| prepareAnimation\)' -or
+        $routePlannerText -match 'File\.OpenRead\(|TryReadAnimated(Size|PngSize|WebPSize)') {
         Add-Failure "Local animation routing must be finalized from the authoritative early HANDLE probe"
     }
     $pinnedParserOpen = [regex]::Match(
-        $mainWindowText,
-        'private\s+\(string RequestId,\s*Task<ControlMessage> Completion\)\s+BeginPinnedParserOpen\([\s\S]*?(?=\r?\n\s*private static bool IsSqliteMainDatabase\()').Value
+        $hostOpenerText,
+        'private static\s+\(string RequestId,\s*Task<ControlMessage> Completion\)\s+BeginPinnedParserOpen\([\s\S]*?(?=\r?\n\s*private static bool IsSqliteMainDatabase\()').Value
     if ($pinnedParserOpen -notmatch 'SafeFileHandle\s+pinnedHandle,\s*long\s+pinnedLength' -or
-        $pinnedParserOpen -match '_native\.ProbeFile(?:Handle)?\(|OpenPinnedReadOnlyFile\(path\)' -or
+        $pinnedParserOpen -match '\.ProbeFile(?:Handle)?\(|OpenPinnedReadOnlyFile\(path\)' -or
         $pinnedParserOpen -notmatch 'if\s*\(IsSqliteMainDatabase\(path,\s*verifiedProbe\)\)\s*\{\s*wal\s*=\s*WindowsHandleTransfer\.TryOpenPinnedReadOnlyFile\(\s*path\s*\+\s*"-wal"\s*\);\s*shm\s*=\s*WindowsHandleTransfer\.TryOpenPinnedReadOnlyFile\(\s*path\s*\+\s*"-shm"\s*\);\s*\}' -or
-        $pinnedParserOpen -notmatch 'return _parserSupervisor!\.BeginOpenSqliteHandles\(' -or
+        $pinnedParserOpen -notmatch 'return parser\.BeginOpenSqliteHandles\(' -or
         $pinnedParserOpen -notmatch 'finally[\s\S]*pinnedHandle\.Dispose\(\)') {
         Add-Failure "Only the App may derive pinned -wal/-shm companions and send the dedicated SQLite snapshot"
     }
     $pinnedRasterOpen = [regex]::Match(
-        $mainWindowText,
-        'private\s+\(string RequestId,\s*Task<ControlMessage> Completion\)\s+BeginPinnedRasterOpen\([\s\S]*?(?=\r?\n\s*private string ResolveAppIconPath\()').Value
+        $hostOpenerText,
+        'private static\s+\(string RequestId,\s*Task<ControlMessage> Completion\)\s+BeginPinnedRasterOpen\([\s\S]*?\z').Value
     if ($pinnedRasterOpen -notmatch 'SafeFileHandle\s+pinnedHandle,\s*long\s+pinnedLength' -or
-        $pinnedRasterOpen -match '_native\.ProbeFile(?:Handle)?\(|OpenPinnedReadOnlyFile\(path\)' -or
-        $pinnedRasterOpen -notmatch 'return _supervisor!\.BeginPinnedOpen\(\s*path,\s*verifiedProbe,\s*pinnedHandle,' -or
+        $pinnedRasterOpen -match '\.ProbeFile(?:Handle)?\(|OpenPinnedReadOnlyFile\(path\)' -or
+        $pinnedRasterOpen -notmatch 'return raster\.BeginPinnedOpen\(\s*path,\s*verifiedProbe,\s*pinnedHandle,' -or
         $pinnedRasterOpen -notmatch 'finally[\s\S]*pinnedHandle\.Dispose\(\)') {
         Add-Failure "RasterHost must consume the already-probed pinned source without reopening or reprobeing its path"
     }
-    if ($mainWindowText -notmatch 'bool\s+isParentBoundArchiveListing\s*=\s*listing\s+is\s+not\s+null\s*&&\s*string\.IsNullOrWhiteSpace\(listing\.RootPath\)[\s\S]*string\.Equals\(_currentProbe\?\.Kind,\s*"archive",\s*StringComparison\.OrdinalIgnoreCase\)[\s\S]*string\.Equals\(_currentProbe\?\.Kind,\s*"ebook",\s*StringComparison\.OrdinalIgnoreCase\)' -or
-        $mainWindowText -notmatch 'string\?\s+archiveParentRequestId\s*=\s*isParentBoundArchiveListing\s*\?\s*currentParserPreviewRequestId\s*:\s*null' -or
-        $mainWindowText -notmatch 'ExtractArchiveEntryAsync\(\s*listing\.RootPath,\s*row\.Path,\s*archiveParentRequestId,') {
+    $childWorkflowPath = Join-Path $Root "src/QuickLook.Next.App/PreviewChildResourceWorkflow.cs"
+    $childLoaderPath = Join-Path $Root "src/QuickLook.Next.App/PreviewChildResourceLoader.cs"
+    $childWorkflowText = if (Test-Path $childWorkflowPath) { Get-Content -LiteralPath $childWorkflowPath -Raw } else { "" }
+    $childLoaderText = if (Test-Path $childLoaderPath) { Get-Content -LiteralPath $childLoaderPath -Raw } else { "" }
+    if ($childWorkflowText -notmatch 'bool\s+isParentBoundArchiveListing\s*=\s*listing\s+is\s+not\s+null\s*&&\s*string\.IsNullOrWhiteSpace\(listing\.RootPath\)\s*&&\s*\(string\.Equals\(probeKind,\s*"archive",\s*StringComparison\.OrdinalIgnoreCase\)\s*\|\|\s*string\.Equals\(probeKind,\s*"ebook",\s*StringComparison\.OrdinalIgnoreCase\)\)' -or
+        $childWorkflowText -notmatch 'string\?\s+archiveParentRequestId\s*=\s*ResolveArchiveParentRequestId\(' -or
+        $childLoaderText -notmatch 'PreviewListingItemAsync\([\s\S]{0,600}PreviewChildResourceWorkflow\.OpenListingItemAsync\([\s\S]{0,400}ExtractArchiveEntryAsync\(') {
         Add-Failure "Direct HANDLE archive listing clicks must send the current parent request ID while anchored compatibility listings remain path-based"
     }
     $listingPreviewMethod = [regex]::Match(
-        $mainWindowText,
-        'private\s+async\s+Task\s+PreviewListingItemAsync\([\s\S]*?(?=\r?\n\s*private\s+async\s+Task<ImageSource\?>)').Value
-    if ($listingPreviewMethod -notmatch 'int\s+generation\s*=\s*_previewSession\.Generation' -or
-        $listingPreviewMethod -notmatch 'CancellationToken\s+token\s*=\s*CurrentPreviewToken' -or
-        ([regex]::Matches($listingPreviewMethod, 'IsPreviewGenerationCurrent\(generation,\s*token\)')).Count -lt 3 -or
-        $listingPreviewMethod -notmatch 'ReleaseArchiveEntryAsync\(archiveHandoff\)') {
+        $childWorkflowText,
+        'public\s+static\s+async\s+Task\s+OpenListingItemAsync<THandoff>\([\s\S]*\z').Value
+    if ($mainWindowText -notmatch 'new\s+ListingPreviewPresenter\([\s\S]{0,600}childResources\.PreviewListingItemAsync' -or
+        $listingPreviewMethod -notmatch 'int\s+generation\s*=\s*session\.Generation' -or
+        $listingPreviewMethod -notmatch 'CancellationToken\s+token\s*=\s*session\.Token' -or
+        ([regex]::Matches($listingPreviewMethod, 'session\.IsCurrent\(generation,\s*token\)')).Count -lt 3 -or
+        $listingPreviewMethod -notmatch 'await\s+releaseArchiveEntry\(handoff\)' -or
+        $childLoaderText -notmatch 'ReleaseArchiveEntryAsync\(handoff\)') {
         Add-Failure "Archive listing clicks must retain their generation/token and release stale handoffs"
     }
-    if ($mainWindowText -notmatch 'new\s+OfficePreviewPresenter\([\s\S]{0,500}LoadOfficeLayoutImageAsync\)' -or
-        $mainWindowText -notmatch 'LoadOfficeLayoutImageAsync\([\s\S]*_previewSession\.IsCurrentRequest\(parentPreviewRequestId\)[\s\S]*ExtractOfficeImageAsync\(') {
+    if ($mainWindowText -notmatch 'new\s+OfficePreviewPresenter\([\s\S]{0,500}childResources\.LoadOfficeLayoutImageAsync\)' -or
+        $childWorkflowText -notmatch 'LoadOfficeImageAsync<TResult>\([\s\S]*session\.IsCurrentRequest\(parentPreviewRequestId\)' -or
+        $childLoaderText -notmatch 'LoadOfficeLayoutImageAsync\([\s\S]*PreviewChildResourceWorkflow\.LoadOfficeImageAsync\([\s\S]*ExtractOfficeImageAsync\(') {
         Add-Failure "MainWindow must bind lazy Office layout images to the current retained ParserHost preview"
     }
-    if ($mainWindowText -notmatch 'LoadImageMetadataAsync\([\s\S]*_supervisor!\.GetImageMetadataAsync\(\s*previewRequestId,[\s\S]*IsPreviewGenerationCurrent\(generation,\s*token\)[\s\S]*_previewSession\.IsCurrentPath\(path\)' -or
-        $mainWindowText -match 'GetImagePropertiesAsync\(' -or
-        $mainWindowText -match 'RetrieveImagePropertiesAsync\(' -or
-        $mainWindowText -match 'ShouldSupplementNativeImageMetadata\(' -or
-        $mainWindowText -match 'TryPreviewImageMetadata\(' -or
-        $mainWindowText -match 'System\.(?:Image|Photo|GPS)\.') {
+    $sidecarSchedulerPath = Join-Path $Root "src/QuickLook.Next.App/ImageSidecarScheduler.cs"
+    $sidecarSchedulerText = if (Test-Path $sidecarSchedulerPath) { Get-Content -LiteralPath $sidecarSchedulerPath -Raw } else { "" }
+    $imageRendererText = Get-Content -LiteralPath (Join-Path $Root "src/QuickLook.Next.App/PreviewImageRenderer.cs") -Raw
+    $contentViewText = Get-Content -LiteralPath (Join-Path $Root "src/QuickLook.Next.App/PreviewContentView.cs") -Raw
+    $chromeText = Get-Content -LiteralPath (Join-Path $Root "src/QuickLook.Next.App/PreviewChromePresenter.cs") -Raw
+    $metadataSources = $mainWindowText + $imageRendererText + $contentViewText + $chromeText
+    if ($mainWindowText -notmatch 'var sidecars = new ImageSidecarScheduler\([\s\S]{0,180}_hosts\.Raster, _imageSidecarController, _exifPresenter\);' -or
+        $mainWindowText -notmatch 'new PreviewImageRenderer\([\s\S]{0,220}_imageRefresh, sidecars,' -or
+        $contentViewText -notmatch 'layout\.ResizeForPreview\(bounds, result\);\s*if \(raster\)\s*images\.ScheduleAfterResize\(ready\)' -or
+        $imageRendererText -notmatch 'ScheduleAfterResize\([\s\S]{0,600}sidecars\.Schedule\(ready\)' -or
+        $imageRendererText -notmatch 'dispatcher\.TryEnqueue\([\s\S]{0,100}!session\.IsCurrent\(generation, token\) \|\| !session\.IsCurrentRequest\(ready\.RequestId\)\)\s*return;\s*raster\.UpdateLayout\(\)' -or
+        $sidecarSchedulerText -notmatch 'LoadImageMetadataAsync\([\s\S]*GetImageMetadataAsync\(\s*previewRequestId,[\s\S]*session\.IsCurrent\(generation,\s*token\)[\s\S]*session\.IsCurrentPath\(path\)' -or
+        $metadataSources -match 'GetImagePropertiesAsync\(' -or
+        $metadataSources -match 'RetrieveImagePropertiesAsync\(' -or
+        $metadataSources -match 'ShouldSupplementNativeImageMetadata\(' -or
+        $metadataSources -match 'TryPreviewImageMetadata\(' -or
+        $metadataSources -match 'System\.(?:Image|Photo|GPS)\.') {
         Add-Failure "App image metadata must come from the retained RasterHost child request, never a path-based Windows Property Handler"
     }
 }
@@ -2665,7 +2700,6 @@ if (Test-Path $animatedPresenterPath) {
     $animatedPresenterText = Get-Content -LiteralPath $animatedPresenterPath -Raw
     if ($animatedPresenterText -match 'File\.OpenRead\(' -or
         $animatedPresenterText -match 'TryReadAnimated(Size|PngSize|WebPSize)' -or
-        $animatedPresenterText -notmatch 'CreateRenderPlan\(FileProbe\s+probe\)[\s\S]{0,500}probe\.IsAnimated' -or
         $animatedPresenterText -notmatch 'frames\.TryWriteFrame\(index,\s*stream\)' -or
         $animatedPresenterText -match 'DispatcherTimer' -or
         $animatedPresenterText -notmatch '_nativePlaybackOffsetMilliseconds\s*=\s*Math\.Max\(0,\s*initialElapsedMilliseconds\)[\s\S]*Stopwatch\.StartNew\(\)[\s\S]*GetFrameIndex\(GetPlaybackElapsedMilliseconds\(\)\)' -or
@@ -2767,7 +2801,8 @@ if (Test-Path $rasterHostRoot) {
         $rasterHostText -notmatch 'SupportsGeneralHandleAnimation' -or
         $rasterHostText -notmatch 'probe\.IsAnimated\s+is\s+false' -or
         $rasterHostText -notmatch 'TryAcquire\(\s*RetainedRasterOperations\.Animation' -or
-        $rasterHostText -notmatch 'RetainedRasterSource' -or
+        $rasterHostText -notmatch 'new\s+RasterPreviewSession\(\s*sourceHandle,\s*sourceLength,' -or
+        $rasterHostText -notmatch 'RetainedRasterSourceLease' -or
         $rasterHostText -notmatch 'TryAcquire\(\s*RetainedRasterOperations\.StaticImage') {
         Add-Failure "RasterHost local images must use retained leases with HANDLE-backed system/native decoders"
     }
@@ -2923,15 +2958,36 @@ if (-not (Test-Path -LiteralPath $shellProtocolPath)) {
 }
 $mainWindowShellPath = Join-Path $Root "src/QuickLook.Next.App/MainWindow.xaml.cs"
 if (Test-Path $mainWindowShellPath) {
+    $previewSessionState = Get-Content -LiteralPath (Join-Path $Root "src/QuickLook.Next.App/PreviewSession.cs") -Raw
+    if ($previewSessionState -notmatch 'IsCurrentContent\(PreviewSessionSnapshot snapshot\)\s*=> IsCurrentContent\(snapshot\.Path, snapshot\.Generation, snapshot\.Token\)' -or
+        $previewSessionState -notmatch 'IsCurrentContent\(string path, int generation, CancellationToken token\)\s*=> PendingPath is null && IsCurrent\(generation, token\) && IsCurrentPath\(path\)') {
+        Add-Failure "Deferred content updates must match the current committed generation and path."
+    }
+    $thumbnailWorkflow = Get-Content -LiteralPath (Join-Path $Root "src/QuickLook.Next.App/CloudThumbnailWorkflow.cs") -Raw
     $mainWindowShellText = Get-Content -LiteralPath $mainWindowShellPath -Raw
-    if ($mainWindowShellText -notmatch 'result\s+is\s+PreviewError[\s\S]*mayRequireHydration[\s\S]*probe\.Kind\.Equals\("image"[\s\S]*ShellBrokerSupervisor[\s\S]*GetThumbnailAsync') {
+    if ($coordinatorText -notmatch 'result is PreviewError error\)\s*\{\s*if \(!parser && MayRequireHydration && !input\.IsPinned\s*&& probe\.Kind\.Equals\("image"[\s\S]{0,140}target\.TryCloudThumbnailAsync\(session, request\.RequestId\)' -or
+        $mainWindowShellText -notmatch 'IPreviewOpenTarget\.TryCloudThumbnailAsync[\s\S]{0,120}=> _cloudThumbnail\.TryShowAsync\(session, requestId\)' -or
+        $mainWindowShellText -notmatch 'new CloudThumbnailWorkflow\(\s*_previewSession, _hosts\.GetCloudThumbnailAsync, AttachCloudThumbnail, RevealCloudThumbnail\)' -or
+        $thumbnailWorkflow -notmatch 'bool IsCurrent\(\) => state\.IsCurrentContent\(session\) && state\.IsCurrentRequest\(requestId\)' -or
+        $thumbnailWorkflow -notmatch 'await fetch\(session, requestId\);\s*if \(!IsCurrent\(\) \|\| image is null\) return false;[\s\S]{0,220}if \(!attach\(ready, image\)\)' -or
+        $thumbnailWorkflow -notmatch 'await \(buildWaveform \?\? BuildWaveformAsync\)\(image, session\.Token\);\s*if \(!IsCurrent\(\)\) return false;\s*reveal\(ready, waveform\)' -or
+        $hostServicesText -notmatch 'GetCloudThumbnailAsync\([\s\S]{0,200}new ShellBrokerSupervisor[\s\S]{0,200}EnsureStartedAsync\(session\.Token\);\s*if \(!coordinator\.Session\.IsCurrent\(session\) \|\| !coordinator\.Session\.IsCurrentRequest\(requestId\)\)\s*return null;\s*return await _shellBroker\.GetThumbnailAsync\(session\.Path, 512, session\.Token\)') {
         Add-Failure "ShellBroker fallback must be limited to explicit cloud/legacy path image failures"
     }
-    if ($mainWindowShellText -notmatch 'CloudFileAvailability\.RequiresHydration[\s\S]*ConfirmCloudHydrationAsync' -or
-        $mainWindowShellText -notmatch '_modalDialogGate\.WaitAsync\(cancellationToken\)' -or
-        $mainWindowShellText -notmatch 'ContentDialog[\s\S]*CloudDownloadConsentTitle[\s\S]*DownloadForPreview' -or
-        $mainWindowShellText -notmatch 'cancellationToken\.Register\([\s\S]*dialog\.Hide' -or
-        $mainWindowShellText -notmatch 'OnDeletePreviewFileClick[\s\S]*_modalDialogGate\.WaitAsync\(\)[\s\S]*dialog\.ShowAsync\(\)[\s\S]*_modalDialogGate\.Release\(\)') {
+    $cloudControllerText = Get-Content -LiteralPath (Join-Path $Root "src/QuickLook.Next.App/CloudPreviewController.cs") -Raw
+    $dialogsText = Get-Content -LiteralPath (Join-Path $Root "src/QuickLook.Next.App/PreviewDialogs.cs") -Raw
+    $fileActionsText = Get-Content -LiteralPath (Join-Path $Root "src/QuickLook.Next.App/PreviewFileActions.cs") -Raw
+    $fileWorkflowText = Get-Content -LiteralPath (Join-Path $Root "src/QuickLook.Next.App/PreviewFileActionWorkflow.cs") -Raw
+    if ($mainWindowShellText -notmatch 'new CloudPreviewController\(\s*_previewSession, _dialogs\.ConfirmCloudHydrationAsync,' -or
+        $mainWindowShellText -notmatch 'new PreviewFileActions\(\s*_previewSession, _dialogs,' -or
+        $mainWindowShellText -notmatch '_cloudPreview\.EnsureAvailableAsync\(session, availability\)' -or
+        $cloudControllerText -notmatch 'availability != CloudFileAvailability\.Local\)\s*\{\s*if \(!await confirmHydration\(path, previewToken\)' -or
+        $dialogsText -notmatch 'ConfirmCloudHydrationAsync\([^\r\n]*\s*=> ConfirmAsync\(\s*UiStrings\.CloudDownloadConsentTitle[\s\S]{0,300}UiStrings\.DownloadForPreview, token\)' -or
+        $dialogsText -notmatch 'ConfirmDeleteAsync\([^\r\n]*\s*=> ConfirmAsync\(\s*UiStrings\.DeleteFileTitle[\s\S]{0,200}UiStrings\.MoveToRecycleBin, token\)' -or
+        $dialogsText -notmatch '_modalDialogGate\.WaitAsync\(cancellationToken\)[\s\S]*new ContentDialog[\s\S]*dialog\.ShowAsync\(\)[\s\S]*cancellationToken\.Register\([\s\S]*dialog\.Hide[\s\S]*finally[\s\S]*_modalDialogGate\.Release\(\)' -or
+        $mainWindowShellText -notmatch 'OnDeletePreviewFileClick[\s\S]{0,100}_files\.DeleteAsync\(\)' -or
+        $fileActionsText -notmatch 'PreviewFileActionWorkflow\.DeleteAsync\([\s\S]{0,200}dialogs\.ConfirmDeleteAsync[\s\S]{0,200}FileSystem\.DeleteFile\(path, UIOption\.OnlyErrorDialogs, RecycleOption\.SendToRecycleBin\)' -or
+        $fileWorkflowText -notmatch 'await confirmDelete\(snapshot\.Path, snapshot\.Token\)[\s\S]{0,100}!session\.IsCurrentContent\(snapshot\)[\s\S]{0,160}deleteFile\(snapshot\.Path\)') {
         Add-Failure "Cloud hydration must require one serialized, cancellable, localized consent dialog"
     }
 }
@@ -3052,19 +3108,38 @@ if ((Test-Path $englishResources) -and (Test-Path $chineseResources)) {
     }
 
     $mainWindowCode = Join-Path $Root "src\QuickLook.Next.App\MainWindow.xaml.cs"
-    if (Test-Path $mainWindowCode) {
+    $revealControllerCode = Join-Path $Root "src\QuickLook.Next.App\PreviewRevealController.cs"
+    $revealViewCode = Join-Path $Root "src\QuickLook.Next.App\PreviewRevealView.cs"
+    $revealPolicyCode = Join-Path $Root "src\QuickLook.Next.App\PreviewRevealPolicy.cs"
+    if ((Test-Path $mainWindowCode) -and (Test-Path $revealControllerCode) -and (Test-Path $revealViewCode) -and (Test-Path $revealPolicyCode)) {
         $mainWindowCodeText = Get-Content -LiteralPath $mainWindowCode -Raw
-        if ($mainWindowCodeText -notmatch 'void AnnouncePreviewLifecycle\(' -or
-            $mainWindowCodeText -notmatch 'RaiseNotificationEvent\(' -or
-            $mainWindowCodeText -notmatch '"preview\.lifecycle"' -or
-            $mainWindowCodeText -notmatch 'AutomationNotificationKind\.Other' -or
-            $mainWindowCodeText -notmatch 'AutomationNotificationKind\.ActionCompleted' -or
-            $mainWindowCodeText -notmatch 'AutomationNotificationKind\.ActionAborted' -or
-            $mainWindowCodeText -notmatch '_previewSession\.Generation != generation' -or
-            $mainWindowCodeText -notmatch 'isError \? ErrorText : PreviewContentHost' -or
-            $mainWindowCodeText -notmatch 'AutomationNotificationProcessing\.ImportantMostRecent') {
+        $revealControllerText = Get-Content -LiteralPath $revealControllerCode -Raw
+        $revealViewText = Get-Content -LiteralPath $revealViewCode -Raw
+        $revealPolicyText = Get-Content -LiteralPath $revealPolicyCode -Raw
+        if ($mainWindowCodeText -notmatch '_revealView\s*=\s*new\s+PreviewRevealView\(\s*_previewSession,' -or
+            $mainWindowCodeText -notmatch '_reveal\s*=\s*new\s+PreviewRevealController\([^;]*_revealView,' -or
+            $mainWindowCodeText -notmatch 'new PreviewSearchController\([^;]*_revealView\.AnnounceLifecycle' -or
+            $mainWindowCodeText -notmatch 'new PreviewSurfaceReceiver\([\s\S]{0,550}?TryShowErrorPreview,\s*_revealView\.AnnounceLifecycle\);' -or
+            $revealControllerText -notmatch 'if \(CanReuseWindow\)\s*\{[^{}]*view\.AnnounceLoading\(\);' -or
+            $revealControllerText -notmatch 'ShowWindow\(\s*activate: PreviewRevealPolicy\.ShouldActivateLoadingShell[^;]*;\s*view\.AnnounceLoading\(\);' -or
+            $revealControllerText -notmatch 'view\.ShowContent\(finalContent\);' -or
+            $revealViewText -notmatch 'AnnounceLoading\(\)\s*\{\s*AnnounceLifecycle\(\s*LoadingRing,' -or
+            $revealViewText -notmatch 'void AnnounceLifecycle\(' -or
+            $revealViewText -notmatch 'RaiseNotificationEvent\(' -or
+            $revealViewText -notmatch '"preview\.lifecycle"' -or
+            $revealViewText -notmatch 'AutomationNotificationKind\.Other' -or
+            $revealViewText -notmatch 'AutomationNotificationKind\.ActionCompleted' -or
+            $revealViewText -notmatch 'AutomationNotificationKind\.ActionAborted' -or
+            $revealViewText -notmatch 'session\.Generation != generation' -or
+            $revealViewText -notmatch 'PreviewRevealPolicy\.ResolveAnnouncement\(' -or
+            $revealViewText -notmatch 'AnnounceLifecycle\(\s*ErrorText,' -or
+            $revealViewText -notmatch 'AnnounceLifecycle\(\s*PreviewContentHost,' -or
+            $revealViewText -notmatch 'AutomationNotificationProcessing\.ImportantMostRecent' -or
+            $revealPolicyText -notmatch 'PreviewRevealAnnouncement ResolveAnnouncement\(') {
             Add-Failure "Preview loading, success, and failure must raise explicit accessibility notifications"
         }
+    } else {
+        Add-Failure "Missing preview lifecycle source for accessibility checks"
     }
 }
 

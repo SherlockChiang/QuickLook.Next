@@ -74,7 +74,12 @@ Require-Pattern $presenter 'public\s+void\s+Clear\(\)[\s\S]{0,600}?HideCoverage\
     "Closing or reopening Office content must clear its visible coverage state."
 Require-Pattern $presenter 'BuildImageDecodeTargets\([\s\S]{0,500}?layout\.Pages\.Take\(MaxPresentedPages\)' `
     "Lazy Office image discovery must remain aligned with the displayed page limit."
-Require-Pattern $mainWindow 'BuildDimensionsText\(PreviewReady ready\)[\s\S]{0,700}?Math\.Max\(layout\.Pages\.Length,\s*layout\.TotalPageCount\)' `
+$metadataFormatter = Read-RequiredFile "src/QuickLook.Next.App/PreviewMetadataFormatter.cs"
+$chrome = Read-RequiredFile "src/QuickLook.Next.App/PreviewChromePresenter.cs"
+Require-Pattern $mainWindow 'new PreviewChromePresenter\([\s\S]{0,200}new\(PreviewDimensionsText,' "The chrome presenter must receive the XAML dimensions field."
+Require-Pattern $chrome 'PreviewMetadataFormatter\.Build\(ready, coordinator\.Session\.CurrentPath, coordinator\.CurrentProbe\);[\s\S]{0,180}header\.Meta\.Text = metadata\.BuildSummary\([^;]+\);\s*rail\.SetEnabled\(showRasterTools\);\s*details\.Dimensions\.Text = metadata\.Dimensions' "The details rail must display dimensions from the current metadata."
+Require-Pattern $metadataFormatter 'string dimensions = BuildDimensionsText\(ready\);[\s\S]{0,1150}new PreviewMetadata\([\s\S]{0,180}dimensions, size, type, modified' "Preview metadata must include the formatted dimensions."
+Require-Pattern $metadataFormatter 'BuildDimensionsText\(PreviewReady ready\)[\s\S]{0,700}?Math\.Max\(layout\.Pages\.Length,\s*layout\.TotalPageCount\)' `
     "Preview details must report the source total rather than only retained Office pages."
 
 $resourceKeys = @(

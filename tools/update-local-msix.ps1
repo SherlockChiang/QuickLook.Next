@@ -152,6 +152,6 @@ if ($installedAfter.Count -ne 1 -or
 }
 
 Write-Host (
-    "Installed QuickLook Next MSIX $numericVersion for the current user.") `
+    "Installed Lumpeek MSIX $numericVersion for the current user.") `
     -ForegroundColor Green
 Write-Output $numericVersion

@@ -10,12 +10,10 @@ using QuickLook.Next.Core;
 
 namespace QuickLook.Next.App;
 
-internal sealed class AnimatedImagePreviewPresenter
+internal sealed class AnimatedImagePreviewPresenter : IImageInputTarget
 {
     private const double MinZoom = 0.1;
     private const double MaxZoom = 12.0;
-    private const double InfoRailWidth = 246;
-    private const double ToolbarHeight = 162;
     private const int WaveformUpdateIntervalMilliseconds = 100;
 
     private readonly Border _previewRoot;
@@ -26,6 +24,7 @@ internal sealed class AnimatedImagePreviewPresenter
     private double _sourceWidth;
     private double _sourceHeight;
     private double _zoom = 1.0;
+    private bool _isFitMode = true;
     private double _panX;
     private double _panY;
     private bool _isPanning;
@@ -73,8 +72,9 @@ internal sealed class AnimatedImagePreviewPresenter
     public bool CanTogglePlayback => _nativeFrames?.FrameCount > 1 && _nativeFrameClock is not null;
     public bool IsPlaybackPaused { get; private set; }
     public Action<ImageWaveform>? WaveformChanged { get; init; }
+    public Action<ImageZoomPreset>? ZoomPresetChanged { get; init; }
 
-    public AnimatedImagePreviewResult RenderNativeFrames(
+    public PreviewRenderResult RenderNativeFrames(
         string path,
         PreviewReady ready,
         NativeAnimationFrames frames,
@@ -106,9 +106,6 @@ internal sealed class AnimatedImagePreviewPresenter
             _lastWaveformUpdateMilliseconds = 0;
             _image.Width = frames.Width;
             _image.Height = frames.Height;
-            double imageMaxWidth = Math.Max(1, maxContent.Width - InfoRailWidth);
-            double imageMaxHeight = Math.Max(1, maxContent.Height - ToolbarHeight);
-            double scale = Math.Min(1.0, Math.Min(imageMaxWidth / frames.Width, imageMaxHeight / frames.Height));
             PresentNativeFrame(_nativeFrameIndex);
             ResetView();
             ScheduleLayoutUpdate();
@@ -118,9 +115,8 @@ internal sealed class AnimatedImagePreviewPresenter
                 SubscribeNativeRendering();
             }
 
-            double width = frames.Width * scale + InfoRailWidth;
-            double height = frames.Height * scale + ToolbarHeight;
-            return new AnimatedImagePreviewResult(UiStrings.BuildPreviewStatus(ready.Kind, ready.Title), width, height);
+            return PreviewWindowBounds.FitRaster(
+                UiStrings.BuildPreviewStatus(ready.Kind, ready.Title), frames.Width, frames.Height, maxContent);
         }
         catch
         {
@@ -354,17 +350,21 @@ internal sealed class AnimatedImagePreviewPresenter
 
     public void UpdateZoomLabel()
     {
-        if (Math.Abs(_zoom - 1.0) < 0.01)
+        if (_isFitMode && Math.Abs(_zoom - 1.0) < 0.01)
         {
             _zoomText.Text = UiStrings.FitZoom;
+            ZoomPresetChanged?.Invoke(ImageZoomPreset.Fit);
             return;
         }
 
-        _zoomText.Text = $"{ActualScale() * 100:0}%";
+        double scale = ActualScale();
+        _zoomText.Text = $"{scale * 100:0}%";
+        ZoomPresetChanged?.Invoke(RasterZoomPolicy.ResolveActivePreset(_isFitMode, scale));
     }
 
     public void ResetView()
     {
+        _isFitMode = true;
         _zoom = 1.0;
         _panX = 0;
         _panY = 0;
@@ -376,6 +376,7 @@ internal sealed class AnimatedImagePreviewPresenter
     {
         if (_image.Source is null)
             return;
+        _isFitMode = false;
         _zoom = Math.Clamp(_zoom * factor, MinZoom, MaxZoom);
         UpdateLayout();
     }
@@ -385,6 +386,7 @@ internal sealed class AnimatedImagePreviewPresenter
         if (_image.Source is null)
             return;
 
+        _isFitMode = false;
         double previousZoom = _zoom;
         _zoom = Math.Clamp(_zoom * factor, MinZoom, MaxZoom);
         double appliedFactor = _zoom / previousZoom;
@@ -399,6 +401,7 @@ internal sealed class AnimatedImagePreviewPresenter
     {
         if (_image.Source is null)
             return;
+        _isFitMode = false;
         double fitScale = FitScale();
         _zoom = Math.Clamp(zoom / Math.Max(0.001, fitScale), MinZoom, MaxZoom);
         _panX = 0;
@@ -482,19 +485,6 @@ internal sealed class AnimatedImagePreviewPresenter
         e.Handled = true;
     }
 
-    public static AnimatedImageRenderPlan? CreateRenderPlan(FileProbe probe)
-    {
-        if (!probe.Kind.Equals("image", StringComparison.OrdinalIgnoreCase)
-            || probe.IsAnimated is false)
-        {
-            return null;
-        }
-
-        return probe.Extension.ToLowerInvariant() is ".gif" or ".webp" or ".png"
-            ? new AnimatedImageRenderPlan()
-            : null;
-    }
-
     private void SyncDecodedImageSize()
     {
         if (_image.Source is not BitmapSource bitmap)
@@ -528,7 +518,3 @@ internal sealed class AnimatedImagePreviewPresenter
     private double ActualScale()
         => FitScale() * _zoom;
 }
-
-internal readonly record struct AnimatedImagePreviewResult(string Status, double Width, double Height);
-
-internal readonly record struct AnimatedImageRenderPlan;
