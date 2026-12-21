@@ -441,19 +441,12 @@ fn normalize_preview_lines(text: &str) -> String {
         .join("\n")
 }
 
-fn local_xml_name(bytes: &[u8]) -> String {
-    let name = std::str::from_utf8(bytes).unwrap_or("");
+fn local_xml_name(name: &str) -> String {
     name.rsplit(':').next().unwrap_or(name).to_ascii_lowercase()
 }
 
-fn xml_unescape_bytes(bytes: &[u8]) -> String {
-    let s = String::from_utf8_lossy(bytes);
-    xml_unescape_str(&s)
-}
-
-fn xml_general_ref(bytes: &[u8]) -> String {
-    let entity = String::from_utf8_lossy(bytes);
-    decode_xml_entity(&entity)
+fn xml_general_ref(entity: &str) -> String {
+    decode_xml_entity(entity)
         .map(|value| value.to_string())
         .unwrap_or_else(|| format!("&{entity};"))
 }
