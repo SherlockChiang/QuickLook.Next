@@ -127,7 +127,7 @@ internal sealed class ShellNavigationController(
     private async Task PreviewSiblingPathAsync(string path, bool imagesOnly, bool syncShellSelection = true)
     {
         if (string.IsNullOrWhiteSpace(path)
-            || _session.IsCurrentPath(path))
+            || string.Equals(_session.ActivePath, path, StringComparison.OrdinalIgnoreCase))
         {
             return;
         }

@@ -1312,28 +1312,23 @@ unsafe fn find_shell_neighbor(request: &NeighborRequest) -> Result<ShellNeighbor
     let mut start = focused_current();
     if start.is_none() {
         // SAFETY: The Shell folder remains alive on its originating STA.
-        if let Some(child) = unsafe { resolve_shell_child(&folder, &request.path) }? {
+        if let Some(child) = unsafe { resolve_shell_child(&folder, &request.path) }
+            .ok()
+            .flatten()
+        {
             if !still_current() {
                 return Ok(ShellNeighbor::Unavailable);
             }
             // SAFETY: The PIDL stays live and refers to an item of the verified view folder.
-            unsafe { view.SelectItem(child.0, SHELL_NEIGHBOR_SELECT_FLAGS as u32) }?;
+            let _ = unsafe { view.SelectItem(child.0, SHELL_NEIGHBOR_SELECT_FLAGS as u32) };
             start = focused_current();
         }
     }
     if start.is_none() {
-        for index in 0..count {
-            if !still_current() {
-                return Ok(ShellNeighbor::Unavailable);
-            }
-            // SAFETY: `index` is within `0..count` for this verified view on the Shell STA.
-            if unsafe { shell_item_path(&folder_view, &folder, index) }
-                .is_some_and(|path| path.eq_ignore_ascii_case(&request.path))
-            {
-                start = Some(index);
-                break;
-            }
-        }
+        // SAFETY: Both interfaces stay live on this STA for the bounded view scan.
+        start = unsafe {
+            find_shell_item_index(&folder_view, &folder, count, &request.path, &still_current)
+        };
     }
     let Some(start) = start else {
         return Ok(ShellNeighbor::Unavailable);
@@ -1357,6 +1352,27 @@ unsafe fn find_shell_neighbor(request: &NeighborRequest) -> Result<ShellNeighbor
     Ok(ShellNeighbor::None)
 }
 
+unsafe fn find_shell_item_index(
+    folder_view: &IFolderView,
+    folder: &IShellFolder,
+    count: i32,
+    target: &str,
+    still_current: &impl Fn() -> bool,
+) -> Option<i32> {
+    for index in 0..count {
+        if !still_current() {
+            return None;
+        }
+        // SAFETY: `index` is within `0..count` for this verified view on the Shell STA.
+        if unsafe { shell_item_path(folder_view, folder, index) }
+            .is_some_and(|path| path.eq_ignore_ascii_case(target))
+        {
+            return Some(index);
+        }
+    }
+    None
+}
+
 /// Filesystem path of the view item at `index`, or `None` for virtual items.
 unsafe fn shell_item_path(
     folder_view: &IFolderView,
@@ -1377,7 +1393,9 @@ unsafe fn shell_item_path(
 }
 
 unsafe fn apply_shell_selection(update: SelectionUpdate) -> Result<()> {
-    if !selection_update_is_current(&update) {
+    let deadline = Instant::now() + SHELL_NEIGHBOR_TIMEOUT;
+    let still_current = || Instant::now() < deadline && selection_update_is_current(&update);
+    if !still_current() {
         return Ok(());
     }
     let frame = HWND(update.frame as *mut _);
@@ -1393,20 +1411,41 @@ unsafe fn apply_shell_selection(update: SelectionUpdate) -> Result<()> {
     // SAFETY: The view owns this Shell folder and both interfaces stay on the STA.
     let folder: IShellFolder = unsafe { folder_view.GetFolder() }?;
     // SAFETY: The Shell folder remains alive on its originating STA.
-    let Some(child) = (unsafe { resolve_shell_child(&folder, &update.path) })? else {
-        return Ok(());
-    };
-    if selection_update_is_current(&update)
-        // SAFETY: The view HWND is borrowed and used only for this synchronous visibility check.
-        && unsafe { IsWindowVisible(hwnd).as_bool() }
+    if let Some(child) = unsafe { resolve_shell_child(&folder, &update.path) }
+        .ok()
+        .flatten()
     {
-        let flags = SVSI_SELECT.0
-            | SVSI_DESELECTOTHERS.0
-            | SVSI_FOCUSED.0
-            | SVSI_ENSUREVISIBLE.0
-            | SVSI_NOTAKEFOCUS.0;
-        // SAFETY: The PIDL stays live and refers to an item of the verified view folder.
-        unsafe { view.SelectItem(child.0, flags as u32) }?;
+        if still_current()
+            // SAFETY: The view HWND is borrowed and used only for this synchronous visibility check.
+            && unsafe { IsWindowVisible(hwnd).as_bool() }
+            // SAFETY: The PIDL stays live and refers to an item of the verified view folder.
+            && unsafe { view.SelectItem(child.0, SHELL_NEIGHBOR_SELECT_FLAGS as u32) }.is_ok()
+        {
+            return Ok(());
+        }
+    }
+    if !still_current()
+        // SAFETY: The view HWND is borrowed and used only for this synchronous visibility check.
+        || !unsafe { IsWindowVisible(hwnd).as_bool() }
+    {
+        return Ok(());
+    }
+    // SAFETY: The folder view is owned on this STA.
+    let count = unsafe { folder_view.ItemCount(SVGIO_ALLVIEW) }?;
+    if !(1..=MAX_SHELL_NEIGHBOR_ITEMS).contains(&count) {
+        return Ok(());
+    }
+    let index =
+        // SAFETY: Both interfaces stay live on this STA for the bounded view scan.
+        unsafe { find_shell_item_index(&folder_view, &folder, count, &update.path, &still_current) };
+    if let Some(index) = index {
+        if still_current()
+            // SAFETY: The view HWND is borrowed and used only for this synchronous visibility check.
+            && unsafe { IsWindowVisible(hwnd).as_bool() }
+        {
+            // SAFETY: `index` is within `0..count`; selection updates focus without stealing foreground.
+            unsafe { folder_view.SelectItem(index, SHELL_NEIGHBOR_SELECT_FLAGS as u32) }?;
+        }
     }
     Ok(())
 }

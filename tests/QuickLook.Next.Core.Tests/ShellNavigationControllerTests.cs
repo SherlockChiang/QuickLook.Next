@@ -63,6 +63,21 @@ public sealed class ShellNavigationControllerTests
         await coordinator.CloseCurrentAsync();
     }
 
+    [Fact]
+    public async Task SelectingCommittedPathWhileAnotherIsPendingStillSyncsAndPreviews()
+    {
+        var source = new Source(() => ShellNeighborResult.Unavailable);
+        var coordinator = new PreviewCoordinator();
+        coordinator.Session.CommitPath("committed.png");
+        coordinator.Session.Begin("pending.png", PreviewNavigationSource.WindowNavigation);
+        var navigation = CreateNavigation(coordinator, source);
+        await navigation.SelectImageAsync("committed.png");
+        Assert.Equal("committed.png", source.Previewed);
+        Assert.Equal("committed.png", source.Selected);
+        Assert.Equal("committed.png", source.Synced);
+        coordinator.Session.CancelOperation();
+    }
+
     private static ShellNavigationController CreateNavigation(PreviewCoordinator coordinator, Source source)
     {
         var navigation = new ShellNavigationController(coordinator, source, _ => null, source, () => 30, path =>
