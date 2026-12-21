@@ -81,7 +81,7 @@ public static partial class DiagnosticsBundle
             generatedUtc = generated.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'"),
             application = new
             {
-                name = "QuickLook Next",
+                name = "Lumpeek",
                 version = NormalizeVersion(snapshot.ApplicationVersion),
                 processArchitecture = NormalizeArchitecture(snapshot.ProcessArchitecture),
                 deployment = snapshot.IsPackaged ? "packaged" : "unpackaged",
@@ -167,7 +167,7 @@ public static partial class DiagnosticsBundle
     }
 
     private const string ReadmeText = """
-        QuickLook Next diagnostics bundle
+        Lumpeek diagnostics bundle
 
         This bundle contains a small application and system summary for troubleshooting.
         It does not contain user file names, user file contents, absolute paths, log contents,

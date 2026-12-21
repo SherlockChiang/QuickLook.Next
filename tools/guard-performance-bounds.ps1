@@ -161,7 +161,13 @@ Require-Pattern $nativeLibrary 'MAX_ANIMATED_FRAME_BYTES:\s*usize\s*=\s*64\s*\*\
 Require-Pattern $nativeLibrary 'PngDecoder::new[\s\S]*is_apng\(\)[\s\S]*\.apng\(\)' `
     "APNG playback must use the bounded native animation pipeline."
 Require-Pattern $nativeLibrary 'MAX_IMAGE_RASTER_DIMENSION:\s*u32\s*=\s*2048' `
-    "Static HANDLE image rasters must remain capped at 2048 pixels."
+    "Static HANDLE image rasters must keep a 2048 default box and 2048x2048 pixel budget."
+Require-Pattern $nativeLibrary 'MAX_IMAGE_RASTER_EDGE:\s*u32\s*=\s*8192;\s*const MAX_IMAGE_RASTER_PIXELS:\s*u64\s*=\s*MAX_IMAGE_RASTER_DIMENSION as u64 \* MAX_IMAGE_RASTER_DIMENSION as u64;' `
+    "Static rasters may use one edge up to 8192 only within the 2048x2048 pixel budget."
+Require-Pattern $nativeLibrary 'fn raster_scale_within_budget\([\s\S]*MAX_IMAGE_RASTER_PIXELS as f64 / pixels[\s\S]*raster_dimensions_within_budget\(rounded\.0, rounded\.1\)[\s\S]*fn raster_dimensions_within_budget\([\s\S]*<= MAX_IMAGE_RASTER_PIXELS' `
+    "Static raster sizing must shrink to and validate the pixel budget after rounding."
+Require-Pattern (Join-Path $Root 'src\QuickLook.Next.Core\PreviewRasterBudget.cs') 'MaxEdge = 8192;[\s\S]*MaxPixels = \(long\)DefaultBoxEdge \* DefaultBoxEdge;' `
+    "Managed static raster bounds must mirror the native edge and pixel budget."
 Require-Pattern $nativeLibrary 'MAX_NATIVE_IMAGE_DECODE_PEAK_BYTES:\s*u64\s*=\s*896\s*\*\s*1024\s*\*\s*1024' `
     "Static native image decode must retain its 896 MiB peak decoded-byte budget."
 Require-Pattern $nativeLibrary 'fn checked_native_image_decode_peak_bytes\([\s\S]*source_pixels\.checked_mul\(decoded_bytes_per_pixel\)[\s\S]*Some\(5 \| 7\) => 3[\s\S]*resize_native_bytes[\s\S]*target_rgba_bytes[\s\S]*checked_add\(target_rgba_bytes\)[\s\S]*DynamicImage::from_decoder\(decoder\)' `
@@ -214,6 +220,8 @@ Require-Pattern $imageWaveform 'ScopeHeight\s*=\s*96' `
     "Image waveforms must retain their fixed 96-row budget."
 Require-Pattern $imageWaveform '1_000_000d' `
     "Image waveform generation must retain its one-million-sample ceiling."
+$imagePublisher = Join-Path $Root "src/QuickLook.Next.RasterHost/RasterImagePublisher.cs"
+$metadataScheduler = Join-Path $Root "src/QuickLook.Next.RasterHost/ImageMetadataScheduler.cs"
 $rasterHostProgram = Join-Path $Root "src/QuickLook.Next.RasterHost/Program.cs"
 $nativeImageDecoder = Join-Path $Root "src/QuickLook.Next.RasterHost/NativeImageDecoder.cs"
 $nativeAnimationPacketDecoder = Join-Path $Root "src/QuickLook.Next.RasterHost/NativeAnimationPacketDecoder.cs"
@@ -223,9 +231,9 @@ $propertyHandlerMetadataReader =
     Join-Path $Root "src/QuickLook.Next.RasterHost/WindowsPropertyHandlerMetadataReader.cs"
 $rasterHostStaticImageIntegration = Join-Path $Root "tests/QuickLook.Next.RasterHost.IntegrationTests/RasterHostStaticImageHandleTests.cs"
 $nativeImageWaveformPacketTests = Join-Path $Root "tests/QuickLook.Next.RasterHost.IntegrationTests/NativeImageWaveformPacketTests.cs"
-Require-Pattern $rasterHostProgram 'PreviewSurface\([\s\S]*PreviewReady\([\s\S]*return await PublishImageWaveformAsync' `
+Require-Pattern $imagePublisher 'PreviewSurface\([\s\S]*PreviewReady\([\s\S]*return await PublishImageWaveformAsync' `
     "Static image surfaces and readiness must be published before their waveform message."
-Require-Pattern $rasterHostProgram 'ImageWaveform waveform = image\.Waveform \?\? await Task\.Run\([\s\S]*ImageWaveformBuilder\.Create' `
+Require-Pattern $imagePublisher 'ImageWaveform waveform = image\.Waveform \?\? await Task\.Run\([\s\S]*ImageWaveformBuilder\.Create' `
     "Compatibility image decoders must retain the bounded managed waveform fallback."
 Require-Pattern $nativeImageDecoder 'HandleImageWaveform[\s\S]*ql_decode_image_with_waveform_handle\([\s\S]*ParseDecodedImageWithWaveform' `
     "Rust-native HANDLE images must consume the additive waveform packet without a managed BGRA rescan."
@@ -267,7 +275,7 @@ Require-Pattern $propertyHandlerMetadataReader 'public\s+unsafe\s+int\s+Read\(ni
     "The Property Handler IStream must validate native read sizes before exposing the caller buffer to managed code."
 Require-Pattern $propertyHandlerMetadataReader 'PropertyHandlerTimeoutExitCode\s*=\s*32[\s\S]*DrainGrace\s*=\s*TimeSpan\.FromMilliseconds\(250\)[\s\S]*worker\.WaitAsync\(DrainGrace\)[\s\S]*SupervisedHostProcessPolicy\.ExitImmediately\(PropertyHandlerTimeoutExitCode\)' `
     "A Property Handler call that cannot drain within 250 ms must fail-stop the isolated RasterHost."
-Require-Pattern $rasterHostProgram 'imageMetadataTimeout\s*=\s*TimeSpan\.FromMilliseconds\(1500\)[\s\S]*TryAcquire\(\s*RetainedRasterOperations\.Metadata[\s\S]*NativeImageMetadataReader\.TryReadHandleAsync\([\s\S]*PreviewImageMetadataReady\(' `
+Require-Pattern $metadataScheduler 'imageMetadataTimeout\s*=\s*TimeSpan\.FromMilliseconds\(1500\)[\s\S]*TryAcquire\(\s*RetainedRasterOperations\.Metadata[\s\S]*NativeImageMetadataReader\.TryReadHandleAsync\([\s\S]*PreviewImageMetadataReady\(' `
     "Image metadata must remain an optional 1.5-second child operation over an independent retained HANDLE lease."
 Require-Pattern $rasterHostStaticImageIntegration 'Image_metadata_child_keeps_an_independent_handle_lease_after_parent_close[\s\S]*missing-metadata-[^;]*\.png[\s\S]*PreviewImageMetadataOpen\(metadataRequestId,\s*parentRequestId\)[\s\S]*PreviewClose\(parentRequestId\)[\s\S]*Metadata\.Format[\s\S]*Metadata\.Width[\s\S]*Metadata\.Height[\s\S]*PreviewImageMetadataClose\(metadataRequestId\)[\s\S]*TryOverwriteFile\(physicalPath\)' `
     "RasterHost must verify path-free metadata identity, parent/child lease independence, and final source release."
@@ -372,6 +380,10 @@ $animationPlaybackTimeline = Join-Path $Root "src/QuickLook.Next.Core/AnimationP
 $animationPlaybackTimelineTests = Join-Path $Root "tests/QuickLook.Next.Core.Tests/AnimationPlaybackTimelineTests.cs"
 $nativeAnimationFrames = Join-Path $Root "src/QuickLook.Next.App/NativeAnimationFrames.cs"
 $rasterSupervisor = Join-Path $Root "src/QuickLook.Next.App/RasterHostSupervisor.cs"
+Require-Pattern $rasterSupervisor 'SetProcessBackgroundEfficiency\(_host, _backgroundEfficiencyEnabled,[\s\S]*SetProcessBackgroundEfficiency\(_host, enabled,' `
+    "RasterHostSupervisor must own the host power mode at launch and on foreground transitions."
+Require-Pattern $rasterHostProgram '\A(?![\s\S]*SetCurrentBackgroundEfficiency\()' `
+    "RasterHost startup must not override the foreground power mode selected by the app."
 Require-Pattern $animatedImagePresenter 'private void ZoomAt\(double factor, Windows\.Foundation\.Point point\)' `
     "Animated image wheel zoom must remain anchored at the pointer."
 Require-Pattern $rasterPresenter 'public void PanBy\(double x, double y\)' `
@@ -380,7 +392,7 @@ Require-Pattern $animatedImagePresenter 'public void PanBy\(double x, double y\)
     "Animated images must retain bounded keyboard panning."
 Require-Pattern $animatedImagePresenter 'WaveformUpdateIntervalMilliseconds\s*=\s*100[\s\S]*_nativeWaveformEnabled\s*=\s*enableWaveform[\s\S]*Path\.GetExtension\(path\)\.Equals\("\.gif"[\s\S]*if\s*\(_nativeWaveformEnabled[\s\S]*Task\.Run\(\(\)\s*=>\s*frames\.CreateWaveform\(frameIndex\)\)[\s\S]*version\s*!=\s*_waveformVersion' `
     "Animated WebP/APNG waveforms must remain throttled and stale-safe while GIF bypasses frame waveform scans."
-Require-Pattern $animatedImagePresenter 'CreateRenderPlan\(FileProbe\s+probe\)[\s\S]*probe\.IsAnimated' `
+Require-Pattern (Join-Path $Root "src/QuickLook.Next.Core/PreviewRoutePlanner.cs") 'PlanForProbe\(FileProbe\s+probe,[\s\S]{0,500}probe\.IsAnimated is not false' `
     "Animated image routing must consume bounded Rust FileProbe metadata."
 Require-Pattern $nativeAnimationProbe 'MAX_IMAGE_ANIMATION_PROBE_BYTES:\s*usize\s*=\s*4\s*\*\s*1024\s*\*\s*1024' `
     "GIF/WebP/APNG metadata probes must remain capped at 4 MiB."
@@ -450,37 +462,74 @@ Require-Pattern $officePresenter 'NativeAbi\.MaxOfficeImageSourceBytes[\s\S]*Nat
     "Office layout image source and raster bounds must be validated before UI upload."
 $mainWindow = Join-Path $Root "src/QuickLook.Next.App/MainWindow.xaml.cs"
 $mainWindowXaml = Join-Path $Root "src/QuickLook.Next.App/MainWindow.xaml"
-Require-Pattern $mainWindowXaml '<Border\s+[^>]*x:Name="PreviewRoot"[^>]*Background="\{ThemeResource PreviewHeroSurfaceBrush\}"[^>]*/>' `
-    "Static image letterboxing must use the window glass surface."
-Require-Pattern $mainWindowXaml '<Border\s+[^>]*x:Name="AnimatedImagePreviewRoot"[^>]*Background="\{ThemeResource PreviewHeroSurfaceBrush\}"[^>]*>' `
-    "Animated image letterboxing must use the window glass surface."
-Require-Pattern $mainWindow 'ApplyImageLetterboxBackgrounds\(\)[\s\S]*RootGrid\.Resources\.ThemeDictionaries\[themeKey\][\s\S]*PrefersReducedTransparency\s*\?\s*"PreviewSurfaceBrush"\s*:\s*"PreviewHeroSurfaceBrush"[\s\S]*background\s*\?\?=[\s\S]*Microsoft\.UI\.Colors\.Transparent[\s\S]*PreviewRoot\.Background\s*=\s*background[\s\S]*AnimatedImagePreviewRoot\.Background\s*=\s*background' `
-    "Image letterboxing must use the window backdrop with an accessible reduced-transparency fallback."
-Require-Pattern $mainWindow 'RootGrid\.ActualThemeChanged\s*\+=[\s\S]*?ApplyImageLetterboxBackgrounds\(\)[\s\S]*?UpdateTitleBarColors\(\);\s*\r?\n\s*ApplyImageLetterboxBackgrounds\(\)' `
-    "Image letterboxing must initialize and refresh when the XAML theme changes."
-Require-Pattern $mainWindow 'ApplyAccessibilityVisuals\(\)[\s\S]*?TrySetBackdrop\(\);\s*\r?\n\s*ApplyImageLetterboxBackgrounds\(\)' `
-    "Image letterboxing must refresh when transparency or high-contrast settings change."
-Require-Pattern $mainWindow '(?s)^(?!.*PreviewRoot\.Background\s*=\s*new\s+SolidColorBrush\([^)]*(?:Colors\.)?Black)(?!.*AnimatedImagePreviewRoot\.Background\s*=\s*new\s+SolidColorBrush\([^)]*(?:Colors\.)?Black).*$' `
-    "Image preview roots must not restore an opaque black letterbox at runtime."
-Require-Pattern $mainWindow 'PrewarmHostAsync\("RasterHost"[\s\S]*Task\.Delay\(500,[\s\S]*PrewarmHostAsync\("ParserHost"' `
-    "ParserHost and RasterHost idle prewarming must remain staggered to avoid a startup resource burst."
-Require-Pattern $mainWindow '_officePresenter\?\.Clear\(\)' `
-    "Preview reset must release retained Office layout state."
-Require-Pattern $mainWindow 'PreviewRoot\.PointerCanceled\s*\+=' `
-    "Static image drag must recover from pointer cancellation."
-Require-Pattern $mainWindow 'AnimatedImagePreviewRoot\.PointerCaptureLost\s*\+=' `
-    "Animated image drag must recover from pointer capture loss."
-Require-Pattern $mainWindow 'shiftDown\s*&&\s*e\.Key\s+is\s+Windows\.System\.VirtualKey\.Left' `
-    "Image keyboard panning must remain available without replacing arrow-key sibling navigation."
-Require-Pattern $mainWindow 'PreviewContentHost\.AddHandler\([\s\S]*PointerWheelChangedEvent[\s\S]*handledEventsToo:\s*true' `
-    "Preview wheel routing must receive events already handled by nested scroll viewers."
-Require-Pattern $mainWindow 'IsPointInside\(e\.GetCurrentPoint\(ImageFilmstrip\)\.Position,\s*ImageFilmstrip\)' `
-    "Mouse wheel input over the image filmstrip must use geometric hit testing."
-Require-Pattern $mainWindow 'MinRasterChromeContentWidth\s*=\s*760' `
-    "Small image windows must remain wide enough for the info rail and complete zoom toolbar."
-if (([regex]::Matches((Get-Content -LiteralPath $mainWindow -Raw), 'Math\.Max\(result\.Width,\s*MinRasterChromeContentWidth\)')).Count -lt 2) {
-    $failures.Add("Static and animated image windows must all retain the minimum raster chrome width.")
+Require-Pattern $mainWindowXaml '<Border\s+[^>]*x:Name="PreviewRoot"[^>]*Background="Transparent"[^>]*>\s*<Image\s+x:Name="RasterFallbackImage"[^>]*/>\s*</Border>' `
+    "The static image and bitmap fallback must share one transparent viewport."
+Require-Pattern $mainWindowXaml '<Border\s+[^>]*x:Name="AnimatedImagePreviewRoot"[^>]*Background="Transparent"[^>]*>' `
+    "Animated images must show the same window background as static images."
+Require-Pattern $mainWindowXaml '<Border\s+[^>]*x:Name="PreviewInfoRail"[^>]*Width="246"[^>]*Margin="0,0,14,82"' `
+    "The docked rail width and outer margin must match the image layout budget."
+Require-Pattern (Join-Path $Root "src/QuickLook.Next.App/PreviewPanelController.cs") 'rightMargin = PreviewWindowBounds\.RasterRightMargin\(show, compact\);[\s\S]*?_previewRoot\.Margin = new Thickness\(ContentMargin, 0, rightMargin, bottomMargin\);\s*_animatedImagePreviewRoot\.Margin = _previewRoot\.Margin;[\s\S]*?_imagePreviewToolbar\.Margin = new Thickness\(ContentMargin, 0, rightMargin,[\s\S]*?_imageFilmstrip\.Margin = new Thickness\(ContentMargin, 0, rightMargin,' `
+    "Image viewports, toolbar and filmstrip must share the docked rail gap."
+$appearanceController = Join-Path $Root "src/QuickLook.Next.App/PreviewAppearanceController.cs"
+Require-Pattern $mainWindow '_appearance\s*=\s*new\s+PreviewAppearanceController\([\s\S]*_appearance\.Attach\(\)' `
+    "MainWindow must attach PreviewAppearanceController for theme and accessibility visuals."
+$windowBackgroundPattern = 'void\s+ApplyWindowBackground\(\)[\s\S]*?PreviewAppearancePolicy\.ResolveWindowBackground\(' +
+    '\s*IsHighContrast, window\.SystemBackdrop is not null, RootGrid\.ActualTheme == ElementTheme\.Light\);' +
+    '\s*RootGrid\.Background = new SolidColorBrush\(background switch[\s\S]*?Backdrop => Colors\.Transparent,' +
+    '\s*PreviewWindowBackground\.HighContrast => _uiSettings\.GetColorValue\(UIColorType\.Background\),' +
+    '\s*PreviewWindowBackground\.Light => Colors\.White,\s*_ => ColorHelper\.FromArgb\(255,'
+Require-Pattern $appearanceController $windowBackgroundPattern `
+    "Paint the window once with Mica or an opaque theme and high-contrast fallback."
+Require-Pattern $appearanceController 'window\.SystemBackdrop = PrefersReducedTransparency \? null : new MicaBackdrop\(\);' `
+    "Reduced transparency must disable the window backdrop."
+# Keep the handler and the initial refresh separate so neither call can satisfy both checks.
+$themeSubscription = '(?m)^\s*RootGrid\.ActualThemeChanged\s*\+=\s*\([^)]*\)\s*=>\s*\{'
+$refreshVisuals = '\s*UpdateTitleBarColors\(\);\s*ApplyWindowBackground\(\);'
+Require-Pattern $appearanceController ($themeSubscription + $refreshVisuals) `
+    "Window background must refresh inside the XAML theme change handler."
+Require-Pattern $appearanceController ($themeSubscription + '[^{}]*\};' + $refreshVisuals) `
+    "Window background must initialize after subscribing to XAML theme changes."
+Require-Pattern $appearanceController 'ApplyAccessibilityVisuals\(\)[\s\S]*?TrySetBackdrop\(\);\s*\r?\n\s*ApplyWindowBackground\(\)' `
+    "Window background must refresh when transparency or high-contrast settings change."
+foreach ($sourceFile in @($mainWindow, $appearanceController, (Join-Path $Root 'src/QuickLook.Next.App/RasterPreviewPresenter.cs'), (Join-Path $Root 'src/QuickLook.Next.App/AnimatedImagePreviewPresenter.cs'))) {
+    Require-Pattern $sourceFile '(?s)^(?!.*PreviewRoot\.Background\s*=).*$' `
+        "Do not paint an extra background on the image viewport in $sourceFile."
 }
+$hostPrewarmer = Join-Path $Root "src/QuickLook.Next.App/PreviewHostPrewarmer.cs"
+$hostServices = Join-Path $Root "src/QuickLook.Next.App/PreviewHostServices.cs"
+Require-Pattern $mainWindow '_hosts\.PrewarmAsync\(_lifetimeCts\.Token\)' `
+    "MainWindow must cancel host prewarming with its lifetime."
+Require-Pattern $hostServices 'PreviewHostPrewarmer\.RunAsync\(Raster\.EnsureStartedAsync, EnsureParserStartedAsync, token\)' `
+    "Host services must route idle host prewarming through PreviewHostPrewarmer."
+Require-Pattern $hostPrewarmer 'PrewarmHostAsync\("RasterHost"[\s\S]*delay\(500,[\s\S]*PrewarmHostAsync\("ParserHost"' `
+    "ParserHost and RasterHost idle prewarming must remain staggered to avoid a startup resource burst."
+Require-Pattern (Join-Path $Root 'src/QuickLook.Next.App/PreviewDocumentRenderer.cs') '_cleanup = new\([^;]*office\.Clear,[^;]*\);[\s\S]{0,90}Clear\(\) => _cleanup\.Run\(\)' `
+    "Preview reset must release retained Office layout state."
+$imageInput = Join-Path $Root "src/QuickLook.Next.App/PreviewImageInput.cs"
+$keyboardRouter = Join-Path $Root "src/QuickLook.Next.App/PreviewKeyboardRouter.cs"
+Require-Pattern $mainWindow '_imageInput\.Attach\(\)[\s\S]*_imageInput\.OnWindowMouseWheel[\s\S]*RootGrid\.PreviewKeyDown \+= _keyboard\.OnRootGridPreviewKeyDown;[\s\S]*RootGrid\.KeyDown \+= _keyboard\.OnRootGridKeyDown' `
+    "MainWindow must wire image wheel handling, preview-key tunneling, and global keyboard routing."
+Require-Pattern $keyboardRouter 'OnRootGridPreviewKeyDown[\s\S]*ShouldInterceptPreviewNavigation[\s\S]*OnRootGridKeyDown[\s\S]*TryHandleNavigation\(e\.Key, modifierDown\)[\s\S]{0,200}imageInput\.TryHandleKey\(e\.Key, controlDown, shiftDown\)' `
+    "Image pointer and keyboard routing must preserve navigation priority."
+Require-Pattern $imageInput 'AttachTarget\(PreviewRoot, raster\)[\s\S]*root\.PointerCanceled\s*\+=[^\r\n]*target\.OnPointerCaptureLost' `
+    "Static image drag must recover from pointer cancellation."
+Require-Pattern $imageInput 'AttachTarget\(AnimatedImagePreviewRoot, animated\)[\s\S]*root\.PointerCaptureLost\s*\+=[^\r\n]*target\.OnPointerCaptureLost' `
+    "Animated image drag must recover from pointer capture loss."
+Require-Pattern $imageInput 'if \(!shiftDown\)\s*return false;[\s\S]{0,150}VirtualKey\.Left: target\.PanBy' `
+    "Image keyboard panning must remain available without replacing arrow-key sibling navigation."
+Require-Pattern $imageInput 'PreviewContentHost\.AddHandler\([\s\S]*PointerWheelChangedEvent[\s\S]*handledEventsToo:\s*true' `
+    "Preview wheel routing must receive events already handled by nested scroll viewers."
+Require-Pattern $imageInput 'IsPointInside\(e\.GetCurrentPoint\(ImageFilmstrip\)\.Position,\s*ImageFilmstrip\)' `
+    "Mouse wheel input over the image filmstrip must use geometric hit testing."
+$bounds = Join-Path $Root "src/QuickLook.Next.App/PreviewWindowBounds.cs"
+$contentView = Join-Path $Root "src/QuickLook.Next.App/PreviewContentView.cs"
+$documents = Join-Path $Root "src/QuickLook.Next.App/PreviewDocumentRenderer.cs"
+$windowLayout = Join-Path $Root "src/QuickLook.Next.App/PreviewWindowLayout.cs"
+Require-Pattern $bounds 'MinRasterChromeContentWidth\s*=\s*760;[\s\S]{0,200}Raster => new\(1320, 900, MinRasterChromeContentWidth\);[\s\S]{0,200}PreviewRenderer\.Raster => Raster,' "Small image windows must retain room for the info rail and zoom toolbar."
+Require-Pattern $bounds 'ContentWidth\(double width\) => Math\.Max\(width, MinContentWidth\)' "Content width must respect the selected lower bound."
+Require-Pattern $windowLayout 'ResizeForPreview\([^)]*\)\s*=> ResizeWindowForContent\(bounds\.ContentWidth\(result\.Width\), result\.Height, bounds\)' "The final resize must enforce the minimum content width."
+Require-Pattern $contentView 'var bounds = PreviewWindowBounds\.For\(renderer\);[\s\S]{0,220}images\.Render\(ready, maxContent\)[\s\S]{0,150}layout\.ResizeForPreview\(bounds, result\)' "Static raster output must use the raster window bounds."
+Require-Pattern $contentView 'var bounds = PreviewWindowBounds\.Raster;[\s\S]{0,220}images\.RenderAnimation\([\s\S]{0,350}panels\.ShowAnimatedImage\(\);[\s\S]{0,120}layout\.ResizeForPreview\(bounds, result\)' "Switch to animation only after first render and retain raster window bounds."
 $mainWindowXaml = Join-Path $Root "src/QuickLook.Next.App/MainWindow.xaml"
 $mainWindowXamlText = Get-Content -LiteralPath $mainWindowXaml -Raw
 foreach ($removedControl in @("TextFindPanel", "TextSearchButton", "TextWordWrapButton", "TextLineNumbersButton")) {
@@ -540,9 +589,14 @@ Require-Pattern $appSettings 'SchemaVersion\s*<\s*4[\s\S]*PreviewWindowPolicy\.S
 $nativeBridge = Join-Path $Root "src/QuickLook.Next.App/NativeBridge.cs"
 Require-Pattern $nativeBridge 'CallInfoPreview[\s\S]*while\s*\(cap\s*<=\s*MaxNativePreviewJsonBytes\)[\s\S]*needed\s*=\s*-n' `
     "Native database summaries must honor the required output size instead of falling back to file icons."
-Require-Pattern $mainWindow 'nativeReady is null\s*&&\s*probe\.Kind\.Equals\("database"[\s\S]*DatabasePreviewUnavailable' `
+Require-Pattern $mainWindow '_contentLoader\.LoadAsync\(session, probe, route, _previewCoordinator\.Availability\)' `
+    "The window must delegate content loading with the active session, probe and availability."
+Require-Pattern (Join-Path $Root "src/QuickLook.Next.App/PreviewContentLoader.cs") 'route == PreviewRoute\.NativeThenRaster\)\s*return await LoadNativeAsync\(session, probe\)' `
+    "Native previews must use the content loader for the authoritative probe."
+Require-Pattern (Join-Path $Root "src/QuickLook.Next.App/PreviewContentLoader.cs") 'nativeReady is null\s*&&\s*probe\.Kind\.Equals\("database"[\s\S]*DatabasePreviewUnavailable' `
     "Database parser failures must remain text previews instead of becoming Shell thumbnails."
-Require-Pattern $mainWindow 'BuildDimensionsText\(PreviewReady ready\)[\s\S]*ready\.Kind\s*==\s*"database"[\s\S]*UiStrings\.EmptyValue' `
+$metadataFormatter = Join-Path $Root "src/QuickLook.Next.App/PreviewMetadataFormatter.cs"
+Require-Pattern $metadataFormatter 'BuildDimensionsText\(PreviewReady ready\)[\s\S]*ready\.Kind\s*==\s*"database"[\s\S]*UiStrings\.EmptyValue' `
     "Database previews must not expose preferred window dimensions as file dimensions."
 $parserPolicy = Join-Path $Root "src/QuickLook.Next.Core/PreviewFormatPolicy.cs"
 $routePlanner = Join-Path $Root "src/QuickLook.Next.Core/PreviewRoutePlanner.cs"
@@ -570,18 +624,22 @@ Require-Pattern $nativeAbi 'MaxSqliteShmBytes\s*=\s*4L\s*\*\s*1024\s*\*\s*1024' 
 $cloudFileStatus = Join-Path $Root "src/QuickLook.Next.Core/CloudFileStatus.cs"
 Require-Pattern $cloudFileStatus 'Recall attributes, not cloud identity alone[\s\S]*return CloudFileAvailability\.Local' `
     "Hydrated cloud reparse files must remain eligible for normal image and animation routing."
-Require-Pattern $mainWindow 'ConfirmCloudHydrationAsync\(path,\s*previewToken\)[\s\S]*HydrateCloudFileAsync\([\s\S]*generation,\s*previewToken\)[\s\S]*availability\s*=\s*CloudFileAvailability\.Local' `
+$cloudController = Join-Path $Root "src/QuickLook.Next.App/CloudPreviewController.cs"
+$cloudReader = Join-Path $Root "src/QuickLook.Next.App/CloudHydrationReader.cs"
+Require-Pattern $cloudReader 'CloudHydrationPolicy\.NextReadSize\(downloaded, buffer\.Length\)[\s\S]*ReadAsync\(buffer\.AsMemory\(0, nextRead\), token\)[\s\S]*downloaded > CloudHydrationPolicy\.MaxDownloadBytes' `
+    "Each cloud read must honor the remaining budget, reject overflow and observe cancellation."
+Require-Pattern $cloudController 'confirmHydration\(path,\s*previewToken\)[\s\S]*HydrateCloudFileAsync\([\s\S]*generation,\s*previewToken\)[\s\S]*availability\s*=\s*CloudFileAvailability\.Local' `
     "Cloud placeholders must hydrate before normal preview routing."
-Require-Pattern $mainWindow 'Task\.Run\(async\s*\(\)\s*=>[\s\S]*GetFileFromPathAsync\(path\)\.AsTask\(timeout\.Token\)[\s\S]*GetBasicPropertiesAsync\(\)\.AsTask\(timeout\.Token\)[\s\S]*IsDeclaredLengthAllowed\(declaredLength\)[\s\S]*OpenReadAsync\(\)\.AsTask\(timeout\.Token\)[\s\S]*AsStreamForRead\(bufferSize:\s*1\)[\s\S]*ReadAsync\(buffer\.AsMemory\(0,\s*nextRead\),\s*timeout\.Token\)' `
+Require-Pattern $cloudController 'Task\.Run\(async\s*\(\)\s*=>[\s\S]*GetFileFromPathAsync\(path\)\.AsTask\(timeout\.Token\)[\s\S]*GetBasicPropertiesAsync\(\)\.AsTask\(timeout\.Token\)[\s\S]*IsDeclaredLengthAllowed\(declaredLength\)[\s\S]*OpenReadAsync\(\)\.AsTask\(timeout\.Token\)[\s\S]*AsStreamForRead\(bufferSize:\s*1\)[\s\S]*CloudHydrationReader\.ReadAsync\(stream, declaredLength, progress, timeout\.Token\)' `
     "Cloud hydration WinRT open and reads must remain off the UI thread, cancellable, and free of sequential read-ahead."
-Require-Pattern $mainWindow 'Stopwatch\.GetElapsedTime\(lastProgress,\s*now\)\s*>=\s*TimeSpan\.FromMilliseconds\(250\)[\s\S]*progress\.Report\(\(downloaded,\s*declaredLength\)\)' `
+Require-Pattern $cloudReader 'Stopwatch\.GetElapsedTime\(lastProgress,\s*now\)\s*>=\s*TimeSpan\.FromMilliseconds\(250\)[\s\S]*progress\.Report\(\(downloaded,\s*declaredLength\)\)' `
     "Cloud hydration progress reports must remain throttled to at most four updates per second."
-Require-Pattern $mainWindow 'new Progress<\(long Downloaded,\s*long Length\)>\(value\s*=>[\s\S]*Volatile\.Read\(ref progressActive\)[\s\S]*IsPreviewGenerationCurrent\(generation,\s*cancellationToken\)[\s\S]*UpdateCloudProgress\(path,\s*value\.Downloaded,\s*value\.Length\)[\s\S]*Interlocked\.Exchange\(ref progressActive,\s*0\)' `
+Require-Pattern $cloudController 'new Progress<\(long Downloaded,\s*long Length\)>\(value\s*=>[\s\S]*Volatile\.Read\(ref progressActive\)[\s\S]*sessionState\.IsCurrent\(generation,\s*cancellationToken\)[\s\S]*UpdateCloudProgress\(path,\s*value\.Downloaded,\s*value\.Length\)[\s\S]*Interlocked\.Exchange\(ref progressActive,\s*0\)' `
     "Cloud hydration progress presentation must reject stale preview generations."
 $cloudHydrationPolicy = Join-Path $Root "src/QuickLook.Next.Core/CloudHydrationPolicy.cs"
 Require-Pattern $cloudHydrationPolicy 'MaxDownloadBytes\s*=\s*256L\s*\*\s*1024\s*\*\s*1024[\s\S]*MaxDownloadBytes\s*-\s*downloadedBytes\s*\+\s*1' `
     "Cloud hydration must retain its 256 MiB limit and one-byte overflow detection read."
-Require-Pattern $mainWindow 'availability\s*!=\s*CloudFileAvailability\.Local[\s\S]*ConfirmCloudHydrationAsync[\s\S]*HydrateCloudFileAsync' `
+Require-Pattern $cloudController 'availability\s*!=\s*CloudFileAvailability\.Local[\s\S]*confirmHydration[\s\S]*HydrateCloudFileAsync' `
     "Every non-local or unknown cloud status must require consent and bounded hydration before content routing."
 $cloudHydrationTests = Join-Path $Root "tests/QuickLook.Next.Core.Tests/CloudHydrationPolicyTests.cs"
 Require-Pattern $cloudHydrationTests '268435456,\s*true[\s\S]*268435457,\s*false[\s\S]*268435456,\s*65536,\s*1[\s\S]*268435457,\s*65536,\s*0' `
@@ -912,11 +970,10 @@ Require-Pattern $textPresenter 'ContentReady\s*=\s*RenderContentAsync\(ready,\s*
     "Text presentation must expose the completion of its actual rendering work."
 Require-Pattern $textPresenter 'paragraph\.Inlines\.Add\(new Run \{ Text = code \}\)' `
     "Plain text must retain the complete bounded payload when syntax highlighting is disabled."
-$mainWindowText = Get-Content -LiteralPath $mainWindow -Raw
-if ($mainWindowText -notmatch 'MaxTextWindowWidth\s*=\s*1440' -or
-    $mainWindowText -notmatch 'MaxTextWindowHeight\s*=\s*1000') {
-    $failures.Add("Text previews must retain expanded multi-resolution window bounds.")
-}
+Require-Pattern $bounds 'Text => new\(1440, 1000\);[\s\S]{0,580}PreviewRenderer\.Text or PreviewRenderer\.Office or PreviewRenderer\.Listing or PreviewRenderer\.Table => Text' "Text, Office, listings and tables must retain expanded window bounds."
+Require-Pattern $windowLayout 'GetMaxContentSize\(PreviewWindowBounds bounds\)\s*=> PreviewWindowSizer\.GetMaxContentSize\(GetWindowId\(\), bounds\.MaxWidth, bounds\.MaxHeight, WindowDpiScale\)' "Measure content using the selected bounds and current display DPI."
+Require-Pattern $contentView 'var bounds = PreviewWindowBounds\.For\(renderer\);\s*var maxContent = layout\.GetMaxContentSize\(bounds\);[\s\S]{0,200}documents\.Render\(renderer, ready, maxContent\);\s*layout\.ResizeForPreview\(bounds, result\)' "Use the same document bounds for measurement and resize."
+Require-Pattern $documents 'PreviewRenderer\.Text => RenderText\(ready, maxContent\)[\s\S]{0,800}text\.Render\(\s*ready, maxContent,' "Text rendering must use the measured content size."
 
 $tablePresenter = Join-Path $Root "src/QuickLook.Next.App/TablePreviewPresenter.cs"
 Require-Pattern $tablePresenter 'if\s*\(e\.IsIntermediate\)\s*\r?\n\s*UpdateStickyHeaders\(rebuildColumns:\s*true\)' `
@@ -941,16 +998,21 @@ Require-Pattern $pdfTextController 'MaxQueryChars\s*=\s*256[\s\S]*MaxMatches\s*=
     "PDF text search must retain its 256-character query and 10,000-match global bounds."
 Require-Pattern $pdfTextController 'SetSource\(SafeFileHandle source,[\s\S]*sourceLength\s+is\s*<\s*0\s+or\s*>\s*NativeAbi\.MaxPdfTextInputBytes[\s\S]*LoadCoreAsync\([\s\S]*ReopenReadOnlyFile\(source,\s*sourceLength\)' `
     "PDF text extraction must retain its input-size cap and reopen only the exact retained HANDLE."
-Require-Pattern $mainWindow 'OpenPdfSearch\(\)[\s\S]{0,600}?EnsurePdfSearchLoadedAsync\(navigateCurrent:\s*true\)' `
+$searchController = Join-Path $Root "src/QuickLook.Next.App/PreviewSearchController.cs"
+Require-Pattern $mainWindow 'new PreviewKeyboardRouter\([\s\S]{0,80}?_search,' `
+    "MainWindow must wire PreviewKeyboardRouter to PreviewSearchController."
+Require-Pattern $keyboardRouter 'PreviewKeyCommand\.OpenPdfSearch:\s*search\.OpenPdfSearch\(\)' `
+    "PreviewKeyboardRouter must open PDF search through PreviewSearchController."
+Require-Pattern $searchController 'OpenPdfSearch\(\)[\s\S]{0,600}?EnsurePdfSearchLoadedAsync\(navigateCurrent:\s*true\)' `
     "PDF text extraction must remain lazy and start only from the explicit search UI."
-$showPdfDocument = [regex]::Match(
-    $mainWindowText,
-    'private\s+string\s+ShowPdfDocument\([\s\S]*?(?=\r?\n\s*private\s+string\s+ShowTextPreview\()').Value
-if ([string]::IsNullOrWhiteSpace($showPdfDocument) -or
-    $showPdfDocument -match 'PdfText|EnsurePdfSearchLoaded|ExtractPdfText|ParserHost') {
+$firstRender = (Get-Content -LiteralPath $contentView -Raw) + (Get-Content -LiteralPath $documents -Raw)
+if ($firstRender -notmatch 'PreviewRenderer\.Pdf => pdf\.Render\(ready\.RequestId, ready, maxContent\)' -or
+    $firstRender -match 'PdfText|EnsurePdfSearchLoaded|ExtractPdfText|ParserHost') {
     $failures.Add("PDF first render must not eagerly extract searchable text.")
 }
-Require-Pattern $mainWindow 'rasterSource\s*=\s*pinnedPreviewHandle;[\s\S]{0,520}?pdfTextSourceHandle\s*=\s*WindowsHandleTransfer\.ReopenReadOnlyFile\(\s*rasterSource,\s*pinnedPreviewLength\)[\s\S]{0,420}?BeginPinnedRasterOpen\(' `
+Require-Pattern (Join-Path $Root "src/QuickLook.Next.App/PreviewInputPreparer.cs") 'RetainPdfTextSource\(\)\s*\{\s*if \(!Probe\.Kind\.Equals\("pdf"[\s\S]{0,120}Length > NativeAbi\.MaxPdfTextInputBytes[\s\S]{0,180}source = _handle[\s\S]{0,200}_pdfText = WindowsHandleTransfer\.ReopenReadOnlyFile\(source, Length\)' `
+    "PDF text must use a size-limited, independent handle to the exact pinned input."
+Require-Pattern (Join-Path $Root "src/QuickLook.Next.App/PreviewHostOpener.cs") 'input\.RetainPdfTextSource\(\);\s*var pinned = BeginPinnedRasterOpen\(\s*raster, input\.Path, input\.Probe, input\.TakeSource\(\)' `
     "PDF text extraction must retain an exact sidecar HANDLE before RasterHost takes source ownership."
 
 if ($failures.Count -gt 0) {

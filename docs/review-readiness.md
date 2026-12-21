@@ -37,14 +37,158 @@ Continue measuring
 input/first-paint/cancellation latency and resource recovery before broad module
 extraction or added format fidelity.
 
+## 2026-11-06 release validation for 1.0.3
+
+The clean `ad7c0382e45edddbcffe7c1257ca30c7ba9d66fc` checkout passed the
+authoritative `tools/release.ps1 -ExpectedVersion 1.0.3` sequence with the
+pinned local .NET SDK `10.0.302`. The final run passed the Rust format/Clippy
+checks, native tests, Release build, solution tests, architecture guard, and
+signed sideload packaging. The first full test pass observed the known
+RasterHost HANDLE-budget fluctuation under `E26-04`; four focused reruns of
+`Repeated_image_handle_previews_release_sources_without_linear_handle_growth`
+then passed, and the subsequent full release run passed.
+
+The local sideload artifacts are `artifacts/QuickLook.Next-1.0.3-win-x64.msix`
+with SHA-256
+`45432de783c24b875fd0ad4cb98f9c6133224e66285b1e0004ca2236bd9d568a` and
+`artifacts/QuickLook.Next-Installer-1.0.3-win-x64.zip` with SHA-256
+`d4a5cdd107c1b4f76b7b025132b3363f9fe62c2ebcbf308672085d1653932938`.
+
+GitHub `v1.0.3` is already published from this commit and its Actions package,
+publish, build-and-test, and website checks are successful. The remote installer
+hash differs from the local rebuild because the packaging output is not byte
+reproducible, so the published asset remains the workflow-produced artifact.
+
+The Store-identity candidate was generated locally and passed the Store package
+guards. It is x64, unsigned for Microsoft re-signing, version `1.0.3.0`, and
+uses `Uranus92.QuickLookNext` with publisher
+`CN=FDE9F71C-A397-410B-81EE-36E18F4325E5`. The candidate manifest records
+MSIX SHA-256
+`586a6848a42bde43f8353e9f19c3aecd469402b5d67d6d56bdda0a0ee9d538b1` and
+MSIXUPLOAD SHA-256
+`62d70c45472289cdd66416952111aa1dbe803179618a1b87ad725bd8d615729f`.
+The authenticated GitHub Actions run
+`42256375469` (`Microsoft Store Candidate #6`) then passed on rerun attempt 2
+from the documentation commit `93274fa`. The workflow validated Partner Center
+identity configuration, reran the release and Store guards, built the x64
+candidate, attested its provenance, and uploaded the workflow artifact.
+Partner Center upload, WACK, Store certification, Store-signed acquisition,
+install/update/uninstall, and final listing evidence remain open because this
+workflow stops at candidate packaging and artifact upload.
+
+The following acceptance tracks remain intentionally uncovered for this batch.
+
+- physical HDR-panel and visual-golden acceptance;
+- loading cancellation timing, cloud/network placeholders, rapid-pressure input,
+  and measured host-drain/resource-latency budgets;
+- packaged UI/manual regression evidence for the newly rebuilt Store-identity
+  package;
+- Store-signed installation/update/uninstall evidence and Partner Center
+  publication confirmation.
+
+## 2026-11-07 physical HDR spot check
+
+The installed `1.0.3` package was opened on the active HDR display with the
+generated PQ/BT.2020 10-bit AVIF
+`artifacts/hdr-manual-2026-11-07/pq-bt2020-test.avif`. Its SHA-256 is
+`AAD935DAA2804C6CD1AC57AEEA22D0E5B8AB1AA740AF5162346ED9995B6C70F9`.
+The App log reported `capability=HighDynamicRange; hdrEnabled=True`, and
+RasterHost reported `hdrScRgbSurfaceSupported=True` together with
+`sourceProfile=PqBt2020`, `sourceBitDepth=10`,
+`sourceMetadataComplete=True`, `decodedHdrPayload=True`, and
+`selectedFormat=R16G16B16A16_FLOAT_SCRGB`. The App attached the same FP16
+surface with `hdr=True`.
+
+The path and transport checks passed. The synthetic sample showed severe
+magenta/white block artifacts in the preview, so visual-golden acceptance is
+not passed. This sample is a generated smoke input rather than a licensed
+reference image. The raw evidence remains in
+`%LOCALAPPDATA%\\QuickLookNext\\logs\\app.log` and
+`%LOCALAPPDATA%\\QuickLookNext\\logs\\raster-host.log`.
+
+The artifact was then rebuilt with the HDR upload fix in
+`src/QuickLook.Next.RasterHost/CompositionProducer.cs`. The FP16 upload path
+now uses `width * bytesPerPixel` for `SysMemPitch`, so
+`R16G16B16A16_FLOAT` rows use eight bytes per pixel while SDR rows continue to
+use four. The separately installed local package `1.0.3.1` was reopened with
+the same PQ sample. The complete test pattern rendered without duplicated rows
+or magenta/white block artifacts. RasterHost again reported the same complete
+PQ metadata and FP16 scRGB selection, and App attached the HDR surface.
+
+The focused .NET test host could not connect within 90 seconds in the current
+isolated SDK environment, so the manual retest and build logs are the evidence
+for this fix. The pinned release SDK environment remains required for the
+formal test gate.
+
 The September 2026 HDR follow-up adds deterministic PQ/scRGB selection,
 generation-tagged display refresh, HLG SDR fallback, and bounded hdr decision
 diagnostics. See [hdr-validation-matrix.md](hdr-validation-matrix.md).
-Release build/Core/RasterHost focused verification passed; physical HDR-panel
-and visual-golden acceptance remain pending. An earlier run failed to create
+Release build/Core/RasterHost focused verification passed; the synthetic HDR
+smoke retest now passes after the row-stride fix, while physical HDR-panel and
+licensed visual-golden acceptance remain pending. An earlier run failed to create
 the restricted token (CreateRestrictedToken, Win32 87). The full local architecture
 sequence and restricted-host launch smoke passed on 2026-10-12; that earlier
 failure remains historical evidence rather than a current verified blocker.
+
+## 2026-11-08 release candidate validation for 1.0.4
+
+Version `1.0.4` includes the FP16 HDR upload stride fix from commit `9f9ed0c`.
+Rust format/Clippy and native tests passed, with 364 tests passed and one
+ignored corpus test. The pinned .NET SDK `10.0.302` restored the locked solution
+and produced a Release build with seven `NU1900` vulnerability-feed warnings.
+The local release script's .NET format step was blocked by the isolated
+BuildHost named-pipe permission error. A temporary validation copy skipped only
+that formatter step. The solution build passed, while the Core, ParserHost,
+RasterHost, and ShellBroker integration testhosts each failed to connect within
+the 180-second environment timeout. No managed test assertion failure was
+reported.
+
+The attached user image was recorded as
+`artifacts/hdr-manual-2026-11-07/user-downloaded-hdr-test.jpg`, SHA-256
+`3268D7A568FBD63D1E0FDDC75B534B8ACCA2A45325631E696E7B7CDB058D7E72`.
+It is an SDR JPEG sanity sample viewed on the active HDR display. The PQ/BT.2020
+synthetic sample remains the HDR acceptance input, and the corrected local
+preview showed no duplicated rows or magenta/white blocks after the row-pitch
+fix.
+
+The locally signed sideload package passed `tools/test-release-artifacts.ps1`.
+The MSIX `artifacts/QuickLook.Next-1.0.4-win-x64.msix` has SHA-256
+`0d7929beae3f0331774631761420cc5b450b747a0d273a3dac83d68d034479bd`.
+The installer `artifacts/QuickLook.Next-Installer-1.0.4-win-x64.zip` has
+SHA-256 `08c6a90fb844d28116ed75836861b26c087d07a267d433f11bbc37c38138d0d3`.
+
+The local Microsoft Store candidate is unsigned for Microsoft re-signing,
+version `1.0.4.0`, identity `Uranus92.QuickLookNext`, publisher
+`CN=FDE9F71C-A397-410B-81EE-36E18F4325E5`, and publisher display name
+`Uranus92`. Its MSIX SHA-256 is
+`f1249ed996481b71937ac7eed4fdd5a565662e2d79eabbe6d899e5c63971c3eb` and its
+MSIXUPLOAD SHA-256 is
+`609027919df08fb47f6e7989b093cc1a9dced3e75376bd26327764efb770b2e1`.
+The manifest is `artifacts/QuickLook.Next-Store-1.0.4.0-manifest.json`.
+
+The authoritative GitHub Actions release workflow and the manually dispatched
+Microsoft Store Candidate workflow still need to run from the release commit.
+Those hosted Windows runs are the remaining release gates for the official
+GitHub Release assets and the workflow-produced Store candidate. Partner Center
+submission, WACK, Store-signed acquisition, install/update/uninstall, physical
+HDR-panel acceptance, and licensed visual-golden comparison remain open.
+
+The hosted gates then completed successfully. CI run `42393485170` passed, and
+Release run `42393485169` passed in 20m 59s. GitHub published
+[`v1.0.4`](https://github.com/SherlockChiang/QuickLook.Next/releases/tag/v1.0.4)
+from `d099291`; the workflow installer asset SHA-256 is
+`de3a815e47dbd0165b4c5445006ae4b99f58f76e0fff19e618fd5a966b040418`.
+The release run also uploaded the SPDX manifest, release metadata, update feed,
+and build attestation. The only hosted annotation was the repository's existing
+Node.js 20 deprecation warning for the pinned artifact-upload action.
+
+Microsoft Store Candidate run `42395758391` (#7) passed in 25m 0s from the same
+commit and uploaded artifact `QuickLook.Next-Microsoft-Store-7` with GitHub
+artifact digest
+`sha256:ac8d4865b405d7eba8dec2d97c3ba8b2b8539e12af26e63b2af5417335d06a08`.
+This workflow ends at unsigned candidate packaging, provenance attestation, and
+artifact upload. Partner Center submission and all Store-signed acceptance
+items remain open.
 
 ## Fixed And Hardened
 
@@ -369,8 +513,9 @@ The shared bounded-reader helpers now live in `preview/bounded.rs`. Its
 - Complete the evidence-first delivery baseline, then measure the input-to-first-paint path and
   mixed-format close/reopen resource recovery. Existing focused host leak tests are not a full
   packaged App performance baseline.
-- Explorer selection COM queries still execute on the Rust hook message pump. Separate ownership,
-  bound queued work, and preserve close/generation priority before treating input latency as solved.
+- Explorer selection COM queries run on a dedicated Rust STA worker with a bounded request queue
+  and generation checks for close and switch events. Include its queue and selection latency in
+  the packaged App performance baseline.
 - Archive, Office, package, database, and media parser families are already separated. Further
   extraction should target the remaining decode/animation/Win32 ownership or App lifecycle
   boundaries when it improves testability, not just reduce root-file line counts. Consolidate

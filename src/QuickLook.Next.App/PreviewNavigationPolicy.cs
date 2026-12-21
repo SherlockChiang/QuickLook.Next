@@ -18,6 +18,8 @@ internal enum PreviewNavigationAction
     NextPdfPage,
     PreviousImage,
     NextImage,
+    PreviousFile,
+    NextFile,
 }
 
 internal static class PreviewNavigationPolicy
@@ -26,7 +28,8 @@ internal static class PreviewNavigationPolicy
         bool pdfVisible,
         bool imageVisible,
         bool modifierDown,
-        PreviewNavigationKey key)
+        PreviewNavigationKey key,
+        bool fileNavigationAvailable = false)
     {
         if (modifierDown)
             return PreviewNavigationAction.None;
@@ -43,13 +46,16 @@ internal static class PreviewNavigationPolicy
             };
         }
 
-        if (!imageVisible)
-            return PreviewNavigationAction.None;
-
         return key switch
         {
-            PreviewNavigationKey.Left => PreviewNavigationAction.PreviousImage,
-            PreviewNavigationKey.Right => PreviewNavigationAction.NextImage,
+            PreviewNavigationKey.Left or PreviewNavigationKey.Up when imageVisible
+                => PreviewNavigationAction.PreviousImage,
+            PreviewNavigationKey.Right or PreviewNavigationKey.Down when imageVisible
+                => PreviewNavigationAction.NextImage,
+            PreviewNavigationKey.Left or PreviewNavigationKey.Up when fileNavigationAvailable
+                => PreviewNavigationAction.PreviousFile,
+            PreviewNavigationKey.Right or PreviewNavigationKey.Down when fileNavigationAvailable
+                => PreviewNavigationAction.NextFile,
             _ => PreviewNavigationAction.None,
         };
     }

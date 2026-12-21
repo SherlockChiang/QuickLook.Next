@@ -1,5 +1,5 @@
 <Project>
-  <!-- Shared settings for all QuickLook Next .NET projects. -->
+  <!-- Shared settings for all Lumpeek .NET projects. -->
   <PropertyGroup>
     <Nullable>enable</Nullable>
     <LangVersion>latest</LangVersion>
@@ -9,7 +9,7 @@
     <PlatformTarget>x64</PlatformTarget>
     <TreatWarningsAsErrors Condition="'$(TreatWarningsAsErrors)' == '' and ('$(ContinuousIntegrationBuild)' == 'true' or '$(Configuration)' == 'Release')">true</TreatWarningsAsErrors>
     <TreatWarningsAsErrors Condition="'$(TreatWarningsAsErrors)' == ''">false</TreatWarningsAsErrors>
-    <Company>QuickLook Next</Company>
+    <Company>Lumpeek</Company>
     <Authors>SherlockChiang</Authors>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <VersionFile>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)VERSION'))</VersionFile>

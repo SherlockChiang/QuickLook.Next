@@ -52,4 +52,29 @@ public sealed class PreviewWindowPolicyTests
                 windowActivated,
                 modalDialogOpen,
                 ownedWindowOpen));
+
+    [Theory]
+    [InlineData(true, true, false, true)]
+    [InlineData(false, true, false, false)]
+    [InlineData(true, false, false, false)]
+    [InlineData(true, true, true, false)]
+    public void ShouldHideForResize_requires_visible_pending_transition_not_already_hidden(
+        bool revealPending,
+        bool visible,
+        bool alreadyHidden,
+        bool expected)
+        => Assert.Equal(expected, PreviewWindowPolicy.ShouldHideForResize(revealPending, visible, alreadyHidden));
+
+    [Theory]
+    [InlineData(true, false, true)]
+    [InlineData(true, true, false)]
+    [InlineData(false, false, false)]
+    [InlineData(false, true, false)]
+    public void CanReuseWindow_requires_visible_non_hidden_window(
+        bool isVisible,
+        bool isTemporarilyHidden,
+        bool expected)
+        => Assert.Equal(
+            expected,
+            PreviewWindowPolicy.CanReuseWindow(isVisible, isTemporarilyHidden));
 }

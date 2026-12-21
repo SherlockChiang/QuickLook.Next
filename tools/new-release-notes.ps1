@@ -57,7 +57,7 @@ foreach ($record in $records.Split([char]0x1e, [StringSplitOptions]::RemoveEmpty
 }
 
 $lines = [Collections.Generic.List[string]]::new()
-$lines.Add("# QuickLook Next $Version")
+$lines.Add("# Lumpeek $Version")
 $lines.Add("")
 $lines.Add("## 更新内容")
 $lines.Add("")

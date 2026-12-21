@@ -17,6 +17,7 @@ internal static class AutoStart
     // ── Unpackaged constants ──
     private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
     private const string ValueName = "QuickLookNext";
+    // Keep the legacy path so upgrades can detect and remove existing startup shortcuts.
     private const string ShortcutName = "QuickLook Next.lnk";
 
     // ── Packaged detection (cached) ──
@@ -317,7 +318,7 @@ internal static class AutoStart
                 shortcutType.InvokeMember("TargetPath", System.Reflection.BindingFlags.SetProperty, null, shortcut, [exe]);
                 shortcutType.InvokeMember("WorkingDirectory", System.Reflection.BindingFlags.SetProperty, null, shortcut, [Path.GetDirectoryName(exe) ?? ""]);
                 shortcutType.InvokeMember("IconLocation", System.Reflection.BindingFlags.SetProperty, null, shortcut, [$"{exe},0"]);
-                shortcutType.InvokeMember("Description", System.Reflection.BindingFlags.SetProperty, null, shortcut, ["QuickLook Next"]);
+                shortcutType.InvokeMember("Description", System.Reflection.BindingFlags.SetProperty, null, shortcut, [UiStrings.AppName]);
                 shortcutType.InvokeMember("Save", System.Reflection.BindingFlags.InvokeMethod, null, shortcut, []);
                 return File.Exists(ShortcutPath);
             }

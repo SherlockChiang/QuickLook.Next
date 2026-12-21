@@ -83,6 +83,9 @@ internal sealed class PreviewSession
     public bool IsCurrent(int generation, CancellationToken token)
         => generation == Generation && !token.IsCancellationRequested;
 
+    public bool IsCurrentContent(string path, int generation, CancellationToken token)
+        => PendingPath is null && IsCurrent(generation, token) && IsCurrentPath(path);
+
     public bool IsCurrent(PreviewSessionSnapshot snapshot)
         => IsCurrent(snapshot.Generation, snapshot.Token);
 
@@ -100,6 +103,19 @@ internal sealed class PreviewSession
         snapshot = new PreviewSessionSnapshot(Generation, Token, path, Source);
         return true;
     }
+
+    // A new preview can be pending while CurrentPath still points at its predecessor.
+    // File commands must bind to committed content, even when reopening the same path.
+    public bool TryBeginFileAction(out PreviewSessionSnapshot snapshot)
+    {
+        snapshot = default;
+        return PendingPath is null
+            && CurrentPath is { } path
+            && TryGetActiveSnapshot(path, out snapshot);
+    }
+
+    public bool IsCurrentContent(PreviewSessionSnapshot snapshot)
+        => IsCurrentContent(snapshot.Path, snapshot.Generation, snapshot.Token);
 
     public bool TryBindError(
         PreviewSessionSnapshot snapshot,
@@ -138,7 +154,8 @@ internal sealed class PreviewSession
     {
         if (!previewVisible)
             return false;
-        if (IsCurrentPath(path))
+        // While B is opening, CurrentPath may still be A. Selecting A again must supersede B.
+        if (string.Equals(ActivePath, path, StringComparison.OrdinalIgnoreCase))
             return false;
 
         return Source != PreviewNavigationSource.WindowNavigation

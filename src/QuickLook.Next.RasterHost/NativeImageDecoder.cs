@@ -1,5 +1,6 @@
 using System.Buffers;
 using System.Buffers.Binary;
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
 using Microsoft.Win32.SafeHandles;
@@ -33,19 +34,15 @@ internal static class NativeImageDecoder
     private const int WaveformChannelCount = 3;
     private const int WaveformDensityBytes =
         ImageWaveformBuilder.ScopeWidth * ImageWaveformBuilder.ScopeHeight * WaveformChannelCount;
-    private const int MaxPreviewRasterDimension = 2048;
     private const int MaxSystemFailureNativeFallbackDimension = 1600;
-    private const int MaxDecodedImageBytes = HeaderBytes + (MaxPreviewRasterDimension * MaxPreviewRasterDimension * 4);
+    private const int MaxDecodedImageBytes = HeaderBytes + PreviewRasterBudget.MaxBgraBytes;
     private const int MaxDecodedImageWithWaveformBytes =
         WaveformHeaderBytes
-        + (MaxPreviewRasterDimension * MaxPreviewRasterDimension * 4)
+        + PreviewRasterBudget.MaxBgraBytes
         + WaveformDensityBytes;
     private const long MaxInputImageBytes = 256L * 1024 * 1024;
     private const long MaxNativeFallbackAfterSystemFailureBytes = 16L * 1024 * 1024;
     private static readonly SemaphoreSlim DecodeGate = new(1, 1);
-    private static readonly NativeCancelCallback DecodeCancelCallback = IsDecodeCanceled;
-    private static readonly IntPtr DecodeCancelCallbackPtr = Marshal.GetFunctionPointerForDelegate(DecodeCancelCallback);
-    private static CancellationToken _decodeCancellationToken;
     private static ulong _capabilities;
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
@@ -179,7 +176,7 @@ internal static class NativeImageDecoder
             || (prefix.StartsWith("<?xml"u8) && prefix.IndexOf("<svg"u8) >= 0);
     }
 
-    public static async Task<NativeDecodedImage?> TryDecodeHandleAsync(
+    public static Task<NativeDecodedImage?> TryDecodeHandleAsync(
         SafeFileHandle sourceHandle,
         long sourceLength,
         string logicalPath,
@@ -187,31 +184,31 @@ internal static class NativeImageDecoder
         CancellationToken cancellationToken,
         uint targetWidth,
         uint targetHeight)
-    {
-        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeoutCts.CancelAfter(timeout);
-        await DecodeGate.WaitAsync(timeoutCts.Token);
-        try
-        {
-            return await Task.Run(
-                () => TryDecodeHandle(
-                    sourceHandle,
-                    sourceLength,
-                    logicalPath,
-                    timeoutCts.Token,
-                    targetWidth,
-                    targetHeight),
-                CancellationToken.None);
-        }
-        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-        {
-            return null;
-        }
-        finally
-        {
-            DecodeGate.Release();
-        }
-    }
+        => TryDecodeHandleAsync(
+            DecodeGate,
+            sourceHandle,
+            sourceLength,
+            logicalPath,
+            timeout,
+            cancellationToken,
+            targetWidth,
+            targetHeight);
+
+    internal static Task<NativeDecodedImage?> TryDecodeHandleAsync(
+        SemaphoreSlim decodeGate,
+        SafeFileHandle sourceHandle,
+        long sourceLength,
+        string logicalPath,
+        TimeSpan timeout,
+        CancellationToken cancellationToken,
+        uint targetWidth,
+        uint targetHeight)
+        => DecodeOnGateAsync(
+            decodeGate,
+            "handle",
+            timeout,
+            cancellationToken,
+            token => TryDecodeHandle(sourceHandle, sourceLength, logicalPath, token, targetWidth, targetHeight));
 
     private static NativeDecodedImage? TryDecodeHandle(
         SafeFileHandle sourceHandle,
@@ -237,10 +234,12 @@ internal static class NativeImageDecoder
         int maximumPacketBytes = includeWaveform
             ? MaxDecodedImageWithWaveformBytes
             : MaxDecodedImageBytes;
+        NativeCancelCallback cancel = () => cancellationToken.IsCancellationRequested;
         bool addRef = false;
         int capacity = 8 * 1024 * 1024;
         try
         {
+            IntPtr cancelPtr = Marshal.GetFunctionPointerForDelegate(cancel);
             sourceHandle.DangerousAddRef(ref addRef);
             while (capacity <= maximumPacketBytes)
             {
@@ -248,7 +247,6 @@ internal static class NativeImageDecoder
                 byte[] buffer = ArrayPool<byte>.Shared.Rent(capacity);
                 try
                 {
-                    _decodeCancellationToken = cancellationToken;
                     int status;
                     nuint required;
                     if (includeWaveform)
@@ -263,7 +261,7 @@ internal static class NativeImageDecoder
                             buffer,
                             (nuint)capacity,
                             out required,
-                            DecodeCancelCallbackPtr);
+                            cancelPtr);
                     }
                     else
                     {
@@ -277,7 +275,7 @@ internal static class NativeImageDecoder
                             buffer,
                             (nuint)capacity,
                             out required,
-                            DecodeCancelCallbackPtr);
+                            cancelPtr);
                     }
                     if (status == NativeAbi.StatusOk
                         && required <= (nuint)capacity)
@@ -294,7 +292,6 @@ internal static class NativeImageDecoder
                 }
                 finally
                 {
-                    _decodeCancellationToken = CancellationToken.None;
                     ArrayPool<byte>.Shared.Return(buffer);
                 }
             }
@@ -305,6 +302,7 @@ internal static class NativeImageDecoder
         }
         finally
         {
+            GC.KeepAlive(cancel);
             if (addRef) sourceHandle.DangerousRelease();
         }
         return null;
@@ -357,17 +355,12 @@ internal static class NativeImageDecoder
             targetHeight = BoundSystemFailureFallbackTarget(targetHeight);
         }
 
-        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeoutCts.CancelAfter(timeout);
-        NativeDecodedImage? nativeImage;
-        try
-        {
-            nativeImage = await DecodeOnGateAsync(path, timeoutCts.Token, targetWidth, targetHeight);
-        }
-        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-        {
-            nativeImage = null;
-        }
+        NativeDecodedImage? nativeImage = await DecodeOnGateAsync(
+            DecodeGate,
+            "path",
+            timeout,
+            cancellationToken,
+            token => TryDecode(path, token, targetWidth, targetHeight));
 
         cancellationToken.ThrowIfCancellationRequested();
         return nativeImage ?? (systemDecodeAlreadyFailed
@@ -381,45 +374,67 @@ internal static class NativeImageDecoder
     }
 
     private static async Task<NativeDecodedImage?> DecodeOnGateAsync(
+        SemaphoreSlim gate,
+        string inputKind,
+        TimeSpan timeout,
+        CancellationToken cancellationToken,
+        Func<CancellationToken, NativeDecodedImage?> decode)
+    {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        deadline.CancelAfter(timeout);
+        long queuedAt = Stopwatch.GetTimestamp();
+        long enteredAt = 0;
+        long workerStartedAt = 0;
+        bool timedOut = false;
+        try
+        {
+            // Keep a single deadline from enqueue through decode, including worker scheduling.
+            await gate.WaitAsync(deadline.Token);
+            enteredAt = Stopwatch.GetTimestamp();
+            return await Task.Run(() =>
+            {
+                workerStartedAt = Stopwatch.GetTimestamp();
+                deadline.Token.ThrowIfCancellationRequested();
+                NativeDecodedImage? result = decode(deadline.Token);
+                deadline.Token.ThrowIfCancellationRequested();
+                return result;
+            }, CancellationToken.None);
+        }
+        catch (OperationCanceledException) when (deadline.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+        {
+            timedOut = true;
+            return null;
+        }
+        finally
+        {
+            long end = Stopwatch.GetTimestamp();
+            if (enteredAt != 0)
+                gate.Release();
+            if (timedOut || Stopwatch.GetElapsedTime(queuedAt, end).TotalMilliseconds >= 250)
+            {
+                double queueMs = Stopwatch.GetElapsedTime(queuedAt, enteredAt == 0 ? end : enteredAt).TotalMilliseconds;
+                double workerWaitMs = enteredAt == 0 ? 0 : Stopwatch.GetElapsedTime(enteredAt, workerStartedAt == 0 ? end : workerStartedAt).TotalMilliseconds;
+                double decodeMs = workerStartedAt == 0 ? 0 : Stopwatch.GetElapsedTime(workerStartedAt, end).TotalMilliseconds;
+                DiagLog.Write("RasterHost",
+                    $"native image decode input={inputKind}; timedOut={timedOut}; budget={timeout.TotalMilliseconds:0}ms; queue={queueMs:0.0}ms; workerWait={workerWaitMs:0.0}ms; decode={decodeMs:0.0}ms");
+            }
+        }
+    }
+
+    private static NativeDecodedImage? TryDecode(
         string path,
         CancellationToken cancellationToken,
         uint targetWidth,
         uint targetHeight)
     {
-        await DecodeGate.WaitAsync(cancellationToken);
-        try
-        {
-            if (cancellationToken.IsCancellationRequested)
-                return null;
-
-            return await Task.Run(() =>
-            {
-                if (cancellationToken.IsCancellationRequested)
-                    return null;
-                return TryDecode(path, cancellationToken, targetWidth, targetHeight);
-            }, CancellationToken.None);
-        }
-        finally
-        {
-            DecodeGate.Release();
-        }
-    }
-
-    public static NativeDecodedImage? TryDecode(string path)
-        => TryDecode(path, CancellationToken.None);
-
-    public static NativeDecodedImage? TryDecode(
-        string path,
-        CancellationToken cancellationToken,
-        uint targetWidth = 0,
-        uint targetHeight = 0)
-    {
+        NativeCancelCallback cancel = () => cancellationToken.IsCancellationRequested;
         try
         {
             if (IsTooLarge(path))
                 return null;
 
             byte[] pathBytes = Encoding.UTF8.GetBytes(path);
+            IntPtr cancelPtr = Marshal.GetFunctionPointerForDelegate(cancel);
             int cap = 8 * 1024 * 1024;
             while (cap <= MaxDecodedImageBytes)
             {
@@ -427,7 +442,6 @@ internal static class NativeImageDecoder
                 byte[] buffer = ArrayPool<byte>.Shared.Rent(cap);
                 try
                 {
-                    _decodeCancellationToken = cancellationToken;
                     int n = ql_decode_image_sized_cancelable(
                         pathBytes,
                         (nuint)pathBytes.Length,
@@ -435,8 +449,7 @@ internal static class NativeImageDecoder
                         targetHeight,
                         buffer,
                         (nuint)buffer.Length,
-                        DecodeCancelCallbackPtr);
-                    _decodeCancellationToken = CancellationToken.None;
+                        cancelPtr);
                     if (n > HeaderBytes)
                     {
                         return ParseDecodedImage(buffer, n);
@@ -455,7 +468,6 @@ internal static class NativeImageDecoder
                 }
                 finally
                 {
-                    _decodeCancellationToken = CancellationToken.None;
                     ArrayPool<byte>.Shared.Return(buffer);
                 }
             }
@@ -464,12 +476,13 @@ internal static class NativeImageDecoder
         {
             return null;
         }
+        finally
+        {
+            GC.KeepAlive(cancel);
+        }
 
         return null;
     }
-
-    private static bool IsDecodeCanceled()
-        => _decodeCancellationToken.IsCancellationRequested;
 
     private static NativeDecodedImage? ParseDecodedImage(byte[] buffer, int length)
         => ParseDecodedImagePacket(buffer, length, includesWaveform: false);
@@ -493,8 +506,9 @@ internal static class NativeImageDecoder
         uint decodeMsRaw = BinaryPrimitives.ReadUInt32LittleEndian(buffer.AsSpan(16, 4));
         uint resizeMsRaw = BinaryPrimitives.ReadUInt32LittleEndian(buffer.AsSpan(20, 4));
         uint convertMsRaw = BinaryPrimitives.ReadUInt32LittleEndian(buffer.AsSpan(24, 4));
-        if (widthRaw is 0 or > MaxPreviewRasterDimension
-            || heightRaw is 0 or > MaxPreviewRasterDimension
+        if (widthRaw is 0 or > PreviewRasterBudget.MaxEdge
+            || heightRaw is 0 or > PreviewRasterBudget.MaxEdge
+            || !PreviewRasterBudget.IsValid((int)widthRaw, (int)heightRaw)
             || originalWidthRaw is 0 or > int.MaxValue
             || originalHeightRaw is 0 or > int.MaxValue
             || decodeMsRaw > int.MaxValue
@@ -601,8 +615,13 @@ internal static class NativeImageDecoder
         if (stream.ReadByte() != 0xFF || stream.ReadByte() != 0xD8)
             return false;
 
+        // Bound the pre-decode probe even for a JPEG containing many tiny segments.
+        // If the header is unusually long, keep the Windows decoder as the sole authority.
+        int remainingSegments = 4096;
         while (stream.Position + 4 <= stream.Length)
         {
+            if (--remainingSegments < 0)
+                return true;
             if (stream.ReadByte() != 0xFF)
                 return false;
             int marker = stream.ReadByte();

@@ -85,7 +85,7 @@ foreach ($package in @($cargo.packages | Where-Object { $_.name -ne 'quicklook_n
 }
 
 $lines = [Collections.Generic.List[string]]::new()
-$lines.Add("QuickLook Next Third-Party Notices")
+$lines.Add("Lumpeek Third-Party Notices")
 $lines.Add("Generated from locked, restored application dependencies. Do not edit manually.")
 $lines.Add("")
 foreach ($notice in @($notices | Sort-Object Ecosystem, Name, Version)) {

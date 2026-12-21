@@ -13,7 +13,7 @@ namespace QuickLook.Next.App;
 /// hook and reads the Explorer selection, then calls back with high-level intent lines, which we decode
 /// into <see cref="NativeIntent"/>. (Validated in Spike 3.)
 /// </summary>
-internal sealed class NativeBridge : IDisposable
+internal sealed class NativeBridge : IDisposable, IShellNavigation, IPreviewFileProbe
 {
     private const string Dll = "quicklook_next_native";
 
@@ -37,6 +37,13 @@ internal sealed class NativeBridge : IDisposable
     private static extern void ql_set_preview_visible(int visible);
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
     private static extern void ql_get_selection();
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    private static extern int ql_select_shell_item(
+        nint frame, nint view, nint preview, [In] byte[] path, nuint pathLength);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    private static extern int ql_shell_neighbor(
+        nint frame, nint view, nint preview, [In] byte[] path, nuint pathLength, int delta,
+        [In] byte[] extensions, nuint extensionsLength, [In, Out] byte[] output, nuint outputCapacity);
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
     private static extern int ql_probe_file([In] byte[] pathUtf8, nuint pathLen, [In, Out] byte[] outBuf, nuint outCap);
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
@@ -130,6 +137,49 @@ internal sealed class NativeBridge : IDisposable
     {
         try { ql_set_preview_visible(visible ? 1 : 0); }
         catch { /* ignore: stale native builds simply behave like the old hook */ }
+    }
+
+    public void SyncShellSelection(nint frame, nint view, nint preview, string path)
+    {
+        if (frame == 0 || view == 0)
+            return;
+        try
+        {
+            byte[] encodedPath = Encoding.UTF8.GetBytes(path);
+            _ = ql_select_shell_item(frame, view, preview, encodedPath, (nuint)encodedPath.Length);
+        }
+        catch (EntryPointNotFoundException)
+        {
+            // Older ABI 3 builds can still preview without synchronizing the Shell selection.
+        }
+    }
+
+    // Matches the native Shell path bound: 32,767 UTF-16 units at up to 4 UTF-8 bytes each.
+    private const int MaxShellPathBytes = 4 * 32_767;
+
+    /// <summary>
+    /// Ask the source Shell view for the next item in its display order and select it there.
+    /// Blocks for up to the native lookup deadline; call off the UI thread.
+    /// </summary>
+    public ShellNeighborResult FindShellNeighbor(
+        nint frame, nint view, nint preview, string path, int delta, string extensionFilter)
+    {
+        if (frame == 0 || view == 0 || preview == 0)
+            return ShellNeighborResult.Unavailable;
+        try
+        {
+            byte[] encodedPath = Encoding.UTF8.GetBytes(path);
+            byte[] encodedFilter = Encoding.UTF8.GetBytes(extensionFilter);
+            byte[] output = new byte[MaxShellPathBytes];
+            int written = ql_shell_neighbor(
+                frame, view, preview, encodedPath, (nuint)encodedPath.Length, delta,
+                encodedFilter, (nuint)encodedFilter.Length, output, (nuint)output.Length);
+            return ShellNeighborResult.FromNative(written, output);
+        }
+        catch (EntryPointNotFoundException)
+        {
+            return ShellNeighborResult.Unavailable;
+        }
     }
 
     private void OnNative(IntPtr utf16)
@@ -523,5 +573,3 @@ internal sealed class NativeBridge : IDisposable
     }
 
 }
-
-internal sealed record NativeRasterImage(byte[] Bgra, int Width, int Height);

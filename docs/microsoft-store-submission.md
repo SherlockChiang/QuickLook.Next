@@ -10,6 +10,20 @@ This repository has two intentionally separate Windows distribution channels:
 The split is required by the Store package rules and prevents a Store identity
 change from breaking existing sideload upgrades.
 
+## Lumpeek update
+
+On 2026-12-15 Microsoft flagged the 1.0.6.0 submission under 10.1.1.1
+(Inaccurate Representation) for including another software title in the
+product name. The affected listings are en-US, zh-CN and zh-TW. Lumpeek
+is reserved on the existing product. Retain the original reservation while
+the previous version is live.
+
+Before submitting, verify all three Product name fields, descriptions,
+release notes and screenshots against the new build. Check the compiled
+AppName and AppBrandText.Text resources in each language. Keep the package
+identity, publisher subject, startup task ID, storage paths and update URLs
+stable. The website banner is an illustration, not a Store screenshot.
+
 ## Status Reconciled On 2026-09-05
 
 - The owner confirmed initial `1.0.0.0` x64 Store certification; both tracked
@@ -59,7 +73,7 @@ References:
 
 ## Current Store product
 
-The `QuickLook Next` product name has been reserved in Partner Center as an
+The `Lumpeek` name is reserved in Partner Center for the existing
 `MSIX or PWA app` (product ID `9PM0XKBFJC6R`). The Store identity is now
 available and must be passed to the Store-only packaging workflow:
 
@@ -85,7 +99,7 @@ The current package manifest intentionally remains the sideload identity:
 ```text
 Name:              SherlockChiang.QuickLookNext
 Publisher:         CN=QuickLook Next Development
-PublisherDisplayName: QuickLook Next
+PublisherDisplayName: Lumpeek
 ```
 
 Never replace those sideload values with the Store identity. The historical

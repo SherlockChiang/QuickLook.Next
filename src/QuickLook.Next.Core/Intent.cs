@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace QuickLook.Next.Core;
 
 /// <summary>High-level intents the Rust native layer emits over its FFI callback (never raw key events).</summary>
@@ -50,6 +52,8 @@ public sealed record NativeHookStatus(NativeHookState State, string? Component =
 public sealed record NativeIntent(PreviewIntent Intent, IReadOnlyList<string> Paths)
 {
     public string? PrimaryPath => Paths.Count > 0 ? Paths[0] : null;
+    public nint SourceWindowHandle { get; init; }
+    public nint SourceViewHandle { get; init; }
 
     /// <summary>
     /// Parse the tab-delimited line the native callback emits, e.g. "OPEN\tC:\a.png\tC:\b.png".
@@ -73,6 +77,24 @@ public sealed record NativeIntent(PreviewIntent Intent, IReadOnlyList<string> Pa
         };
         if (intent is null) return null;
         var paths = parts.Skip(1).Where(p => p.Length > 0 && !p.StartsWith('<')).ToArray();
-        return new NativeIntent(intent.Value, paths);
+        var result = new NativeIntent(intent.Value, paths);
+        if (intent is PreviewIntent.Open or PreviewIntent.Switch)
+        {
+            result = result with
+            {
+                SourceWindowHandle = ReadHandle(parts, 1, "<hwnd="),
+                SourceViewHandle = ReadHandle(parts, 2, "<view="),
+            };
+        }
+        return result;
     }
+
+    private static nint ReadHandle(string[] parts, int index, string prefix)
+        => index < parts.Length
+            && parts[index].StartsWith(prefix, StringComparison.Ordinal)
+            && parts[index].EndsWith('>')
+            && nuint.TryParse(parts[index].AsSpan(prefix.Length, parts[index].Length - prefix.Length - 1),
+                NumberStyles.None, CultureInfo.InvariantCulture, out nuint handle)
+            ? unchecked((nint)handle)
+            : 0;
 }
