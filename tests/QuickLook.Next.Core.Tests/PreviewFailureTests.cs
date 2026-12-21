@@ -5,6 +5,21 @@ namespace QuickLook.Next.App;
 
 public sealed class PreviewFailureTests
 {
+    [Fact]
+    public void HostTimeoutUsesLocalizedTimeoutInsteadOfADecodeFailure()
+    {
+        var failure = PreviewFailure.FromHost(new PreviewError("request", "ignored")
+        {
+            Code = PreviewErrorCodes.TimedOut,
+            Phase = "image-decode",
+        });
+
+        Assert.Equal(PreviewFailureKind.TimedOut, failure.Kind);
+        Assert.Equal(PreviewErrorCodes.TimedOut, failure.ErrorCode);
+        Assert.Equal("image-decode", failure.Phase);
+        Assert.False(failure.CanRetry);
+    }
+
     [Theory]
     [InlineData("HEIF", "HEIC/HEIF")]
     [InlineData("jxl", "JPEG XL")]

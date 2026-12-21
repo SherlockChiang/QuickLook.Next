@@ -24,7 +24,7 @@ string? sessionToken = GetArg(args, "--session-token");
 
 DiagLog.Init(Path.Combine(AppContext.BaseDirectory, "raster-host.log"));
 DiagLog.Write("RasterHost", $"start pid={Environment.ProcessId} pipe={pipeName}");
-ProcessPowerMode.SetCurrentBackgroundEfficiency(enabled: true, "RasterHost");
+// RasterHostSupervisor sets the power mode at launch and on foreground transitions.
 
 using var pipe = new NamedPipeClientStream(".", pipeName, PipeDirection.InOut, PipeOptions.Asynchronous);
 PipeChannel channel;

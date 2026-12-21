@@ -11,21 +11,21 @@ internal sealed class ImageDecodePipeline(AnimationScheduler animations)
     public Task<NativeDecodedImage?> DecodeHandleAsync(
         RasterOpen open, RetainedRasterSourceLease source, bool enableHdr, CancellationToken token)
     {
-        Task<NativeDecodedImage?> Native()
-        {
-            if (NativeImageDecoder.RequiresSystemDecoderHandle(source.Handle, source.Length, source.LogicalName)
-                || NativeImageDecoder.SkipNativeHandleFallbackAfterSystemFailure(source.Length, source.LogicalName))
-                return Task.FromResult<NativeDecodedImage?>(null);
+        token.ThrowIfCancellationRequested();
+        bool systemOnly = NativeImageDecoder.RequiresSystemDecoderHandle(source.Handle, source.Length, source.LogicalName)
+            || NativeImageDecoder.SkipNativeHandleFallbackAfterSystemFailure(source.Length, source.LogicalName);
 
-            return NativeImageDecoder.TryDecodeHandleAsync(
-                source.Handle, source.Length, source.LogicalName, NativeTimeout, token,
-                open.TargetWidth, open.TargetHeight);
-        }
+        Task<NativeDecodedImage?> Native() => NativeImageDecoder.TryDecodeHandleAsync(
+            source.Handle, source.Length, source.LogicalName, NativeTimeout, token,
+            open.TargetWidth, open.TargetHeight);
 
         Task<NativeDecodedImage?> SystemDecode() => WithSystemTimeoutAsync(
             ct => SystemImageDecoder.TryDecodeHandleAsync(
                 source.Handle, source.Length, source.LogicalName, ct,
-                open.TargetWidth, open.TargetHeight, enableHdr), token);
+                open.TargetWidth, open.TargetHeight, enableHdr), token, systemOnly);
+
+        if (systemOnly)
+            return SystemDecode();
 
         var firstFrame = DecodeInOrderAsync(PreferSystemImageDecoder(source.LogicalName), SystemDecode, Native, token);
         // The first frame and animation use independent decoder gates. Queue the frame first.
@@ -66,18 +66,24 @@ internal sealed class ImageDecodePipeline(AnimationScheduler animations)
         return image;
     }
 
-    private static async Task<NativeDecodedImage?> WithSystemTimeoutAsync(
-        Func<CancellationToken, Task<NativeDecodedImage?>> decode, CancellationToken token)
+    internal static async Task<NativeDecodedImage?> WithSystemTimeoutAsync(
+        Func<CancellationToken, Task<NativeDecodedImage?>> decode, CancellationToken token, bool systemOnly = false)
     {
+        // Spend the fallback budget on Windows only when a native retry is prohibited.
+        TimeSpan timeout = systemOnly ? SystemTimeout + NativeTimeout : SystemTimeout;
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
-        deadline.CancelAfter(SystemTimeout);
+        deadline.CancelAfter(timeout);
         try
         {
-            return await decode(deadline.Token);
+            var image = await decode(deadline.Token);
+            deadline.Token.ThrowIfCancellationRequested();
+            return image;
         }
-        catch (OperationCanceledException) when (!token.IsCancellationRequested && deadline.IsCancellationRequested)
+        catch (OperationCanceledException ex) when (!token.IsCancellationRequested && deadline.IsCancellationRequested)
         {
-            DiagLog.Write("RasterHost", $"system image decode timed out; timeout={SystemTimeout.TotalMilliseconds:0}ms");
+            DiagLog.Write("RasterHost", $"system image decode timed out; timeout={timeout.TotalMilliseconds:0}ms");
+            if (systemOnly)
+                throw new TimeoutException("Windows image decoding timed out.", ex);
             return null;
         }
     }

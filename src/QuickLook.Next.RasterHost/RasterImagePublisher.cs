@@ -51,9 +51,19 @@ internal sealed class RasterImagePublisher(
         RasterOpen open = refresh is null ? parent : RefreshOpen(parent, refresh);
         long imageGeneration = refresh?.ImageGeneration ?? 0;
         bool hdrAllowed = open.HdrDisplayEnabled && producer.HdrScRgbSurfaceSupported;
-        NativeDecodedImage? image = source is not null
-            ? await images.DecodeHandleAsync(open, source, hdrAllowed, cancellationToken)
-            : await images.DecodePathAsync(open, hdrAllowed, cancellationToken);
+        NativeDecodedImage? image;
+        bool timedOut = false;
+        try
+        {
+            image = source is not null
+                ? await images.DecodeHandleAsync(open, source, hdrAllowed, cancellationToken)
+                : await images.DecodePathAsync(open, hdrAllowed, cancellationToken);
+        }
+        catch (TimeoutException)
+        {
+            image = null;
+            timedOut = true;
+        }
 
         await surfacePublishGate.WaitAsync(cancellationToken);
         try
@@ -68,7 +78,7 @@ internal sealed class RasterImagePublisher(
                 else
                 {
                     animations.DiscardPrepared(open.RequestId);
-                    await channel.SendAsync(CreateImagePreviewError(open.RequestId, open.Probe.Extension));
+                    await channel.SendAsync(CreateImagePreviewError(open.RequestId, open.Probe.Extension, timedOut));
                 }
                 return false;
             }
@@ -246,8 +256,17 @@ internal sealed class RasterImagePublisher(
             }
             : parent with { HdrDisplayEnabled = refresh.HdrDisplayEnabled };
 
-    internal static PreviewError CreateImagePreviewError(string requestId, string extension)
-        => ImageCodecPolicy.RequiresSystemCodec(extension)
+    internal static PreviewError CreateImagePreviewError(string requestId, string extension, bool timedOut = false)
+    {
+        if (timedOut)
+            return new PreviewError(requestId, "Image preview timed out.")
+            {
+                Code = PreviewErrorCodes.TimedOut,
+                Format = ImageCodecPolicy.NormalizeFormat(extension),
+                Phase = "image-decode",
+            };
+
+        return ImageCodecPolicy.RequiresSystemCodec(extension)
             ? new PreviewError(requestId, "A Windows image codec is required.")
             {
                 Code = PreviewErrorCodes.ImageCodecRequired,
@@ -258,4 +277,5 @@ internal sealed class RasterImagePublisher(
                 Code = PreviewErrorCodes.ImageDecodeFailed,
                 Format = ImageCodecPolicy.NormalizeFormat(extension),
             };
+    }
 }

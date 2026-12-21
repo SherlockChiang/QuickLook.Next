@@ -27,6 +27,7 @@ internal readonly record struct PreviewFailure(
         {
             PreviewErrorCodes.ImageCodecRequired when format is not null => PreviewFailureKind.CodecRequired,
             PreviewErrorCodes.ImageDecodeFailed => PreviewFailureKind.DecodeFailed,
+            PreviewErrorCodes.TimedOut => PreviewFailureKind.TimedOut,
             _ => PreviewFailureKind.Content,
         };
         DiagLog.Write("App", $"host preview error: kind={kind}; format={format ?? "unknown"}");

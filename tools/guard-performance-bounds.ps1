@@ -380,6 +380,10 @@ $animationPlaybackTimeline = Join-Path $Root "src/QuickLook.Next.Core/AnimationP
 $animationPlaybackTimelineTests = Join-Path $Root "tests/QuickLook.Next.Core.Tests/AnimationPlaybackTimelineTests.cs"
 $nativeAnimationFrames = Join-Path $Root "src/QuickLook.Next.App/NativeAnimationFrames.cs"
 $rasterSupervisor = Join-Path $Root "src/QuickLook.Next.App/RasterHostSupervisor.cs"
+Require-Pattern $rasterSupervisor 'SetProcessBackgroundEfficiency\(_host, _backgroundEfficiencyEnabled,[\s\S]*SetProcessBackgroundEfficiency\(_host, enabled,' `
+    "RasterHostSupervisor must own the host power mode at launch and on foreground transitions."
+Require-Pattern $rasterHostProgram '\A(?![\s\S]*SetCurrentBackgroundEfficiency\()' `
+    "RasterHost startup must not override the foreground power mode selected by the app."
 Require-Pattern $animatedImagePresenter 'private void ZoomAt\(double factor, Windows\.Foundation\.Point point\)' `
     "Animated image wheel zoom must remain anchored at the pointer."
 Require-Pattern $rasterPresenter 'public void PanBy\(double x, double y\)' `

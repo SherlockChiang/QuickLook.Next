@@ -1,9 +1,74 @@
+using QuickLook.Next.Core;
 using Xunit;
 
 namespace QuickLook.Next.RasterHost.IntegrationTests;
 
 public sealed class ImageDecodePipelineTests
 {
+    [Theory]
+    [InlineData(0xEE, true)]
+    [InlineData(0xE1, false)]
+    public async Task OnlyAdobeJpegRequiresWindowsForTheRetainedHandle(byte marker, bool systemOnly)
+    {
+        string path = Path.GetTempFileName();
+        try
+        {
+            await File.WriteAllBytesAsync(path, [0xFF, 0xD8, 0xFF, marker, 0, 2, 0xFF, 0xDA, 0, 2]);
+            using var handle = File.OpenHandle(path);
+            Assert.Equal(systemOnly, NativeImageDecoder.RequiresSystemDecoderHandle(handle, 10, "preview.jpg"));
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public async Task SystemOnlyDecodeCanUseTheNativeFallbackBudget()
+    {
+        var image = new NativeDecodedImage(new byte[4], 1, 1, 1, 1);
+        var result = await ImageDecodePipeline.WithSystemTimeoutAsync(async token =>
+        {
+            await Task.Delay(TimeSpan.FromMilliseconds(2200), token);
+            return image;
+        }, CancellationToken.None, systemOnly: true);
+        Assert.Same(image, result);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task OnlyAnExhaustedSystemOnlyDeadlineIsTerminal(bool systemOnly)
+    {
+        var decode = ImageDecodePipeline.WithSystemTimeoutAsync(async token =>
+        {
+            await Task.Delay(Timeout.InfiniteTimeSpan, token);
+            return null;
+        }, CancellationToken.None, systemOnly);
+        if (!systemOnly)
+        {
+            Assert.Null(await decode);
+            return;
+        }
+
+        await Assert.ThrowsAsync<TimeoutException>(() => decode);
+        var error = RasterImagePublisher.CreateImagePreviewError("request", ".heic", timedOut: true);
+        Assert.Equal(PreviewErrorCodes.TimedOut, error.Code);
+        Assert.Equal("image-decode", error.Phase);
+    }
+
+    [Fact]
+    public async Task CallerCancellationStillStopsSystemOnlyDecode()
+    {
+        using var cancellation = new CancellationTokenSource();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => ImageDecodePipeline.WithSystemTimeoutAsync(
+            token =>
+            {
+                cancellation.Cancel();
+                return Task.FromCanceled<NativeDecodedImage?>(token);
+            }, cancellation.Token, systemOnly: true));
+    }
+
     [Theory]
     [InlineData(true, true, "system")]
     [InlineData(false, true, "native")]

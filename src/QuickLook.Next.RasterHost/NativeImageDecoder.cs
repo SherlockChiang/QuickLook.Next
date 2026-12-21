@@ -615,8 +615,13 @@ internal static class NativeImageDecoder
         if (stream.ReadByte() != 0xFF || stream.ReadByte() != 0xD8)
             return false;
 
+        // Bound the pre-decode probe even for a JPEG containing many tiny segments.
+        // If the header is unusually long, keep the Windows decoder as the sole authority.
+        int remainingSegments = 4096;
         while (stream.Position + 4 <= stream.Length)
         {
+            if (--remainingSegments < 0)
+                return true;
             if (stream.ReadByte() != 0xFF)
                 return false;
             int marker = stream.ReadByte();
