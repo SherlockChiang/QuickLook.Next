@@ -81,11 +81,11 @@ public sealed class RasterHostAnimationTests
                         PrepareAnimation = animated && extension == "gif",
                     }, timeout.Token);
                 }
-                if (previousParent is not null)
-                    await channel.SendAsync(new PreviewClose(previousParent), timeout.Token);
-                if (previousChild is not null)
-                    await channel.SendAsync(new PreviewAnimationFramesClose(previousChild), timeout.Token);
+                // Match RasterHostSupervisor: keep reading while these writes are pending. The host
+                // holds its publish gate while it sends to us, and a stale close waits for that gate.
+                Task staleCloses = SendStaleClosesAsync(channel, previousParent, previousChild, timeout.Token);
                 await ReceiveMixedImageAsync(channel, host, parentId, currentExtension != "gif", timeout.Token);
+                await staleCloses;
                 Assert.False(TryOverwriteFile(physicalPath));
 
                 if (animated)
@@ -144,6 +144,15 @@ public sealed class RasterHostAnimationTests
         RasterHostProcessTestHelper.AssertCleanExit(host, hostExited);
     }
 
+    private static async Task SendStaleClosesAsync(
+        PipeChannel channel, string? parentId, string? childId, CancellationToken cancellationToken)
+    {
+        if (parentId is not null)
+            await channel.SendAsync(new PreviewClose(parentId), cancellationToken);
+        if (childId is not null)
+            await channel.SendAsync(new PreviewAnimationFramesClose(childId), cancellationToken);
+    }
+
     private static async Task ReceiveMixedImageAsync(
         PipeChannel channel,
         Process host,
@@ -155,6 +164,7 @@ public sealed class RasterHostAnimationTests
         bool readyReceived = false;
         bool waveformReceived = false;
         bool thumbnailReceived = false;
+        Task release = Task.CompletedTask;
         while (!surfaceReceived || !readyReceived || (expectWaveform && (!waveformReceived || !thumbnailReceived)))
         {
             ControlMessage message = await channel.ReceiveAsync(cancellationToken)
@@ -169,7 +179,7 @@ public sealed class RasterHostAnimationTests
                     {
                         Assert.False(handle.IsInvalid);
                     }
-                    await channel.SendAsync(new PreviewSurfaceRelease(surface.TransferId), cancellationToken);
+                    release = channel.SendAsync(new PreviewSurfaceRelease(surface.TransferId), cancellationToken);
                     surfaceReceived = true;
                     break;
                 case PreviewReady ready:
@@ -196,6 +206,7 @@ public sealed class RasterHostAnimationTests
                     throw new Xunit.Sdk.XunitException($"Unexpected mixed preview message: {message}");
             }
         }
+        await release;
     }
 
     [Theory]

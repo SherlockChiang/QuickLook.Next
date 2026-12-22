@@ -587,6 +587,8 @@ public sealed class RasterHostStaticImageHandleTests(ITestOutputHelper output)
 
             PreviewSurface? initial = null;
             PreviewReady? ready = null;
+            bool thumbnail = false;
+            bool waveform = false;
             while (initial is null || ready is null)
             {
                 ControlMessage message = await channel.ReceiveAsync(timeout.Token)
@@ -599,6 +601,8 @@ public sealed class RasterHostStaticImageHandleTests(ITestOutputHelper output)
                     await channel.SendAsync(new PreviewSurfaceRelease(surface.TransferId), timeout.Token);
                 }
                 ready = message as PreviewReady ?? ready;
+                thumbnail |= message is PreviewImageThumbnail;
+                waveform |= message is PreviewImageWaveform;
             }
             Assert.Equal((SourceWidth, SourceHeight), (ready.SourceWidth, ready.SourceHeight));
             Assert.True(initial.Height <= 480 && initial.Width < 20, $"{initial.Width}x{initial.Height}");
@@ -611,13 +615,17 @@ public sealed class RasterHostStaticImageHandleTests(ITestOutputHelper output)
                 TargetHeight = (uint)expectedHeight,
             }, timeout.Token);
 
+            // Drain the parent's sidecars too: a host blocked sending one would hold the publish
+            // gate that the final close needs.
             PreviewSurface? refreshed = null;
-            while (refreshed is null)
+            while (refreshed is null || !thumbnail || !waveform)
             {
                 ControlMessage message = await channel.ReceiveAsync(timeout.Token)
                     ?? throw RasterHostProcessTestHelper.HostClosed(host, "RasterHost closed before the zoom refresh");
                 if (message is PreviewImageRefreshError)
                     throw new Xunit.Sdk.XunitException("zoom refresh was rejected");
+                thumbnail |= message is PreviewImageThumbnail;
+                waveform |= message is PreviewImageWaveform;
                 if (message is PreviewSurface surface)
                 {
                     await channel.SendAsync(new PreviewSurfaceRelease(surface.TransferId), timeout.Token);
