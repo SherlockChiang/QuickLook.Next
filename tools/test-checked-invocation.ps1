@@ -35,6 +35,19 @@ try {
     Assert-True ($output[-1] -eq "ok") "A successful child must preserve its output."
     Assert-True ($LASTEXITCODE -eq 0) "A successful checked invocation must clear stale exit state."
 
+    # A strict caller must neither impose StrictMode on a standalone child nor lose its own.
+    $looseScript = Join-Path $tempRoot "loose.ps1"
+    Set-Content -LiteralPath $looseScript -Encoding utf8 `
+        -Value '$null = ([pscustomobject]@{ present = 1 }).missing; Write-Output "loose"; exit 0'
+    & {
+        Set-StrictMode -Version Latest
+        $looseOutput = @(Invoke-CheckedScript -Path $looseScript)
+        Assert-True ($looseOutput[-1] -eq "loose") "A strict caller must not make a standalone child strict."
+        $callerIsStrict = $false
+        try { $null = ([pscustomobject]@{ present = 1 }).missing } catch { $callerIsStrict = $true }
+        Assert-True $callerIsStrict "Checking a child script must preserve the caller's StrictMode."
+    }
+
     $blockFailed = $false
     try {
         Invoke-CheckedScriptBlock -FailureMessage "injected block failure" -Script {

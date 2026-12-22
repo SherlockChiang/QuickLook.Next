@@ -14,6 +14,9 @@ function Invoke-CheckedScript {
     # A previous native/script invocation may have left a non-zero automatic
     # variable behind. Reset it, invoke exactly one child, and capture both
     # status channels before any later command can overwrite them.
+    # Child scripts run as standalone entry points unless they opt into StrictMode themselves.
+    # PowerShell scopes this change to Invoke-CheckedScript so strict callers keep their setting.
+    Set-StrictMode -Off
     $global:LASTEXITCODE = 0
     & $Path @Arguments
     $invocationSucceeded = $?
