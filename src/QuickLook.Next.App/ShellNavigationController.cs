@@ -139,6 +139,8 @@ internal sealed class ShellNavigationController(
             native.SyncShellSelection(_frame, _view,
                 getWindowHandle(), path);
         }
+        if (_frame != 0 && _view != 0)
+            _session.MoveExplorerAnchor(path);
         await previewPath(path);
     }
 }

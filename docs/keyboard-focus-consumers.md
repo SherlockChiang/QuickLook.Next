@@ -111,6 +111,10 @@ session's focus policy. A replacement error or an Explorer switch invalidates th
   file within the original Shell view. Shell selection changes apply only while the preview
   owns foreground focus and the same Shell view is still active. Closing a foreground preview
   returns focus to its source window if it is still visible.
+- After in-window navigation, `ShouldAcceptExplorerSwitch` ignores a switch to
+  `ExplorerAnchorPath`: a click in Explorer may only report the selection it already had. When
+  the navigation also moved Explorer's selection, `MoveExplorerAnchor` moves the anchor with it,
+  so choosing the first file again in Explorer is a real switch.
 
 ## Code pointers
 

@@ -22,6 +22,46 @@ public sealed class ShellNavigationControllerTests
         Assert.Equal((nint)0, navigation.TakeSourceFrame());
     }
 
+    [Theory]
+    [InlineData((int)ShellNeighborStatus.Found, "shell.png")]
+    [InlineData((int)ShellNeighborStatus.Unavailable, "fallback.png")]
+    public async Task ExplorerCanReturnToTheFirstFileAfterItsSelectionFollowedThePreview(int status, string next)
+    {
+        var source = new Source(() => new((ShellNeighborStatus)status, "shell.png"));
+        var coordinator = new PreviewCoordinator();
+        var session = coordinator.Session;
+        session.Begin("first.png", PreviewNavigationSource.ExplorerOpen);
+        session.CommitPath("first.png");
+        await CreateNavigation(coordinator, source).NavigateAsync(1, imagesOnly: true);
+        Assert.Equal(next, source.Previewed);
+        session.Begin(next, PreviewNavigationSource.WindowNavigation);
+        session.CommitPath(next);
+
+        Assert.True(session.ShouldAcceptExplorerSwitch("first.png", previewVisible: true));
+        // A click that leaves the followed file selected is still not a switch.
+        Assert.False(session.ShouldAcceptExplorerSwitch(next, previewVisible: true));
+        session.CancelOperation();
+    }
+
+    [Fact]
+    public async Task ExplorerSelectionLeftBehindByThePreviewIsNotASwitch()
+    {
+        var source = new Source(() => ShellNeighborResult.Unavailable);
+        var coordinator = new PreviewCoordinator();
+        var session = coordinator.Session;
+        session.Begin("first.png", PreviewNavigationSource.ExplorerOpen);
+        session.CommitPath("first.png");
+        var navigation = CreateNavigation(coordinator, source);
+        navigation.SetSource(0, 0); // No Shell view could follow this navigation.
+        await navigation.NavigateAsync(1, imagesOnly: true);
+        session.Begin("fallback.png", PreviewNavigationSource.WindowNavigation);
+        session.CommitPath("fallback.png");
+
+        Assert.False(session.ShouldAcceptExplorerSwitch("first.png", previewVisible: true));
+        Assert.True(session.ShouldAcceptExplorerSwitch("other.png", previewVisible: true));
+        session.CancelOperation();
+    }
+
     [Fact]
     public async Task NavigationDuringLookupDropsLateShellResult()
     {

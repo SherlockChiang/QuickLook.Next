@@ -62,6 +62,12 @@ internal sealed class PreviewSession
         return new PreviewSessionSnapshot(Generation, Token, CurrentPath ?? "", Source);
     }
 
+    /// <summary>
+    /// Record that Explorer's selection followed an in-window navigation. Without this, the file
+    /// that was selected when the preview opened would still look like a stale selection event.
+    /// </summary>
+    public void MoveExplorerAnchor(string path) => ExplorerAnchorPath = path;
+
     public void CommitPath(string path)
     {
         CurrentPath = path;
