@@ -23,6 +23,8 @@ internal sealed class AnimatedImagePreviewPresenter : IImageInputTarget
     private readonly RectangleGeometry _clip = new();
     private double _sourceWidth;
     private double _sourceHeight;
+    // Width of the original image when frames were downsampled for playback; zero when unknown.
+    private int _originalWidth;
     private double _zoom = 1.0;
     private bool _isFitMode = true;
     private double _panX;
@@ -103,6 +105,10 @@ internal sealed class AnimatedImagePreviewPresenter : IImageInputTarget
                 _nativePlaybackOffsetMilliseconds);
             _sourceWidth = Math.Max(1, frames.Width);
             _sourceHeight = Math.Max(1, frames.Height);
+            _originalWidth = RasterZoomPolicy.IsPlausibleSource(
+                ready.SourceWidth, ready.SourceHeight, (uint)frames.Width, (uint)frames.Height)
+                ? ready.SourceWidth
+                : 0;
             _lastWaveformUpdateMilliseconds = 0;
             _image.Width = frames.Width;
             _image.Height = frames.Height;
@@ -134,6 +140,7 @@ internal sealed class AnimatedImagePreviewPresenter : IImageInputTarget
         _image.Source = null;
         _sourceWidth = 0;
         _sourceHeight = 0;
+        _originalWidth = 0;
         ResetView();
     }
 
@@ -403,7 +410,11 @@ internal sealed class AnimatedImagePreviewPresenter : IImageInputTarget
             return;
         _isFitMode = false;
         double fitScale = FitScale();
-        _zoom = Math.Clamp(zoom / Math.Max(0.001, fitScale), MinZoom, MaxZoom);
+        // Percentages refer to original pixels, matching still images and the header dimensions.
+        double target = _originalWidth > 0
+            ? RasterZoomPolicy.ZoomForSourceScale(zoom, fitScale, (uint)_sourceWidth, _originalWidth)
+            : zoom / Math.Max(0.001, fitScale);
+        _zoom = Math.Clamp(target, MinZoom, MaxZoom);
         _panX = 0;
         _panY = 0;
         UpdateLayout();
@@ -516,5 +527,7 @@ internal sealed class AnimatedImagePreviewPresenter : IImageInputTarget
     }
 
     private double ActualScale()
-        => FitScale() * _zoom;
+        => _originalWidth > 0
+            ? RasterZoomPolicy.SourceScale(_zoom, FitScale(), (uint)_sourceWidth, _originalWidth)
+            : FitScale() * _zoom;
 }
