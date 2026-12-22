@@ -38,7 +38,7 @@ catch (Exception ex)
     return;
 }
 DiagLog.Write("ParserHost", "native ABI ready");
-ProcessPowerMode.SetCurrentBackgroundEfficiency(enabled: true, "ParserHost");
+// ParserHostSupervisor sets the power mode at launch and on foreground transitions.
 
 var requests = new ConcurrentDictionary<string, CancellationTokenSource>();
 var closedArchiveEntries = new ConcurrentDictionary<string, byte>();
