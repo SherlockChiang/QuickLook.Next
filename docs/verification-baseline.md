@@ -201,6 +201,22 @@ passed. Measured peak growth over the baseline ranged from 0 to 5 handles.
 Both runs with growth of 5 showed one additional thread at the handle peak.
 This sample did not reproduce the previous failures. E26-04 remains open.
 
+### 2026-12-22 Windows image decode deadline
+
+A review of `2112975` on a desktop PC with third-party antivirus reproduced a 30 s
+hang in `Zoom_refresh_decodes_a_long_image_past_the_window_box_within_the_pixel_budget`
+(1 of 6 isolated runs). The host log showed the cause in five of the six runs: the Windows
+decode of a 200x9000 BMP outlived its 2 s deadline by 0.3 to 18 s, because the pipeline
+canceled the WinRT operation and then waited for it to finish. The App watchdog ends a
+request at 5 s, so the native fallback, which decoded the same file in about 30 ms, could
+lose its turn.
+
+| Finding | Outcome |
+|---|---|
+| Windows decode deadline was cooperative | The pipeline stops waiting at the deadline. An abandoned decode owns its reopened input and keeps one of four slots until it returns. The 2 s and 4.5 s budgets are unchanged. Two tests use decodes that ignore cancellation. |
+| Path compatibility route ran an untimed Windows decode after a native miss | The pipeline now owns the only Windows attempt. |
+| `Animation_and_static_reopens_release_parent_and_child_resources` hung for 45 s on PRs #55 and #56 | Test-only pipe deadlock: the test awaited a stale close while the host, holding its publish gate, waited for the test to read. The test now reads while those writes are pending, as `RasterHostSupervisor` does. |
+
 ## October external review: host lookup and FFI contracts
 
 ### Hero image FFI behavior

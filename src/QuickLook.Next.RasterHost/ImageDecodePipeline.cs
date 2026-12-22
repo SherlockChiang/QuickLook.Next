@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using QuickLook.Next.Core;
 
 namespace QuickLook.Next.RasterHost;
@@ -7,6 +8,10 @@ internal sealed class ImageDecodePipeline(AnimationScheduler animations)
 {
     private static readonly TimeSpan NativeTimeout = TimeSpan.FromMilliseconds(2500);
     private static readonly TimeSpan SystemTimeout = TimeSpan.FromSeconds(2);
+    // WIC may ignore cancellation. A decode past its deadline keeps its slot until it returns,
+    // so slow inputs cannot accumulate an unbounded number of abandoned decodes.
+    internal const int MaxSystemDecodes = 4;
+    private static readonly SemaphoreSlim SystemDecodeSlots = new(MaxSystemDecodes, MaxSystemDecodes);
 
     public Task<NativeDecodedImage?> DecodeHandleAsync(
         RasterOpen open, RetainedRasterSourceLease source, bool enableHdr, CancellationToken token)
@@ -37,8 +42,10 @@ internal sealed class ImageDecodePipeline(AnimationScheduler animations)
     public Task<NativeDecodedImage?> DecodePathAsync(RasterOpen open, bool enableHdr, CancellationToken token)
     {
         bool systemFirst = PreferSystemImageDecoder(open.Path);
+        // The pipeline owns the only Windows attempt; the native reader must not start an untimed one.
         Task<NativeDecodedImage?> Native() => NativeImageDecoder.TryDecodeAsync(
-            open.Path, NativeTimeout, token, open.TargetWidth, open.TargetHeight, systemFirst, enableHdr);
+            open.Path, NativeTimeout, token, open.TargetWidth, open.TargetHeight,
+            systemDecodeAlreadyFailed: true, enableHdr);
         Task<NativeDecodedImage?> SystemDecode() => WithSystemTimeoutAsync(
             ct => SystemImageDecoder.TryDecodeAsync(
                 open.Path, ct, open.TargetWidth, open.TargetHeight, enableHdr), token);
@@ -73,10 +80,16 @@ internal sealed class ImageDecodePipeline(AnimationScheduler animations)
         TimeSpan timeout = systemOnly ? SystemTimeout + NativeTimeout : SystemTimeout;
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
         deadline.CancelAfter(timeout);
+        CancellationToken deadlineToken = deadline.Token;
         try
         {
-            var image = await decode(deadline.Token);
-            deadline.Token.ThrowIfCancellationRequested();
+            // One deadline covers the slot, scheduling and decode. The decode reopens its input
+            // before reading, so leaving it behind does not depend on the caller's lease.
+            await SystemDecodeSlots.WaitAsync(deadlineToken);
+            Task<NativeDecodedImage?> worker = Task.Run(() => decode(deadlineToken), CancellationToken.None);
+            _ = ReleaseSlotWhenDoneAsync(worker);
+            var image = await worker.WaitAsync(deadlineToken);
+            deadlineToken.ThrowIfCancellationRequested();
             return image;
         }
         catch (OperationCanceledException ex) when (!token.IsCancellationRequested && deadline.IsCancellationRequested)
@@ -86,6 +99,18 @@ internal sealed class ImageDecodePipeline(AnimationScheduler animations)
                 throw new TimeoutException("Windows image decoding timed out.", ex);
             return null;
         }
+    }
+
+    private static async Task ReleaseSlotWhenDoneAsync(Task worker)
+    {
+        long started = Stopwatch.GetTimestamp();
+        try { await worker; }
+        catch { /* The caller observed the result, or already stopped waiting for it. */ }
+        finally { SystemDecodeSlots.Release(); }
+
+        TimeSpan elapsed = Stopwatch.GetElapsedTime(started);
+        if (elapsed > SystemTimeout + NativeTimeout)
+            DiagLog.Write("RasterHost", $"abandoned system image decode returned after {elapsed.TotalMilliseconds:0}ms");
     }
 
     private static bool PreferSystemImageDecoder(string path)

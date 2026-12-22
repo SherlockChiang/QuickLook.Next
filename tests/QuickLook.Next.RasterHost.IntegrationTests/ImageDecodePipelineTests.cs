@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using QuickLook.Next.Core;
 using Xunit;
 
@@ -67,6 +68,69 @@ public sealed class ImageDecodePipelineTests
                 cancellation.Cancel();
                 return Task.FromCanceled<NativeDecodedImage?>(token);
             }, cancellation.Token, systemOnly: true));
+    }
+
+    [Fact]
+    public async Task DecodeThatIgnoresCancellationIsAbandonedAtTheDeadline()
+    {
+        var finish = new TaskCompletionSource<NativeDecodedImage?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        try
+        {
+            var elapsed = Stopwatch.StartNew();
+            // The native fallback needs its turn before the App watchdog ends the request at 5 s.
+            Assert.Null(await ImageDecodePipeline.WithSystemTimeoutAsync(_ => finish.Task, CancellationToken.None)
+                .WaitAsync(TimeSpan.FromSeconds(10)));
+            Assert.InRange(elapsed.Elapsed.TotalSeconds, 1.5, 4.5);
+        }
+        finally
+        {
+            finish.SetResult(null);
+        }
+    }
+
+    [Fact]
+    public async Task AbandonedDecodesKeepTheirSlotsUntilTheyReturn()
+    {
+        var finish = new TaskCompletionSource<NativeDecodedImage?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var image = new NativeDecodedImage(new byte[4], 1, 1, 1, 1);
+        int started = 0;
+        bool nextStarted = false;
+        Task<NativeDecodedImage?> next;
+        try
+        {
+            using var superseded = new CancellationTokenSource();
+            var stuck = Enumerable.Range(0, ImageDecodePipeline.MaxSystemDecodes)
+                .Select(_ => ImageDecodePipeline.WithSystemTimeoutAsync(_ =>
+                {
+                    Interlocked.Increment(ref started);
+                    return finish.Task;
+                }, superseded.Token, systemOnly: true))
+                .ToArray();
+            await WaitUntilAsync(() => Volatile.Read(ref started) == ImageDecodePipeline.MaxSystemDecodes);
+            superseded.Cancel();
+            foreach (var decode in stuck)
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(() => decode.WaitAsync(TimeSpan.FromSeconds(5)));
+
+            next = ImageDecodePipeline.WithSystemTimeoutAsync(_ =>
+            {
+                Volatile.Write(ref nextStarted, true);
+                return Task.FromResult<NativeDecodedImage?>(image);
+            }, CancellationToken.None, systemOnly: true);
+            await Task.Delay(150);
+            Assert.False(Volatile.Read(ref nextStarted));
+        }
+        finally
+        {
+            finish.SetResult(null);
+        }
+        Assert.Same(image, await next.WaitAsync(TimeSpan.FromSeconds(5)));
+    }
+
+    private static async Task WaitUntilAsync(Func<bool> condition)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        while (!condition())
+            await Task.Delay(10, timeout.Token);
     }
 
     [Theory]

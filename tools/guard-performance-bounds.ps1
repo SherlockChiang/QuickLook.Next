@@ -388,6 +388,8 @@ Require-Pattern (Join-Path $Root "src/QuickLook.Next.App/ParserHostSupervisor.cs
     "ParserHostSupervisor must own the host power mode at launch and on foreground transitions."
 Require-Pattern (Join-Path $Root "src/QuickLook.Next.ParserHost/Program.cs") '\A(?![\s\S]*SetCurrentBackgroundEfficiency\()' `
     "ParserHost startup must not override the foreground power mode selected by the app."
+Require-Pattern (Join-Path $Root "src/QuickLook.Next.RasterHost/ImageDecodePipeline.cs") 'SystemDecodeSlots\.WaitAsync\(deadlineToken\)[\s\S]*ReleaseSlotWhenDoneAsync\(worker\)[\s\S]*worker\.WaitAsync\(deadlineToken\)' `
+    "Windows image decodes must stop being awaited at their deadline and stay bounded while abandoned."
 Require-Pattern $animatedImagePresenter 'private void ZoomAt\(double factor, Windows\.Foundation\.Point point\)' `
     "Animated image wheel zoom must remain anchored at the pointer."
 Require-Pattern $rasterPresenter 'public void PanBy\(double x, double y\)' `
