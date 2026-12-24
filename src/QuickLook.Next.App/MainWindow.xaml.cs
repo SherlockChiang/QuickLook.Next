@@ -249,9 +249,7 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
         var sidecars = new ImageSidecarScheduler(
             DispatcherQueue, _previewSession, () => _currentPreviewWasCloudPlaceholder,
             _hosts.Raster, _imageSidecarController, _exifPresenter);
-        var images = new PreviewImageRenderer(
-            _previewSession, DispatcherQueue, _rasterPresenter, _animatedImagePresenter, _imageWaveformPresenter,
-            _imageRefresh, sidecars, UpdateImageAnimationPlaybackButton);
+        PreviewImageRenderer images = CreateImageRenderer(sidecars);
         return new PreviewContentView(_chrome, _panelController, _layout, _reveal, documents, images);
     }
 
@@ -274,6 +272,21 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
             TextHeroImage,
             TextHeroTitle,
             TextHeroSubtitle);
+
+    private PreviewImageRenderer CreateImageRenderer(ImageSidecarScheduler sidecars)
+    {
+        var prefetch = new ImagePrefetchController(
+            _previewSession, _lifetimeCts.Token, _hosts.Raster, _shellNavigation.PeekImageAsync,
+            path =>
+            {
+                bool reducedMotion = PrefersReducedMotion;
+                return Task.Run(() => ImagePrefetchController.OpenNeighbor(_native, path, reducedMotion));
+            },
+            _layout.GetRasterDecodeTargetSize);
+        return new PreviewImageRenderer(
+            _previewSession, DispatcherQueue, _rasterPresenter, _animatedImagePresenter, _imageWaveformPresenter,
+            _imageRefresh, sidecars, prefetch, UpdateImageAnimationPlaybackButton);
+    }
 
     private void ConfigureControlLabels()
     {
@@ -624,7 +637,7 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
     private void OnPreviewDisplayChanged(nint explorerWindow)
     {
         RefreshHdrDisplayCapability();
-        if (_reveal.CanReuseWindow)
+        if (_reveal.IsVisible)
             _windowController.RaiseForExplorerMove(explorerWindow);
     }
 

@@ -19,11 +19,11 @@ internal static class PreviewWindowPolicy
             ? PreviewWindowLevel.AlwaysOnTop
             : PreviewWindowLevel.Standard;
 
-    public static bool CanReuseWindow(bool isVisible, bool isTemporarilyHidden)
-        => isVisible && !isTemporarilyHidden;
-
-    public static bool ShouldHideForResize(bool revealPending, bool visible, bool alreadyHidden)
-        => revealPending && CanReuseWindow(visible, alreadyHidden);
+    // Moving a visible window waits for the compositor, so skip it between same-sized previews.
+    public static bool NeedsMoveOrResize(
+        (int X, int Y) position, (int Width, int Height) size,
+        (int X, int Y) targetPosition, (int Width, int Height) targetSize)
+        => position != targetPosition || size != targetSize;
 
     public static bool ShouldCloseAfterDeactivation(
         bool closeOnFocusLoss,

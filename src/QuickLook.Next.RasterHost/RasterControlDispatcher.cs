@@ -16,6 +16,7 @@ internal sealed class RasterControlDispatcher(
     PdfPageScheduler pdfPages,
     RasterImagePublisher publisher,
     ImageMetadataScheduler metadataScheduler,
+    ImagePrefetcher prefetcher,
     Action<RasterOpen, SafeFileHandle?, long> startOpen,
     Action<Task> trackTerminalWorker)
 {
@@ -49,10 +50,7 @@ internal sealed class RasterControlDispatcher(
                 }
                 if (!IsValidRequestId(open.RequestId)
                     || open.SourceLength is not (>= 0 and <= 256L * 1024 * 1024)
-                    || string.IsNullOrWhiteSpace(open.LogicalPath)
-                    || !IsValidProbe(open.Probe)
-                    || !string.Equals(open.Probe.Path, open.LogicalPath, StringComparison.OrdinalIgnoreCase)
-                    || open.SourceLength != open.Probe.Size
+                    || !IsValidHandleInput(open.LogicalPath, open.SourceLength, open.Probe)
                     || !IsValidTargetSize(open.TargetWidth, open.TargetHeight))
                 {
                     sourceHandle.Dispose();
@@ -131,6 +129,21 @@ internal sealed class RasterControlDispatcher(
                 trackTerminalWorker(Task.Delay(250).ContinueWith(
                     _ => producer.ReleasePage(refreshClose.RequestId, -1, refreshClose.ImageGeneration),
                     TaskContinuationOptions.OnlyOnRanToCompletion));
+                break;
+
+            case PreviewImagePrefetch prefetch:
+                SafeFileHandle prefetchHandle;
+                try
+                {
+                    prefetchHandle = WindowsHandleTransfer.TakeLocalFileHandle(prefetch.SourceHandle, prefetch.SourceLength);
+                }
+                catch (Exception ex)
+                {
+                    DiagLog.Write("RasterHost", $"prefetch HANDLE adoption failed request={prefetch.RequestId}: {ex.Message}");
+                    await channel.SendAsync(new PreviewImagePrefetchReady(prefetch.RequestId, Decoded: false));
+                    break;
+                }
+                trackTerminalWorker(PrefetchAsync(prefetch, prefetchHandle));
                 break;
 
             case PreviewImageMetadataOpen metadata
@@ -225,6 +238,31 @@ internal sealed class RasterControlDispatcher(
         }
     }
 
+    // Optional work: every refusal is an ordinary reply, never a preview error.
+    private async Task PrefetchAsync(PreviewImagePrefetch prefetch, SafeFileHandle source)
+    {
+        bool decoded = false;
+        using (source)
+        {
+            if (IsValidRequestId(prefetch.RequestId)
+                && prefetch.SourceLength is > 0 and <= ImagePrefetcher.MaxSourceBytes
+                && IsValidHandleInput(prefetch.LogicalPath, prefetch.SourceLength, prefetch.Probe)
+                && IsValidTargetSize(prefetch.TargetWidth, prefetch.TargetHeight)
+                && NativeImageDecoder.UsesHandleInput(prefetch.LogicalPath, prefetch.Probe))
+            {
+                string name = Path.GetFileName(prefetch.LogicalPath);
+                bool hdr = prefetch.HdrDisplayEnabled && producer.HdrScRgbSurfaceSupported;
+                if (ImageDecodePipeline.CreateKey(
+                        source, prefetch.SourceLength, name, prefetch.TargetWidth, prefetch.TargetHeight, hdr) is { } key)
+                {
+                    decoded = await prefetcher.RunAsync(key, token => SystemImageDecoder.TryDecodeHandleAsync(
+                        source, prefetch.SourceLength, name, token, prefetch.TargetWidth, prefetch.TargetHeight, hdr));
+                }
+            }
+        }
+        await channel.SendAsync(new PreviewImagePrefetchReady(prefetch.RequestId, decoded));
+    }
+
     internal static bool IsValidRequestId(string? requestId)
         => requestId is { Length: 32 } && requestId.All(static c => char.IsAsciiHexDigit(c));
 
@@ -235,6 +273,12 @@ internal sealed class RasterControlDispatcher(
            && probe.MagicPrefix is not null
            && !string.IsNullOrWhiteSpace(probe.Kind)
            && probe.Size >= 0;
+
+    private static bool IsValidHandleInput(string? logicalPath, long length, FileProbe? probe)
+        => !string.IsNullOrWhiteSpace(logicalPath)
+           && IsValidProbe(probe)
+           && string.Equals(probe!.Path, logicalPath, StringComparison.OrdinalIgnoreCase)
+           && length == probe.Size;
 
     internal static bool IsValidTargetSize(uint width, uint height)
         => width <= MaxSurfaceDimension

@@ -27,6 +27,8 @@ namespace QuickLook.Next.Core;
 [JsonDerivedType(typeof(PreviewImageRefresh), "preview.image.refresh")]
 [JsonDerivedType(typeof(PreviewImageRefreshClose), "preview.image.refresh.close")]
 [JsonDerivedType(typeof(PreviewImageRefreshError), "preview.image.refresh.error")]
+[JsonDerivedType(typeof(PreviewImagePrefetch), "preview.image.prefetch")]
+[JsonDerivedType(typeof(PreviewImagePrefetchReady), "preview.image.prefetch.ready")]
 [JsonDerivedType(typeof(PreviewImageMetadataOpen), "preview.image.metadata.open")]
 [JsonDerivedType(typeof(PreviewImageMetadataReady), "preview.image.metadata.ready")]
 [JsonDerivedType(typeof(PreviewImageMetadataClose), "preview.image.metadata.close")]
@@ -70,6 +72,7 @@ public sealed record HostReady(long AdapterLuid) : ControlMessage
     /// <summary>Optional capability reported by newer RasterHost builds; absent means unsupported.</summary>
     public bool HdrScRgbSurfaceSupported { get; init; }
     public bool ImageRefreshSupported { get; init; }
+    public bool ImagePrefetchSupported { get; init; }
 }
 
 /// <summary>ParserHost → App after the authenticated handshake completes.</summary>
@@ -149,6 +152,21 @@ public sealed record PreviewImageRefresh(string RequestId, long ImageGeneration,
 public sealed record PreviewImageRefreshClose(string RequestId, long ImageGeneration) : ControlMessage;
 
 public sealed record PreviewImageRefreshError(string RequestId, long ImageGeneration) : ControlMessage;
+
+/// <summary>
+/// App → RasterHost: decode a neighboring image ahead of time. This never replaces the active
+/// preview; a later open of the same file object and target box can reuse the decoded pixels.
+/// </summary>
+public sealed record PreviewImagePrefetch(
+    string RequestId, long SourceHandle, long SourceLength, string LogicalPath, FileProbe Probe) : ControlMessage
+{
+    public uint TargetWidth { get; init; }
+    public uint TargetHeight { get; init; }
+    public bool HdrDisplayEnabled { get; init; }
+}
+
+/// <summary>RasterHost → App: the only reply to a prefetch. A failed one is not a preview error.</summary>
+public sealed record PreviewImagePrefetchReady(string RequestId, bool Decoded) : ControlMessage;
 
 /// <summary>Bounded RGB density scope derived from decoded pixels; channels are planar and row-major.</summary>
 public sealed record ImageWaveform(int Width, int Height, byte[] RgbDensity);

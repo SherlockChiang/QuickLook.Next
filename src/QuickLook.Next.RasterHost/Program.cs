@@ -38,7 +38,9 @@ catch (Exception ex) { DiagLog.Write("RasterHost", "pipe connect FAILED: " + ex)
 
 using var channelLifetime = channel;
 using var producer = new CompositionProducer();
-var idleTrimmer = new IdleTrimmer(producer);
+var decodedImages = new DecodedImageCache();
+var prefetcher = new ImagePrefetcher(decodedImages);
+var idleTrimmer = new IdleTrimmer(producer, decodedImages);
 var sessions = new RasterSessionManager();
 var terminalWorkers = new ConcurrentDictionary<long, Task>();
 long nextTerminalWorkerId = 0;
@@ -46,12 +48,12 @@ var surfacePublishGate = new SemaphoreSlim(1, 1);
 var metadataScheduler = new ImageMetadataScheduler(channel.SendAsync);
 bool authenticated = false;
 var animations = new AnimationScheduler(message => channel.SendAsync(message), () => sessions.ActiveRequestId, TrackTerminalWorker);
-var images = new ImageDecodePipeline(animations);
+var images = new ImageDecodePipeline(animations, decodedImages, prefetcher);
 var pdfPages = new PdfPageScheduler(channel, producer, surfacePublishGate, () => sessions.ActiveRequestId);
 var publisher = new RasterImagePublisher(channel, producer, surfacePublishGate, sessions, animations, images);
 var dispatcher = new RasterControlDispatcher(
     channel, producer, idleTrimmer, sessions, surfacePublishGate, animations, pdfPages,
-    publisher, metadataScheduler, StartOpen, TrackTerminalWorker);
+    publisher, metadataScheduler, prefetcher, StartOpen, TrackTerminalWorker);
 
 while (true)
 {
@@ -81,6 +83,7 @@ while (true)
                     {
                         HdrScRgbSurfaceSupported = producer.HdrScRgbSurfaceSupported,
                         ImageRefreshSupported = true,
+                        ImagePrefetchSupported = true,
                     });
                     authenticated = true;
                 }
@@ -118,6 +121,7 @@ try
         sessions.Close(currentId);
     pdfPages.CancelWaiters();
     animations.CancelAll();
+    prefetcher.Cancel();
     Task metadataDrain = metadataScheduler.CancelAndDrainAsync();
     await DrainTerminalWorkersAsync();
     await metadataDrain;

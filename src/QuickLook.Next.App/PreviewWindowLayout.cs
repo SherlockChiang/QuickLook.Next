@@ -6,8 +6,9 @@ using QuickLook.Next.Core;
 
 namespace QuickLook.Next.App;
 
-// This is the only owner of the temporary hide used to avoid showing a resize
-// between two previews. The window still owns the preview's logical visibility.
+// Sizes the preview window for its content. A visible window stays on screen while it changes
+// between previews: its content is transparent until the reveal, and hiding it instead costs
+// several display frames and makes the whole window blink on every switch.
 internal sealed class PreviewWindowLayout(
     Window window, FrameworkElement root, FrameworkElement titleBar,
     PreviewWindowController controller, Func<bool> isVisible, Func<bool> isPending)
@@ -22,9 +23,6 @@ internal sealed class PreviewWindowLayout(
         => ResizeWindowForContent(bounds.ContentWidth(result.Width), result.Height, bounds);
 
     public bool IsFullscreen { get; private set; }
-    public bool IsTemporarilyHidden { get; private set; }
-
-    public void EndTransition() => IsTemporarilyHidden = false;
 
     public (double Width, double Height) GetMaxContentSize(PreviewWindowBounds bounds)
         => PreviewWindowSizer.GetMaxContentSize(GetWindowId(), bounds.MaxWidth, bounds.MaxHeight, WindowDpiScale);
@@ -58,13 +56,16 @@ internal sealed class PreviewWindowLayout(
             bounds.MaxHeight,
             WindowDpiScale);
         DiagLog.Write("App", $"window resize content={contentWidth:0}x{contentHeight:0}; target={size.Width}x{size.Height}; visible={isVisible()}; pending={isPending()}; raise={raiseWindow}");
-        TemporarilyHideWindowForTransitionResize();
         AppWindow appWindow = GetAppWindow();
-        PointInt32? position = PreviewWindowSizer.GetCenteredPosition(GetWindowId(), size);
-        if (position is { } point)
-            appWindow.MoveAndResize(new RectInt32(point.X, point.Y, size.Width, size.Height));
-        else
-            appWindow.Resize(size);
+        PointInt32 position = PreviewWindowSizer.GetCenteredPosition(GetWindowId(), size) ?? appWindow.Position;
+        PointInt32 currentPosition = appWindow.Position;
+        SizeInt32 currentSize = appWindow.Size;
+        if (PreviewWindowPolicy.NeedsMoveOrResize(
+                (currentPosition.X, currentPosition.Y), (currentSize.Width, currentSize.Height),
+                (position.X, position.Y), (size.Width, size.Height)))
+            appWindow.MoveAndResize(new RectInt32(position.X, position.Y, size.Width, size.Height));
+        // A late update, such as a decoded animation, must not cover what the user moved on to.
+        raiseWindow &= isPending();
         if (raiseWindow && isVisible())
             controller.Raise(activate: false);
     }
@@ -74,17 +75,6 @@ internal sealed class PreviewWindowLayout(
         PointInt32? position = PreviewWindowSizer.GetCenteredPosition(GetWindowId(), appWindow.Size);
         if (position is { } point)
             appWindow.Move(point);
-    }
-
-    private void TemporarilyHideWindowForTransitionResize()
-    {
-        if (!PreviewWindowPolicy.ShouldHideForResize(isPending(), isVisible(), IsTemporarilyHidden))
-            return;
-
-        try { GetAppWindow().Hide(); }
-        catch { controller.Hide(); }
-        DiagLog.Write("App", "window temporarily hidden for transition resize");
-        IsTemporarilyHidden = true;
     }
 
     public AppWindow GetAppWindow()

@@ -269,6 +269,9 @@ const MAX_SHELL_NEIGHBOR_FILTER_BYTES: usize = 1024;
 const MAX_SHELL_NEIGHBOR_EXTENSION_BYTES: usize = 16;
 const MAX_SHELL_NEIGHBOR_ITEMS: i32 = 20_000;
 const SHELL_NEIGHBOR_TIMEOUT: Duration = Duration::from_millis(600);
+// A speculative lookup shares the Shell worker with real navigation, so it gives up early.
+const SHELL_NEIGHBOR_PEEK_TIMEOUT: Duration = Duration::from_millis(200);
+const MAX_SHELL_NEIGHBOR_PEEK_ITEMS: usize = 32;
 /// `ql_shell_neighbor` result when the Shell view cannot answer.
 const SHELL_NEIGHBOR_UNAVAILABLE: i32 = -1;
 const MAX_OFFICE_IMAGE_REF_BYTES: usize = 2048;
@@ -1007,6 +1010,10 @@ pub unsafe extern "C" fn ql_select_shell_item(
 
 /// Find, select and return the next item after `path` in the source Shell view's display order.
 ///
+/// With `preview == 0` the call only looks: it never changes the view's selection or focus, does
+/// not require a foreground preview, and checks at most `MAX_SHELL_NEIGHBOR_PEEK_ITEMS` items
+/// within `SHELL_NEIGHBOR_PEEK_TIMEOUT`. It answers only while `path` is the view's focused item.
+///
 /// Returns the UTF-8 byte count written to `out_buf`, `0` when the view holds no other matching
 /// item, or a negative value when the view cannot answer and the caller should use its own order.
 /// `extensions` is an optional `;`-separated list such as `.png;.jpg`; when present, only files
@@ -1032,7 +1039,6 @@ pub unsafe extern "C" fn ql_shell_neighbor(
     ffi_boundary(|| {
         if frame == 0
             || view == 0
-            || preview == 0
             || delta == 0
             || out_buf.is_null()
             || !PREVIEW_VISIBLE.load(Ordering::SeqCst)
@@ -1060,7 +1066,12 @@ pub unsafe extern "C" fn ql_shell_neighbor(
             },
             Err(_) => return SHELL_NEIGHBOR_UNAVAILABLE,
         };
-        let deadline = Instant::now() + SHELL_NEIGHBOR_TIMEOUT;
+        let timeout = if preview == 0 {
+            SHELL_NEIGHBOR_PEEK_TIMEOUT
+        } else {
+            SHELL_NEIGHBOR_TIMEOUT
+        };
+        let deadline = Instant::now() + timeout;
         let (reply, answer) = mpsc::sync_channel(1);
         let mut request = SelectionRequest::Neighbor(NeighborRequest {
             frame,
@@ -1272,9 +1283,16 @@ const SHELL_NEIGHBOR_SELECT_FLAGS: i32 = SVSI_SELECT.0
     | SVSI_NOTAKEFOCUS.0;
 
 unsafe fn find_shell_neighbor(request: &NeighborRequest) -> Result<ShellNeighbor> {
+    let peek = request.preview == 0;
     let still_current = || {
         Instant::now() < request.deadline
-            && shell_request_is_current(request.cancel_generation, request.preview)
+            && if peek {
+                PREVIEW_VISIBLE.load(Ordering::SeqCst)
+                    && request.cancel_generation
+                        == SELECTION_CANCEL_GENERATION.load(Ordering::SeqCst)
+            } else {
+                shell_request_is_current(request.cancel_generation, request.preview)
+            }
     };
     if !still_current() {
         return Ok(ShellNeighbor::Unavailable);
@@ -1310,6 +1328,9 @@ unsafe fn find_shell_neighbor(request: &NeighborRequest) -> Result<ShellNeighbor
             })
     };
     let mut start = focused_current();
+    if peek && start.is_none() {
+        return Ok(ShellNeighbor::Unavailable);
+    }
     if start.is_none() {
         // SAFETY: The Shell folder remains alive on its originating STA.
         if let Some(child) = unsafe { resolve_shell_child(&folder, &request.path) }
@@ -1334,7 +1355,12 @@ unsafe fn find_shell_neighbor(request: &NeighborRequest) -> Result<ShellNeighbor
         return Ok(ShellNeighbor::Unavailable);
     };
 
-    for index in neighbor_indices(start, request.step, count) {
+    let limit = if peek {
+        MAX_SHELL_NEIGHBOR_PEEK_ITEMS
+    } else {
+        usize::MAX
+    };
+    for index in neighbor_indices(start, request.step, count).take(limit) {
         if !still_current() {
             return Ok(ShellNeighbor::Unavailable);
         }
@@ -1345,8 +1371,10 @@ unsafe fn find_shell_neighbor(request: &NeighborRequest) -> Result<ShellNeighbor
         if !neighbor_matches_filter(&path, &request.extensions) {
             continue;
         }
-        // SAFETY: The index is within the verified view; selection does not take focus.
-        unsafe { folder_view.SelectItem(index, SHELL_NEIGHBOR_SELECT_FLAGS as u32) }?;
+        if !peek {
+            // SAFETY: The index is within the verified view; selection does not take focus.
+            unsafe { folder_view.SelectItem(index, SHELL_NEIGHBOR_SELECT_FLAGS as u32) }?;
+        }
         return Ok(ShellNeighbor::Found(path));
     }
     Ok(ShellNeighbor::None)
@@ -3699,11 +3727,11 @@ mod tests {
         let path = br"C:\a.png";
         let mut out = [0u8; 64];
         // SAFETY: Inputs and output are live local buffers with matching lengths.
-        let mut call = |frame, delta, filter: &[u8]| unsafe {
+        let mut call = |frame, preview, delta, filter: &[u8]| unsafe {
             ql_shell_neighbor(
                 frame,
                 2,
-                3,
+                preview,
                 path.as_ptr(),
                 path.len(),
                 delta,
@@ -3714,10 +3742,12 @@ mod tests {
             )
         };
         let started = Instant::now();
-        assert!(call(0, 1, b"") < 0);
-        assert!(call(1, 0, b"") < 0);
+        assert!(call(0, 3, 1, b"") < 0);
+        assert!(call(1, 3, 0, b"") < 0);
         // A hidden preview never touches the Shell, whatever the filter.
-        assert!(call(1, 1, b".png") < 0);
+        assert!(call(1, 3, 1, b".png") < 0);
+        // Neither does a lookup without a preview window.
+        assert!(call(1, 0, 1, b".png") < 0);
         assert!(started.elapsed() < SHELL_NEIGHBOR_TIMEOUT);
     }
 
@@ -3764,6 +3794,83 @@ mod tests {
                 }
             }
         }
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires a desktop or Explorer window with a focused file"]
+    fn peeking_at_neighbors_leaves_the_explorer_selection_alone() -> Result<()> {
+        let apartment = win32::com::StaApartment::initialize()?;
+        let _cache_scope = ShellWindowsCacheScope {
+            _apartment: &apartment,
+        };
+        let was_visible = PREVIEW_VISIBLE.swap(true, Ordering::SeqCst);
+        let mut answered = 0;
+        // SAFETY: Read-only COM calls on the initialized STA.
+        unsafe {
+            let shell_windows = cached_shell_windows()?;
+            let mut frames = vec![GetShellWindow()];
+            for i in 0..shell_windows.Count()? {
+                if let Ok(disp) = shell_windows.Item(&VARIANT::from(i)) {
+                    frames.push(HWND(disp.cast::<IWebBrowser2>()?.HWND()?.0 as *mut _));
+                }
+            }
+            for (i, frame) in frames.into_iter().enumerate() {
+                let Some((view, hwnd)) = find_shell_view(frame)? else {
+                    continue;
+                };
+                let folder_view: IFolderView = view.cast()?;
+                let folder: IShellFolder = folder_view.GetFolder()?;
+                let state = || -> (Option<i32>, Option<i32>) {
+                    (
+                        folder_view.GetFocusedItem().ok(),
+                        folder_view.ItemCount(SVGIO_SELECTION).ok(),
+                    )
+                };
+                let before = state();
+                let Some(path) = before
+                    .0
+                    .and_then(|index| shell_item_path(&folder_view, &folder, index))
+                else {
+                    continue;
+                };
+                let peek = |path: &str, step| {
+                    let (reply, _answer) = mpsc::sync_channel(1);
+                    let started = Instant::now();
+                    let result = find_shell_neighbor(&NeighborRequest {
+                        frame: frame.0 as isize,
+                        view: hwnd.0 as isize,
+                        preview: 0,
+                        cancel_generation: SELECTION_CANCEL_GENERATION.load(Ordering::SeqCst),
+                        path: path.to_owned(),
+                        step,
+                        extensions: Vec::new(),
+                        deadline: started + SHELL_NEIGHBOR_PEEK_TIMEOUT,
+                        reply,
+                    });
+                    println!("window {i} step {step}: {:?}", started.elapsed());
+                    result
+                };
+                for step in [1, -1] {
+                    match peek(&path, step)? {
+                        ShellNeighbor::Found(neighbor) => {
+                            assert!(!neighbor.eq_ignore_ascii_case(&path));
+                            answered += 1;
+                        }
+                        ShellNeighbor::None => answered += 1,
+                        ShellNeighbor::Unavailable => {}
+                    }
+                }
+                // Anything but the focused item gets no answer instead of moving the focus to it.
+                assert_eq!(
+                    peek(r"C:\missing\elsewhere.png", 1)?,
+                    ShellNeighbor::Unavailable
+                );
+                assert_eq!(state(), before, "window {i}");
+            }
+        }
+        PREVIEW_VISIBLE.store(was_visible, Ordering::SeqCst);
+        assert!(answered > 0, "no Shell view had a focused file");
         Ok(())
     }
 

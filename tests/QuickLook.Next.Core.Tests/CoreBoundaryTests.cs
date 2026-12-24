@@ -1222,6 +1222,28 @@ public sealed class CoreBoundaryTests : IDisposable
     }
 
     [Fact]
+    public void File_identity_changes_after_an_in_place_edit_that_restores_the_modified_time()
+    {
+        Directory.CreateDirectory(_tempRoot);
+        string path = Path.Combine(_tempRoot, "edited.bin");
+        File.WriteAllBytes(path, [1, 2, 3]);
+        DateTime modified = File.GetLastWriteTimeUtc(path);
+        string before = Identify();
+        Thread.Sleep(50); // The change time follows the system clock tick.
+        File.WriteAllBytes(path, [3, 2, 1]);
+        File.SetLastWriteTimeUtc(path, modified);
+        Assert.Equal(modified, File.GetLastWriteTimeUtc(path));
+        Assert.NotEqual(before, Identify());
+
+        string Identify()
+        {
+            var source = WindowsHandleTransfer.OpenPinnedReadOnlyFile(path);
+            using (source.Handle)
+                return WindowsHandleTransfer.GetFileIdentity(source.Handle, source.Length);
+        }
+    }
+
+    [Fact]
     public void SQLite_handle_bundle_adopts_all_handles_before_late_validation_failure()
     {
         Directory.CreateDirectory(_tempRoot);

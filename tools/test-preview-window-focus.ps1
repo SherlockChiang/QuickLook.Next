@@ -43,6 +43,10 @@ if ($controller.Length -gt 0) {
         Require-Pattern $raiseBandMatch.Groups[1].Value `
             'SetWindowPos\(hwnd,\s*GetInsertAfter\(level\)' `
             "Window raises must select the z-order band through the bounded policy mapping."
+        # HWND_NOTOPMOST does not move a window that is already in the ordinary band.
+        Require-Pattern $raiseBandMatch.Groups[1].Value `
+            'if\s*\(level\s*!=\s*PreviewWindowLevel\.AlwaysOnTop\)\s*raised\s*&=\s*SetWindowPos\(hwnd,\s*HWND_TOP,[^;]*SWP_NOACTIVATE\)' `
+            "Standard-level raises must bring the preview to the front of the ordinary band without activating it."
     }
 
     Require-Pattern $controller `
@@ -172,6 +176,10 @@ if ($mainWindow.Length -gt 0 -and $reveal.Length -gt 0 -and $trayShell.Length -g
         "ResizeWindowForContent must name its z-order operation separately from Topmost state."
     Require-Pattern $layout 'if\s*\(raiseWindow\s*&&\s*isVisible\(\)\)[\s\S]*?controller\.Raise\(activate:\s*false\)' `
         "Visible content resize must raise without activating the preview."
+    Require-Pattern $layout 'raiseWindow\s*&=\s*isPending\(\)' `
+        "Only a preview that is still opening may raise the window while resizing."
+    Require-Pattern $reveal 'if\s*\(opening\s*\|\|\s*activate\)\s*windowController\.Raise\(activate\)' `
+        "A late reveal must not raise a preview that is already shown."
     Require-Pattern $mainWindow 'PreviewWindowPolicy\.ParseLevel\(AppSettings\.Current\.PreviewWindowLevel\)' `
         "MainWindow must supply the validated window-level policy to PreviewWindowController."
     $focusLoss = Read-RequiredFile "src/QuickLook.Next.App/PreviewFocusLossController.cs"

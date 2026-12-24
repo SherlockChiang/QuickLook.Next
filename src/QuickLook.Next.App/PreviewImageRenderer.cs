@@ -11,6 +11,7 @@ internal sealed class PreviewImageRenderer(
     ImageWaveformPresenter waveform,
     ImageRefreshController refresh,
     ImageSidecarScheduler sidecars,
+    ImagePrefetchController prefetch,
     Action updatePlayback)
 {
     private readonly PreviewCleanup _cleanup = new(raster.Clear, animated.Clear, waveform.Clear, sidecars.Clear);
@@ -42,6 +43,7 @@ internal sealed class PreviewImageRenderer(
             _ = refresh.ScheduleDisplayAsync();
         });
         sidecars.Schedule(ready);
+        _ = prefetch.ScheduleAsync(ready.RequestId);
     }
 
     public PreviewRenderResult RenderAnimation(

@@ -118,6 +118,25 @@ public sealed class ShellNavigationControllerTests
         coordinator.Session.CancelOperation();
     }
 
+    [Theory]
+    [InlineData((int)ShellNeighborStatus.Found, "peeked.png")]
+    [InlineData((int)ShellNeighborStatus.None, null)]
+    [InlineData((int)ShellNeighborStatus.Unavailable, "fallback.png")]
+    public async Task PeekingAtTheNextImageNeverMovesTheSelectionOrThePreview(int status, string? expected)
+    {
+        var source = new Source(() => throw new InvalidOperationException("A peek must not navigate."))
+        {
+            Peeked = new((ShellNeighborStatus)status, status == (int)ShellNeighborStatus.Found ? "peeked.png" : null),
+        };
+        var coordinator = new PreviewCoordinator();
+        coordinator.Session.CommitPath("origin.png");
+        var navigation = CreateNavigation(coordinator, source);
+        Assert.Equal(expected, await navigation.PeekImageAsync(1, CancellationToken.None));
+        Assert.Null(source.Previewed);
+        Assert.Null(source.Selected);
+        Assert.Null(source.Synced);
+    }
+
     private static ShellNavigationController CreateNavigation(PreviewCoordinator coordinator, Source source)
     {
         var navigation = new ShellNavigationController(coordinator, source, _ => null, source, () => 30, path =>
@@ -134,9 +153,12 @@ public sealed class ShellNavigationControllerTests
         public string? Previewed { get; set; }
         public string? Selected { get; private set; }
         public string? Synced { get; private set; }
+        public ShellNeighborResult Peeked { get; init; } = ShellNeighborResult.Unavailable;
 
         public ShellNeighborResult FindShellNeighbor(
             nint frame, nint view, nint preview, string path, int delta, string extensionFilter) => lookup();
+        public ShellNeighborResult PeekShellNeighbor(
+            nint frame, nint view, string path, int delta, string extensionFilter) => Peeked;
         public void SyncShellSelection(nint frame, nint view, nint preview, string path) => Synced = path;
         public string? GetRelativePath(string currentPath, int delta) => "fallback.png";
         public void SelectCurrent(string path) => Selected = path;

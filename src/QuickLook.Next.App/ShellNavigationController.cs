@@ -8,6 +8,8 @@ internal interface IShellNavigation
 {
     ShellNeighborResult FindShellNeighbor(
         nint frame, nint view, nint preview, string path, int delta, string extensionFilter);
+    ShellNeighborResult PeekShellNeighbor(
+        nint frame, nint view, string path, int delta, string extensionFilter);
     void SyncShellSelection(nint frame, nint view, nint preview, string path);
 }
 
@@ -86,20 +88,7 @@ internal sealed class ShellNavigationController(
             }
 
             // Without a Shell view, fall back to the filmstrip or the name-sorted folder listing.
-            string? nextPath = imagesOnly ? filmstrip.GetRelativePath(currentPath, delta) : null;
-            string? folder = Path.GetDirectoryName(currentPath);
-            if (nextPath is null && !string.IsNullOrEmpty(folder))
-            {
-                nextPath = await Task.Run(() =>
-                {
-                    var listing = getListing(folder);
-                    if (listing is null)
-                        return null;
-                    string[] siblings = ImageFilmstripPlanner.BuildSiblingPaths(
-                        listing, imagesOnly ? IsImagePath : static _ => true, listing.Items.Length);
-                    return ImageFilmstripPlanner.GetRelativePath(siblings, currentPath, delta);
-                }, token);
-            }
+            string? nextPath = await FindFolderNeighborAsync(currentPath, delta, imagesOnly, token);
             if (nextPath is not null && IsSiblingNavigationCurrent(generation, token, currentPath))
                 await PreviewSiblingPathAsync(nextPath, imagesOnly);
         }
@@ -115,6 +104,42 @@ internal sealed class ShellNavigationController(
             if (_lookupGeneration == generation)
                 _lookupGeneration = null;
         }
+    }
+
+    /// <summary>The image an arrow key would open next. Explorer's selection does not move.</summary>
+    public async Task<string?> PeekImageAsync(int delta, CancellationToken token)
+    {
+        if (!CanNavigate || _session.ActivePath is not { } currentPath)
+            return null;
+
+        (nint frame, nint view) = (_frame, _view);
+        if (frame != 0 && view != 0)
+        {
+            ShellNeighborResult shell = await Task.Run(
+                () => native.PeekShellNeighbor(frame, view, currentPath, delta, ImageExtensionFilter), token);
+            if (shell.Status != ShellNeighborStatus.Unavailable)
+                return shell.Path;
+        }
+        return await FindFolderNeighborAsync(currentPath, delta, imagesOnly: true, token);
+    }
+
+    private async Task<string?> FindFolderNeighborAsync(
+        string currentPath, int delta, bool imagesOnly, CancellationToken token)
+    {
+        string? nextPath = imagesOnly ? filmstrip.GetRelativePath(currentPath, delta) : null;
+        string? folder = Path.GetDirectoryName(currentPath);
+        if (nextPath is not null || string.IsNullOrEmpty(folder))
+            return nextPath;
+
+        return await Task.Run(() =>
+        {
+            var listing = getListing(folder);
+            if (listing is null)
+                return null;
+            string[] siblings = ImageFilmstripPlanner.BuildSiblingPaths(
+                listing, imagesOnly ? IsImagePath : static _ => true, listing.Items.Length);
+            return ImageFilmstripPlanner.GetRelativePath(siblings, currentPath, delta);
+        }, token);
     }
 
     private bool IsSiblingNavigationCurrent(int generation, CancellationToken token, string originPath)

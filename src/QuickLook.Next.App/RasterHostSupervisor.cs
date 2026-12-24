@@ -14,11 +14,12 @@ namespace QuickLook.Next.App;
 /// performs the Hello/HostReady handshake, dispatches messages, and restarts the host on crash
 /// (App-as-supervisor, validated in Spike 1). Preview opens are tracked with a watchdog (Core).
 /// </summary>
-internal sealed class RasterHostSupervisor : IImageRefreshHost
+internal sealed class RasterHostSupervisor : IImageRefreshHost, IImagePrefetchHost
 {
     private static readonly TimeSpan PreviewTimeout = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan AnimationDecodeTimeout = TimeSpan.FromSeconds(20);
     private static readonly TimeSpan ImageMetadataTimeout = TimeSpan.FromMilliseconds(1500);
+    private static readonly TimeSpan ImagePrefetchTimeout = TimeSpan.FromSeconds(4);
     private static readonly TimeSpan HostConnectTimeout = TimeSpan.FromSeconds(5);
 
     private readonly string _hostExePath;
@@ -54,6 +55,7 @@ internal sealed class RasterHostSupervisor : IImageRefreshHost
     public bool HdrScRgbSurfaceSupported { get; private set; }
     public bool HdrDisplayEnabled { get; set; }
     public bool ImageRefreshSupported { get; private set; }
+    public bool ImagePrefetchSupported { get; private set; }
 
     public RasterHostSupervisor(string hostExePath, DispatcherQueue ui)
     {
@@ -68,6 +70,7 @@ internal sealed class RasterHostSupervisor : IImageRefreshHost
         int gen = ++_generation;
         HdrScRgbSurfaceSupported = false;
         ImageRefreshSupported = false;
+        ImagePrefetchSupported = false;
         _handleOpenSends.Clear();
         _ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         // Dispose the old channel + process + pipe before creating new ones (prevents handle leaks on restart).
@@ -217,6 +220,7 @@ internal sealed class RasterHostSupervisor : IImageRefreshHost
                 AdapterLuid = ready.AdapterLuid;
                 HdrScRgbSurfaceSupported = ready.HdrScRgbSurfaceSupported;
                 ImageRefreshSupported = ready.ImageRefreshSupported;
+                ImagePrefetchSupported = ready.ImagePrefetchSupported;
                 _ready.TrySetResult();
                 break;
             case PreviewSurface surface:
@@ -234,6 +238,9 @@ internal sealed class RasterHostSupervisor : IImageRefreshHost
                 break;
             case PreviewImageRefreshError refreshError:
                 _ui.TryEnqueue(() => ImageRefreshFailed?.Invoke(refreshError));
+                break;
+            case PreviewImagePrefetchReady prefetch:
+                _pending.TryComplete(prefetch.RequestId, prefetch);
                 break;
             case PreviewImageMetadataReady metadata:
                 _pending.TryComplete(metadata.RequestId, metadata);
@@ -506,6 +513,53 @@ internal sealed class RasterHostSupervisor : IImageRefreshHost
         catch (Exception ex)
         {
             DiagLog.Write("App", "image refresh release failed: " + ex.Message);
+        }
+    }
+
+    public async Task<bool> PrefetchImageAsync(
+        string path, FileProbe probe, Microsoft.Win32.SafeHandles.SafeFileHandle source,
+        uint targetWidth, uint targetHeight, CancellationToken cancellationToken)
+    {
+        using (source)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!ImagePrefetchSupported || _channel is not { } channel || _host is not { } host)
+                return false;
+
+            int generation = _generation;
+            var (requestId, completion) = _pending.Begin(ImagePrefetchTimeout);
+            try
+            {
+                long hostHandle = WindowsHandleTransfer.DuplicateFileToProcess(source, host.SafeHandle);
+                try
+                {
+                    // The host owns the duplicate now, so this send is not cancelable.
+                    await channel.SendAsync(new PreviewImagePrefetch(requestId, hostHandle, probe.Size, path, probe)
+                    {
+                        TargetWidth = targetWidth,
+                        TargetHeight = targetHeight,
+                        HdrDisplayEnabled = HdrDisplayEnabled,
+                    });
+                }
+                catch (Exception ex)
+                {
+                    DiagLog.Write("App", $"image prefetch send failed: {ex.Message}");
+                    if (generation == _generation)
+                        RecycleHost(requestId, "image prefetch could not be delivered");
+                    return false;
+                }
+                return await completion.WaitAsync(cancellationToken) is PreviewImagePrefetchReady { Decoded: true };
+            }
+            catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+            {
+                // Optional work never ends the host or the visible preview.
+                DiagLog.Write("App", $"image prefetch unavailable: {ex.Message}");
+                return false;
+            }
+            finally
+            {
+                _pending.Cancel(requestId);
+            }
         }
     }
 

@@ -56,7 +56,7 @@ internal sealed class RasterImagePublisher(
         try
         {
             image = source is not null
-                ? await images.DecodeHandleAsync(open, source, hdrAllowed, cancellationToken)
+                ? await images.DecodeHandleAsync(open, source, hdrAllowed, cancellationToken, reuseDecoded: refresh is null)
                 : await images.DecodePathAsync(open, hdrAllowed, cancellationToken);
         }
         catch (TimeoutException)

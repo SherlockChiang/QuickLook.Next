@@ -13,6 +13,7 @@ public static class WindowsHandleTransfer
     private const uint OpenExisting = 3;
     private const uint DuplicateSameAccess = 0x00000002;
     private const uint FileTypeDisk = 0x0001;
+    private const int FileBasicInfoClass = 0;
 
     public static uint VerifyNamedPipeServerProcess(SafePipeHandle pipe, int expectedProcessId)
     {
@@ -103,7 +104,13 @@ public static class WindowsHandleTransfer
             throw new InvalidDataException("Could not identify the preview file.");
         ulong fileIndex = ((ulong)info.FileIndexHigh << 32) | info.FileIndexLow;
         ulong modified = ((ulong)info.LastWriteTimeHigh << 32) | info.LastWriteTimeLow;
-        return $"{info.VolumeSerialNumber:X8}:{fileIndex:X16}:{expectedLength:X16}:{modified:X16}";
+        // Some editors restore the modified time after an in-place edit; the change time still moves.
+        // File systems without one report zero.
+        long changed = GetFileInformationByHandleEx(
+            source, FileBasicInfoClass, out FileBasicInformation basic, (uint)Marshal.SizeOf<FileBasicInformation>())
+            ? basic.ChangeTime
+            : 0;
+        return $"{info.VolumeSerialNumber:X8}:{fileIndex:X16}:{expectedLength:X16}:{modified:X16}:{changed:X16}";
     }
 
     private static SafeFileHandle ReopenReadOnlyFile(SafeFileHandle source, long expectedLength, uint shareMode)
@@ -286,6 +293,21 @@ public static class WindowsHandleTransfer
     private static extern bool GetFileInformationByHandle(
         SafeFileHandle file,
         out ByHandleFileInformation information);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct FileBasicInformation
+    {
+        public long CreationTime;
+        public long LastAccessTime;
+        public long LastWriteTime;
+        public long ChangeTime;
+        public uint FileAttributes;
+    }
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetFileInformationByHandleEx(
+        SafeFileHandle file, int informationClass, out FileBasicInformation information, uint bufferSize);
 
     [DllImport("kernel32.dll")]
     private static extern nint GetCurrentProcess();

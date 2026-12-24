@@ -135,6 +135,106 @@ public sealed class RasterHostStaticImageHandleTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public async Task Prefetch_replies_once_and_leaves_the_active_preview_and_sources_alone()
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+        string pipeName = $"quicklook_next_raster_prefetch_test_{Environment.ProcessId}_{RandomNumberGenerator.GetHexString(16)}";
+        string token = RandomNumberGenerator.GetHexString(32);
+        await using var pipe = new NamedPipeServerStream(
+            pipeName, PipeDirection.InOut, 1, PipeTransmissionMode.Byte,
+            PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+        string hostPath = Path.Combine(AppContext.BaseDirectory, "RasterHost", "QuickLook.Next.RasterHost.exe");
+        string stem = Path.Combine(Path.GetTempPath(), $"quicklook-next-prefetch-{Guid.NewGuid():N}");
+        string current = stem + "-1.bmp", next = stem + "-2.bmp", broken = stem + "-3.png", vector = stem + "-4.svg";
+        await File.WriteAllBytesAsync(current, CreateOnePixelBmp(), timeout.Token);
+        await File.WriteAllBytesAsync(next, CreateGradientBmp(64, 48), timeout.Token);
+        await File.WriteAllBytesAsync(broken, "not an image"u8.ToArray(), timeout.Token);
+        await File.WriteAllTextAsync(vector, "<svg xmlns='http://www.w3.org/2000/svg' width='4' height='4'/>", timeout.Token);
+        using Process host = Process.Start(new ProcessStartInfo(hostPath)
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            ArgumentList = { "--pipe", pipeName, "--session-token", token },
+        }) ?? throw new InvalidOperationException("RasterHost did not start");
+        bool hostExited = false;
+        try
+        {
+            await pipe.WaitForConnectionAsync(timeout.Token);
+            using var channel = new PipeChannel(pipe);
+            await channel.SendAsync(new Hello(Environment.ProcessId, token), timeout.Token);
+            Assert.True(Assert.IsType<HostReady>(await channel.ReceiveAsync(timeout.Token)).ImagePrefetchSupported);
+
+            string currentId = await OpenAsync(current);
+            await ReceiveStaticImagePreviewAsync(channel, host, currentId, timeout.Token);
+            // Nothing but the reply may arrive: a prefetch has no surface and no preview error.
+            Assert.True(await PrefetchAsync(next));
+            Assert.True(await PrefetchAsync(next));
+            Assert.False(await PrefetchAsync(broken));
+            Assert.False(await PrefetchAsync(vector));
+            Assert.False(await PrefetchAsync(next, lengthError: 1));
+            Assert.False(await PrefetchAsync(next, targetWidth: 100_000));
+            await WaitUntilAsync(() => TryOverwriteFile(broken), timeout.Token);
+
+            await channel.SendAsync(new PreviewClose(currentId), timeout.Token);
+            string nextId = await OpenAsync(next);
+            await ReceiveStaticImagePreviewAsync(channel, host, nextId, timeout.Token);
+            await channel.SendAsync(new PreviewClose(nextId), timeout.Token);
+            // Kept pixels must not keep the file open.
+            await WaitUntilAsync(() => TryOverwriteFile(next), timeout.Token);
+            Assert.False(host.HasExited);
+
+            async Task<string> OpenAsync(string path)
+            {
+                string requestId = RandomNumberGenerator.GetHexString(32).ToLowerInvariant();
+                var source = WindowsHandleTransfer.OpenPinnedReadOnlyFile(path);
+                using (source.Handle)
+                {
+                    await channel.SendAsync(new PreviewOpenHandle(
+                        requestId, WindowsHandleTransfer.DuplicateFileToProcess(source.Handle, host.SafeHandle),
+                        source.Length, path, Probe(path, source.Length))
+                    {
+                        TargetWidth = 64,
+                        TargetHeight = 64,
+                    }, timeout.Token);
+                }
+                return requestId;
+            }
+
+            async Task<bool> PrefetchAsync(string path, long lengthError = 0, uint targetWidth = 64)
+            {
+                string requestId = RandomNumberGenerator.GetHexString(32).ToLowerInvariant();
+                var source = WindowsHandleTransfer.OpenReadOnlyFile(path);
+                using (source.Handle)
+                {
+                    await channel.SendAsync(new PreviewImagePrefetch(
+                        requestId, WindowsHandleTransfer.DuplicateFileToProcess(source.Handle, host.SafeHandle),
+                        source.Length + lengthError, path, Probe(path, source.Length))
+                    {
+                        TargetWidth = targetWidth,
+                        TargetHeight = 64,
+                    }, timeout.Token);
+                }
+                var reply = Assert.IsType<PreviewImagePrefetchReady>(await channel.ReceiveAsync(timeout.Token));
+                Assert.Equal(requestId, reply.RequestId);
+                return reply.Decoded;
+            }
+
+            static FileProbe Probe(string path, long length)
+                => new(path, Path.GetExtension(path), []) { Kind = "image", Size = length };
+        }
+        finally
+        {
+            try { hostExited = await RasterHostProcessTestHelper.CompleteAsync(pipe, host); }
+            finally
+            {
+                foreach (string path in new[] { current, next, broken, vector })
+                    try { File.Delete(path); } catch { }
+            }
+        }
+        RasterHostProcessTestHelper.AssertCleanExit(host, hostExited);
+    }
+
+    [Fact]
     public async Task Repeated_system_codec_previews_return_resources_after_idle_trim()
     {
         const int warmupCycleCount = 8;

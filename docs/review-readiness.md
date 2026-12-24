@@ -547,8 +547,10 @@ The shared bounded-reader helpers now live in `preview/bounded.rs`. Its
     it. This active-request fallback is cleared on reset and is never cached under
     a newly resolved path. Neighbor lookups remain Shell-cache-only; cache misses
     display an image placeholder rather than an empty tile.
-  - Adjacent image prefetch should remain cancellation-aware so quick Explorer
-    selection changes do not keep decoding old images.
+  - Adjacent image prefetch decodes the next and previous image at window size, one at a time.
+    Opening another image stops it, so quick Explorer selection changes do not keep decoding old
+    images. The kept pixels are bounded and matched by HANDLE identity; see
+    [HANDLE inputs](handle-based-preview-inputs.md#current-boundary).
   - Large image decode should keep checking the native cancellation callback
     around codec, resize, color-conversion, and final-copy boundaries.
 - PDF surface caching intentionally keeps the visible range plus at most five

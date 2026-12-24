@@ -17,9 +17,12 @@ so new keys can be added against the same contract instead of reverse-engineerin
    stops afterwards because the native hook only acts while Explorer is the foreground window.
 4. `PreviewSession.ShouldActivateWindow` / `ShouldFocusContent` allow initial `ExplorerOpen` and
    `WindowNavigation` focus; `ExplorerSwitch` never calls `Activate()` or moves element focus.
-5. The standard window-level mode raises with `HWND_NOTOPMOST`, keeping the preview in the ordinary
-   application band without a transient system-topmost state. The explicit always-on-top mode uses
-   `HWND_TOPMOST` until the preview is hidden or the preference returns to standard.
+5. The standard window-level mode raises with `HWND_NOTOPMOST` and then `HWND_TOP`. The first keeps
+   the preview in the ordinary application band without a transient system-topmost state; the second
+   brings it to the front of that band, because `HWND_NOTOPMOST` alone does not move a window that is
+   already there. The explicit always-on-top mode uses `HWND_TOPMOST` until the preview is hidden or
+   the preference returns to standard. Only an opening preview raises the window. A late animation
+   or error does not.
 6. Optional focus-loss close is evaluated on a low-priority dispatcher callback so transient
    activation changes can settle. It is suppressed while QuickLook Next settings or modal UI owns
    the interaction and never changes the initial `ExplorerOpen` focus-transfer contract.
@@ -54,7 +57,8 @@ after retrieving the thumbnail and after computing its waveform.
 
 `PreviewContentView` applies the selected renderer's window bounds for both measurement
 and resize. `PreviewWindowLayout` can raise a visible window during resize without
-activating it. `PreviewDocumentRenderer` checks `ShouldFocusContent` before passing
+activating it. It never hides the window between two previews, because hiding a focused window
+would hand keyboard focus back to Explorer. `PreviewDocumentRenderer` checks `ShouldFocusContent` before passing
 focus to the text presenter. `PreviewImageRenderer` checks the generation, cancellation
 token and request ID before updating the image layout on the dispatcher. The header and
 details rail share one metadata snapshot per render through `PreviewChromePresenter`.
@@ -107,6 +111,9 @@ session's focus policy. A replacement error or an Explorer switch invalidates th
   view items and 600 ms; when the view cannot answer, navigation falls back to the loaded
   filmstrip or the bounded name-sorted folder listing, so the first arrow can work before the
   filmstrip appears.
+- `ImagePrefetchController` asks the same export for both neighbors with a zero preview HWND. That
+  form only looks: it never selects or focuses an item, answers only while the previewed file is
+  the view's focused item, checks at most 32 items, and gives up after 200 ms.
 - Other preview-owned selection changes, such as filmstrip clicks, also select and focus the
   file within the original Shell view. Shell selection changes apply only while the preview
   owns foreground focus and the same Shell view is still active. Closing a foreground preview

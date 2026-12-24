@@ -84,6 +84,8 @@
              Link="AppModel\PreviewSession.cs" />
     <Compile Include="..\..\src\QuickLook.Next.App\ImageRefreshController.cs"
              Link="AppModel\ImageRefreshController.cs" />
+    <Compile Include="..\..\src\QuickLook.Next.App\ImagePrefetchController.cs"
+             Link="AppModel\ImagePrefetchController.cs" />
     <Compile Include="..\..\src\QuickLook.Next.App\ImageDisplayRefreshState.cs"
              Link="AppModel\ImageDisplayRefreshState.cs" />
     <Compile Include="..\..\src\QuickLook.Next.App\PreviewLifecycleTiming.cs"

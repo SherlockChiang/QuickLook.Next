@@ -90,7 +90,8 @@ request that is already in progress.
   do not create a `raster-inputs` anchor and cannot fall back to a Shell/path provider. Local PDF
   sessions similarly call `PdfDocument.LoadFromStreamAsync` over an independently reopened HANDLE
   stream and retain that stream until page operations drain on close. Their page-cache identity comes
-  from the disk-file volume/index, exact length, and last-write time rather than the logical path.
+  from the disk-file volume/index, exact length, last-write time, and change time rather than the
+  logical path.
   RasterHost no longer materializes any HANDLE input under `raster-inputs`; unsupported HANDLE kinds
   fail closed after adoption. Shell thumbnails remain available only to explicit path-based
   cloud/legacy compatibility requests and never receive a path derived from a HANDLE request.
@@ -103,6 +104,19 @@ request that is already in progress.
   stale request IDs, and retains only the active request's fallback until reset. It never inserts
   those pixels into a cache keyed by a later path snapshot; adjacent Shell-cache misses use a
   placeholder and do not trigger extra decoding or hydration.
+- After an image is shown, the App may send `PreviewImagePrefetch` for its two neighbors, one at a
+  time. The App opens each neighbor read-only with delete sharing, probes that HANDLE, and
+  duplicates it into the host; cloud placeholders and animated images are skipped. RasterHost
+  adopts the HANDLE before validating the message and always answers with one
+  `PreviewImagePrefetchReady`. A prefetch never creates a session, surface, or `PreviewError`. It
+  uses only the Windows decoder, accepts inputs up to 64 MiB, and has one slot of its own that an
+  abandoned decode keeps until it returns. It stops after 2 s, when a newer prefetch arrives, or
+  when another image is opened. RasterHost keeps at most four decoded images and 96 MiB, including
+  the current image, until eviction or idle trim. An entry holds pixels, not a HANDLE, and matches
+  only the HANDLE-derived identity above plus logical name, target box, and HDR choice. A normal
+  open still pins and sends its own HANDLE; without a match it decodes that HANDLE as before. A
+  prefetch timeout does not recycle the host, and the App does not send a failed path again in
+  that session.
 - Optional image metadata is a separate parent-bound child request. RasterHost immediately acquires
   an independent metadata lease from the retained local image and calls capability bit 19
   `ql_preview_image_metadata_handle`; the logical basename is only a format hint and is never

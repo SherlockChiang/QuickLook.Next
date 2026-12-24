@@ -164,7 +164,20 @@ internal sealed class NativeBridge : IDisposable, IShellNavigation, IPreviewFile
     public ShellNeighborResult FindShellNeighbor(
         nint frame, nint view, nint preview, string path, int delta, string extensionFilter)
     {
-        if (frame == 0 || view == 0 || preview == 0)
+        return preview == 0
+            ? ShellNeighborResult.Unavailable
+            : LookUpShellNeighbor(frame, view, preview, path, delta, extensionFilter);
+    }
+
+    public ShellNeighborResult PeekShellNeighbor(
+        nint frame, nint view, string path, int delta, string extensionFilter)
+        => LookUpShellNeighbor(frame, view, 0, path, delta, extensionFilter);
+
+    // The native lookup never selects or focuses anything when it gets no preview window.
+    private static ShellNeighborResult LookUpShellNeighbor(
+        nint frame, nint view, nint preview, string path, int delta, string extensionFilter)
+    {
+        if (frame == 0 || view == 0)
             return ShellNeighborResult.Unavailable;
         try
         {

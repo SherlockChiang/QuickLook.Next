@@ -1,10 +1,12 @@
 using System.Diagnostics;
+using Microsoft.Win32.SafeHandles;
 using QuickLook.Next.Core;
 
 namespace QuickLook.Next.RasterHost;
 
 // Select the input authority once. Decoder fallback can change codecs, never the source.
-internal sealed class ImageDecodePipeline(AnimationScheduler animations)
+internal sealed class ImageDecodePipeline(
+    AnimationScheduler animations, DecodedImageCache decoded, ImagePrefetcher prefetcher)
 {
     private static readonly TimeSpan NativeTimeout = TimeSpan.FromMilliseconds(2500);
     private static readonly TimeSpan SystemTimeout = TimeSpan.FromSeconds(2);
@@ -14,7 +16,8 @@ internal sealed class ImageDecodePipeline(AnimationScheduler animations)
     private static readonly SemaphoreSlim SystemDecodeSlots = new(MaxSystemDecodes, MaxSystemDecodes);
 
     public Task<NativeDecodedImage?> DecodeHandleAsync(
-        RasterOpen open, RetainedRasterSourceLease source, bool enableHdr, CancellationToken token)
+        RasterOpen open, RetainedRasterSourceLease source, bool enableHdr, CancellationToken token,
+        bool reuseDecoded = true)
     {
         token.ThrowIfCancellationRequested();
         bool systemOnly = NativeImageDecoder.RequiresSystemDecoderHandle(source.Handle, source.Length, source.LogicalName)
@@ -24,10 +27,24 @@ internal sealed class ImageDecodePipeline(AnimationScheduler animations)
             source.Handle, source.Length, source.LogicalName, NativeTimeout, token,
             open.TargetWidth, open.TargetHeight);
 
-        Task<NativeDecodedImage?> SystemDecode() => WithSystemTimeoutAsync(
-            ct => SystemImageDecoder.TryDecodeHandleAsync(
+        DecodedImageKey? key = reuseDecoded
+            ? CreateKey(source.Handle, source.Length, source.LogicalName, open.TargetWidth, open.TargetHeight, enableHdr)
+            : null;
+        // Joining a running prefetch spends this attempt's own deadline, so the fallback budget holds.
+        Task<NativeDecodedImage?> SystemDecode() => WithSystemTimeoutAsync(async ct =>
+        {
+            if (key is not null && await prefetcher.FindAsync(key, ct) is { } ready)
+            {
+                DiagLog.Write("RasterHost", $"image decode reused; request={open.RequestId}");
+                return ready;
+            }
+            NativeDecodedImage? image = await SystemImageDecoder.TryDecodeHandleAsync(
                 source.Handle, source.Length, source.LogicalName, ct,
-                open.TargetWidth, open.TargetHeight, enableHdr), token, systemOnly);
+                open.TargetWidth, open.TargetHeight, enableHdr);
+            if (key is not null && image is not null)
+                decoded.Store(key, image);
+            return image;
+        }, token, systemOnly);
 
         if (systemOnly)
             return SystemDecode();
@@ -111,6 +128,24 @@ internal sealed class ImageDecodePipeline(AnimationScheduler animations)
         TimeSpan elapsed = Stopwatch.GetElapsedTime(started);
         if (elapsed > SystemTimeout + NativeTimeout)
             DiagLog.Write("RasterHost", $"abandoned system image decode returned after {elapsed.TotalMilliseconds:0}ms");
+    }
+
+    // Only formats that Windows decodes first are worth keeping; the native decoder has one gate
+    // and must stay free for the image the user is looking at.
+    internal static DecodedImageKey? CreateKey(
+        SafeFileHandle source, long length, string logicalName, uint targetWidth, uint targetHeight, bool enableHdr)
+    {
+        if (!PreferSystemImageDecoder(logicalName))
+            return null;
+        try
+        {
+            return new DecodedImageKey(
+                WindowsHandleTransfer.GetFileIdentity(source, length), logicalName, targetWidth, targetHeight, enableHdr);
+        }
+        catch (Exception ex) when (ex is InvalidDataException or ObjectDisposedException)
+        {
+            return null;
+        }
     }
 
     private static bool PreferSystemImageDecoder(string path)

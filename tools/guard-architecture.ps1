@@ -3120,7 +3120,7 @@ if ((Test-Path $englishResources) -and (Test-Path $chineseResources)) {
             $mainWindowCodeText -notmatch '_reveal\s*=\s*new\s+PreviewRevealController\([^;]*_revealView,' -or
             $mainWindowCodeText -notmatch 'new PreviewSearchController\([^;]*_revealView\.AnnounceLifecycle' -or
             $mainWindowCodeText -notmatch 'new PreviewSurfaceReceiver\([\s\S]{0,550}?TryShowErrorPreview,\s*_revealView\.AnnounceLifecycle\);' -or
-            $revealControllerText -notmatch 'if \(CanReuseWindow\)\s*\{[^{}]*view\.AnnounceLoading\(\);' -or
+            $revealControllerText -notmatch 'if \(_previewVisible\)\s*\{[^{}]*view\.AnnounceLoading\(\);' -or
             $revealControllerText -notmatch 'ShowWindow\(\s*activate: PreviewRevealPolicy\.ShouldActivateLoadingShell[^;]*;\s*view\.AnnounceLoading\(\);' -or
             $revealControllerText -notmatch 'view\.ShowContent\(finalContent\);' -or
             $revealViewText -notmatch 'AnnounceLoading\(\)\s*\{\s*AnnounceLifecycle\(\s*LoadingRing,' -or

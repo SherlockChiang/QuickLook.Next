@@ -5,7 +5,7 @@ namespace QuickLook.Next.RasterHost;
 
 /// <summary>
 /// Frees the host's accumulated caches after a period of inactivity. A preview utility is idle the vast
-/// majority of the time; trimming returns the PDF page cache + retired GPU surfaces to the OS and compacts
+/// majority of the time; trimming returns the PDF page and decoded image caches + retired GPU surfaces to the OS and compacts
 /// the large-object heap — keeping resident memory low without paying a host cold-start on the next
 /// preview (we deliberately keep the host process + plugins warm for instant previews).
 /// </summary>
@@ -21,6 +21,7 @@ internal sealed class IdleTrimmer : IAsyncDisposable
             : 15_000);
 
     private readonly CompositionProducer _producer;
+    private readonly DecodedImageCache _decodedImages;
     private readonly Timer _timer;
     private readonly object _sync = new();
     private long _lastTicks;
@@ -29,9 +30,10 @@ internal sealed class IdleTrimmer : IAsyncDisposable
     private bool _trimInProgress;
     private int _disposed;
 
-    public IdleTrimmer(CompositionProducer producer)
+    public IdleTrimmer(CompositionProducer producer, DecodedImageCache decodedImages)
     {
         _producer = producer;
+        _decodedImages = decodedImages;
         _lastTicks = DateTime.UtcNow.Ticks;
         _timer = new Timer(_ => Tick(), null, CheckInterval, CheckInterval);
     }
@@ -69,6 +71,7 @@ internal sealed class IdleTrimmer : IAsyncDisposable
             try
             {
                 PdfPreviewSession.ClearCache();
+                _decodedImages.Clear();
                 _producer.ReleaseRetired();
             }
             catch (Exception ex)

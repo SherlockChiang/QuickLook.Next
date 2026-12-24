@@ -54,27 +54,11 @@ public sealed class PreviewWindowPolicyTests
                 ownedWindowOpen));
 
     [Theory]
-    [InlineData(true, true, false, true)]
-    [InlineData(false, true, false, false)]
-    [InlineData(true, false, false, false)]
-    [InlineData(true, true, true, false)]
-    public void ShouldHideForResize_requires_visible_pending_transition_not_already_hidden(
-        bool revealPending,
-        bool visible,
-        bool alreadyHidden,
-        bool expected)
-        => Assert.Equal(expected, PreviewWindowPolicy.ShouldHideForResize(revealPending, visible, alreadyHidden));
-
-    [Theory]
-    [InlineData(true, false, true)]
-    [InlineData(true, true, false)]
-    [InlineData(false, false, false)]
-    [InlineData(false, true, false)]
-    public void CanReuseWindow_requires_visible_non_hidden_window(
-        bool isVisible,
-        bool isTemporarilyHidden,
-        bool expected)
-        => Assert.Equal(
-            expected,
-            PreviewWindowPolicy.CanReuseWindow(isVisible, isTemporarilyHidden));
+    [InlineData(10, 20, 800, 600, false)]
+    [InlineData(11, 20, 800, 600, true)]
+    [InlineData(10, 21, 800, 600, true)]
+    [InlineData(10, 20, 801, 600, true)]
+    [InlineData(10, 20, 800, 601, true)]
+    public void Window_moves_only_when_its_bounds_change(int x, int y, int width, int height, bool expected)
+        => Assert.Equal(expected, PreviewWindowPolicy.NeedsMoveOrResize((10, 20), (800, 600), (x, y), (width, height)));
 }

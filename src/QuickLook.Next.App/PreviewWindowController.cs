@@ -166,6 +166,10 @@ internal sealed class PreviewWindowController
     {
         PreviewWindowLevel level = _windowLevelProvider();
         bool raised = SetWindowPos(hwnd, GetInsertAfter(level), 0, 0, 0, 0, flags);
+        // HWND_NOTOPMOST leaves a window that is already in the ordinary band where it is, even
+        // behind Explorer. HWND_TOP brings it to the front of that band.
+        if (level != PreviewWindowLevel.AlwaysOnTop)
+            raised &= SetWindowPos(hwnd, HWND_TOP, 0, 0, 0, 0, flags | SWP_NOACTIVATE);
         DiagLog.Write(
             "App",
             $"window raise level={level}; flags=0x{flags:X}; ok={raised}; lastError={Marshal.GetLastWin32Error()}");
@@ -184,6 +188,7 @@ internal sealed class PreviewWindowController
     private const uint SWP_NOMOVE = 0x0002;
     private const uint SWP_NOACTIVATE = 0x0010;
     private const uint SWP_SHOWWINDOW = 0x0040;
+    private static readonly nint HWND_TOP = 0;
     private static readonly nint HWND_NOTOPMOST = new(-2);
     private static readonly nint HWND_TOPMOST = new(-1);
     private static readonly nint WS_EX_NOACTIVATE = new(0x08000000);

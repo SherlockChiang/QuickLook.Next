@@ -26,7 +26,6 @@ internal sealed class PreviewRevealController(
     private PreviewLifecycleTiming? Timing => coordinator.Timing;
 
     public bool IsVisible => _previewVisible;
-    public bool CanReuseWindow => PreviewWindowPolicy.CanReuseWindow(_previewVisible, layout.IsTemporarilyHidden);
     public bool IsRevealPending => _previewRevealPending;
     public bool IsActiveForClose => _previewVisible || _previewRevealPending;
 
@@ -41,7 +40,7 @@ internal sealed class PreviewRevealController(
 
     public void ShowLoadingShell()
     {
-        if (CanReuseWindow)
+        if (_previewVisible)
         {
             MarkPhase(Session.Generation, "loading-indicator-visible");
             view.AnnounceLoading();
@@ -59,7 +58,6 @@ internal sealed class PreviewRevealController(
             resizeToDefault: true);
         view.AnnounceLoading();
         MarkPhase(Session.Generation, "loading-shell-show-requested");
-        layout.EndTransition();
     }
 
     public void Reveal(bool activate, bool finalContent = true)
@@ -73,18 +71,20 @@ internal sealed class PreviewRevealController(
         }
         if (finalContent && textPreviewVisible)
             MarkPhase(Session.Generation, "text-render-complete");
-        DiagLog.Write("App", $"preview reveal; activate={activate}; visible={_previewVisible}; tempHidden={layout.IsTemporarilyHidden}");
+        DiagLog.Write("App", $"preview reveal; activate={activate}; visible={_previewVisible}");
+        bool opening = _previewRevealPending;
         _previewRevealPending = false;
         resetKeyboardCloseQueue();
         view.StopLoading();
-        if (!CanReuseWindow)
+        if (!_previewVisible)
         {
             ShowWindow(activate, resizeToDefault: false);
-            layout.EndTransition();
         }
         else
         {
-            windowController.Raise(activate);
+            // A late error in a preview that is already shown stays where the window is.
+            if (opening || activate)
+                windowController.Raise(activate);
             ensureCompositor();
         }
         view.ShowContent(finalContent);
@@ -136,7 +136,6 @@ internal sealed class PreviewRevealController(
         using var trace = DiagLog.TraceScope("App", $"window hide visible={_previewVisible}; request={Session.CurrentRequestId}", 100);
         resetKeyboardCloseQueue();
         _previewRevealPending = false;
-        layout.EndTransition();
         view.Reset();
         native.SetPreviewVisible(false);
         windowController.RestoreShellFocusIfOwned(shellNavigation.TakeSourceFrame());

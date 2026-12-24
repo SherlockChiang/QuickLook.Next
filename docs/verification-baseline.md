@@ -217,6 +217,24 @@ lose its turn.
 | Path compatibility route ran an untimed Windows decode after a native miss | The pipeline now owns the only Windows attempt. |
 | `Animation_and_static_reopens_release_parent_and_child_resources` hung for 45 s on PRs #55 and #56 | Test-only pipe deadlock: the test awaited a stale close while the host, holding its publish gate, waited for the test to read. The test now reads while those writes are pending, as `RasterHostSupervisor` does. |
 
+### 2026-12-24 image switching
+
+Switching used to hide the window for each resize and decode every image from scratch. The
+window now stays visible, a resize to unchanged bounds is skipped, and RasterHost decodes both
+neighbors ahead of time. One local run on the same desktop PC measured the time from
+the open request to `PreviewReady` in a real RasterHost, with a 1600x1000 target box and the
+median of four opens each. Every open used a fresh copy of the file.
+
+| Image | Without prefetch | After prefetch |
+|---|---|---|
+| 3840x2400 JPEG | 251 ms | 22 ms |
+| 6000x4000 JPEG | 288 ms | 21 ms |
+| 6000x4000 PNG | 279 ms | 11 ms |
+
+The times include the antivirus scan of a new file, and exclude window presentation. The
+measurement code was temporary and is not in the repository. On-screen results remain open in
+`desktop-regression-checklist.md`.
+
 ## October external review: host lookup and FFI contracts
 
 ### Hero image FFI behavior
