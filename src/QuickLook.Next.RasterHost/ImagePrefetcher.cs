@@ -9,6 +9,13 @@ namespace QuickLook.Next.RasterHost;
 internal sealed class ImagePrefetcher(DecodedImageCache decoded, TimeSpan? timeout = null)
 {
     internal const long MaxSourceBytes = 64L * 1024 * 1024;
+    // Only the embedded preview of a RAW file is read, which is far smaller than the file.
+    private const long MaxCameraRawBytes = 256L * 1024 * 1024;
+
+    internal static bool AcceptsSource(string logicalName, long length)
+        => length > 0 && length <= (ImageCodecPolicy.IsCameraRaw(Path.GetExtension(logicalName))
+            ? MaxCameraRawBytes
+            : MaxSourceBytes);
 
     private sealed record Running(
         DecodedImageKey Key, Task<NativeDecodedImage?> Result, CancellationTokenSource Deadline);

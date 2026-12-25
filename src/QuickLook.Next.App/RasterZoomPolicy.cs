@@ -12,16 +12,18 @@ internal enum ImageZoomPreset
 }
 
 /// <summary>
-/// Zoom bounds and decode upgrades for static raster previews. The first surface is decoded for
-/// the window; zooming past its pixels asks RasterHost for a larger decode of the same object.
+/// Zoom bounds and decode upgrades for image previews. The first surface is decoded for the window;
+/// zooming past its pixels asks RasterHost for more of them. Every scale is physical screen pixels
+/// per source pixel, so 100% means one to one on any display.
 /// </summary>
 internal static class RasterZoomPolicy
 {
-    /// <summary>Zoom range relative to the fitted view when the source size is unknown.</summary>
+    /// <summary>Every image can be zoomed at least this far beyond its fitted view.</summary>
     public const double MaxFitZoom = 12.0;
-    /// <summary>Largest magnification of source pixels, in DIPs per source pixel.</summary>
-    public const double MaxSourceScale = 4.0;
-    /// <summary>Absolute guard for extreme aspect ratios.</summary>
+    private const double MinFitZoom = 0.1;
+    /// <summary>Largest magnification of source pixels, in physical pixels per source pixel.</summary>
+    public const double MaxSourceScale = 8.0;
+    /// <summary>Absolute guard for extreme aspect ratios, relative to the fitted view.</summary>
     public const double MaxZoom = 1000.0;
     /// <summary>Upgrade once the surface is stretched beyond this many physical pixels per pixel.</summary>
     public const double UpscaleThreshold = 1.1;
@@ -52,22 +54,18 @@ internal static class RasterZoomPolicy
             && sourceWidth >= surfaceWidth
             && sourceHeight >= surfaceHeight;
 
-    /// <summary>Fit-relative zoom that shows <paramref name="sourceScale"/> DIPs per source pixel.</summary>
-    public static double ZoomForSourceScale(double sourceScale, double fitScale, uint surfaceWidth, int sourceWidth)
-        => sourceScale * sourceWidth / (Math.Max(1e-9, fitScale) * Math.Max(1u, surfaceWidth));
-
-    /// <summary>DIPs per source pixel for a fit-relative zoom.</summary>
-    public static double SourceScale(double zoom, double fitScale, uint surfaceWidth, int sourceWidth)
-        => zoom * fitScale * surfaceWidth / Math.Max(1, sourceWidth);
+    public static double MinScale(double fitScale) => fitScale * MinFitZoom;
 
     /// <summary>
     /// Long images fit to a thin strip, so a fixed multiple of the fitted view cannot reach their
-    /// pixels. Allow zooming until source pixels are <see cref="MaxSourceScale"/> DIPs wide.
+    /// pixels. Allow zooming until source pixels are <see cref="MaxSourceScale"/> screen pixels wide.
     /// </summary>
-    public static double MaxZoomFor(double fitScale, uint surfaceWidth, int sourceWidth)
-        => sourceWidth > 0
-            ? Math.Clamp(ZoomForSourceScale(MaxSourceScale, fitScale, surfaceWidth, sourceWidth), MaxFitZoom, MaxZoom)
-            : MaxFitZoom;
+    public static double MaxScale(double fitScale)
+        => Math.Min(Math.Max(MaxSourceScale, fitScale * MaxFitZoom), fitScale * MaxZoom);
+
+    /// <summary>True when a whole-image surface can hold every source pixel.</summary>
+    public static bool FitsWholeBudget(int sourceWidth, int sourceHeight)
+        => PreviewRasterBudget.IsValid(sourceWidth, sourceHeight);
 
     /// <summary>
     /// The decode box to request when the surface is visibly stretched and the source has more

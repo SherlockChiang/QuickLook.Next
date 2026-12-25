@@ -37,7 +37,7 @@ The installer contains a signed MSIX and its project development certificate. Wi
 ## Why Lumpeek?
 
 - **One-key previews:** open or close the preview with `Space`, then follow Explorer selections with the arrow keys.
-- **Rich image viewing:** zoom and pan, inspect EXIF and color details, view waveforms, and browse neighboring images in a filmstrip.
+- **Rich image viewing:** zoom to the original pixels and pan, rotate the view, copy the picture, inspect EXIF and color details, view waveforms, and browse neighboring images in a filmstrip.
 - **Useful document views:** read PDF, Markdown, source code, virtualized CSV tables, and approximate Office layouts.
 - **Structured data:** browse bounded SQLite table data in switchable sheets with sticky headers and honest partial-data labels.
 - **Broad format coverage:** preview archives, media, fonts, certificates, executables, ebooks, mail, folders, and more.
@@ -57,6 +57,11 @@ The installer contains a signed MSIX and its project development certificate. Wi
 | Zoom image | Mouse wheel or `+` / `-` |
 | Reset image view | `Home` or `Ctrl+0` |
 | Browse neighboring images | `Left` / `Right` while the image preview is focused |
+| Rotate the image view | `R` / `Shift+R` |
+| Copy the image | `Ctrl+C`, or right-click the image |
+| Seek in audio or video | `Left` / `Right` (5 s), `Shift+Left` / `Shift+Right` (30 s) |
+| Play or pause, mute | `P` or a click on the picture, `M` |
+| Change playback speed | `[` / `]` |
 | Move between PDF pages | `Left` / `Up` / `Page Up` and `Right` / `Down` / `Page Down` |
 
 Space keeps its normal behavior when focus is inside a text field, button, list item, toggle, or slider. Closing a preview hides the window; Lumpeek remains available from the system tray.
@@ -65,11 +70,11 @@ Space keeps its normal behavior when focus is inside a text field, button, list 
 
 | Category | Preview experience |
 | --- | --- |
-| Images | JPEG, PNG, APNG, GIF, WebP, BMP, and TIFF; system-codec fallback for formats such as HEIC and AVIF |
+| Images | JPEG, PNG, APNG, GIF, WebP, BMP, and TIFF; system-codec fallback for formats such as HEIC and AVIF; the embedded preview of camera RAW files (CR2, CR3, NEF, ARW, DNG, RAF, ORF, RW2, PEF) |
 | PDF and Office | Virtualized PDF pages and approximate DOCX, XLSX, and PPTX previews |
 | Text and data | Plain text, source code, configuration files, Markdown, CSV, TSV, and SQLite table sheets |
 | Archives and packages | Bounded listings, metadata summaries, package icons, and safe nested-entry previews for supported containers |
-| Audio and video | Formats supported by Windows Media Foundation, with lightweight container and codec metadata |
+| Audio and video | Formats supported by Windows Media Foundation, with lightweight container and codec metadata; audio shows a waveform that runs along with playback, click or drag it to seek |
 | Specialist formats | Fonts, certificates, PE/EXE/DLL, ELF, minidumps, Torrent, mail, ebooks, CHM, and disk-image metadata |
 | Folders | Bounded directory listings with safe, prioritized thumbnail loading |
 

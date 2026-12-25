@@ -87,17 +87,30 @@ internal static class NativeImageMetadataReader
         string logicalName,
         CancellationToken cancellationToken)
     {
+        var (status, metadata) = TryReadHandle<ImageMetadata>(
+            sourceHandle, sourceLength, logicalName, cancellationToken);
+        return new NativeImageMetadataResult(status, metadata);
+    }
+
+    /// <summary>Reads the bounded native JSON into the part of it that the caller needs.</summary>
+    internal static (int Status, T? Value) TryReadHandle<T>(
+        SafeFileHandle sourceHandle,
+        long sourceLength,
+        string logicalName,
+        CancellationToken cancellationToken)
+        where T : class
+    {
         if (sourceLength is < 0 or > MaxInputImageBytes
             || sourceHandle.IsInvalid
             || sourceHandle.IsClosed)
         {
-            return new NativeImageMetadataResult(NativeAbi.StatusInvalidArgument, null);
+            return (NativeAbi.StatusInvalidArgument, null);
         }
 
         string fileName = Path.GetFileName(logicalName);
         byte[] logicalNameBytes = Encoding.UTF8.GetBytes(fileName);
         if (logicalNameBytes.Length is 0 or > NativeAbi.MaxLogicalNameUtf8Bytes)
-            return new NativeImageMetadataResult(NativeAbi.StatusInvalidArgument, null);
+            return (NativeAbi.StatusInvalidArgument, null);
 
         NativeCancelCallback cancel = () => cancellationToken.IsCancellationRequested;
         bool addRef = false;
@@ -128,35 +141,35 @@ internal static class NativeImageMetadataReader
                             || required > (nuint)capacity
                             || required > (nuint)MaxMetadataJsonBytes)
                         {
-                            return new NativeImageMetadataResult(NativeAbi.StatusInternal, null);
+                            return (NativeAbi.StatusInternal, null);
                         }
 
                         try
                         {
-                            ImageMetadata? metadata = JsonSerializer.Deserialize<ImageMetadata>(
+                            T? metadata = JsonSerializer.Deserialize<T>(
                                 buffer.AsSpan(0, checked((int)required)),
                                 ProtocolJson.Options);
                             return metadata is null
-                                ? new NativeImageMetadataResult(NativeAbi.StatusMalformed, null)
-                                : new NativeImageMetadataResult(NativeAbi.StatusOk, metadata);
+                                ? (NativeAbi.StatusMalformed, null)
+                                : (NativeAbi.StatusOk, metadata);
                         }
                         catch (JsonException)
                         {
-                            return new NativeImageMetadataResult(NativeAbi.StatusMalformed, null);
+                            return (NativeAbi.StatusMalformed, null);
                         }
                     }
 
                     if (status != NativeAbi.StatusBufferTooSmall)
                     {
                         return required == 0
-                            ? new NativeImageMetadataResult(status, null)
-                            : new NativeImageMetadataResult(NativeAbi.StatusInternal, null);
+                            ? (status, null)
+                            : (NativeAbi.StatusInternal, null);
                     }
 
                     if (required <= (nuint)capacity)
-                        return new NativeImageMetadataResult(NativeAbi.StatusInternal, null);
+                        return (NativeAbi.StatusInternal, null);
                     if (required > (nuint)MaxMetadataJsonBytes)
-                        return new NativeImageMetadataResult(NativeAbi.StatusBufferTooSmall, null);
+                        return (NativeAbi.StatusBufferTooSmall, null);
                     capacity = checked((int)required);
                 }
                 finally
@@ -167,11 +180,11 @@ internal static class NativeImageMetadataReader
         }
         catch (ObjectDisposedException)
         {
-            return new NativeImageMetadataResult(NativeAbi.StatusInvalidHandle, null);
+            return (NativeAbi.StatusInvalidHandle, null);
         }
         catch (OverflowException)
         {
-            return new NativeImageMetadataResult(NativeAbi.StatusLengthMismatch, null);
+            return (NativeAbi.StatusLengthMismatch, null);
         }
         finally
         {
@@ -180,7 +193,7 @@ internal static class NativeImageMetadataReader
             GC.KeepAlive(cancel);
         }
 
-        return new NativeImageMetadataResult(NativeAbi.StatusBufferTooSmall, null);
+        return (NativeAbi.StatusBufferTooSmall, null);
     }
 
     public static string DescribeStatus(int status) => status switch

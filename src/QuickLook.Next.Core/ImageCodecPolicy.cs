@@ -27,9 +27,14 @@ public static class ImageCodecPolicy
             ".bmp" or ".dib" => "bmp",
             ".ico" => "ico",
             ".svg" => "svg",
+            // ".raw" is this policy's own name coming back, as with every other format.
+            ".raw" or ".arw" or ".cr2" or ".cr3" or ".dng" or ".nef" or ".orf" or ".pef" or ".raf" or ".rw2" => "raw",
             _ => null,
         };
 
     public static bool RequiresSystemCodec(string? extension)
         => NormalizeFormat(extension) is "avif" or "heic" or "jxl";
+
+    /// <summary>Camera RAW files are shown through the JPEG preview stored inside them.</summary>
+    public static bool IsCameraRaw(string? extension) => NormalizeFormat(extension) is "raw";
 }

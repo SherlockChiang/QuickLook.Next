@@ -271,7 +271,8 @@ internal sealed unsafe class CompositionProducer : IDisposable
         {
             EnsureAvailableCore();
             EnsureSurfaceTransferCapacityCore();
-            if (pageIndex < 0 && _pageSwapchains.Keys.Count(static key => key.PageIndex < 0) >= 4)
+            // Whole-image refreshes and sharp regions each have their own small allowance.
+            if (pageIndex < 0 && _pageSwapchains.Keys.Count(key => key.PageIndex == pageIndex) >= 4)
                 throw new InvalidOperationException("Too many unreleased image refresh surfaces.");
             var (surface, sc) = CreateSwapchainCore((uint)width, (uint)height, format);
             SurfaceTransfer transfer = default;

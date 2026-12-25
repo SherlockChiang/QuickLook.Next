@@ -102,8 +102,15 @@ request that is already in progress.
   full preview pixels still use shared surfaces. Publication checks cancellation and the active
   request under the surface gate. The App validates dimensions and exact byte length, rejects
   stale request IDs, and retains only the active request's fallback until reset. It never inserts
-  those pixels into a cache keyed by a later path snapshot; adjacent Shell-cache misses use a
-  placeholder and do not trigger extra decoding or hydration.
+  those pixels into a cache keyed by a later path snapshot.
+- The filmstrip asks the Shell cache first and never lets the Shell generate a thumbnail inside the
+  App. For local files that Explorer has not drawn yet, the App sends `PreviewNeighborThumbnail`,
+  nearest first and one at a time, for at most 20 images on each side. The HANDLE rules, the 64 MiB
+  input limit and the Windows-only decoder are those of a prefetch below. RasterHost answers with
+  one `PreviewNeighborThumbnailReady` holding at most 96x96 BGRA pixels or nothing, uses one slot of
+  its own, stops after 4 s or when another image is opened, and keeps no pixels. The App caches the
+  result under the file's path, time and length, and does not send a failed file again until it
+  changes. Cloud placeholders are never hydrated. Files without a result keep the placeholder.
 - After an image is shown, the App may send `PreviewImagePrefetch` for its two neighbors, one at a
   time. The App opens each neighbor read-only with delete sharing, probes that HANDLE, and
   duplicates it into the host; cloud placeholders and animated images are skipped. RasterHost
@@ -117,6 +124,18 @@ request that is already in progress.
   open still pins and sends its own HANDLE; without a match it decodes that HANDLE as before. A
   prefetch timeout does not recycle the host, and the App does not send a failed path again in
   that session.
+- For an audio file the App sends `PreviewAudioWaveformOpen`, which starts RasterHost if needed. The
+  player opens the file by itself and never waits for the answer. The HANDLE is opened with delete
+  sharing and adopted before validation; cloud placeholders are skipped. RasterHost decodes with the
+  Windows Media Foundation codecs, which it loads only then because the N editions of Windows lack
+  them. The answer covers 10 s before and 20 s after the requested start, with 40 loudness bytes per
+  second. While playback goes on, `PreviewAudioWaveformContinue` asks the same decoder for the next
+  20 s. Every seek of the player sends a new open with the same start: Windows only estimates
+  positions in some MP3 and FLAC files, and only a decoder that starts where the player did makes
+  the same error. RasterHost keeps one such file open until its end, `PreviewAudioWaveformClose`, or
+  another preview. A request stops after 10 s or when a newer one arrives, and always gets one
+  `PreviewAudioWaveformReady` with at most 2048 bytes or nothing. Decoded sound never leaves the
+  host.
 - Optional image metadata is a separate parent-bound child request. RasterHost immediately acquires
   an independent metadata lease from the retained local image and calls capability bit 19
   `ql_preview_image_metadata_handle`; the logical basename is only a format hint and is never

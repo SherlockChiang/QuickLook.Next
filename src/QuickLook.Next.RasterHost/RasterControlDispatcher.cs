@@ -17,11 +17,15 @@ internal sealed class RasterControlDispatcher(
     RasterImagePublisher publisher,
     ImageMetadataScheduler metadataScheduler,
     ImagePrefetcher prefetcher,
+    ImagePrefetcher thumbnails,
+    AudioWaveformScheduler waveforms,
+    ImagePixelsScheduler pixels,
     Action<RasterOpen, SafeFileHandle?, long> startOpen,
     Action<Task> trackTerminalWorker)
 {
     private const uint MaxSurfaceDimension = 8192;
     private const ulong MaxSurfacePixels = 32UL * 1024 * 1024;
+    private const long MaxAudioMilliseconds = 1000L * 60 * 60 * 24 * 7;
 
     public async Task<bool> DispatchAsync(ControlMessage msg)
     {
@@ -131,19 +135,93 @@ internal sealed class RasterControlDispatcher(
                     TaskContinuationOptions.OnlyOnRanToCompletion));
                 break;
 
-            case PreviewImagePrefetch prefetch:
-                SafeFileHandle prefetchHandle;
+            case PreviewImageRegionOpen region when IsValidRequestId(region.RequestId)
+                                                    && region.RegionGeneration > 0
+                                                    && region.Region is not null:
+                await surfacePublishGate.WaitAsync();
                 try
                 {
-                    prefetchHandle = WindowsHandleTransfer.TakeLocalFileHandle(prefetch.SourceHandle, prefetch.SourceLength);
+                    if (sessions.ActiveOpen is not { } regionParent
+                        || region.RequestId != sessions.ActiveRequestId
+                        || regionParent.RequestId != region.RequestId
+                        || !regionParent.Probe.Kind.Equals("image", StringComparison.OrdinalIgnoreCase)
+                        || !region.Region.IsValid()
+                        || sessions.SourceFor(region.RequestId) is not { } regionSource
+                        || regionSource.TryBeginRegion(region.RegionGeneration) is not { } regionLease)
+                    {
+                        await channel.SendAsync(new PreviewImageRegionError(region.RequestId, region.RegionGeneration));
+                        break;
+                    }
+                    trackTerminalWorker(publisher.PublishRegionAsync(regionParent, region, regionLease));
                 }
-                catch (Exception ex)
+                finally
                 {
-                    DiagLog.Write("RasterHost", $"prefetch HANDLE adoption failed request={prefetch.RequestId}: {ex.Message}");
+                    surfacePublishGate.Release();
+                }
+                break;
+
+            case PreviewImageRegionClose regionClose when IsValidRequestId(regionClose.RequestId) && regionClose.RegionGeneration > 0:
+                if (sessions.SourceFor(regionClose.RequestId) is { } regionSession)
+                    regionSession.CancelRegion(regionClose.RegionGeneration);
+                trackTerminalWorker(Task.Delay(250).ContinueWith(
+                    _ => producer.ReleasePage(
+                        regionClose.RequestId, RasterImagePublisher.RegionPageIndex, regionClose.RegionGeneration),
+                    TaskContinuationOptions.OnlyOnRanToCompletion));
+                break;
+
+            case PreviewImagePixelsOpen copy when IsValidRequestId(copy.RequestId) && IsValidRequestId(copy.PreviewRequestId):
+                if (sessions.ActiveOpen is { } copyParent
+                    && copyParent.Probe.Kind.Equals("image", StringComparison.OrdinalIgnoreCase)
+                    && sessions.SourceFor(copy.PreviewRequestId) is { } copySource
+                    && copySource.TryAcquire(RetainedRasterOperations.StaticImage, out RetainedRasterSourceLease? copyLease)
+                    && copyLease is not null)
+                    pixels.Start(copy, copyLease);
+                else
+                    await channel.SendAsync(new PreviewError(copy.RequestId, "Image source is no longer available."));
+                break;
+
+            case PreviewImagePixelsClose copyClose when IsValidRequestId(copyClose.RequestId):
+                pixels.Close(copyClose.RequestId);
+                break;
+
+            case PreviewImagePrefetch prefetch:
+                if (TryAdoptSource(prefetch.RequestId, prefetch.SourceHandle, prefetch.SourceLength) is { } prefetchHandle)
+                    trackTerminalWorker(PrefetchAsync(prefetch, prefetchHandle));
+                else
                     await channel.SendAsync(new PreviewImagePrefetchReady(prefetch.RequestId, Decoded: false));
+                break;
+
+            case PreviewNeighborThumbnail neighbor:
+                if (TryAdoptSource(neighbor.RequestId, neighbor.SourceHandle, neighbor.SourceLength) is { } neighborHandle)
+                    trackTerminalWorker(MakeThumbnailAsync(neighbor, neighborHandle));
+                else
+                    await channel.SendAsync(new PreviewNeighborThumbnailReady(neighbor.RequestId, null));
+                break;
+
+            case PreviewAudioWaveformOpen audio:
+                if (TryAdoptSource(audio.RequestId, audio.SourceHandle, audio.SourceLength) is not { } audioHandle)
+                {
+                    await channel.SendAsync(new PreviewAudioWaveformReady(audio.RequestId, null));
                     break;
                 }
-                trackTerminalWorker(PrefetchAsync(prefetch, prefetchHandle));
+                if (IsValidRequestId(audio.RequestId) && IsValidRequestId(audio.WaveformId)
+                    && !string.IsNullOrWhiteSpace(audio.LogicalPath)
+                    && audio.StartMilliseconds is >= 0 and <= MaxAudioMilliseconds)
+                {
+                    trackTerminalWorker(waveforms.OpenAsync(audio, audioHandle));
+                    break;
+                }
+                audioHandle.Dispose();
+                await channel.SendAsync(new PreviewAudioWaveformReady(audio.RequestId, null));
+                break;
+
+            case PreviewAudioWaveformContinue next
+                when IsValidRequestId(next.RequestId) && IsValidRequestId(next.WaveformId):
+                trackTerminalWorker(waveforms.ContinueAsync(next));
+                break;
+
+            case PreviewAudioWaveformClose close when IsValidRequestId(close.WaveformId):
+                trackTerminalWorker(waveforms.CloseAsync(close.WaveformId));
                 break;
 
             case PreviewImageMetadataOpen metadata
@@ -222,6 +300,8 @@ internal sealed class RasterControlDispatcher(
 
     private async Task BeginAsync(RasterOpen open, SafeFileHandle? source = null, long length = 0)
     {
+        thumbnails.Cancel();
+        trackTerminalWorker(waveforms.CloseAsync(null));
         await surfacePublishGate.WaitAsync();
         try
         {
@@ -238,17 +318,53 @@ internal sealed class RasterControlDispatcher(
         }
     }
 
+    private static SafeFileHandle? TryAdoptSource(string requestId, long handle, long length)
+    {
+        try
+        {
+            return WindowsHandleTransfer.TakeLocalFileHandle(handle, length);
+        }
+        catch (Exception ex)
+        {
+            DiagLog.Write("RasterHost", $"optional HANDLE adoption failed request={requestId}: {ex.Message}");
+            return null;
+        }
+    }
+
+    private static bool IsValidNeighbor(string requestId, string logicalPath, long length, FileProbe probe)
+        => IsValidRequestId(requestId)
+           && IsValidHandleInput(logicalPath, length, probe)
+           && ImagePrefetcher.AcceptsSource(logicalPath, length)
+           && NativeImageDecoder.UsesHandleInput(logicalPath, probe);
+
+    private async Task MakeThumbnailAsync(PreviewNeighborThumbnail neighbor, SafeFileHandle source)
+    {
+        PreviewImageThumbnail? thumbnail = null;
+        using (source)
+        {
+            if (IsValidNeighbor(neighbor.RequestId, neighbor.LogicalPath, neighbor.SourceLength, neighbor.Probe))
+            {
+                const uint edge = PreviewImageThumbnail.MaxEdge;
+                string name = Path.GetFileName(neighbor.LogicalPath);
+                // Requests never share pixels, so the request itself is the identity.
+                var key = new DecodedImageKey(neighbor.RequestId, name, edge, edge, Hdr: false);
+                if (await thumbnails.RunAsync(key, token => SystemImageDecoder.TryDecodeHandleAsync(
+                        source, neighbor.SourceLength, name, token, edge, edge))
+                    && await thumbnails.FindAsync(key, CancellationToken.None) is { } image)
+                    thumbnail = ImageThumbnailBuilder.Create(neighbor.RequestId, image, CancellationToken.None);
+            }
+        }
+        await channel.SendAsync(new PreviewNeighborThumbnailReady(neighbor.RequestId, thumbnail));
+    }
+
     // Optional work: every refusal is an ordinary reply, never a preview error.
     private async Task PrefetchAsync(PreviewImagePrefetch prefetch, SafeFileHandle source)
     {
         bool decoded = false;
         using (source)
         {
-            if (IsValidRequestId(prefetch.RequestId)
-                && prefetch.SourceLength is > 0 and <= ImagePrefetcher.MaxSourceBytes
-                && IsValidHandleInput(prefetch.LogicalPath, prefetch.SourceLength, prefetch.Probe)
-                && IsValidTargetSize(prefetch.TargetWidth, prefetch.TargetHeight)
-                && NativeImageDecoder.UsesHandleInput(prefetch.LogicalPath, prefetch.Probe))
+            if (IsValidNeighbor(prefetch.RequestId, prefetch.LogicalPath, prefetch.SourceLength, prefetch.Probe)
+                && IsValidTargetSize(prefetch.TargetWidth, prefetch.TargetHeight))
             {
                 string name = Path.GetFileName(prefetch.LogicalPath);
                 bool hdr = prefetch.HdrDisplayEnabled && producer.HdrScRgbSurfaceSupported;

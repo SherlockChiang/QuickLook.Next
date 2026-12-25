@@ -19,13 +19,14 @@ internal sealed class PreviewHostServices(
     public RasterHostSupervisor Raster { get; } = new(Resolve(PreviewHostKind.Raster), dispatcherQueue);
     public ParserHostSupervisor? Parser => _parser;
 
-    public void Attach(PreviewSurfaceReceiver receiver, ImageRefreshController refresh)
+    public void Attach(PreviewSurfaceReceiver receiver, ImageRefreshController refresh, ImageDetailController detail)
     {
         Raster.SurfaceReceived += receiver.OnSurfaceReceived;
         Raster.PageErrorReceived += receiver.OnPdfPageErrorReceived;
         Raster.ImageWaveformReceived += receiver.OnImageWaveformReceived;
         Raster.ImageThumbnailReceived += receiver.OnImageThumbnailReceived;
         Raster.ImageRefreshFailed += refresh.OnFailed;
+        Raster.ImageRegionFailed += detail.OnFailed;
     }
 
     public Task PrewarmAsync(CancellationToken token)

@@ -147,7 +147,7 @@ internal static class NativeImageDecoder
         string logicalName)
     {
         string ext = Path.GetExtension(logicalName).ToLowerInvariant();
-        if (ext is ".avif" or ".heic" or ".heif" or ".jxl")
+        if (ext is ".avif" or ".heic" or ".heif" or ".jxl" || ImageCodecPolicy.IsCameraRaw(ext))
             return true;
         if (ext is not (".jpg" or ".jpeg" or ".jpe"))
             return false;
@@ -585,13 +585,14 @@ internal static class NativeImageDecoder
             or ".tif" or ".tiff"
             or ".heic" or ".heif"
             or ".avif"
-            or ".jxl";
+            or ".jxl"
+            || ImageCodecPolicy.IsCameraRaw(ext);
     }
 
     private static bool ShouldRequireSystemDecoder(string path)
     {
         string ext = Path.GetExtension(path).ToLowerInvariant();
-        if (ext is ".avif" or ".heic" or ".heif" or ".jxl")
+        if (ext is ".avif" or ".heic" or ".heif" or ".jxl" || ImageCodecPolicy.IsCameraRaw(ext))
             return true;
         if (ext is ".jpg" or ".jpeg" or ".jpe")
             return JpegRequiresSystemDecoder(path);

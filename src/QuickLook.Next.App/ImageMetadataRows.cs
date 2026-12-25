@@ -109,9 +109,9 @@ internal static class ImageMetadataRows
             ["sRGB"] = "ImageMetadataValueSrgb",
         };
 
-    public static IReadOnlyList<(string Label, string Value)> Build(ImageMetadata metadata)
+    public static IReadOnlyList<PreviewDetail> Build(ImageMetadata metadata)
     {
-        var rows = new List<(string Label, string Value)>();
+        var rows = new List<PreviewDetail>();
         AddIfValue(rows, UiStrings.Get("ImageMetadataLabelFormat"), metadata.Format);
         AddIfValue(rows, UiStrings.Get("ImageMetadataLabelTitle"), metadata.Title);
         AddIfValue(rows, UiStrings.Get("ImageMetadataLabelComment"), metadata.Comment);
@@ -218,10 +218,10 @@ internal static class ImageMetadataRows
     private static string? FormatFlash(ushort? value)
         => value.HasValue ? FormatFlash(value.Value.ToString(CultureInfo.InvariantCulture)) : null;
 
-    private static void AddIfValue(List<(string Label, string Value)> rows, string label, string? value)
+    private static void AddIfValue(List<PreviewDetail> rows, string label, string? value)
     {
         if (!string.IsNullOrWhiteSpace(value) && value != "Unspecified")
-            rows.Add((label, value));
+            rows.Add(new(label, value));
     }
 
     private static string? JoinNonEmpty(params string?[] values)

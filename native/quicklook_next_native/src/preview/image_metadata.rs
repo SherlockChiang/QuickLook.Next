@@ -1,10 +1,11 @@
-//! Bounded image metadata extraction for JPEG, PNG, GIF, WebP, and TIFF.
+//! Bounded image metadata extraction for JPEG, PNG, GIF, WebP, TIFF, and camera RAW.
 
 use std::fs;
 use std::io::{Read, Seek, SeekFrom};
 
 use serde::Serialize;
 
+use super::camera_raw::{read_camera_raw_metadata, EmbeddedPreview};
 #[cfg(test)]
 use super::read_file_prefix;
 use super::types::{to_json, ReaderPreviewError};
@@ -70,6 +71,8 @@ pub(super) struct ExifMetadata {
     pub(super) animated: Option<bool>,
     pub(super) frame_count: Option<u32>,
     pub(super) duration_ms: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) embedded_preview: Option<EmbeddedPreview>,
     #[serde(skip)]
     resolution_unit: Option<u16>,
 }
@@ -83,12 +86,17 @@ pub fn render_image_metadata(path: &str) -> String {
 
 pub(crate) fn render_image_metadata_reader<R: Read + Seek>(
     reader: &mut R,
-    _logical_name: &str,
+    logical_name: &str,
     cancel_cb: Option<extern "C" fn() -> bool>,
 ) -> Result<String, ReaderPreviewError> {
     let source_length = reader
         .seek(SeekFrom::End(0))
         .map_err(|_| ReaderPreviewError::Io)?;
+    if let Some(metadata) =
+        read_camera_raw_metadata(reader, source_length, logical_name, cancel_cb)?
+    {
+        return image_metadata_json(metadata, cancel_cb);
+    }
     let magic = read_image_metadata_prefix(reader, METADATA_MAGIC_BYTES, cancel_cb)?;
     let (metadata, complete) = if magic.starts_with(&[0xFF, 0xD8]) {
         let bytes = read_image_metadata_prefix(reader, MAX_EXIF_BYTES, cancel_cb)?;
@@ -252,7 +260,7 @@ pub(super) fn parse_webp_metadata_from_bytes(bytes: &[u8]) -> Option<ExifMetadat
     Some(sidecar)
 }
 
-fn merge_missing_metadata(target: &mut ExifMetadata, source: ExifMetadata) {
+pub(super) fn merge_missing_metadata(target: &mut ExifMetadata, source: ExifMetadata) {
     target.title = target.title.take().or(source.title);
     target.comment = target.comment.take().or(source.comment);
     target.make = target.make.take().or(source.make);
@@ -772,7 +780,11 @@ pub(super) fn parse_tiff_exif_metadata(tiff: &[u8]) -> Option<ExifMetadata> {
         b"MM" => 2,
         _ => return None,
     };
-    if read_u16_endian(tiff, 2, endian)? != 42 {
+    // Olympus ("RO", "RS", "OR") and Panasonic ("U") write their own number instead of 42.
+    if !matches!(
+        read_u16_endian(tiff, 2, endian)?,
+        42 | 0x4F52 | 0x5352 | 0x0055
+    ) {
         return None;
     }
 
@@ -808,6 +820,19 @@ pub(super) fn parse_tiff_exif_metadata(tiff: &[u8]) -> Option<ExifMetadata> {
     }
     metadata.resolution_unit = None;
 
+    Some(metadata)
+}
+
+/// GPS values from a TIFF whose first directory is the GPS directory itself.
+pub(super) fn parse_tiff_gps_metadata(tiff: &[u8]) -> Option<ExifMetadata> {
+    let endian = match tiff.get(0..4)? {
+        b"II*\0" => 1,
+        b"MM\0*" => 2,
+        _ => return None,
+    };
+    let mut metadata = ExifMetadata::default();
+    let offset = read_u32_endian(tiff, 4, endian)? as usize;
+    parse_gps_ifd(tiff, offset, endian, &mut metadata);
     Some(metadata)
 }
 

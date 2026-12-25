@@ -40,6 +40,10 @@ using var channelLifetime = channel;
 using var producer = new CompositionProducer();
 var decodedImages = new DecodedImageCache();
 var prefetcher = new ImagePrefetcher(decodedImages);
+// A slot of its own, so the filmstrip never delays the next image. The pixels are sent, not kept.
+var thumbnails = new ImagePrefetcher(new DecodedImageCache(maxEntries: 1), TimeSpan.FromSeconds(4));
+var waveforms = new AudioWaveformScheduler(
+    message => channel.SendAsync(message), (source, length, name) => new AudioWaveformReader(source, length, name));
 var idleTrimmer = new IdleTrimmer(producer, decodedImages);
 var sessions = new RasterSessionManager();
 var terminalWorkers = new ConcurrentDictionary<long, Task>();
@@ -51,9 +55,11 @@ var animations = new AnimationScheduler(message => channel.SendAsync(message), (
 var images = new ImageDecodePipeline(animations, decodedImages, prefetcher);
 var pdfPages = new PdfPageScheduler(channel, producer, surfacePublishGate, () => sessions.ActiveRequestId);
 var publisher = new RasterImagePublisher(channel, producer, surfacePublishGate, sessions, animations, images);
+var pixels = new ImagePixelsScheduler(
+    message => channel.SendAsync(message), ImageDecodePipeline.DecodeFullSizeAsync, TrackTerminalWorker);
 var dispatcher = new RasterControlDispatcher(
     channel, producer, idleTrimmer, sessions, surfacePublishGate, animations, pdfPages,
-    publisher, metadataScheduler, prefetcher, StartOpen, TrackTerminalWorker);
+    publisher, metadataScheduler, prefetcher, thumbnails, waveforms, pixels, StartOpen, TrackTerminalWorker);
 
 while (true)
 {
@@ -84,6 +90,9 @@ while (true)
                         HdrScRgbSurfaceSupported = producer.HdrScRgbSurfaceSupported,
                         ImageRefreshSupported = true,
                         ImagePrefetchSupported = true,
+                        NeighborThumbnailSupported = true,
+                        AudioWaveformSupported = true,
+                        ImageRegionSupported = true,
                     });
                     authenticated = true;
                 }
@@ -122,6 +131,9 @@ try
     pdfPages.CancelWaiters();
     animations.CancelAll();
     prefetcher.Cancel();
+    thumbnails.Cancel();
+    TrackTerminalWorker(waveforms.CloseAsync(null));
+    pixels.Cancel();
     Task metadataDrain = metadataScheduler.CancelAndDrainAsync();
     await DrainTerminalWorkersAsync();
     await metadataDrain;

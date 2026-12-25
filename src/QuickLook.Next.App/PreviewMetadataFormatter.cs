@@ -33,20 +33,17 @@ internal static class PreviewMetadataFormatter
     {
         if (ready.Kind == "database")
             return UiStrings.EmptyValue;
-        if (ready.Kind == "image")
-            return PreviewMetadata.FormatImageDimensions(ready, UiStrings.Get("ImageMetadataDimensionsFormat"))
-                ?? UiStrings.EmptyValue;
         if (ready.Kind == "pdf" && ready.PageCount > 0)
             return FormatPageCount(ready.PageCount);
-        if (ready.PreferredWidth > 0 && ready.PreferredHeight > 0)
-            return $"{ready.PreferredWidth:N0} x {ready.PreferredHeight:N0}";
         if (ready.OfficeLayout is { Pages.Length: > 0 } layout)
             return FormatPageCount(Math.Max(layout.Pages.Length, layout.TotalPageCount));
         if (ready.Listing is { } listing)
             return ListingPreviewPresenter.BuildRootSummary(listing);
         if (ready.Table is { } table)
             return UiStrings.Format(UiStrings.TableDimensionsFormat, table.TotalRows, table.TotalColumns);
-        return UiStrings.EmptyValue;
+        // The preferred size belongs to the window, so it must never pass for the file's own size.
+        return PreviewMetadata.FormatImageDimensions(ready, UiStrings.Get("ImageMetadataDimensionsFormat"))
+            ?? UiStrings.EmptyValue;
     }
 
     private static string FormatPageCount(int pageCount)
@@ -57,7 +54,7 @@ internal static class PreviewMetadataFormatter
         string ext = string.IsNullOrWhiteSpace(path)
             ? ""
             : Path.GetExtension(path).TrimStart('.').ToUpperInvariant();
-        return string.IsNullOrEmpty(ext) ? kind : $"{ext} {kind}";
+        return ext.Length == 0 || ext.Equals(kind, StringComparison.OrdinalIgnoreCase) ? kind : $"{ext} {kind}";
     }
 
     private static string FileSizeText(string? path, FileProbe? probe)

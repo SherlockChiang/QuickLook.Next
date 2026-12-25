@@ -116,6 +116,7 @@ internal sealed class PreviewPanelController
     public void ApplyRasterLayout(bool show, bool compact, bool compactRailOpen)
     {
         const double ContentMargin = PreviewWindowBounds.ContentMargin;
+        const double ToolbarClearance = 82;
         bool showPreviewInfoRail = !compact || compactRailOpen;
         double rightMargin = PreviewWindowBounds.RasterRightMargin(show, compact);
         double bottomMargin = show ? PreviewWindowBounds.ToolbarHeight : ContentMargin;
@@ -123,6 +124,8 @@ internal sealed class PreviewPanelController
         _animatedImagePreviewRoot.Margin = _previewRoot.Margin;
         _imagePreviewToolbar.Margin = new Thickness(ContentMargin, 0, rightMargin, ContentMargin);
         _imageFilmstrip.Margin = new Thickness(ContentMargin, 0, rightMargin, 78);
+        // A docked rail ends level with the toolbar beside it; a compact one opens above it.
+        _previewInfoRail.Margin = new Thickness(0, 0, ContentMargin, compact ? ToolbarClearance : ContentMargin);
         _previewInfoRail.Visibility = show && showPreviewInfoRail ? Visibility.Visible : Visibility.Collapsed;
         _imagePreviewToolbar.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
         if (!show)

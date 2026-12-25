@@ -24,6 +24,7 @@ internal sealed class ImageSidecarScheduler(
         {
             DiagLog.Write("App", $"image sidecars skipped for cloud-origin preview: {path}");
             Clear();
+            exif.ShowUnavailable();
             return;
         }
 
@@ -91,18 +92,28 @@ internal sealed class ImageSidecarScheduler(
                 "App",
                 $"HANDLE image metadata load gen={generation}; request={previewRequestId}; path={path}",
                 250);
-            ImageMetadata? metadata = await supervisor.GetImageMetadataAsync(
-                previewRequestId,
-                token);
-            if (metadata is null
-                || !session.IsCurrent(generation, token)
+            ImageMetadata? metadata = null;
+            try
+            {
+                metadata = await supervisor.GetImageMetadataAsync(
+                    previewRequestId,
+                    token);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                DiagLog.Write("App", "HANDLE image metadata load failed: " + ex.Message);
+            }
+            if (!session.IsCurrent(generation, token)
                 || !session.IsCurrentPath(path))
                 return;
             dispatcherQueue.TryEnqueue(() =>
             {
                 if (!session.IsCurrent(generation, token) || !session.IsCurrentPath(path))
                     return;
-                exif.Render(metadata);
+                if (metadata is null)
+                    exif.ShowUnavailable();
+                else
+                    exif.Render(metadata);
             });
         }
         catch (OperationCanceledException)

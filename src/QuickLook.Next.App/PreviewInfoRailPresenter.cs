@@ -7,14 +7,13 @@ namespace QuickLook.Next.App;
 
 internal enum PreviewInfoRailTab { Info, Exif, More }
 
-internal sealed record InfoRailTabView(Button Button, FrameworkElement Underline, FrameworkElement Panel)
+internal sealed record InfoRailTabView(ToggleButton Button, FrameworkElement Panel)
 {
     public void SetSelected(bool selected)
     {
         Panel.Visibility = selected ? Visibility.Visible : Visibility.Collapsed;
-        Underline.Visibility = Panel.Visibility;
-        Button.Opacity = selected ? 1.0 : 0.72;
-        Button.BorderThickness = selected ? new Thickness(1) : new Thickness(0);
+        // Also restores the state of the open tab, which a click on it has just switched off.
+        Button.IsChecked = selected;
     }
 }
 
@@ -30,21 +29,32 @@ internal sealed class PreviewInfoRailPresenter(
     private const double CompactWidth = 720;
     private bool _enabled;
     private bool _compactOpen;
+    private InfoRailTabView? _selected;
 
+    /// <summary>The open tab stays, so that the same details of several images can be compared.</summary>
     public void SetEnabled(bool enabled)
     {
         _enabled = enabled;
-        if (!enabled)
-            _compactOpen = false;
         ApplyLayout();
+    }
+
+    /// <summary>Closing the preview ends the comparison, so the next one starts with the file information.</summary>
+    public void Reset()
+    {
+        _compactOpen = false;
         Select(PreviewInfoRailTab.Info);
     }
 
     public void Select(PreviewInfoRailTab tab)
     {
-        info.SetSelected(tab == PreviewInfoRailTab.Info);
-        exif.SetSelected(tab == PreviewInfoRailTab.Exif);
-        more.SetSelected(tab == PreviewInfoRailTab.More);
+        _selected = tab switch
+        {
+            PreviewInfoRailTab.Exif => exif,
+            PreviewInfoRailTab.More => more,
+            _ => info,
+        };
+        foreach (InfoRailTabView view in (ReadOnlySpan<InfoRailTabView>)[info, exif, more])
+            view.SetSelected(view == _selected);
         openLocation.Visibility = info.Panel.Visibility;
     }
 
@@ -55,7 +65,7 @@ internal sealed class PreviewInfoRailPresenter(
         _compactOpen = toggle.IsChecked == true;
         ApplyLayout();
         if (_compactOpen)
-            info.Button.Focus(FocusState.Programmatic);
+            (_selected ?? info).Button.Focus(FocusState.Programmatic);
     }
 
     public void OnSizeChanged(SizeChangedEventArgs e)

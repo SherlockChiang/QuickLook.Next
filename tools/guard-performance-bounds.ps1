@@ -59,6 +59,8 @@ $nativeElfTests = Join-Path $Root "native/quicklook_next_native/src/preview/elf/
 $nativeEbookPreview = Join-Path $Root "native/quicklook_next_native/src/preview/ebook.rs"
 $nativeExecutablePreview = Join-Path $Root "native/quicklook_next_native/src/preview/executable.rs"
 $nativeMedia = Join-Path $Root "native/quicklook_next_native/src/preview/media/mod.rs"
+$audioWaveformReader = Join-Path $Root "src/QuickLook.Next.RasterHost/AudioWaveformReader.cs"
+$audioWaveformScheduler = Join-Path $Root "src/QuickLook.Next.RasterHost/AudioWaveformScheduler.cs"
 $nativeMediaMp4 = Join-Path $Root "native/quicklook_next_native/src/preview/media/mp4.rs"
 $nativeMediaMp4Tests = Join-Path $Root "native/quicklook_next_native/src/preview/media/mp4/tests.rs"
 $nativeDatabase = Join-Path $Root "native/quicklook_next_native/src/preview/database/mod.rs"
@@ -135,6 +137,10 @@ Require-Pattern $nativeMediaMp4 'fn\s+summarize_chunks\([\s\S]*let mut stsc_inde
     "MP4 chunk mapping must remain linear, consume every sample/table transition, and check chunk ends."
 Require-Pattern $nativeMediaMp4Tests 'fn\s+large_stsc_mapping_remains_linear\([\s\S]*const ENTRY_COUNT:\s*u32\s*=\s*65_000' `
     "MP4 chunk mapping must retain its near-1-MiB 65000-entry linearity regression."
+Require-Pattern $audioWaveformReader 'LevelsBeforeStart = 10 \* AudioLevels\.PerSecond[\s\S]*LevelsPerRead = 20 \* AudioLevels\.PerSecond[\s\S]*ReopenReadOnlyFile\(source, length\)[\s\S]*while \(!_ended && _decoded < end\)\s*\{\s*token\.ThrowIfCancellationRequested\(\);' `
+    "Audio waveforms must read the exact HANDLE in short parts and stop between decoded blocks."
+Require-Pattern $audioWaveformScheduler 'TimeSpan\.FromSeconds\(10\)[\s\S]*Exchange\(ref _latest, new Request\(waveformId, deadline\)\)\?\.Deadline\.Cancel\(\)[\s\S]*WaitAsync\(deadline\.Token\)[\s\S]*_slot\.WaitAsync\(token\)' `
+    "Audio waveforms must keep their deadline, newest-request rule, and single slot."
 Require-Pattern $nativeMedia 'pub\(super\) fn render_media_info\([\s\S]*read_file_prefix\(path, MAX_INFO_HEADER_BYTES\)\.unwrap_or_default\(\)' `
     "Media previews must retain their bounded 1 MiB prefix read and fail-soft fallback."
 Require-Pattern $nativeBounded 'fn read_reader_prefix<R:\s*Read>\([\s\S]{0,300}reader\.take\(max_bytes as u64\)[\s\S]{0,300}read_to_end\(&mut bytes\)' `
@@ -373,8 +379,18 @@ Require-Pattern $waveformPresenter 'ImageWaveformBuilder\.IsValid\(waveform\)' `
 Require-Pattern $imageWaveform 'RgbDensity\s+is\s+not\s+null[\s\S]*RgbDensity\.Length\s*==\s*ScopeWidth\s*\*\s*ScopeHeight\s*\*\s*ChannelCount' `
     "Image waveform validation must reject null or incorrectly sized channel payloads."
 $rasterPresenter = Join-Path $Root "src/QuickLook.Next.App/RasterPreviewPresenter.cs"
-Require-Pattern $rasterPresenter 'private void ZoomAt\(double factor, Windows\.Foundation\.Point point\)' `
-    "Static image wheel zoom must remain anchored at the pointer."
+$imageViewPresenter = Join-Path $Root "src/QuickLook.Next.App/ImageViewPresenter.cs"
+$imageViewState = Join-Path $Root "src/QuickLook.Next.App/ImageViewState.cs"
+Require-Pattern $rasterPresenter 'class RasterPreviewPresenter\([^)]*\)\s*: ImageViewPresenter\(' `
+    "Static images must use the shared zoom, pan and rotation presenter."
+Require-Pattern $rasterPresenter 'ScaleTo\(_sprite, width, height\)[\s\S]*ScaleTo\(_detail, [\s\S]*sprite\.Scale = new Vector3\([\s\S]*sprite\.Size = new Vector2\(surface\.Width, surface\.Height\);' `
+    "Shared image surfaces must be scaled, because a resized sprite crops them."
+Require-Pattern $imageViewPresenter 'OnMouseWheel\(int delta, Windows\.Foundation\.Point point\)[\s\S]*Zoom\(delta > 0 \? 1\.15 : 1\.0 / 1\.15, point\)[\s\S]*View\.ZoomBy\(factor, point\?\.X, point\?\.Y\)' `
+    "Image wheel zoom must remain anchored at the pointer."
+Require-Pattern (Join-Path $Root "src/QuickLook.Next.Core/ImageRegion.cs") 'MaxPixels = 12L \* 1024 \* 1024;[\s\S]*MaxEdge = PreviewRasterBudget\.MaxEdge;[\s\S]*\(long\)Width \* Height <= MaxPixels[\s\S]*X <= ScaledWidth - Width' `
+    "Sharp image regions must keep their pixel, edge and in-image bounds."
+Require-Pattern (Join-Path $Root "src/QuickLook.Next.RasterHost/SystemImageDecoder.cs") 'region is not null && !region\.Matches\(originalWidth, originalHeight\)[\s\S]*region is not null && !region\.Matches\(originalWidth, originalHeight\)' `
+    "Both Windows decode paths must check a requested region against the real source size."
 $animatedImagePresenter = Join-Path $Root "src/QuickLook.Next.App/AnimatedImagePreviewPresenter.cs"
 $animationPlaybackTimeline = Join-Path $Root "src/QuickLook.Next.Core/AnimationPlaybackTimeline.cs"
 $animationPlaybackTimelineTests = Join-Path $Root "tests/QuickLook.Next.Core.Tests/AnimationPlaybackTimelineTests.cs"
@@ -390,12 +406,12 @@ Require-Pattern (Join-Path $Root "src/QuickLook.Next.ParserHost/Program.cs") '\A
     "ParserHost startup must not override the foreground power mode selected by the app."
 Require-Pattern (Join-Path $Root "src/QuickLook.Next.RasterHost/ImageDecodePipeline.cs") 'SystemDecodeSlots\.WaitAsync\(deadlineToken\)[\s\S]*ReleaseSlotWhenDoneAsync\(worker\)[\s\S]*worker\.WaitAsync\(deadlineToken\)' `
     "Windows image decodes must stop being awaited at their deadline and stay bounded while abandoned."
-Require-Pattern $animatedImagePresenter 'private void ZoomAt\(double factor, Windows\.Foundation\.Point point\)' `
-    "Animated image wheel zoom must remain anchored at the pointer."
-Require-Pattern $rasterPresenter 'public void PanBy\(double x, double y\)' `
-    "Static images must retain bounded keyboard panning."
-Require-Pattern $animatedImagePresenter 'public void PanBy\(double x, double y\)' `
-    "Animated images must retain bounded keyboard panning."
+Require-Pattern $animatedImagePresenter 'class AnimatedImagePreviewPresenter : ImageViewPresenter' `
+    "Animated images must use the shared zoom, pan and rotation presenter."
+Require-Pattern $imageViewPresenter 'public void PanBy\(double x, double y\)[\s\S]{0,200}View\.SetPan\(' `
+    "Images must retain keyboard panning."
+Require-Pattern $imageViewState 'public \(double X, double Y\) Pan[\s\S]*Math\.Clamp\(_panX, -maxPanX, maxPanX\), Math\.Clamp\(_panY, -maxPanY, maxPanY\)' `
+    "Image panning must stay bounded by the image."
 Require-Pattern $animatedImagePresenter 'WaveformUpdateIntervalMilliseconds\s*=\s*100[\s\S]*_nativeWaveformEnabled\s*=\s*enableWaveform[\s\S]*Path\.GetExtension\(path\)\.Equals\("\.gif"[\s\S]*if\s*\(_nativeWaveformEnabled[\s\S]*Task\.Run\(\(\)\s*=>\s*frames\.CreateWaveform\(frameIndex\)\)[\s\S]*version\s*!=\s*_waveformVersion' `
     "Animated WebP/APNG waveforms must remain throttled and stale-safe while GIF bypasses frame waveform scans."
 Require-Pattern (Join-Path $Root "src/QuickLook.Next.Core/PreviewRoutePlanner.cs") 'PlanForProbe\(FileProbe\s+probe,[\s\S]{0,500}probe\.IsAnimated is not false' `
@@ -497,7 +513,7 @@ Require-Pattern $appearanceController ($themeSubscription + '[^{}]*\};' + $refre
     "Window background must initialize after subscribing to XAML theme changes."
 Require-Pattern $appearanceController 'ApplyAccessibilityVisuals\(\)[\s\S]*?TrySetBackdrop\(\);\s*\r?\n\s*ApplyWindowBackground\(\)' `
     "Window background must refresh when transparency or high-contrast settings change."
-foreach ($sourceFile in @($mainWindow, $appearanceController, (Join-Path $Root 'src/QuickLook.Next.App/RasterPreviewPresenter.cs'), (Join-Path $Root 'src/QuickLook.Next.App/AnimatedImagePreviewPresenter.cs'))) {
+foreach ($sourceFile in @($mainWindow, $appearanceController, $imageViewPresenter, (Join-Path $Root 'src/QuickLook.Next.App/RasterPreviewPresenter.cs'), (Join-Path $Root 'src/QuickLook.Next.App/AnimatedImagePreviewPresenter.cs'))) {
     Require-Pattern $sourceFile '(?s)^(?!.*PreviewRoot\.Background\s*=).*$' `
         "Do not paint an extra background on the image viewport in $sourceFile."
 }
@@ -515,7 +531,7 @@ $imageInput = Join-Path $Root "src/QuickLook.Next.App/PreviewImageInput.cs"
 $keyboardRouter = Join-Path $Root "src/QuickLook.Next.App/PreviewKeyboardRouter.cs"
 Require-Pattern $mainWindow '_imageInput\.Attach\(\)[\s\S]*_imageInput\.OnWindowMouseWheel[\s\S]*RootGrid\.PreviewKeyDown \+= _keyboard\.OnRootGridPreviewKeyDown;[\s\S]*RootGrid\.KeyDown \+= _keyboard\.OnRootGridKeyDown' `
     "MainWindow must wire image wheel handling, preview-key tunneling, and global keyboard routing."
-Require-Pattern $keyboardRouter 'OnRootGridPreviewKeyDown[\s\S]*ShouldInterceptPreviewNavigation[\s\S]*OnRootGridKeyDown[\s\S]*TryHandleNavigation\(e\.Key, modifierDown\)[\s\S]{0,200}imageInput\.TryHandleKey\(e\.Key, controlDown, shiftDown\)' `
+Require-Pattern $keyboardRouter 'OnRootGridPreviewKeyDown[\s\S]*ShouldInterceptPreviewNavigation[\s\S]*OnRootGridKeyDown[\s\S]*TryHandleNavigation\(e\.Key, modifierDown\)[\s\S]{0,200}imageInput\.TryHandleKey\(e\.Key, controlDown, shiftDown, e\.KeyStatus\.WasKeyDown\)' `
     "Image pointer and keyboard routing must preserve navigation priority."
 Require-Pattern $imageInput 'AttachTarget\(PreviewRoot, raster\)[\s\S]*root\.PointerCanceled\s*\+=[^\r\n]*target\.OnPointerCaptureLost' `
     "Static image drag must recover from pointer cancellation."

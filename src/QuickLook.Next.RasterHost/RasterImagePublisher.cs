@@ -13,6 +13,66 @@ internal sealed class RasterImagePublisher(
     AnimationScheduler animations,
     ImageDecodePipeline images)
 {
+    /// <summary>Surface key of sharp regions; PDF pages use 0 and up, whole-image refreshes -1.</summary>
+    internal const int RegionPageIndex = -2;
+
+    public Task PublishRegionAsync(
+        RasterOpen parent, PreviewImageRegionOpen open, RasterPreviewSession.Refresh lease)
+        => Task.Run(async () =>
+        {
+            using (lease)
+            {
+                NativeDecodedImage? image = null;
+                bool hdr = open.HdrDisplayEnabled && producer.HdrScRgbSurfaceSupported;
+                try
+                {
+                    image = await images.DecodeRegionAsync(lease.Source, open.Region, hdr, lease.Token);
+                }
+                catch (OperationCanceledException) when (lease.Token.IsCancellationRequested)
+                {
+                    return;
+                }
+                catch (Exception ex)
+                {
+                    DiagLog.Write("RasterHost", "image region decode failed: " + ex.Message);
+                }
+
+                await surfacePublishGate.WaitAsync();
+                try
+                {
+                    if (!sessions.IsCurrent(parent) || lease.Token.IsCancellationRequested)
+                        return;
+                    if (image is null)
+                    {
+                        await channel.SendAsync(new PreviewImageRegionError(open.RequestId, open.RegionGeneration));
+                        return;
+                    }
+                    bool isHdr = image.Rgba16Float is not null;
+                    SurfaceTransfer transfer = producer.CreatePresentedPageSurface(
+                        open.RequestId, RegionPageIndex, open.RegionGeneration,
+                        image.Rgba16Float ?? image.Bgra, image.Width, image.Height, hdrScRgb: isHdr);
+                    await channel.SendAsync(new PreviewSurface(
+                        open.RequestId, transfer.HostHandle, (uint)image.Width, (uint)image.Height, 96.0,
+                        isHdr ? PreviewSurfaceFormats.HdrScRgbFp16 : PreviewSurfaceFormats.SdrBgra8)
+                    {
+                        TransferId = transfer.TransferId,
+                        IsHdr = isHdr,
+                        RegionGeneration = open.RegionGeneration,
+                    });
+                }
+                catch (Exception ex)
+                {
+                    DiagLog.Write("RasterHost", "image region publish failed: " + ex.Message);
+                    producer.ReleasePage(open.RequestId, RegionPageIndex, open.RegionGeneration);
+                    await channel.SendAsync(new PreviewImageRegionError(open.RequestId, open.RegionGeneration));
+                }
+                finally
+                {
+                    surfacePublishGate.Release();
+                }
+            }
+        });
+
     public Task RefreshAsync(RasterOpen parent, PreviewImageRefresh refresh, RasterPreviewSession.Refresh lease)
     {
         return Task.Run(async () =>

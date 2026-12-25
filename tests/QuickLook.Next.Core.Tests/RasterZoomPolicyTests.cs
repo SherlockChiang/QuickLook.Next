@@ -34,17 +34,13 @@ public sealed class RasterZoomPolicyTests
     [Fact]
     public void Long_images_can_zoom_to_their_source_pixels_instead_of_twelve_times_the_strip()
     {
-        // 1080x20000 decoded to 49x900 and fitted 1:1 into the window.
-        const double fitScale = 1.0;
-        double maxZoom = RasterZoomPolicy.MaxZoomFor(fitScale, surfaceWidth: 49, sourceWidth: 1080);
-        Assert.True(maxZoom > RasterZoomPolicy.MaxFitZoom);
-        Assert.Equal(
-            RasterZoomPolicy.MaxSourceScale,
-            RasterZoomPolicy.SourceScale(maxZoom, fitScale, 49, 1080),
-            precision: 6);
-        Assert.Equal(RasterZoomPolicy.MaxFitZoom, RasterZoomPolicy.MaxZoomFor(fitScale, 49, sourceWidth: 0));
-        Assert.Equal(1.0, RasterZoomPolicy.SourceScale(
-            RasterZoomPolicy.ZoomForSourceScale(1.0, 0.5, 900, 3000), 0.5, 900, 3000), precision: 6);
+        // 1080x20000 fitted into 900 pixels of height.
+        const double fitScale = 900.0 / 20_000;
+        Assert.Equal(RasterZoomPolicy.MaxSourceScale, RasterZoomPolicy.MaxScale(fitScale));
+        // Small images keep the fit-relative range.
+        Assert.Equal(12.0, RasterZoomPolicy.MaxScale(1.0));
+        Assert.Equal(1.0, RasterZoomPolicy.MaxScale(0.001));
+        Assert.Equal(0.1, RasterZoomPolicy.MinScale(1.0), precision: 9);
     }
 
     [Fact]

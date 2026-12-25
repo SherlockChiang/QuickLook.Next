@@ -12,6 +12,7 @@ namespace QuickLook.Next.App;
 internal sealed class PreviewSurfaceReceiver(
     PreviewCoordinator coordinator,
     ImageRefreshController imageRefresh,
+    ImageDetailController imageDetail,
     Func<Compositor?> ensureCompositor,
     Func<PdfPreviewPresenter?> getPdfPresenter,
     Func<RasterPreviewPresenter?> getRasterPresenter,
@@ -30,6 +31,11 @@ internal sealed class PreviewSurfaceReceiver(
             "App",
             $"surface received request={surface.RequestId}; page={surface.PageIndex}; size={surface.Width}x{surface.Height}",
             50);
+        if (surface.RegionGeneration != 0)
+        {
+            imageDetail.OnSurface(surface, handle => CompositionInterop.CloseSharedHandle(handle));
+            return;
+        }
         Compositor? compositor = null;
         var attachWatch = Stopwatch.StartNew();
         PreviewSurfaceWorkflow.DispatchSurface(
@@ -69,6 +75,7 @@ internal sealed class PreviewSurfaceReceiver(
                     "App",
                     $"image surface attach {attachWatch.ElapsedMilliseconds}ms; size={rasterSurface.Width}x{rasterSurface.Height}; format={rasterSurface.Format}; hdr={rasterSurface.IsHdr}; generation={rasterSurface.ImageGeneration}");
                 var layoutWatch = Stopwatch.StartNew();
+                _ = imageDetail.OnImageReplacedAsync();
                 getRasterPresenter()!.UpdateLayout();
                 if (rasterSurface.ImageGeneration == 0)
                 {

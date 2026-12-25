@@ -1,6 +1,7 @@
 using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using Windows.System;
 using Windows.UI.Core;
@@ -20,6 +21,7 @@ internal sealed class PreviewKeyboardRouter(
     Func<bool> isImagePreviewActive,
     PdfPreviewPresenter pdfPresenter,
     ListingPreviewPresenter listingPresenter,
+    MediaPreviewPresenter mediaPresenter,
     Action queueCloseIntent,
     FrameworkElement ListingPanel)
 {
@@ -33,7 +35,14 @@ internal sealed class PreviewKeyboardRouter(
         bool modifierDown = IsVirtualKeyDown(VirtualKey.Shift)
             || IsVirtualKeyDown(VirtualKey.Control)
             || IsVirtualKeyDown(VirtualKey.Menu);
-        bool focusedEditor = FocusManager.GetFocusedElement() is TextBox or PasswordBox or AutoSuggestBox;
+        // A desktop window only reports its focus for a given XamlRoot.
+        object? focusedElement = FocusManager.GetFocusedElement(((UIElement)sender).XamlRoot);
+        if (TryHandleMediaKey(e.Key, e.KeyStatus.WasKeyDown, focusedElement))
+        {
+            e.Handled = true;
+            return;
+        }
+        bool focusedEditor = focusedElement is TextBox or PasswordBox or AutoSuggestBox;
         if (PreviewKeyboardPolicy.ShouldInterceptPreviewNavigation(
                 ToNavigationKey(e.Key),
                 isPreviewActiveForClose(),
@@ -48,6 +57,22 @@ internal sealed class PreviewKeyboardRouter(
         {
             e.Handled = true;
         }
+    }
+
+    // Tunnelled, because the player's own controls would otherwise take the arrows, and a click on
+    // the picture would leave Space without its usual meaning.
+    private bool TryHandleMediaKey(VirtualKey key, bool repeat, object? focusedElement)
+    {
+        if (!mediaPresenter.IsActive || !isPreviewActiveForClose() || dialogs.IsOpen || IsVirtualKeyDown(VirtualKey.Menu))
+            return false;
+        bool controlDown = IsVirtualKeyDown(VirtualKey.Control);
+        bool shiftDown = IsVirtualKeyDown(VirtualKey.Shift);
+        if (key != VirtualKey.Space)
+            return mediaPresenter.TryHandleKey(key, controlDown, shiftDown, repeat);
+        if (controlDown || shiftDown || focusedElement is ButtonBase or RangeBase)
+            return false;
+        CloseFromKeyboard();
+        return true;
     }
 
     public void OnRootGridKeyDown(object sender, KeyRoutedEventArgs e)
@@ -132,7 +157,7 @@ internal sealed class PreviewKeyboardRouter(
             return;
         }
 
-        if (imageInput.TryHandleKey(e.Key, controlDown, shiftDown))
+        if (imageInput.TryHandleKey(e.Key, controlDown, shiftDown, e.KeyStatus.WasKeyDown))
             e.Handled = true;
     }
 
@@ -149,6 +174,12 @@ internal sealed class PreviewKeyboardRouter(
         if (TryExecuteNavigation(action))
             e.Handled = true;
     }
+
+    /// <summary>Keys that arrive while only the window itself, and no control, has the focus.</summary>
+    public bool TryHandleWindowKey(VirtualKey key, bool controlDown, bool shiftDown, bool repeat)
+        => (isPreviewActiveForClose() && !dialogs.IsOpen && mediaPresenter.TryHandleKey(key, controlDown, shiftDown, repeat))
+            || TryHandleNavigation(key, controlDown || shiftDown)
+            || (isPreviewActiveForClose() && !dialogs.IsOpen && imageInput.TryHandleKey(key, controlDown, shiftDown, repeat));
 
     public bool TryHandleNavigation(VirtualKey key, bool modifierDown)
     {

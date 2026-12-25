@@ -1,3 +1,5 @@
+using QuickLook.Next.Core;
+
 namespace QuickLook.Next.App;
 
 // Presenter sizes and the available client area are both in DIPs. The window
@@ -32,10 +34,14 @@ internal readonly record struct PreviewWindowBounds(double MaxWidth, double MaxH
     private static (double Width, double Height) ImageArea((double Width, double Height) maxContent)
         => (Math.Max(1, maxContent.Width - DockedRailSpace), Math.Max(1, maxContent.Height - ToolbarHeight));
 
-    public static (uint Width, uint Height) DecodeTarget((double Width, double Height) maxContent)
+    /// <summary>Physical pixels of the image area, so a fitted image is sharp on scaled displays.</summary>
+    public static (uint Width, uint Height) DecodeTarget((double Width, double Height) maxContent, double scale = 1)
     {
         var (width, height) = ImageArea(maxContent);
-        return ((uint)Math.Ceiling(width), (uint)Math.Ceiling(height));
+        scale = double.IsFinite(scale) ? Math.Clamp(scale, 1, 5) : 1;
+        return (Edge(width), Edge(height));
+
+        uint Edge(double dips) => (uint)Math.Min(PreviewRasterBudget.MaxEdge, Math.Ceiling(dips * scale));
     }
 
     public static PreviewRenderResult FitRaster(

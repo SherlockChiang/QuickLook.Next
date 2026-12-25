@@ -16,6 +16,7 @@
     "bmp": [".bmp", ".dib"]
   },
   "systemRequiredImages": [".avif", ".heic", ".heif", ".jxl"],
+  "cameraRawImages": [".arw", ".cr2", ".cr3", ".dng", ".nef", ".orf", ".pef", ".raf", ".rw2"],
   "animatedImages": [".gif", ".webp", ".png"],
   "listingOnlyArchives": [".rar"],
   "unsupportedArchives": [".7z"]

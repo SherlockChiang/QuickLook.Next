@@ -240,14 +240,14 @@
   <data name="ErrorRevealFileText.Text" xml:space="preserve"><value>在文件资源管理器中显示</value></data>
   <data name="ErrorRevealFileButton.AutomationProperties.Name" xml:space="preserve"><value>在文件资源管理器中显示正在预览的文件</value></data>
   <data name="RevealPreviewFileText.Text" xml:space="preserve"><value>在文件资源管理器中显示</value></data>
-  <data name="DimensionsLabel.Text" xml:space="preserve"><value>尺寸</value></data>
+  <data name="PreviewDetailDimensions" xml:space="preserve"><value>尺寸</value></data>
   <data name="ImageWaveformLabel.Text" xml:space="preserve"><value>RGB 波形图</value></data>
   <data name="ImageWaveformImage.AutomationProperties.Name" xml:space="preserve"><value>RGB 图像波形图</value></data>
   <data name="ImageWaveformPanel.AutomationProperties.HelpText" xml:space="preserve"><value>横向位置对应图像位置，纵向位置显示从 0 到 255 的通道强度。</value></data>
-  <data name="SizeLabel.Text" xml:space="preserve"><value>大小</value></data>
-  <data name="TypeLabel.Text" xml:space="preserve"><value>类型</value></data>
-  <data name="ModifiedLabel.Text" xml:space="preserve"><value>修改时间</value></data>
-  <data name="PathLabel.Text" xml:space="preserve"><value>路径</value></data>
+  <data name="PreviewDetailSize" xml:space="preserve"><value>大小</value></data>
+  <data name="PreviewDetailType" xml:space="preserve"><value>类型</value></data>
+  <data name="PreviewDetailModified" xml:space="preserve"><value>修改时间</value></data>
+  <data name="PreviewDetailPath" xml:space="preserve"><value>路径</value></data>
   <data name="OpenFileLocationText.Text" xml:space="preserve"><value>打开文件位置</value></data>
   <data name="ImageZoomText.Text" xml:space="preserve"><value>适应窗口</value></data>
   <data name="ZoomPreset50Text.Text" xml:space="preserve"><value>50%</value></data>
@@ -485,4 +485,23 @@
   <data name="OfficePageCoverageFormat" xml:space="preserve"><value>正在显示 {1:N0} 个近似页面中的 {0:N0} 个（预览上限 {2:N0} 个）。</value></data>
   <data name="CopyDiagnostics" xml:space="preserve"><value>复制诊断信息</value></data>
   <data name="DiagnosticsCopied" xml:space="preserve"><value>诊断信息已复制。</value></data>
+  <data name="ImageCopied" xml:space="preserve"><value>图片已复制</value></data>
+  <data name="CopyImageFailed" xml:space="preserve"><value>无法复制图片。</value></data>
+  <data name="CopyImageText.Text" xml:space="preserve"><value>复制图片</value></data>
+  <data name="CopyImageButton.AutomationProperties.Name" xml:space="preserve"><value>复制图片</value></data>
+  <data name="CopyImageTooltip" xml:space="preserve"><value>复制图片 (Ctrl+C)</value></data>
+  <data name="RotateImageButton.AutomationProperties.Name" xml:space="preserve"><value>顺时针旋转</value></data>
+  <data name="RotateImageTooltip" xml:space="preserve"><value>顺时针旋转 (R)，逆时针旋转 (Shift+R)</value></data>
+  <data name="KeepImageViewText.Text" xml:space="preserve"><value>切换图片时保持缩放</value></data>
+  <data name="KeepImageViewToggle.AutomationProperties.Name" xml:space="preserve"><value>切换图片时保持缩放和位置</value></data>
+  <data name="PlaybackSpeedFormat" xml:space="preserve"><value>播放速度 {0}×</value></data>
+  <data name="CopyDetailText.Text" xml:space="preserve"><value>复制</value></data>
+  <data name="CopyAllDetailsText.Text" xml:space="preserve"><value>全部复制</value></data>
+  <data name="CopyDetailFormat" xml:space="preserve"><value>复制{0}</value></data>
+  <data name="DetailLineFormat" xml:space="preserve"><value>{0}：{1}</value></data>
+  <data name="DetailCopied" xml:space="preserve"><value>已复制</value></data>
+  <data name="CopyPreviewPathText.Text" xml:space="preserve"><value>复制路径</value></data>
+  <data name="CopyPreviewPathButton.AutomationProperties.Name" xml:space="preserve"><value>复制正在预览的文件的路径</value></data>
+  <data name="RotateImageRightText.Text" xml:space="preserve"><value>向右旋转</value></data>
+  <data name="RotateImageLeftText.Text" xml:space="preserve"><value>向左旋转</value></data>
 </root>

@@ -68,6 +68,18 @@ foreach ($extension in $registry.systemRequiredImages) {
     }
 }
 
+# Every list must know a camera RAW format, or it opens in one place and is skipped in another.
+$nativeRaw = Join-Path $Root "native/quicklook_next_native/src/preview/camera_raw.rs"
+$shellNavigation = Join-Path $Root "src/QuickLook.Next.App/ShellNavigationController.cs"
+foreach ($extension in $registry.cameraRawImages) {
+    $quoted = [regex]::Escape('"' + $extension + '"')
+    Require-Pattern (Join-Path $Root "src/QuickLook.Next.Core/ImageCodecPolicy.cs") ($quoted + '[^;]*=> "raw"') "Core codec policy omits camera RAW format $extension."
+    Require-Pattern $fallbackPath ('\[' + $quoted + '\] = "image"') "Managed fallback probe omits camera RAW format $extension."
+    Require-Pattern $nativeFileProbe $quoted "Native file probe omits camera RAW format $extension."
+    Require-Pattern $shellNavigation $quoted "Explorer image navigation omits camera RAW format $extension."
+    Require-Pattern $nativeRaw ('EXTENSIONS[^;]*"' + $extension.TrimStart('.') + '"') "Native RAW preview reader omits $extension."
+}
+
 Require-Pattern (Join-Path $Root "native/quicklook_next_native/src/preview.rs") '"docx"\s*\|\s*"docm"\s*=>\s*render_docx' `
     "DOCM must share the bounded DOCX parser."
 

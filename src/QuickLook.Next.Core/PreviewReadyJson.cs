@@ -17,7 +17,11 @@ public static class PreviewReadyJson
             string title = root.GetProperty("title").GetString() ?? kind;
             double width = kind is "archive" or "folder" or "package" or "table" ? 760 : 720;
             double height = kind is "archive" or "folder" or "package" or "table" ? 560 : 500;
-            var ready = new PreviewReady(requestId, kind, title, width, height);
+            var ready = new PreviewReady(requestId, kind, title, width, height)
+            {
+                SourceWidth = PixelEdge(root, "sourceWidth"),
+                SourceHeight = PixelEdge(root, "sourceHeight"),
+            };
 
             if (root.TryGetProperty("table", out var table))
             {
@@ -59,4 +63,9 @@ public static class PreviewReadyJson
             return false;
         }
     }
+
+    private static int PixelEdge(JsonElement root, string name)
+        => root.TryGetProperty(name, out var value) && value.TryGetInt32(out int edge) && edge is > 0 and <= 65_535
+            ? edge
+            : 0;
 }

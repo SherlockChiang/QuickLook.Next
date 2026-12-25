@@ -1,6 +1,8 @@
 use super::{
-    base_info_text, file_name, generic_info_json, read_file_prefix, MAX_INFO_HEADER_BYTES,
+    base_info_text, file_name, generic_info_json, read_file_prefix, to_json, MAX_INFO_HEADER_BYTES,
 };
+use serde_json::{Map, Value};
+use std::fs::File;
 use std::path::Path;
 
 mod audio;
@@ -20,7 +22,30 @@ pub(super) fn render_media_info(path: &str, kind: &str, size: i64, modified_unix
     audio::append_flac_metadata(&mut text, &bytes);
     audio::append_ogg_metadata(&mut text, &bytes);
     id3::append_metadata(&mut text, &bytes);
-    generic_info_json(path, kind, size, modified_unix, Some(text))
+    let json = generic_info_json(path, kind, size, modified_unix, Some(text));
+    with_video_size(json, video_size(path, &bytes))
+}
+
+/// Adds the size at which the main video track is meant to be shown, after its rotation.
+fn with_video_size(json: String, size: Option<(u32, u32)>) -> String {
+    let Some((width, height)) = size else {
+        return json;
+    };
+    let Ok(mut ready) = serde_json::from_str::<Map<String, Value>>(&json) else {
+        return json;
+    };
+    ready.insert("sourceWidth".to_string(), width.into());
+    ready.insert("sourceHeight".to_string(), height.into());
+    to_json(&ready)
+}
+
+fn video_size(path: &str, prefix: &[u8]) -> Option<(u32, u32)> {
+    // Cameras and phones write the index after the pictures, far beyond the prefix.
+    let indexed = File::open(path).ok().and_then(|mut file| {
+        let length = file.metadata().ok()?.len();
+        mp4::video_size(&mut file, length)
+    });
+    indexed.or_else(|| matroska::video_size(prefix))
 }
 
 fn container_name(path: &str, bytes: &[u8]) -> &'static str {

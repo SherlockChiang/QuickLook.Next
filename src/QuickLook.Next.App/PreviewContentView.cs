@@ -72,6 +72,14 @@ internal sealed class PreviewContentView(
         }
     }
 
+    /// <summary>The same video keeps playing; only its size became known.</summary>
+    public void UpdateVideoSize(PreviewReady ready)
+    {
+        chrome.Show(ready, showRasterTools: false);
+        var bounds = PreviewWindowBounds.For(PreviewRenderer.Media);
+        layout.ResizeForPreview(bounds, MediaPreviewPresenter.Measure(ready, layout.GetMaxContentSize(bounds)));
+    }
+
     public void ShowError(string title, string message)
     {
         panels.ShowError();

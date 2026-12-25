@@ -41,14 +41,34 @@ fallback in the same decoded packet. Display moves and advanced-color changes
 send a generation-tagged refresh against the retained file HANDLE, so stale
 surfaces are rejected and zoom/pan state is preserved.
 
-The same refresh also sharpens zoomed images. The first surface is decoded for
-the window box. Once a zoom stretches that surface beyond 1.1 physical pixels per
-surface pixel, and the reported source has at least 5% more pixels along one edge,
-the App asks once per open for a larger decode box (`TargetWidth`/`TargetHeight`).
-Later HDR refreshes keep that box. Static rasters stay within a 2048×2048 pixel
-budget; one edge may reach 8192 pixels, so long screenshots keep usable width.
-The zoom range reaches four DIPs per source pixel, and percentages refer to
-source pixels when RasterHost reports `SourceWidth`/`SourceHeight`.
+Percentages mean physical screen pixels per source pixel, so 100% is one to one on
+every display scale. The first surface is decoded for the physical pixels of the
+window box. Static rasters stay within a 2048×2048 pixel budget; one edge may
+reach 8192 pixels, so long screenshots keep usable width. The zoom range reaches
+eight physical pixels per source pixel.
+
+Once a zoom stretches that surface beyond 1.1 physical pixels per surface pixel,
+one of two paths adds pixels:
+
+- Sources that fit the whole-image budget are decoded again at a larger box
+  (`TargetWidth`/`TargetHeight`), once per open. Later HDR refreshes keep that box.
+- Larger sources keep their first surface, and the App asks for the visible part
+  plus a panning margin (`preview.image.region.open`). RasterHost decodes only
+  that rectangle, at most 12 megapixels for SDR and 6 for HDR and never above the
+  source resolution, and the App lays it over the first surface. A region carries
+  its own increasing generation: a newer one cancels the older, stale surfaces
+  are released, and HDR refreshes drop it because the surface format changes.
+  Formats that only the native decoder reads report `preview.image.region.error`,
+  and the App falls back to the larger whole-image decode for that image.
+
+Windows scales a photo before it applies the EXIF orientation. Scaled sizes are
+therefore swapped for photos stored on their side, while region bounds always use
+the upright image.
+
+Copying an image (`preview.image.pixels.open`) decodes the whole source again in
+SDR, up to 50 megapixels, into a host-owned section that the App maps read-only.
+The App turns it the way the view is rotated and hands a copy to the clipboard, so
+the picture outlives the preview. A newer copy cancels the older one.
 
 HLG metadata is recognized and preserved, but HLG output remains fail-closed to
 SDR until the required OOTF/mastering-luminance mapping is implemented. No

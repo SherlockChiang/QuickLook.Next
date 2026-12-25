@@ -1,6 +1,5 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Media;
 using QuickLook.Next.Contracts;
 using QuickLook.Next.Core;
 
@@ -8,7 +7,7 @@ namespace QuickLook.Next.App;
 
 internal sealed class ExifPreviewPresenter
 {
-    private readonly StackPanel _detailsList;
+    private readonly PreviewDetailList _detailsList;
     private readonly ScrollViewer _scrollViewer;
     private readonly FrameworkElement _emptyPanel;
     private readonly TextBlock _unavailableText;
@@ -17,9 +16,10 @@ internal sealed class ExifPreviewPresenter
     private readonly FrameworkElement _statusBar;
     private double? _latitude;
     private double? _longitude;
+    private double _scrollOffset;
 
     public ExifPreviewPresenter(
-        StackPanel detailsList,
+        PreviewDetailList detailsList,
         ScrollViewer scrollViewer,
         FrameworkElement emptyPanel,
         TextBlock unavailableText,
@@ -46,13 +46,22 @@ internal sealed class ExifPreviewPresenter
 
     public void Reset()
     {
+        if (_scrollViewer.Visibility == Visibility.Visible)
+            _scrollOffset = _scrollViewer.VerticalOffset;
         _latitude = null;
         _longitude = null;
-        _detailsList.Children.Clear();
+        _detailsList.Show([]);
         _scrollViewer.Visibility = Visibility.Collapsed;
-        _emptyPanel.Visibility = Visibility.Visible;
+        // The tab may stay open while the next image loads; do not claim that it has no data yet.
+        _emptyPanel.Visibility = Visibility.Collapsed;
         _mapsButton.Visibility = Visibility.Collapsed;
+    }
+
+    public void ShowUnavailable()
+    {
+        Reset();
         _unavailableText.Text = UiStrings.NoExifData;
+        _emptyPanel.Visibility = Visibility.Visible;
     }
 
     public void Render(ImageMetadata metadata)
@@ -60,27 +69,26 @@ internal sealed class ExifPreviewPresenter
         var rows = ImageMetadataRows.Build(metadata);
         if (rows.Count > 0)
             RenderRows(rows, metadata.Latitude, metadata.Longitude);
+        else
+            ShowUnavailable();
     }
 
-    private void RenderRows(IReadOnlyList<(string Label, string Value)> rows, double? latitude, double? longitude)
+    private void RenderRows(IReadOnlyList<PreviewDetail> rows, double? latitude, double? longitude)
     {
-        _detailsList.Children.Clear();
         _latitude = latitude;
         _longitude = longitude;
-        if (rows.Count == 0)
-        {
-            _scrollViewer.Visibility = Visibility.Collapsed;
-            _emptyPanel.Visibility = Visibility.Visible;
-            return;
-        }
-
-        foreach (var (label, value) in rows)
-            AddRailDetail(label, value);
-
+        _detailsList.Show(rows);
         _mapsButton.Visibility = HasLocation ? Visibility.Visible : Visibility.Collapsed;
         _emptyPanel.Visibility = Visibility.Collapsed;
         _scrollViewer.Visibility = Visibility.Visible;
+        // Keep the same values in view while the user compares images. Always set the offset, because
+        // a collapsed viewer remembers the one it had before the preview was closed.
+        _scrollViewer.UpdateLayout();
+        _scrollViewer.ChangeView(null, _scrollOffset, null, disableAnimation: true);
     }
+
+    /// <summary>Closing the preview ends the comparison.</summary>
+    public void ForgetScrollPosition() => _scrollOffset = 0;
 
     public void OpenLocationInGoogleMaps()
     {
@@ -105,23 +113,5 @@ internal sealed class ExifPreviewPresenter
             _statusText.Text = UiStrings.Get("OpenImageLocationFailed");
             _statusBar.Visibility = Visibility.Visible;
         }
-    }
-
-    private void AddRailDetail(string label, string value)
-    {
-        var stack = new StackPanel { Spacing = 2 };
-        stack.Children.Add(new TextBlock
-        {
-            Text = label,
-            FontSize = 11,
-            Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"],
-        });
-        stack.Children.Add(new TextBlock
-        {
-            Text = value,
-            FontSize = 13,
-            TextWrapping = TextWrapping.WrapWholeWords,
-        });
-        _detailsList.Children.Add(stack);
     }
 }

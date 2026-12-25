@@ -37,6 +37,31 @@ Continue measuring
 input/first-paint/cancellation latency and resource recovery before broad module
 extraction or added format fidelity.
 
+## 2026-12-24 image and media batch (accepted by hand on 2026-12-25)
+
+Built on `924cbef`: zooming decodes the visible part of large images at source
+resolution, camera RAW files show their embedded JPEG, the image view rotates,
+copies to the clipboard and can keep its zoom between images, and media previews
+gained seeking, speed, click-to-pause and a remembered volume. Audio shows its
+waveform for ten seconds around the playing moment, which RasterHost measures from
+an exact HANDLE. It also fixes a
+1.1.0 regression that scrambled scaled photos stored on their side (EXIF
+orientations 5 to 8), covered by
+`Fitted_photo_shows_the_same_picture_as_the_full_size_one`.
+
+Every video used to open at, and report, 800×450. The window and header now use
+the size in the MP4, MOV or Matroska index, including its rotation, and fall back
+to the size the player reports. Archives, tables, documents and text also showed
+a window size as their own; they now show their contents, rows, pages or nothing.
+
+Release built without errors. Core 850, RasterHost 158, ParserHost 49, ShellBroker
+13 and Rust 382 tests passed, as did formatting, Clippy and the full architecture
+`-SkipDist` gate. `tools/compare-image-speed.ps1` found no slower step than in
+`924cbef`. RAW support was checked with synthetic containers only, not with files
+from real cameras. Clipboard paste and the media controls have no automated
+end-to-end test; the open rows are in the
+[desktop regression checklist](desktop-regression-checklist.md).
+
 ## 2026-11-06 release validation for 1.0.3
 
 The clean `ad7c0382e45edddbcffe7c1257ca30c7ba9d66fc` checkout passed the
@@ -467,7 +492,9 @@ items remain open.
   Maps; non-China coordinates are left unchanged.
 - EXIF side-panel state/rendering is isolated in `ExifPreviewPresenter`, leaving
   `MainWindow` responsible for preview lifecycle and metadata loading rather
-  than row/control construction.
+  than row/control construction. Info and EXIF share `PreviewDetailList`, a
+  XAML-declared list whose values can be selected or copied. The open tab and the
+  EXIF scroll position stay while images are switched and end with the preview.
 
 ## Verification Commands
 
@@ -545,8 +572,9 @@ The shared bounded-reader helpers now live in `preview/bounded.rs`. Its
     current image's surface and readiness, sampled from its existing SDR pixels.
     The App validates dimensions/length and the current request before applying
     it. This active-request fallback is cleared on reset and is never cached under
-    a newly resolved path. Neighbor lookups remain Shell-cache-only; cache misses
-    display an image placeholder rather than an empty tile.
+    a newly resolved path. Neighbor lookups in the App remain Shell-cache-only.
+    RasterHost makes the missing thumbnails of up to 20 local images on each side
+    from HANDLEs; formats that Windows cannot decode keep an image placeholder.
   - Adjacent image prefetch decodes the next and previous image at window size, one at a time.
     Opening another image stops it, so quick Explorer selection changes do not keep decoding old
     images. The kept pixels are bounded and matched by HANDLE identity; see

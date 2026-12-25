@@ -1,3 +1,6 @@
+use std::io::{Read, Seek};
+
+use super::super::boxes::{read_boxes, Source};
 use super::super::common::{
     format_number, format_timestamp, read_i16_be, read_i32_be, read_i64_be, read_u16_be,
     read_u32_be, read_u64_be,
@@ -14,6 +17,7 @@ const MAX_CHUNK_TABLE_ENTRIES: usize = 1_000_000;
 const MAX_SAMPLE_COUNT: usize = 1_000_000;
 const MAX_CHUNK_DETAILS: usize = 4;
 const MAX_SAMPLE_DESCRIPTION_ENTRIES: u32 = 16;
+const MAX_SIZE_READS: u32 = 512;
 const MP4_TO_UNIX_SECONDS: u64 = 2_082_844_800;
 
 struct Atom<'a> {
@@ -357,6 +361,52 @@ fn parse_track_dimensions(payload: &[u8]) -> Option<(u32, u32)> {
     let width = read_u32_be(payload, offset)? >> 16;
     let height = read_u32_be(payload, offset.checked_add(4)?)? >> 16;
     Some((width, height))
+}
+
+/// Size of the largest video track as shown, read through the index alone.
+pub(super) fn video_size<R: Read + Seek>(reader: &mut R, length: u64) -> Option<(u32, u32)> {
+    let mut source = Source::new(reader, length, MAX_SIZE_READS, None);
+    let movie = read_boxes(&mut source, 0, length)
+        .ok()?
+        .into_iter()
+        .find(|item| &item.kind == b"moov")?;
+    let mut largest = None;
+    for track in read_boxes(&mut source, movie.start, movie.end).ok()? {
+        if &track.kind != b"trak" {
+            continue;
+        }
+        let Some(size) = track_video_size(&mut source, track.start, track.end) else {
+            continue;
+        };
+        let area = |(width, height): (u32, u32)| u64::from(width) * u64::from(height);
+        if area(size) > largest.map_or(0, area) {
+            largest = Some(size);
+        }
+    }
+    largest
+}
+
+fn track_video_size<R: Read + Seek>(
+    source: &mut Source<R>,
+    start: u64,
+    end: u64,
+) -> Option<(u32, u32)> {
+    let parts = read_boxes(source, start, end).ok()?;
+    let find = |kind: &[u8; 4]| parts.iter().find(|item| &item.kind == kind);
+    let (header, media) = (find(b"tkhd")?, find(b"mdia")?);
+    let handler = read_boxes(source, media.start, media.end)
+        .ok()?
+        .into_iter()
+        .find(|item| &item.kind == b"hdlr")?;
+    if parse_handler_type(&source.read(handler.start, 12).ok()?).as_deref() != Some("vide") {
+        return None;
+    }
+    let header = source.read(header.start, 96).ok()?;
+    let (width, height) = parse_track_dimensions(&header)?;
+    match parse_track_rotation_degrees(&header) {
+        Some(90 | 270) => Some((height, width)),
+        _ => Some((width, height)),
+    }
 }
 
 fn parse_sample_descriptions(payload: &[u8], summary: &mut TrackSummary) -> Option<()> {

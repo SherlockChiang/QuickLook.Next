@@ -1,5 +1,6 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Windows.System;
@@ -13,6 +14,7 @@ internal interface IImageInputTarget
     void SetZoom(double zoom);
     void SetActualSize();
     void PanBy(double x, double y);
+    void Rotate(int quarterTurns);
     void OnPointerPressed(PointerRoutedEventArgs e);
     void OnPointerMoved(PointerRoutedEventArgs e);
     void OnPointerReleased(PointerRoutedEventArgs e);
@@ -25,10 +27,13 @@ internal sealed class PreviewImageInput(
     FrameworkElement PreviewRoot, FrameworkElement AnimatedImagePreviewRoot,
     FrameworkElement ImageFilmstrip, ListView ImageFilmstripList,
     RasterPreviewPresenter raster, AnimatedImagePreviewPresenter animated,
-    PreviewWindowLayout layout)
+    PreviewWindowLayout layout, FrameworkElement InfoRail, FlyoutBase imageMenu, PreviewDialogs dialogs)
 {
     private readonly FilmstripDrag _drag = new();
     private ScrollViewer? _scrollViewer;
+    private UIElement? _menuTarget;
+
+    public Action? CopyRequested { get; set; }
 
     public IImageInputTarget? Active
         => animated.HasImage && AnimatedImagePreviewRoot.Visibility == Visibility.Visible ? animated
@@ -38,6 +43,7 @@ internal sealed class PreviewImageInput(
     {
         AttachTarget(PreviewRoot, raster);
         AttachTarget(AnimatedImagePreviewRoot, animated);
+        imageMenu.Closed += OnImageMenuClosed;
         ImageFilmstripList.Loaded += OnImageFilmstripListLoaded;
         ImageFilmstripList.PointerPressed += OnImageFilmstripPointerPressed;
         ImageFilmstripList.PointerMoved += OnImageFilmstripPointerMoved;
@@ -50,8 +56,9 @@ internal sealed class PreviewImageInput(
             handledEventsToo: true);
     }
 
-    private static void AttachTarget(FrameworkElement root, IImageInputTarget target)
+    private void AttachTarget(FrameworkElement root, IImageInputTarget target)
     {
+        root.ContextRequested += OnImageContextRequested;
         root.PointerPressed += (_, e) => target.OnPointerPressed(e);
         root.PointerMoved += (_, e) => target.OnPointerMoved(e);
         root.PointerReleased += (_, e) => target.OnPointerReleased(e);
@@ -60,13 +67,59 @@ internal sealed class PreviewImageInput(
         root.DoubleTapped += (_, e) => target.OnDoubleTapped(e);
     }
 
-    public bool TryHandleKey(VirtualKey key, bool controlDown, bool shiftDown)
+    private void OnImageContextRequested(UIElement sender, ContextRequestedEventArgs e)
+    {
+        // Every command in the menu needs a picture; there is none while it loads.
+        if (Active is null)
+            return;
+        e.Handled = true;
+        _menuTarget = sender;
+        imageMenu.ShowAt(sender, e.TryGetPosition(sender, out Windows.Foundation.Point position)
+            ? new FlyoutShowOptions { Position = position }
+            : new FlyoutShowOptions());
+    }
+
+    private void OnImageMenuClosed(object? sender, object e)
+    {
+        // The delete command has already moved the focus to its confirmation.
+        if (!dialogs.IsOpen)
+            FocusImage();
+    }
+
+    /// <summary>
+    /// After a menu command the focus would land on the first button, and Space would press it
+    /// instead of closing the preview.
+    /// </summary>
+    public void FocusImage()
+    {
+        if (Active is null || _menuTarget is not { } target)
+            return;
+        target.IsTabStop = true;
+        target.Focus(FocusState.Programmatic);
+        target.IsTabStop = false;
+    }
+
+    /// <summary>A held key keeps moving the picture, but turns and copies it only once.</summary>
+    public bool TryHandleKey(VirtualKey key, bool controlDown, bool shiftDown, bool repeat)
     {
         if (Active is not { } target)
             return false;
         if (key == VirtualKey.Home || (controlDown && key is VirtualKey.Number0 or VirtualKey.NumberPad0))
         {
             target.ResetView();
+            return true;
+        }
+
+        if (key == VirtualKey.C && controlDown && !shiftDown)
+        {
+            if (!repeat)
+                CopyRequested?.Invoke();
+            return true;
+        }
+        if (key == VirtualKey.R && !controlDown)
+        {
+            if (!repeat)
+                target.Rotate(shiftDown ? -1 : 1);
             return true;
         }
 
@@ -138,6 +191,10 @@ internal sealed class PreviewImageInput(
             return;
         }
 
+        // In a narrow window the rail covers part of the picture and scrolls itself.
+        if (InfoRail.Visibility == Visibility.Visible && IsPointInside(e.GetCurrentPoint(InfoRail).Position, InfoRail))
+            return;
+
         if (PreviewRoot.Visibility == Visibility.Visible
             && IsPointInside(e.GetCurrentPoint(PreviewRoot).Position, PreviewRoot))
             raster.OnPointerWheelChanged(e);
@@ -158,6 +215,9 @@ internal sealed class PreviewImageInput(
         {
             return ScrollFilmstrip(delta);
         }
+
+        if (InfoRail.Visibility == Visibility.Visible && TryGetPointInElement(rootPoint, InfoRail, out _))
+            return false;
 
         if (PreviewRoot.Visibility == Visibility.Visible && TryGetPointInElement(rootPoint, PreviewRoot, out var imagePoint))
         {

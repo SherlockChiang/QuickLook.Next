@@ -549,6 +549,17 @@ public sealed class CoreBoundaryTests : IDisposable
         Assert.True(Assert.Single(ready.Listing.Items).IsEncrypted);
     }
 
+    [Theory]
+    [InlineData("""{"kind":"video","title":"a.mp4","text":"Name: a.mp4","sourceWidth":1080,"sourceHeight":1920}""", 1080, 1920)]
+    [InlineData("""{"kind":"video","title":"a.mp4","text":"Name: a.mp4"}""", 0, 0)]
+    [InlineData("""{"kind":"video","title":"a.mp4","text":"Name: a.mp4","sourceWidth":-4,"sourceHeight":70000}""", 0, 0)]
+    [InlineData("""{"kind":"video","title":"a.mp4","text":"Name: a.mp4","sourceWidth":1.5,"sourceHeight":99999999999}""", 0, 0)]
+    public void Preview_media_json_carries_a_bounded_video_size(string json, int width, int height)
+    {
+        Assert.True(PreviewReadyJson.TryParse("request", json, out PreviewReady? ready, out string? error), error);
+        Assert.Equal((width, height), (ready!.SourceWidth, ready.SourceHeight));
+    }
+
     [Fact]
     public void Preview_table_json_preserves_SQLite_sheets()
     {

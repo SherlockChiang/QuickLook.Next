@@ -41,6 +41,7 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
     private readonly ExifPreviewPresenter _exifPresenter;
     private readonly PdfPreviewPresenter _pdfPresenter;
     private readonly MediaPreviewPresenter _mediaPresenter;
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _statusTimer;
     private Compositor? _compositor;
     private readonly PreviewHostServices _hosts;
     private readonly PreviewCoordinator _previewCoordinator = new();
@@ -57,6 +58,7 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
     private readonly PreviewSearchController _search;
     private readonly PreviewWindowLayout _layout;
     private readonly PreviewImageInput _imageInput;
+    private readonly ImageCopyController _imageCopy;
     private readonly PreviewDialogs _dialogs;
     private readonly PreviewFileActions _files;
     private readonly PreviewErrorController _errors;
@@ -68,6 +70,7 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
     private readonly HdrDisplayCapabilityTracker _hdrDisplayCapability = new();
     private bool _hdrDisplayTrackingAttached;
     private readonly ImageRefreshController _imageRefresh;
+    private readonly ImageDetailController _imageDetail;
 
     // Show the top status text (file name / errors) only while debugging; normal use is chromeless.
     private const bool ShowStatusBar = false;
@@ -126,8 +129,17 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
             _previewSession, _lifetimeCts.Token, () => _hosts.Raster,
             () => _reveal?.IsVisible == true && _reveal?.IsRevealPending != true && PreviewRoot.Visibility == Visibility.Visible
                 && _rasterPresenter.HasSurface && string.Equals(_currentProbe?.Kind, "image", StringComparison.OrdinalIgnoreCase),
-            () => _rasterPresenter.LargerDecodeTarget(_layout.WindowDpiScale));
-        _rasterPresenter.ZoomChanged += () => _ = _imageRefresh.ScheduleZoomAsync();
+            () => _imageDetail?.Handles(_previewSession.CurrentRequestId) == true
+                ? null
+                : _rasterPresenter.LargerDecodeTarget());
+        _imageDetail = new ImageDetailController(
+            _previewSession, _lifetimeCts.Token, () => _hosts.Raster, _rasterPresenter);
+        _imageDetail.Unavailable += () => _ = _imageRefresh.ScheduleZoomAsync();
+        _rasterPresenter.ViewChanged += () =>
+        {
+            _ = _imageDetail.ScheduleAsync();
+            _ = _imageRefresh.ScheduleZoomAsync();
+        };
         _imageWaveformPresenter = new ImageWaveformPresenter(ImageWaveformPanel, ImageWaveformImage);
         _animatedImagePresenter = new AnimatedImagePreviewPresenter(
             AnimatedImagePreviewRoot,
@@ -139,7 +151,11 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
         };
         _imageInput = new PreviewImageInput(
             RootGrid, PreviewContentHost, PreviewRoot, AnimatedImagePreviewRoot, ImageFilmstrip, ImageFilmstripList,
-            _rasterPresenter, _animatedImagePresenter, _layout);
+            _rasterPresenter, _animatedImagePresenter, _layout, PreviewInfoRail, ImageMenu, _dialogs);
+        _imageCopy = new ImageCopyController(
+            _previewSession, _lifetimeCts.Token, _imageInput, _animatedImagePresenter, () => _hosts.Raster,
+            () => WinRT.Interop.WindowNative.GetWindowHandle(this), ShowStatus);
+        _imageInput.CopyRequested = () => _ = _imageCopy.CopyAsync();
         _imageSidecarController = new ImageSidecarController(
             ImageFilmstripList,
             ImageFilmstrip,
@@ -148,15 +164,13 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
             ShellNavigationController.IsImagePath,
             _previewSession.IsCurrentContent,
             (path, size, token) => thumbnailScheduler.LoadAsync(path, size, NativeThumbnailPriority.Background, cacheOnly: true, token),
+            // A thumbnail shows the first frame, so animated images are welcome here.
+            new NeighborThumbnailLoader(
+                _hosts.Raster, path => Task.Run(() => ImagePrefetchController.OpenNeighbor(_native, path, reducedMotion: true))).LoadAsync,
             PreviewHeroPresenter.CreateBitmapSource);
         _files = new PreviewFileActions(
             _previewSession, _dialogs, _imageSidecarController,
-            path => _navigation.OpenWindowAsync(path), _navigation.CloseAsync,
-            status =>
-            {
-                StatusText.Text = status;
-                StatusBar.Visibility = Visibility.Visible;
-            });
+            path => _navigation.OpenWindowAsync(path), _navigation.CloseAsync, ShowStatus);
         _shellNavigation = new ShellNavigationController(
             _previewCoordinator, _native, folderCache.Get, _imageSidecarController,
             () => WinRT.Interop.WindowNative.GetWindowHandle(this),
@@ -172,7 +186,8 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
             new(TextSearchBar, TextSearchBox, TextSearchCountText, TextSearchPreviousButton, TextSearchNextButton),
             new(PdfSearchBar, PdfSearchBox, PdfSearchCountText, PdfSearchPreviousButton, PdfSearchNextButton),
             PdfSearchProgressRing, PdfSearchStatusText, PdfCopyPageTextButton);
-        _mediaPresenter = new MediaPreviewPresenter(MediaPreviewElement);
+        _mediaPresenter = new MediaPreviewPresenter(
+            MediaPreviewElement, AudioWaveform, _hosts.Raster, ShowStatus);
         _listingPresenter = CreateListingPreviewPresenter(folderCache, childResources);
 
         _reveal = new PreviewRevealController(
@@ -182,7 +197,7 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
         _chrome = new PreviewChromePresenter(
             this, _previewCoordinator, _infoRail,
             new(PreviewTitleText, PreviewMetaText, PreviewKindPillText, StatusText),
-            new(PreviewDimensionsText, PreviewSizeText, PreviewTypeText, PreviewModifiedText, PreviewPathText),
+            InfoDetailsList,
             ImageZoomText,
             ApplyZoomPreset);
         _contentView = CreateContentView(thumbnailScheduler, childResources);
@@ -196,9 +211,9 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
         _errorPresenter = new PreviewErrorPresenter(
             _errors, _contentView.ShowError, ErrorText, ErrorActionsPanel, ErrorRetryButton, ErrorOpenFileButton);
         _reset = new PreviewCleanup(
-            _imageRefresh.Clear, _cloudPreview.ResetCloudProgressUi,
+            _imageRefresh.Clear, _imageDetail.Clear, _cloudPreview.ResetCloudProgressUi,
             _search.ResetTextSearchUi, _search.ResetPdfSearchUi, _contentView.Reset,
-            UpdateImageAnimationPlaybackButton);
+            ImageMenu.Hide, UpdateImageAnimationPlaybackButton);
         _keyboard = new PreviewKeyboardRouter(
             _dialogs,
             _search,
@@ -210,7 +225,7 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
                 _search.PdfPreviewVisible,
                 _currentProbe?.Kind,
                 ShellNavigationController.IsImagePath(_previewSession.ActivePath)),
-            _pdfPresenter, _listingPresenter, _navigation.QueueCloseIntent, ListingPanel);
+            _pdfPresenter, _listingPresenter, _mediaPresenter, _navigation.QueueCloseIntent, ListingPanel);
         _shutdown = new PreviewShutdown(_lifetimeCts, _navigation.StopAsync, new PreviewCleanup(
             _previewDisplayTracker.Stop, _hdrDisplayCapability.Dispose,
             () => _uiWatchdog?.Dispose(), () => _trayShell?.RemoveTrayIcon(),
@@ -314,6 +329,10 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
         ListingFilterBox.PlaceholderText = UiStrings.ListingFilterPlaceholder;
         AutomationProperties.SetName(ListingFilterBox, UiStrings.ListingFilterAccessibleName);
         ZoomFit.Content = UiStrings.FitZoom;
+        ToolTipService.SetToolTip(RotateImageButton, UiStrings.Get("RotateImageTooltip"));
+        ToolTipService.SetToolTip(CopyImageButton, UiStrings.Get("CopyImageTooltip"));
+        ToolTipService.SetToolTip(KeepImageViewToggle, AutomationProperties.GetName(KeepImageViewToggle));
+        InfoDetailsList.ShowStatus = ExifDetailsList.ShowStatus = ShowStatus;
     }
 
     private PreviewPanelController CreatePreviewPanelController()
@@ -339,9 +358,9 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
     private PreviewInfoRailPresenter CreatePreviewInfoRailPresenter()
         => new PreviewInfoRailPresenter(
             _panelController, PreviewContentHost, CompactInfoRailToggle, InfoOpenFileLocationButton,
-            new(InfoTabButton, InfoTabUnderline, InfoDetailsPanel),
-            new(ExifTabButton, ExifTabUnderline, ExifDetailsPanel),
-            new(MoreTabButton, MoreTabUnderline, MoreActionsPanel));
+            new(InfoTabButton, InfoDetailsPanel),
+            new(ExifTabButton, ExifDetailsPanel),
+            new(MoreTabButton, MoreActionsPanel));
 
     private TextPreviewPresenter CreateTextPreviewPresenter()
         => new TextPreviewPresenter(
@@ -422,9 +441,11 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
         _imageInput.Attach();
         _search.Attach();
         _mediaPresenter.MediaFailed += OnMediaPreviewFailed;
+        _mediaPresenter.VideoSizeCorrected += OnVideoSizeCorrected;
         var surfaceReceiver = new PreviewSurfaceReceiver(
             _previewCoordinator,
             _imageRefresh,
+            _imageDetail,
             () =>
             {
                 EnsureCompositor();
@@ -438,7 +459,7 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
             PreviewContentHost,
             TryShowErrorPreview,
             _revealView.AnnounceLifecycle);
-        _hosts.Attach(surfaceReceiver, _imageRefresh);
+        _hosts.Attach(surfaceReceiver, _imageRefresh, _imageDetail);
     }
 
     private void AttachWindowEvents()
@@ -448,7 +469,7 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
             _keyboard.ShouldHandleSpaceAsClose,
             _keyboard.CloseFromKeyboard,
             _keyboard.TryHandleWindowEscape,
-            key => _keyboard.TryHandleNavigation(key, modifierDown: false),
+            _keyboard.TryHandleWindowKey,
             _imageInput.OnWindowMouseWheel);
         PreviewRoot.SizeChanged += OnRootSizeChanged;
         AnimatedImagePreviewRoot.SizeChanged += OnAnimatedImageRootSizeChanged;
@@ -562,6 +583,10 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
     {
         _previewDisplayTracker.Stop();
         _reveal.HideWindow();
+        _rasterPresenter.ForgetKeptView();
+        _animatedImagePresenter.ForgetKeptView();
+        _infoRail.Reset();
+        _exifPresenter.ForgetScrollPosition();
     }
 
     bool IPreviewOpenTarget.ReducedMotion => PrefersReducedMotion;
@@ -671,6 +696,13 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
             session,
             new PreviewFailure(PreviewFailureKind.Content, false),
             phase: "media-playback");
+    }
+
+    private void OnVideoSizeCorrected(PreviewReady ready)
+    {
+        // The header already names the next file while that one loads.
+        if (_previewSession.PendingPath is null && _previewSession.IsCurrentPath(ready.MediaPath))
+            _contentView.UpdateVideoSize(ready);
     }
 
     private void OnRootSizeChanged(object sender, SizeChangedEventArgs e)
@@ -846,11 +878,10 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
             var package = new DataPackage();
             package.SetText(diagnostics);
             Clipboard.SetContent(package);
-            StatusText.Text = UiStrings.DiagnosticsCopied;
-            StatusBar.Visibility = Visibility.Visible;
+            ShowStatus(UiStrings.DiagnosticsCopied);
             _revealView.AnnounceLifecycle(
                 ErrorCopyDiagnosticsButton,
-                StatusText.Text,
+                UiStrings.DiagnosticsCopied,
                 AutomationNotificationKind.ActionCompleted,
                 AutomationNotificationProcessing.MostRecent);
         }
@@ -860,11 +891,42 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
         }
     }
 
+    private void ShowStatus(string status)
+    {
+        // StatusText follows the preview, so switching files would replace the notice in it.
+        NoticeText.Text = status;
+        NoticeText.Visibility = Visibility.Visible;
+        StatusText.Visibility = Visibility.Collapsed;
+        StatusBar.Visibility = Visibility.Visible;
+        if (_statusTimer is null)
+        {
+            _statusTimer = DispatcherQueue.CreateTimer();
+            _statusTimer.Interval = TimeSpan.FromSeconds(3);
+            _statusTimer.IsRepeating = false;
+            _statusTimer.Tick += (_, _) => StatusBar.Visibility = Visibility.Collapsed;
+        }
+        _statusTimer.Start();
+    }
+
+    private void OnImageRotateClick(object sender, RoutedEventArgs e) => _imageInput.Active?.Rotate(1);
+    private void OnImageRotateLeftClick(object sender, RoutedEventArgs e) => _imageInput.Active?.Rotate(-1);
+
+    private async void OnCopyImageClick(object sender, RoutedEventArgs e) => await _imageCopy.CopyAsync();
+
+    private void OnKeepImageViewToggled(object sender, RoutedEventArgs e)
+        => _rasterPresenter.KeepView = _animatedImagePresenter.KeepView = KeepImageViewToggle.IsOn;
+
     private async void OnCopyPreviewFileClick(object sender, RoutedEventArgs e)
         => await _files.CopyAsync();
 
+    private void OnCopyPreviewPathClick(object sender, RoutedEventArgs e) => _files.CopyPath();
+
     private async void OnDeletePreviewFileClick(object sender, RoutedEventArgs e)
-        => await _files.DeleteAsync();
+    {
+        await _files.DeleteAsync();
+        if (sender is MenuFlyoutItem)
+            _imageInput.FocusImage();
+    }
 
     private void EnsureCompositor()
     {

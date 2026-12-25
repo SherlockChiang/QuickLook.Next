@@ -162,7 +162,9 @@ public sealed class RasterHostStaticImageHandleTests(ITestOutputHelper output)
             await pipe.WaitForConnectionAsync(timeout.Token);
             using var channel = new PipeChannel(pipe);
             await channel.SendAsync(new Hello(Environment.ProcessId, token), timeout.Token);
-            Assert.True(Assert.IsType<HostReady>(await channel.ReceiveAsync(timeout.Token)).ImagePrefetchSupported);
+            var ready = Assert.IsType<HostReady>(await channel.ReceiveAsync(timeout.Token));
+            Assert.True(ready.ImagePrefetchSupported);
+            Assert.True(ready.NeighborThumbnailSupported);
 
             string currentId = await OpenAsync(current);
             await ReceiveStaticImagePreviewAsync(channel, host, currentId, timeout.Token);
@@ -173,6 +175,15 @@ public sealed class RasterHostStaticImageHandleTests(ITestOutputHelper output)
             Assert.False(await PrefetchAsync(vector));
             Assert.False(await PrefetchAsync(next, lengthError: 1));
             Assert.False(await PrefetchAsync(next, targetWidth: 100_000));
+
+            PreviewImageThumbnail? thumbnail = await MakeThumbnailAsync(current);
+            Assert.True(thumbnail?.HasValidPixels());
+            Assert.Equal(thumbnail!.Bgra, (await MakeThumbnailAsync(current))!.Bgra);
+            Assert.Null(await MakeThumbnailAsync(broken));
+            Assert.Null(await MakeThumbnailAsync(vector));
+            Assert.Null(await MakeThumbnailAsync(next, lengthError: 1));
+            PreviewImageThumbnail neighbor = Assert.IsType<PreviewImageThumbnail>(await MakeThumbnailAsync(next));
+            Assert.Equal((64, 48), (neighbor.Width, neighbor.Height));
             await WaitUntilAsync(() => TryOverwriteFile(broken), timeout.Token);
 
             await channel.SendAsync(new PreviewClose(currentId), timeout.Token);
@@ -217,6 +228,21 @@ public sealed class RasterHostStaticImageHandleTests(ITestOutputHelper output)
                 var reply = Assert.IsType<PreviewImagePrefetchReady>(await channel.ReceiveAsync(timeout.Token));
                 Assert.Equal(requestId, reply.RequestId);
                 return reply.Decoded;
+            }
+
+            async Task<PreviewImageThumbnail?> MakeThumbnailAsync(string path, long lengthError = 0)
+            {
+                string requestId = RandomNumberGenerator.GetHexString(32).ToLowerInvariant();
+                var source = WindowsHandleTransfer.OpenReadOnlyFile(path);
+                using (source.Handle)
+                {
+                    await channel.SendAsync(new PreviewNeighborThumbnail(
+                        requestId, WindowsHandleTransfer.DuplicateFileToProcess(source.Handle, host.SafeHandle),
+                        source.Length + lengthError, path, Probe(path, source.Length)), timeout.Token);
+                }
+                var reply = Assert.IsType<PreviewNeighborThumbnailReady>(await channel.ReceiveAsync(timeout.Token));
+                Assert.Equal(requestId, reply.RequestId);
+                return reply.Thumbnail;
             }
 
             static FileProbe Probe(string path, long length)

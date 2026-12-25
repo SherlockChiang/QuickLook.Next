@@ -23,7 +23,7 @@ internal sealed class PreviewKeyboardHook : IDisposable
     private readonly Func<bool> _shouldHandleSpace;
     private readonly Action _onSpace;
     private readonly Func<bool> _onEscape;
-    private readonly Func<VirtualKey, bool> _onNavigation;
+    private readonly Func<VirtualKey, bool, bool, bool, bool> _onKey;
     private readonly Func<int, int, int, bool> _onMouseWheel;
     private readonly SUBCLASSPROC _subclassProc;
     private readonly nuint _subclassId;
@@ -37,14 +37,14 @@ internal sealed class PreviewKeyboardHook : IDisposable
         Func<bool> shouldHandleSpace,
         Action onSpace,
         Func<bool> onEscape,
-        Func<VirtualKey, bool> onNavigation,
+        Func<VirtualKey, bool, bool, bool, bool> onKey,
         Func<int, int, int, bool> onMouseWheel)
     {
         _hwnd = hwnd;
         _shouldHandleSpace = shouldHandleSpace;
         _onSpace = onSpace;
         _onEscape = onEscape;
-        _onNavigation = onNavigation;
+        _onKey = onKey;
         _onMouseWheel = onMouseWheel;
         _subclassProc = WndProc;
         _subclassId = (nuint)GetHashCode();
@@ -68,11 +68,11 @@ internal sealed class PreviewKeyboardHook : IDisposable
 
     private nint WndProc(nint hwnd, uint msg, nint wParam, nint lParam, nuint subclassId, nint refData)
     {
+        bool repeat = (lParam.ToInt64() & (1L << 30)) != 0;
         // With HWND-only focus (for example after an image resize), there is no XAML KeyDown
         // route. Consume handled Esc here so the same key cannot also reach the root handler.
         if (wParam == VK_ESCAPE && (msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN))
         {
-            bool repeat = (lParam.ToInt64() & (1L << 30)) != 0;
             if (!repeat)
                 _escapeDownHandled = _onEscape();
             if (_escapeDownHandled)
@@ -86,8 +86,8 @@ internal sealed class PreviewKeyboardHook : IDisposable
                 return 0;
         }
 
-        if (msg == WM_KEYDOWN && GetFocus() == hwnd && !ModifierKeyDown()
-            && _onNavigation((VirtualKey)(int)wParam))
+        if (msg == WM_KEYDOWN && GetFocus() == hwnd && !KeyDown(VK_MENU)
+            && _onKey((VirtualKey)(int)wParam, KeyDown(VK_CONTROL), KeyDown(VK_SHIFT), repeat))
             return 0;
 
         if (msg == WM_MOUSEWHEEL)

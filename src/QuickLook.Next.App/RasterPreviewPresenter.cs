@@ -10,46 +10,31 @@ using QuickLook.Next.Core;
 
 namespace QuickLook.Next.App;
 
-internal sealed class RasterPreviewPresenter : IImageInputTarget
+internal sealed class RasterPreviewPresenter(Border previewRoot, Image fallbackImage, TextBlock zoomText)
+    : ImageViewPresenter(previewRoot, zoomText), IImageDetailTarget
 {
-    private const double MinImageZoom = 0.1;
-
-    private readonly Border _previewRoot;
-    private readonly Image _fallbackImage;
-    private readonly TextBlock _zoomText;
+    // The frame holds the image box; rotating it turns the whole image and the sharp overlay together.
+    private ContainerVisual? _frame;
     private SpriteVisual? _sprite;
+    private SpriteVisual? _detail;
+    private ImageRegion? _detailRegion;
     private CompositeTransform? _fallbackTransform;
     private uint _surfaceWidth;
     private uint _surfaceHeight;
+    private string _surfaceFormat = "";
     private int _sourceWidth;
     private int _sourceHeight;
-    private double _zoom = 1.0;
-    private bool _isFitMode = true;
-    private double _panX;
-    private double _panY;
-    private bool _isPanning;
-    private Windows.Foundation.Point _panStart;
-    private double _panStartX;
-    private double _panStartY;
 
-    public RasterPreviewPresenter(Border previewRoot, Image fallbackImage, TextBlock zoomText)
-    {
-        _previewRoot = previewRoot;
-        _fallbackImage = fallbackImage;
-        _zoomText = zoomText;
-    }
-
-    public bool HasSurface => _sprite is not null || _fallbackImage.Source is not null;
-
-    /// <summary>Raised after a user zoom; the owner may request a larger decode.</summary>
-    public event Action? ZoomChanged;
-    public Action<ImageZoomPreset>? ZoomPresetChanged { get; init; }
+    public bool HasSurface => _sprite is not null || fallbackImage.Source is not null;
+    protected override bool HasContent => HasSurface;
 
     public PreviewRenderResult Render(PreviewReady ready, (double Width, double Height) maxContent)
     {
-        ResetView();
         _sourceWidth = ready.SourceWidth;
         _sourceHeight = ready.SourceHeight;
+        SyncSource();
+        BeginView();
+        UpdateZoomLabel();
 
         return PreviewWindowBounds.FitRaster(
             UiStrings.BuildPreviewStatus(ready.Kind, ready.Title), ready.PreferredWidth, ready.PreferredHeight, maxContent);
@@ -57,6 +42,166 @@ internal sealed class RasterPreviewPresenter : IImageInputTarget
 
     public bool AttachSurface(Compositor compositor, PreviewSurface surface, out string? error)
     {
+        if (!TryCreateSprite(compositor, surface, out SpriteVisual? sprite, out error))
+            return false;
+
+        ContainerVisual frame = compositor.CreateContainerVisual();
+        frame.Children.InsertAtBottom(sprite);
+        ElementCompositionPreview.SetElementChildVisual(PreviewRoot, frame);
+        HideFallback();
+        DisposeVisuals();
+
+        _frame = frame;
+        _sprite = sprite;
+        _surfaceWidth = surface.Width;
+        _surfaceHeight = surface.Height;
+        _surfaceFormat = surface.Format;
+        SyncSource();
+        return true;
+    }
+
+    public bool AttachBitmap(NativeRasterImage raster)
+    {
+        if (raster.Width <= 0 || raster.Height <= 0 || raster.Bgra.Length != raster.Width * raster.Height * 4)
+            return false;
+        ElementCompositionPreview.SetElementChildVisual(PreviewRoot, null);
+        DisposeVisuals();
+        var bitmap = new WriteableBitmap(raster.Width, raster.Height);
+        using (Stream stream = bitmap.PixelBuffer.AsStream())
+            stream.Write(raster.Bgra);
+        bitmap.Invalidate();
+        fallbackImage.Source = bitmap;
+        fallbackImage.Visibility = Visibility.Visible;
+        _fallbackTransform = new CompositeTransform();
+        fallbackImage.RenderTransformOrigin = new Windows.Foundation.Point(0.5, 0.5);
+        fallbackImage.RenderTransform = _fallbackTransform;
+        _surfaceWidth = (uint)raster.Width;
+        _surfaceHeight = (uint)raster.Height;
+        SyncSource();
+        UpdateLayout();
+        return true;
+    }
+
+    public void Clear()
+    {
+        CaptureKeptView();
+        ElementCompositionPreview.SetElementChildVisual(PreviewRoot, null);
+        DisposeVisuals();
+        HideFallback();
+        _surfaceWidth = 0;
+        _surfaceHeight = 0;
+        _surfaceFormat = "";
+        _sourceWidth = 0;
+        _sourceHeight = 0;
+        SyncSource();
+        View.ResetRotation();
+        ResetView();
+    }
+
+    /// <summary>
+    /// The decode box that would sharpen the current view, or null when the surface already holds
+    /// enough pixels.
+    /// </summary>
+    public (uint Width, uint Height)? LargerDecodeTarget()
+        => _sprite is not null
+            ? RasterZoomPolicy.LargerDecodeTarget(
+                _sourceWidth, _sourceHeight, _surfaceWidth, _surfaceHeight,
+                View.Scale * _sourceWidth / Math.Max(1u, _surfaceWidth))
+            : null;
+
+    public ImageDetailView? DetailView
+    {
+        get
+        {
+            if (_sprite is null || !HasSource || PreviewRoot.ActualWidth < 1 || PreviewRoot.ActualHeight < 1)
+                return null;
+            var (left, top, right, bottom) = View.VisibleSource();
+            return new ImageDetailView(
+                _sourceWidth, _sourceHeight, _surfaceWidth, View.Scale, left, top, right, bottom);
+        }
+    }
+
+    public long MaxDetailPixels
+        => PreviewSurfaceFormats.IsHdr(_surfaceFormat) ? ImageRegion.MaxPixels / 2 : ImageRegion.MaxPixels;
+
+    public bool AttachDetail(PreviewSurface surface, ImageRegion region)
+    {
+        // Mixing an SDR overlay with an HDR image, or the reverse, would show a visible seam.
+        if (_frame is not { } frame || surface.Format != _surfaceFormat)
+        {
+            CompositionInterop.CloseSharedHandle((nint)surface.SharedHandle);
+            return false;
+        }
+        if (!TryCreateSprite(frame.Compositor, surface, out SpriteVisual? sprite, out string? error))
+        {
+            DiagLog.Write("App", "image region attach failed: " + error);
+            return false;
+        }
+
+        frame.Children.InsertAtTop(sprite);
+        RemoveDetail();
+        _detail = sprite;
+        _detailRegion = region;
+        ApplyLayout(View.Layout());
+        return true;
+    }
+
+    public void ClearDetail()
+    {
+        RemoveDetail();
+        if (_sprite is not null)
+            _sprite.IsVisible = true;
+    }
+
+    protected override void ApplyLayout(ImageViewLayout layout)
+    {
+        bool sideways = (View.QuarterTurns & 1) != 0;
+        double width = sideways ? layout.Height : layout.Width;
+        double height = sideways ? layout.Width : layout.Height;
+        double centerX = layout.Left + layout.Width / 2;
+        double centerY = layout.Top + layout.Height / 2;
+
+        if (_frame is not null && _sprite is not null)
+        {
+            var size = new Vector2((float)width, (float)height);
+            _frame.Size = size;
+            _frame.CenterPoint = new Vector3(size / 2, 0);
+            _frame.RotationAngleInDegrees = 90f * View.QuarterTurns;
+            _frame.Offset = new Vector3((float)(centerX - width / 2), (float)(centerY - height / 2), 0);
+            ScaleTo(_sprite, width, height);
+            ApplyDetailLayout(width, height);
+        }
+        else if (_fallbackTransform is not null)
+        {
+            // XAML already fits the unrotated bitmap into the root.
+            double fitted = Math.Min(PreviewRoot.ActualWidth / width, PreviewRoot.ActualHeight / height);
+            _fallbackTransform.ScaleX = _fallbackTransform.ScaleY = fitted > 0 ? 1 / fitted : 1;
+            _fallbackTransform.Rotation = 90 * View.QuarterTurns;
+            _fallbackTransform.TranslateX = centerX - PreviewRoot.ActualWidth / 2;
+            _fallbackTransform.TranslateY = centerY - PreviewRoot.ActualHeight / 2;
+        }
+    }
+
+    private void ApplyDetailLayout(double width, double height)
+    {
+        if (_detail is null || _detailRegion is not { } region)
+            return;
+        double scaleX = width / region.ScaledWidth;
+        double scaleY = height / region.ScaledHeight;
+        _detail.Offset = new Vector3((float)(region.X * scaleX), (float)(region.Y * scaleY), 0);
+        ScaleTo(_detail, region.Width * scaleX, region.Height * scaleY);
+        // Two layers of a translucent image would look darker than one, so show only one if possible.
+        _sprite!.IsVisible = DetailView is not { } view || !ImageDetailPolicy.ContainsView(region, view);
+    }
+
+    // A shared surface always draws at its own size: a smaller sprite would crop it, not shrink it.
+    private static void ScaleTo(SpriteVisual sprite, double width, double height)
+        => sprite.Scale = new Vector3((float)(width / sprite.Size.X), (float)(height / sprite.Size.Y), 1);
+
+    private static bool TryCreateSprite(
+        Compositor compositor, PreviewSurface surface, out SpriteVisual? sprite, out string? error)
+    {
+        sprite = null;
         if (!PreviewSurfaceFormats.IsKnown(surface.Format)
             || (surface.IsHdr is { } declaredHdr
                 && declaredHdr != PreviewSurfaceFormats.IsHdr(surface.Format)))
@@ -75,278 +220,53 @@ internal sealed class RasterPreviewPresenter : IImageInputTarget
 
         var brush = compositor.CreateSurfaceBrush(compSurface);
         brush.Stretch = CompositionStretch.Fill;
-        var sprite = compositor.CreateSpriteVisual();
+        sprite = compositor.CreateSpriteVisual();
         sprite.Brush = brush;
-        ElementCompositionPreview.SetElementChildVisual(_previewRoot, sprite);
-        _fallbackImage.Source = null;
-        _fallbackImage.Visibility = Visibility.Collapsed;
-        _fallbackImage.RenderTransform = null;
-        _fallbackTransform = null;
-        DisposeSprite();
-
-        _sprite = sprite;
-        _surfaceWidth = surface.Width;
-        _surfaceHeight = surface.Height;
+        sprite.Size = new Vector2(surface.Width, surface.Height);
         error = null;
         return true;
     }
 
-    public bool AttachBitmap(NativeRasterImage raster)
-    {
-        if (raster.Width <= 0 || raster.Height <= 0 || raster.Bgra.Length != raster.Width * raster.Height * 4)
-            return false;
-        ElementCompositionPreview.SetElementChildVisual(_previewRoot, null);
-        DisposeSprite();
-        var bitmap = new WriteableBitmap(raster.Width, raster.Height);
-        using (Stream stream = bitmap.PixelBuffer.AsStream())
-            stream.Write(raster.Bgra);
-        bitmap.Invalidate();
-        _fallbackImage.Source = bitmap;
-        _fallbackImage.Visibility = Visibility.Visible;
-        _fallbackTransform = new CompositeTransform();
-        _fallbackImage.RenderTransformOrigin = new Windows.Foundation.Point(0.5, 0.5);
-        _fallbackImage.RenderTransform = _fallbackTransform;
-        _surfaceWidth = (uint)raster.Width;
-        _surfaceHeight = (uint)raster.Height;
-        UpdateLayout();
-        return true;
-    }
-
-    public void Clear()
-    {
-        ElementCompositionPreview.SetElementChildVisual(_previewRoot, null);
-        DisposeSprite();
-        _fallbackImage.Source = null;
-        _fallbackImage.Visibility = Visibility.Collapsed;
-        _fallbackImage.RenderTransform = null;
-        _fallbackTransform = null;
-        _previewRoot.Clip = null;
-        _surfaceWidth = 0;
-        _surfaceHeight = 0;
-        _sourceWidth = 0;
-        _sourceHeight = 0;
-        ResetView();
-    }
-
-    public void UpdateLayout()
-    {
-        if (!HasSurface || _surfaceWidth == 0 || _surfaceHeight == 0)
-            return;
-
-        double availableWidth = Math.Max(1, _previewRoot.ActualWidth);
-        double availableHeight = Math.Max(1, _previewRoot.ActualHeight);
-        _previewRoot.Clip = new RectangleGeometry
-        {
-            Rect = new Windows.Foundation.Rect(0, 0, availableWidth, availableHeight),
-        };
-        double fitScale = Math.Min(availableWidth / _surfaceWidth, availableHeight / _surfaceHeight);
-        double scale = fitScale * _zoom;
-        double scaledWidth = _surfaceWidth * scale;
-        double scaledHeight = _surfaceHeight * scale;
-
-        double maxPanX = Math.Max(0, (scaledWidth - availableWidth) / 2);
-        double maxPanY = Math.Max(0, (scaledHeight - availableHeight) / 2);
-        _panX = Math.Clamp(_panX, -maxPanX, maxPanX);
-        _panY = Math.Clamp(_panY, -maxPanY, maxPanY);
-
-        if (_sprite is not null)
-        {
-            _sprite.Size = new Vector2(_surfaceWidth, _surfaceHeight);
-            _sprite.Scale = new Vector3((float)scale, (float)scale, 1f);
-            _sprite.Offset = new Vector3(
-                (float)Math.Round((availableWidth - scaledWidth) / 2 + _panX),
-                (float)Math.Round((availableHeight - scaledHeight) / 2 + _panY),
-                0);
-        }
-        else if (_fallbackTransform is not null)
-        {
-            _fallbackTransform.ScaleX = _zoom;
-            _fallbackTransform.ScaleY = _zoom;
-            _fallbackTransform.TranslateX = _panX;
-            _fallbackTransform.TranslateY = _panY;
-        }
-        UpdateZoomLabel();
-    }
-
-    public void UpdateZoomLabel()
-    {
-        if (_isFitMode && Math.Abs(_zoom - 1.0) < 0.01)
-        {
-            _zoomText.Text = UiStrings.FitZoom;
-            ZoomPresetChanged?.Invoke(ImageZoomPreset.Fit);
-            return;
-        }
-
-        double scale = SourceScale();
-        _zoomText.Text = $"{scale * 100:0}%";
-        ZoomPresetChanged?.Invoke(RasterZoomPolicy.ResolveActivePreset(_isFitMode, scale));
-    }
-
-    public void ResetView()
-    {
-        _isFitMode = true;
-        _zoom = 1.0;
-        _panX = 0;
-        _panY = 0;
-        UpdateLayout();
-        UpdateZoomLabel();
-    }
-
-    public void ZoomBy(double factor)
-    {
-        if (!HasSurface) return;
-        _isFitMode = false;
-        _zoom = Math.Clamp(_zoom * factor, MinImageZoom, MaxZoom());
-        UpdateLayout();
-        ZoomChanged?.Invoke();
-    }
-
-    private void ZoomAt(double factor, Windows.Foundation.Point point)
-    {
-        if (!HasSurface)
-            return;
-
-        _isFitMode = false;
-        double previousZoom = _zoom;
-        _zoom = Math.Clamp(_zoom * factor, MinImageZoom, MaxZoom());
-        double appliedFactor = _zoom / previousZoom;
-        double centerX = _previewRoot.ActualWidth / 2;
-        double centerY = _previewRoot.ActualHeight / 2;
-        _panX = (point.X - centerX) * (1 - appliedFactor) + _panX * appliedFactor;
-        _panY = (point.Y - centerY) * (1 - appliedFactor) + _panY * appliedFactor;
-        UpdateLayout();
-        ZoomChanged?.Invoke();
-    }
-
-    public void SetZoom(double zoom)
-    {
-        if (!HasSurface) return;
-        _isFitMode = false;
-        double fitScale = FitScale();
-        // Zoom percentages refer to source pixels when the host reported the source size.
-        double target = HasSource()
-            ? RasterZoomPolicy.ZoomForSourceScale(zoom, fitScale, _surfaceWidth, _sourceWidth)
-            : zoom / Math.Max(0.001, fitScale);
-        _zoom = Math.Clamp(target, MinImageZoom, MaxZoom());
-        _panX = 0;
-        _panY = 0;
-        UpdateLayout();
-        ZoomChanged?.Invoke();
-    }
-
-    /// <summary>
-    /// The decode box that would sharpen the current view, or null when the surface already holds
-    /// enough pixels. <paramref name="rasterizationScale"/> converts DIPs to physical pixels.
-    /// </summary>
-    public (uint Width, uint Height)? LargerDecodeTarget(double rasterizationScale)
-        => HasSurface && _sprite is not null
-            ? RasterZoomPolicy.LargerDecodeTarget(
-                _sourceWidth, _sourceHeight, _surfaceWidth, _surfaceHeight,
-                ActualScale() * Math.Max(1.0, rasterizationScale))
-            : null;
-
-    public void SetActualSize()
-        => SetZoom(1.0);
-
-    public void PanBy(double x, double y)
-    {
-        if (!HasSurface)
-            return;
-        _panX += x;
-        _panY += y;
-        UpdateLayout();
-    }
-
-    public void OnPointerPressed(Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
-    {
-        if (!HasSurface || _previewRoot.Visibility != Visibility.Visible) return;
-        if (!e.GetCurrentPoint(_previewRoot).Properties.IsLeftButtonPressed) return;
-        _isPanning = true;
-        _panStart = e.GetCurrentPoint(_previewRoot).Position;
-        _panStartX = _panX;
-        _panStartY = _panY;
-        _previewRoot.CapturePointer(e.Pointer);
-    }
-
-    public void OnPointerMoved(Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
-    {
-        if (!_isPanning) return;
-        var p = e.GetCurrentPoint(_previewRoot).Position;
-        _panX = _panStartX + (p.X - _panStart.X);
-        _panY = _panStartY + (p.Y - _panStart.Y);
-        UpdateLayout();
-    }
-
-    public void OnPointerReleased(Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
-    {
-        if (!_isPanning) return;
-        _isPanning = false;
-        _previewRoot.ReleasePointerCapture(e.Pointer);
-    }
-
-    public void OnPointerCaptureLost()
-        => _isPanning = false;
-
-    public void OnPointerWheelChanged(Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
-    {
-        if (!HasSurface || _previewRoot.Visibility != Visibility.Visible)
-            return;
-
-        var point = e.GetCurrentPoint(_previewRoot);
-        int delta = point.Properties.MouseWheelDelta;
-        if (delta == 0) return;
-
-        OnMouseWheel(delta, point.Position);
-        e.Handled = true;
-    }
-
-    public void OnMouseWheel(int delta, Windows.Foundation.Point point)
-    {
-        if (!HasSurface || delta == 0)
-            return;
-        ZoomAt(delta > 0 ? 1.15 : 1.0 / 1.15, point);
-    }
-
-    public void OnDoubleTapped(Microsoft.UI.Xaml.Input.DoubleTappedRoutedEventArgs e)
-    {
-        if (!HasSurface || _previewRoot.Visibility != Visibility.Visible)
-            return;
-
-        ResetView();
-        e.Handled = true;
-    }
-
-    private void DisposeSprite()
-    {
-        if (_sprite is null)
-            return;
-
-        try { (_sprite.Brush as IDisposable)?.Dispose(); } catch { }
-        try { _sprite.Dispose(); } catch { }
-        _sprite = null;
-    }
-
-    private double FitScale()
-    {
-        if (_surfaceWidth == 0 || _surfaceHeight == 0)
-            return 1.0;
-
-        double availableWidth = Math.Max(1, _previewRoot.ActualWidth);
-        double availableHeight = Math.Max(1, _previewRoot.ActualHeight);
-        return Math.Min(availableWidth / _surfaceWidth, availableHeight / _surfaceHeight);
-    }
-
-    private double ActualScale()
-        => FitScale() * _zoom;
-
-    private bool HasSource()
+    private bool HasSource
         => RasterZoomPolicy.IsPlausibleSource(_sourceWidth, _sourceHeight, _surfaceWidth, _surfaceHeight);
 
-    private double SourceScale()
-        => HasSource()
-            ? RasterZoomPolicy.SourceScale(_zoom, FitScale(), _surfaceWidth, _sourceWidth)
-            : ActualScale();
+    // Percentages describe the source when the host reported it, otherwise the decoded surface.
+    private void SyncSource()
+    {
+        if (HasSource)
+            View.SetSource(_sourceWidth, _sourceHeight);
+        else
+            View.SetSource(_surfaceWidth, _surfaceHeight);
+    }
 
-    private double MaxZoom()
-        => RasterZoomPolicy.MaxZoomFor(FitScale(), _surfaceWidth, HasSource() ? _sourceWidth : 0);
+    private void HideFallback()
+    {
+        fallbackImage.Source = null;
+        fallbackImage.Visibility = Visibility.Collapsed;
+        fallbackImage.RenderTransform = null;
+        _fallbackTransform = null;
+    }
+
+    private void RemoveDetail()
+    {
+        if (_detail is not null)
+            _frame?.Children.Remove(_detail);
+        DisposeVisual(ref _detail);
+        _detailRegion = null;
+    }
+
+    private void DisposeVisuals()
+    {
+        RemoveDetail();
+        DisposeVisual(ref _sprite);
+        try { _frame?.Dispose(); } catch { }
+        _frame = null;
+    }
+
+    private static void DisposeVisual(ref SpriteVisual? visual)
+    {
+        try { (visual?.Brush as IDisposable)?.Dispose(); } catch { }
+        try { visual?.Dispose(); } catch { }
+        visual = null;
+    }
 }

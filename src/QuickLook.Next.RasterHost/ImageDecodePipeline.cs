@@ -56,6 +56,40 @@ internal sealed class ImageDecodePipeline(
         return firstFrame;
     }
 
+    /// <summary>
+    /// Only the visible part of a zoomed image, up to its own resolution. Formats that the native
+    /// decoder owns return null, and the App falls back to a larger whole-image decode.
+    /// </summary>
+    public Task<NativeDecodedImage?> DecodeRegionAsync(
+        RetainedRasterSourceLease source, ImageRegion region, bool enableHdr, CancellationToken token)
+        => PreferSystemImageDecoder(source.LogicalName)
+            ? WithSystemTimeoutAsync(
+                ct => SystemImageDecoder.TryDecodeHandleAsync(
+                    source.Handle, source.Length, source.LogicalName, ct, enableHdr: enableHdr, region: region),
+                token, systemOnly: true)
+            : Task.FromResult<NativeDecodedImage?>(null);
+
+    /// <summary>
+    /// The whole image for the clipboard, up to <see cref="ImageCopyBudget"/>. Formats that only the
+    /// native decoder reads keep the preview budget.
+    /// </summary>
+    public static async Task<NativeDecodedImage?> DecodeFullSizeAsync(RetainedRasterSourceLease source, CancellationToken token)
+    {
+        if (PreferSystemImageDecoder(source.LogicalName))
+        {
+            NativeDecodedImage? image = await WithSystemTimeoutAsync(
+                ct => SystemImageDecoder.TryDecodeHandleAsync(
+                    source.Handle, source.Length, source.LogicalName, ct, fullSize: true),
+                token, systemOnly: true);
+            if (image is not null
+                || NativeImageDecoder.RequiresSystemDecoderHandle(source.Handle, source.Length, source.LogicalName))
+                return image;
+        }
+        return await NativeImageDecoder.TryDecodeHandleAsync(
+            source.Handle, source.Length, source.LogicalName, NativeTimeout, token,
+            PreviewRasterBudget.DefaultBoxEdge, PreviewRasterBudget.DefaultBoxEdge);
+    }
+
     public Task<NativeDecodedImage?> DecodePathAsync(RasterOpen open, bool enableHdr, CancellationToken token)
     {
         bool systemFirst = PreferSystemImageDecoder(open.Path);
@@ -151,7 +185,8 @@ internal sealed class ImageDecodePipeline(
     private static bool PreferSystemImageDecoder(string path)
     {
         string ext = Path.GetExtension(path).ToLowerInvariant();
-        return ext is ".png" or ".bmp" or ".webp" or ".jpg" or ".jpeg" or ".jpe" or ".tif" or ".tiff" or ".heic" or ".heif" or ".avif" or ".jxl";
+        return ext is ".png" or ".bmp" or ".webp" or ".jpg" or ".jpeg" or ".jpe" or ".tif" or ".tiff" or ".heic" or ".heif" or ".avif" or ".jxl"
+            || ImageCodecPolicy.IsCameraRaw(ext);
     }
 
     private static bool ShouldPrepareGifAnimation(RasterOpen open)

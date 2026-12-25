@@ -67,7 +67,7 @@ if ($presenter.Length -gt 0) {
 
 if ($mainWindow.Length -gt 0 -and $surfaceReceiver.Length -gt 0) {
     $hosts = Read-RequiredFile "src/QuickLook.Next.App/PreviewHostServices.cs"
-    Require-Pattern $mainWindow '_hosts\.Attach\(surfaceReceiver, _imageRefresh\);' `
+    Require-Pattern $mainWindow '_hosts\.Attach\(surfaceReceiver, _imageRefresh, _imageDetail\);' `
         "MainWindow must connect the preview surface receiver to its supervisors."
     Require-Pattern $hosts 'Raster\.PageErrorReceived\s*\+=\s*receiver\.OnPdfPageErrorReceived' `
         "MainWindow must route RasterHost PDF page errors through PreviewSurfaceReceiver."

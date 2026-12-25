@@ -27,8 +27,17 @@ namespace QuickLook.Next.Core;
 [JsonDerivedType(typeof(PreviewImageRefresh), "preview.image.refresh")]
 [JsonDerivedType(typeof(PreviewImageRefreshClose), "preview.image.refresh.close")]
 [JsonDerivedType(typeof(PreviewImageRefreshError), "preview.image.refresh.error")]
+[JsonDerivedType(typeof(PreviewImageRegionOpen), "preview.image.region.open")]
+[JsonDerivedType(typeof(PreviewImageRegionClose), "preview.image.region.close")]
+[JsonDerivedType(typeof(PreviewImageRegionError), "preview.image.region.error")]
 [JsonDerivedType(typeof(PreviewImagePrefetch), "preview.image.prefetch")]
 [JsonDerivedType(typeof(PreviewImagePrefetchReady), "preview.image.prefetch.ready")]
+[JsonDerivedType(typeof(PreviewNeighborThumbnail), "preview.neighbor.thumbnail")]
+[JsonDerivedType(typeof(PreviewNeighborThumbnailReady), "preview.neighbor.thumbnail.ready")]
+[JsonDerivedType(typeof(PreviewAudioWaveformOpen), "preview.audio.waveform.open")]
+[JsonDerivedType(typeof(PreviewAudioWaveformContinue), "preview.audio.waveform.continue")]
+[JsonDerivedType(typeof(PreviewAudioWaveformClose), "preview.audio.waveform.close")]
+[JsonDerivedType(typeof(PreviewAudioWaveformReady), "preview.audio.waveform.ready")]
 [JsonDerivedType(typeof(PreviewImageMetadataOpen), "preview.image.metadata.open")]
 [JsonDerivedType(typeof(PreviewImageMetadataReady), "preview.image.metadata.ready")]
 [JsonDerivedType(typeof(PreviewImageMetadataClose), "preview.image.metadata.close")]
@@ -52,6 +61,9 @@ namespace QuickLook.Next.Core;
 [JsonDerivedType(typeof(OfficeImageOpen), "office.image.open")]
 [JsonDerivedType(typeof(OfficeImageReady), "office.image.ready")]
 [JsonDerivedType(typeof(OfficeImageClose), "office.image.close")]
+[JsonDerivedType(typeof(PreviewImagePixelsOpen), "preview.image.pixels.open")]
+[JsonDerivedType(typeof(PreviewImagePixelsReady), "preview.image.pixels.ready")]
+[JsonDerivedType(typeof(PreviewImagePixelsClose), "preview.image.pixels.close")]
 [JsonDerivedType(typeof(PreviewAnimationFramesOpen), "preview.animation.open")]
 [JsonDerivedType(typeof(PreviewAnimationFramesReady), "preview.animation.ready")]
 [JsonDerivedType(typeof(PreviewAnimationFramesClose), "preview.animation.close")]
@@ -73,6 +85,9 @@ public sealed record HostReady(long AdapterLuid) : ControlMessage
     public bool HdrScRgbSurfaceSupported { get; init; }
     public bool ImageRefreshSupported { get; init; }
     public bool ImagePrefetchSupported { get; init; }
+    public bool NeighborThumbnailSupported { get; init; }
+    public bool AudioWaveformSupported { get; init; }
+    public bool ImageRegionSupported { get; init; }
 }
 
 /// <summary>ParserHost → App after the authenticated handshake completes.</summary>
@@ -135,6 +150,8 @@ public sealed record PreviewSurface(
     public bool? IsHdr { get; init; }
     /// <summary>Zero for the initial image; positive for a display-policy refresh.</summary>
     public long ImageGeneration { get; init; }
+    /// <summary>Positive only for the reply to a <see cref="PreviewImageRegionOpen"/>.</summary>
+    public long RegionGeneration { get; init; }
 }
 
 /// <summary>Re-render a retained image HANDLE without reopening its logical path.</summary>
@@ -154,6 +171,19 @@ public sealed record PreviewImageRefreshClose(string RequestId, long ImageGenera
 public sealed record PreviewImageRefreshError(string RequestId, long ImageGeneration) : ControlMessage;
 
 /// <summary>
+/// App → RasterHost: decode only the visible part of the retained image HANDLE at up to its own
+/// resolution. The reply is a <see cref="PreviewSurface"/> with the same generation, shown on top of
+/// the whole-image surface, or a <see cref="PreviewImageRegionError"/>. A newer region replaces it.
+/// </summary>
+public sealed record PreviewImageRegionOpen(
+    string RequestId, long RegionGeneration, bool HdrDisplayEnabled, ImageRegion Region) : ControlMessage;
+
+/// <summary>Cancel/release one region after its surface is discarded or replaced.</summary>
+public sealed record PreviewImageRegionClose(string RequestId, long RegionGeneration) : ControlMessage;
+
+public sealed record PreviewImageRegionError(string RequestId, long RegionGeneration) : ControlMessage;
+
+/// <summary>
 /// App → RasterHost: decode a neighboring image ahead of time. This never replaces the active
 /// preview; a later open of the same file object and target box can reuse the decoded pixels.
 /// </summary>
@@ -167,6 +197,51 @@ public sealed record PreviewImagePrefetch(
 
 /// <summary>RasterHost → App: the only reply to a prefetch. A failed one is not a preview error.</summary>
 public sealed record PreviewImagePrefetchReady(string RequestId, bool Decoded) : ControlMessage;
+
+/// <summary>
+/// App → RasterHost: make a filmstrip thumbnail of a neighboring image that Windows has none for.
+/// Like a prefetch, this never replaces the active preview.
+/// </summary>
+public sealed record PreviewNeighborThumbnail(
+    string RequestId, long SourceHandle, long SourceLength, string LogicalPath, FileProbe Probe) : ControlMessage;
+
+/// <summary>RasterHost → App: the only reply to a thumbnail request; null when there is none.</summary>
+public sealed record PreviewNeighborThumbnailReady(string RequestId, PreviewImageThumbnail? Thumbnail) : ControlMessage;
+
+/// <summary>
+/// App → RasterHost: measure the loudness of an audio file around the moment that the App plays. The
+/// host keeps the file open until its end, a close, or another preview.
+/// </summary>
+public sealed record PreviewAudioWaveformOpen(
+    string RequestId, string WaveformId, long SourceHandle, long SourceLength, string LogicalPath,
+    long StartMilliseconds) : ControlMessage;
+
+/// <summary>App → RasterHost: measure what follows the last levels of the open waveform.</summary>
+public sealed record PreviewAudioWaveformContinue(string RequestId, string WaveformId) : ControlMessage;
+
+/// <summary>App → RasterHost: the waveform is no longer shown; release its file. There is no reply.</summary>
+public sealed record PreviewAudioWaveformClose(string WaveformId) : ControlMessage;
+
+/// <summary>
+/// RasterHost → App: the only reply to an open or a continue. Null when Windows cannot decode the file
+/// or the waveform is not open any more.
+/// </summary>
+public sealed record PreviewAudioWaveformReady(string RequestId, AudioLevels? Levels) : ControlMessage;
+
+/// <summary>Loudness of consecutive moments. The first index counts from the beginning of the file.</summary>
+public sealed record AudioLevels(long First, byte[] Values, bool Ended)
+{
+    public const int PerSecond = 40;
+    public const int MaxCount = 2048;
+
+    public bool IsValid() => First >= 0 && Values is { Length: <= MaxCount } && (Values.Length > 0 || Ended);
+
+    /// <summary>The square root keeps quiet passages apart in a byte. Loudness goes from 0 to 1.</summary>
+    public static byte Encode(double loudness)
+        => (byte)Math.Round(Math.Sqrt(Math.Clamp(loudness, 0, 1)) * byte.MaxValue);
+
+    public static double Decode(byte level) => Math.Pow((double)level / byte.MaxValue, 2);
+}
 
 /// <summary>Bounded RGB density scope derived from decoded pixels; channels are planar and row-major.</summary>
 public sealed record ImageWaveform(int Width, int Height, byte[] RgbDensity);
@@ -208,7 +283,7 @@ public sealed record PreviewSurfaceRelease(string TransferId) : ControlMessage;
 public sealed record PreviewReady(
     string RequestId, string Kind, string Title, double PreferredWidth, double PreferredHeight) : ControlMessage
 {
-    /// <summary>Source pixel size of a decoded image; zero when unknown or not an image.</summary>
+    /// <summary>Original pixel size of an image, or the display size of a video; zero when unknown.</summary>
     public int SourceWidth { get; init; }
     public int SourceHeight { get; init; }
     public int PageCount { get; init; }
@@ -219,6 +294,8 @@ public sealed record PreviewReady(
     public string? TextFormat { get; init; }
     public string? TextLanguage { get; init; }
     public string? MediaPath { get; init; }
+    /// <summary>The media file has sound but no picture, so its waveform is shown instead.</summary>
+    public bool ShowsWaveform { get; init; }
     public PreviewListing? Listing { get; init; }
     public PreviewTable? Table { get; init; }
     public PreviewMarkdown? Markdown { get; init; }
@@ -376,6 +453,19 @@ public sealed record PreviewAnimationFramesReady(
 
 /// <summary>App → RasterHost: release an animation section after consumption.</summary>
 public sealed record PreviewAnimationFramesClose(string RequestId) : ControlMessage;
+
+/// <summary>App → RasterHost: decode the displayed image at full size for the clipboard.</summary>
+public sealed record PreviewImagePixelsOpen(string RequestId, string PreviewRequestId) : ControlMessage;
+
+/// <summary>
+/// RasterHost → App: premultiplied BGRA rows, top first, in a host-owned anonymous section of
+/// exactly Width × Height × 4 bytes. The App acknowledges consumption with close.
+/// </summary>
+public sealed record PreviewImagePixelsReady(
+    string RequestId, string PreviewRequestId, long SectionHandle, int Width, int Height) : ControlMessage;
+
+/// <summary>App → RasterHost: release the copied pixels or stop decoding them.</summary>
+public sealed record PreviewImagePixelsClose(string RequestId) : ControlMessage;
 
 /// <summary>App → ShellBroker: request one bounded thumbnail for an explicit compatibility path.</summary>
 public sealed record ShellThumbnailOpen(string RequestId, string Path, int Size) : ControlMessage;

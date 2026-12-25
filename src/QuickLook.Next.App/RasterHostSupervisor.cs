@@ -9,17 +9,23 @@ using QuickLook.Next.Core;
 
 namespace QuickLook.Next.App;
 
+/// <summary>Reads mapped image rows that are valid only during the call.</summary>
+internal delegate T ImagePixelsReader<T>(ReadOnlySpan<byte> bgra, int width, int height);
+
 /// <summary>
 /// Owns the App↔RasterHost boundary: launches the host, owns the control pipe (App is the server),
 /// performs the Hello/HostReady handshake, dispatches messages, and restarts the host on crash
 /// (App-as-supervisor, validated in Spike 1). Preview opens are tracked with a watchdog (Core).
 /// </summary>
-internal sealed class RasterHostSupervisor : IImageRefreshHost, IImagePrefetchHost
+internal sealed class RasterHostSupervisor : IImageRefreshHost, IImagePrefetchHost, INeighborThumbnailHost, IImageRegionHost
 {
     private static readonly TimeSpan PreviewTimeout = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan AnimationDecodeTimeout = TimeSpan.FromSeconds(20);
     private static readonly TimeSpan ImageMetadataTimeout = TimeSpan.FromMilliseconds(1500);
     private static readonly TimeSpan ImagePrefetchTimeout = TimeSpan.FromSeconds(4);
+    private static readonly TimeSpan NeighborThumbnailTimeout = TimeSpan.FromSeconds(6);
+    private static readonly TimeSpan AudioWaveformTimeout = TimeSpan.FromSeconds(12);
+    private static readonly TimeSpan ImagePixelsTimeout = TimeSpan.FromSeconds(10);
     private static readonly TimeSpan HostConnectTimeout = TimeSpan.FromSeconds(5);
 
     private readonly string _hostExePath;
@@ -50,12 +56,16 @@ internal sealed class RasterHostSupervisor : IImageRefreshHost, IImagePrefetchHo
     public event Action<PreviewImageWaveform>? ImageWaveformReceived;
     public event Action<PreviewImageThumbnail>? ImageThumbnailReceived;
     public event Action<PreviewImageRefreshError>? ImageRefreshFailed;
+    public event Action<PreviewImageRegionError>? ImageRegionFailed;
 
     public long AdapterLuid { get; private set; }
     public bool HdrScRgbSurfaceSupported { get; private set; }
     public bool HdrDisplayEnabled { get; set; }
     public bool ImageRefreshSupported { get; private set; }
     public bool ImagePrefetchSupported { get; private set; }
+    public bool NeighborThumbnailSupported { get; private set; }
+    public bool AudioWaveformSupported { get; private set; }
+    public bool ImageRegionSupported { get; private set; }
 
     public RasterHostSupervisor(string hostExePath, DispatcherQueue ui)
     {
@@ -71,6 +81,9 @@ internal sealed class RasterHostSupervisor : IImageRefreshHost, IImagePrefetchHo
         HdrScRgbSurfaceSupported = false;
         ImageRefreshSupported = false;
         ImagePrefetchSupported = false;
+        NeighborThumbnailSupported = false;
+        AudioWaveformSupported = false;
+        ImageRegionSupported = false;
         _handleOpenSends.Clear();
         _ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         // Dispose the old channel + process + pipe before creating new ones (prevents handle leaks on restart).
@@ -221,6 +234,9 @@ internal sealed class RasterHostSupervisor : IImageRefreshHost, IImagePrefetchHo
                 HdrScRgbSurfaceSupported = ready.HdrScRgbSurfaceSupported;
                 ImageRefreshSupported = ready.ImageRefreshSupported;
                 ImagePrefetchSupported = ready.ImagePrefetchSupported;
+                NeighborThumbnailSupported = ready.NeighborThumbnailSupported;
+                AudioWaveformSupported = ready.AudioWaveformSupported;
+                ImageRegionSupported = ready.ImageRegionSupported;
                 _ready.TrySetResult();
                 break;
             case PreviewSurface surface:
@@ -239,11 +255,23 @@ internal sealed class RasterHostSupervisor : IImageRefreshHost, IImagePrefetchHo
             case PreviewImageRefreshError refreshError:
                 _ui.TryEnqueue(() => ImageRefreshFailed?.Invoke(refreshError));
                 break;
+            case PreviewImageRegionError regionError:
+                _ui.TryEnqueue(() => ImageRegionFailed?.Invoke(regionError));
+                break;
             case PreviewImagePrefetchReady prefetch:
                 _pending.TryComplete(prefetch.RequestId, prefetch);
                 break;
+            case PreviewNeighborThumbnailReady neighbor:
+                _pending.TryComplete(neighbor.RequestId, neighbor);
+                break;
+            case PreviewAudioWaveformReady waveform:
+                _pending.TryComplete(waveform.RequestId, waveform);
+                break;
             case PreviewImageMetadataReady metadata:
                 _pending.TryComplete(metadata.RequestId, metadata);
+                break;
+            case PreviewImagePixelsReady pixels:
+                _pending.TryComplete(pixels.RequestId, pixels);
                 break;
             case PreviewAnimationFramesReady animation:
                 _pending.TryComplete(animation.RequestId, animation);
@@ -516,45 +544,128 @@ internal sealed class RasterHostSupervisor : IImageRefreshHost, IImagePrefetchHo
         }
     }
 
+    public Task OpenImageRegionAsync(PreviewImageRegionOpen open, CancellationToken cancellationToken)
+        => ImageRegionSupported && _channel is { } channel
+            ? channel.SendAsync(open, cancellationToken)
+            : Task.CompletedTask;
+
+    public async Task CloseImageRegionAsync(PreviewImageRegionClose close)
+    {
+        try
+        {
+            if (ImageRegionSupported && _channel is { } channel)
+                await channel.SendAsync(close);
+        }
+        catch (Exception ex)
+        {
+            DiagLog.Write("App", "image region release failed: " + ex.Message);
+        }
+    }
+
     public async Task<bool> PrefetchImageAsync(
         string path, FileProbe probe, Microsoft.Win32.SafeHandles.SafeFileHandle source,
         uint targetWidth, uint targetHeight, CancellationToken cancellationToken)
+        => await SendOptionalAsync(
+            ImagePrefetchSupported, source, ImagePrefetchTimeout,
+            (requestId, hostHandle) => new PreviewImagePrefetch(requestId, hostHandle, probe.Size, path, probe)
+            {
+                TargetWidth = targetWidth,
+                TargetHeight = targetHeight,
+                HdrDisplayEnabled = HdrDisplayEnabled,
+            }, cancellationToken) is PreviewImagePrefetchReady { Decoded: true };
+
+    public async Task<NativeRasterImage?> MakeThumbnailAsync(
+        string path, FileProbe probe, Microsoft.Win32.SafeHandles.SafeFileHandle source, CancellationToken cancellationToken)
+        => await SendOptionalAsync(
+            NeighborThumbnailSupported, source, NeighborThumbnailTimeout,
+            (requestId, hostHandle) => new PreviewNeighborThumbnail(requestId, hostHandle, probe.Size, path, probe),
+            cancellationToken) is PreviewNeighborThumbnailReady { Thumbnail: { } thumbnail } && thumbnail.HasValidPixels()
+                ? new NativeRasterImage(thumbnail.Bgra, thumbnail.Width, thumbnail.Height)
+                : null;
+
+    /// <summary>
+    /// Loudness of a local audio file around the start, or null. Starts the host if needed, because an
+    /// audio preview does not use it otherwise. The host keeps the file open for
+    /// <see cref="ContinueAudioWaveformAsync"/> until <see cref="CloseAudioWaveform"/>.
+    /// </summary>
+    public async Task<AudioLevels?> OpenAudioWaveformAsync(
+        string waveformId, string path, TimeSpan start, CancellationToken cancellationToken)
+    {
+        if (await Task.Run(() => CloudFileStatus.MayRequireHydration(path), cancellationToken))
+            return null;
+        // Leaving the audio file must not stop a starting host that the next image will need.
+        await EnsureStartedAsync(CancellationToken.None).WaitAsync(cancellationToken);
+        var (source, length) = await Task.Run(() => WindowsHandleTransfer.OpenReadOnlyFile(path), cancellationToken);
+        return await SendOptionalAsync(
+            AudioWaveformSupported, source, AudioWaveformTimeout,
+            (requestId, hostHandle) => new PreviewAudioWaveformOpen(
+                requestId, waveformId, hostHandle, length, path, (long)start.TotalMilliseconds),
+            cancellationToken) is PreviewAudioWaveformReady { Levels: { } levels } && levels.IsValid()
+                ? levels
+                : null;
+    }
+
+    /// <summary>The levels after the last ones, or null when the host has the waveform no longer open.</summary>
+    public async Task<AudioLevels?> ContinueAudioWaveformAsync(string waveformId, CancellationToken cancellationToken)
+        => await SendOptionalAsync(
+            AudioWaveformSupported, null, AudioWaveformTimeout,
+            (requestId, _) => new PreviewAudioWaveformContinue(requestId, waveformId),
+            cancellationToken) is PreviewAudioWaveformReady { Levels: { } levels } && levels.IsValid()
+                ? levels
+                : null;
+
+    public async void CloseAudioWaveform(string waveformId)
+    {
+        if (!AudioWaveformSupported || _channel is not { } channel)
+            return;
+        try
+        {
+            await channel.SendAsync(new PreviewAudioWaveformClose(waveformId));
+        }
+        catch (Exception ex)
+        {
+            // A host that is gone has released the file.
+            DiagLog.Write("App", $"audio waveform close was not delivered: {ex.Message}");
+        }
+    }
+
+    // Work that no visible preview depends on. Null means the host gave no answer.
+    private async Task<ControlMessage?> SendOptionalAsync(
+        bool supported, Microsoft.Win32.SafeHandles.SafeFileHandle? source, TimeSpan timeout,
+        Func<string, long, ControlMessage> createMessage, CancellationToken cancellationToken)
     {
         using (source)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (!ImagePrefetchSupported || _channel is not { } channel || _host is not { } host)
-                return false;
+            if (!supported || _channel is not { } channel || _host is not { } host)
+                return null;
 
             int generation = _generation;
-            var (requestId, completion) = _pending.Begin(ImagePrefetchTimeout);
+            var (requestId, completion) = _pending.Begin(timeout);
             try
             {
-                long hostHandle = WindowsHandleTransfer.DuplicateFileToProcess(source, host.SafeHandle);
+                long hostHandle = source is null
+                    ? 0
+                    : WindowsHandleTransfer.DuplicateFileToProcess(source, host.SafeHandle);
                 try
                 {
                     // The host owns the duplicate now, so this send is not cancelable.
-                    await channel.SendAsync(new PreviewImagePrefetch(requestId, hostHandle, probe.Size, path, probe)
-                    {
-                        TargetWidth = targetWidth,
-                        TargetHeight = targetHeight,
-                        HdrDisplayEnabled = HdrDisplayEnabled,
-                    });
+                    await channel.SendAsync(createMessage(requestId, hostHandle));
                 }
                 catch (Exception ex)
                 {
-                    DiagLog.Write("App", $"image prefetch send failed: {ex.Message}");
+                    DiagLog.Write("App", $"optional request send failed: {ex.Message}");
                     if (generation == _generation)
-                        RecycleHost(requestId, "image prefetch could not be delivered");
-                    return false;
+                        RecycleHost(requestId, "optional request could not be delivered");
+                    return null;
                 }
-                return await completion.WaitAsync(cancellationToken) is PreviewImagePrefetchReady { Decoded: true };
+                return await completion.WaitAsync(cancellationToken);
             }
             catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
             {
                 // Optional work never ends the host or the visible preview.
-                DiagLog.Write("App", $"image prefetch unavailable: {ex.Message}");
-                return false;
+                DiagLog.Write("App", $"optional request unavailable: {ex.Message}");
+                return null;
             }
             finally
             {
@@ -643,6 +754,51 @@ internal sealed class RasterHostSupervisor : IImageRefreshHost, IImagePrefetchHo
             {
                 if (sourceGeneration == _generation)
                     await channel.SendAsync(new PreviewAnimationFramesClose(requestId));
+            }
+            catch { }
+        }
+    }
+
+    /// <summary>
+    /// Reads the full-size pixels of the shown image on a worker thread. Null when RasterHost
+    /// cannot provide them; the preview itself is never affected.
+    /// </summary>
+    public async Task<T?> ReadImagePixelsAsync<T>(
+        string previewRequestId, ImagePixelsReader<T> read, CancellationToken cancellationToken)
+        where T : class
+    {
+        if (_channel is not { } channel || _host is not { } sourceHost)
+            return null;
+        int sourceGeneration = _generation;
+        var (requestId, completion) = _pending.Begin(ImagePixelsTimeout);
+        try
+        {
+            await channel.SendAsync(new PreviewImagePixelsOpen(requestId, previewRequestId), cancellationToken);
+            if (await completion.WaitAsync(cancellationToken) is not PreviewImagePixelsReady ready
+                || !string.Equals(ready.PreviewRequestId, previewRequestId, StringComparison.Ordinal)
+                || !ImageCopyBudget.IsValid(ready.Width, ready.Height)
+                || sourceGeneration != _generation
+                || sourceHost.HasExited)
+                return null;
+            return await Task.Run(() =>
+            {
+                using SharedSectionView view = SharedSectionView.DuplicateAndMapReadOnly(
+                    sourceHost.SafeHandle, ready.SectionHandle, ready.Width * ready.Height * 4);
+                return read(view.Bytes, ready.Width, ready.Height);
+            }, cancellationToken);
+        }
+        catch (TimeoutException)
+        {
+            DiagLog.Write("App", $"image pixels timed out; request={previewRequestId}");
+            return null;
+        }
+        finally
+        {
+            _pending.Cancel(requestId);
+            try
+            {
+                if (sourceGeneration == _generation)
+                    await channel.SendAsync(new PreviewImagePixelsClose(requestId));
             }
             catch { }
         }

@@ -25,6 +25,12 @@ internal static class SystemImageDecoder
                 return null;
 
             cancellationToken.ThrowIfCancellationRequested();
+            if (ImageCodecPolicy.IsCameraRaw(Path.GetExtension(path)))
+            {
+                using SafeFileHandle raw = File.OpenHandle(path);
+                return await TryDecodeHandleAsync(
+                    raw, RandomAccess.GetLength(raw), Path.GetFileName(path), cancellationToken, targetWidth, targetHeight);
+            }
             if (enableHdr)
             {
                 NativeDecodedImage? hdr = await TryDecodeHdrPathAsync(
@@ -58,7 +64,9 @@ internal static class SystemImageDecoder
         CancellationToken cancellationToken,
         uint targetWidth = 0,
         uint targetHeight = 0,
-        bool enableHdr = false)
+        bool enableHdr = false,
+        ImageRegion? region = null,
+        bool fullSize = false)
     {
         if (sourceLength is < 0 or > MaxInputImageBytes
             || sourceHandle.IsInvalid
@@ -68,7 +76,10 @@ internal static class SystemImageDecoder
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (enableHdr)
+            CameraRawPreview? rawPreview = ImageCodecPolicy.IsCameraRaw(Path.GetExtension(logicalName))
+                ? CameraRawPreview.Locate(sourceHandle, sourceLength, logicalName, cancellationToken)
+                : null;
+            if (enableHdr && rawPreview is null)
             {
                 NativeDecodedImage? hdr = await TryDecodeHdrHandleAsync(
                     sourceHandle,
@@ -76,7 +87,8 @@ internal static class SystemImageDecoder
                     logicalName,
                     cancellationToken,
                     targetWidth,
-                    targetHeight);
+                    targetHeight,
+                    region);
                 if (hdr is not null)
                     return hdr;
             }
@@ -85,8 +97,11 @@ internal static class SystemImageDecoder
             using var fileStream = new FileStream(decodeHandle, FileAccess.Read, 64 * 1024, isAsync: false);
             if (fileStream.Length != sourceLength)
                 return null;
-            using var stream = fileStream.AsRandomAccessStream();
-            return await DecodeAsync(stream, logicalName, cancellationToken, targetWidth, targetHeight);
+            // Without an embedded JPEG, a Windows RAW codec may still read the file itself.
+            using Stream content = rawPreview?.Open(fileStream) ?? fileStream;
+            using var stream = content.AsRandomAccessStream();
+            return await DecodeAsync(
+                stream, logicalName, cancellationToken, targetWidth, targetHeight, region, rawPreview?.Orientation, fullSize);
         }
         catch (OperationCanceledException)
         {
@@ -105,7 +120,8 @@ internal static class SystemImageDecoder
         string logicalName,
         CancellationToken cancellationToken,
         uint targetWidth,
-        uint targetHeight)
+        uint targetHeight,
+        ImageRegion? region)
     {
         using SafeFileHandle decodeHandle = WindowsHandleTransfer.ReopenReadOnlyFile(sourceHandle, sourceLength);
         using var fileStream = new FileStream(decodeHandle, FileAccess.Read, 64 * 1024, isAsync: false);
@@ -141,7 +157,8 @@ internal static class SystemImageDecoder
             containerHdr.Value,
             cancellationToken,
             targetWidth,
-            targetHeight);
+            targetHeight,
+            region);
     }
 
     private static async Task<NativeDecodedImage?> TryDecodeHdrPathAsync(
@@ -201,7 +218,8 @@ internal static class SystemImageDecoder
         SystemImageMetadataReader.IsoBmffHdrMetadata containerHdr,
         CancellationToken cancellationToken,
         uint targetWidth,
-        uint targetHeight)
+        uint targetHeight,
+        ImageRegion? region = null)
     {
         BitmapDecoder decoder = await BitmapDecoder.CreateAsync(stream).AsTask(cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
@@ -215,11 +233,10 @@ internal static class SystemImageDecoder
         if (originalWidth == 0 || originalHeight == 0)
             return null;
 
-        BitmapTransform transform = BuildTransform(
-            originalWidth,
-            originalHeight,
-            targetWidth,
-            targetHeight);
+        if (region is not null && !region.Matches(originalWidth, originalHeight))
+            return null;
+        (BitmapTransform transform, int width, int height) = BuildTransform(
+            decoder, originalWidth, originalHeight, targetWidth, targetHeight, region);
         PixelDataProvider pixels = await decoder.GetPixelDataAsync(
             BitmapPixelFormat.Rgba16,
             BitmapAlphaMode.Straight,
@@ -229,10 +246,8 @@ internal static class SystemImageDecoder
         cancellationToken.ThrowIfCancellationRequested();
 
         byte[] rgba16 = pixels.DetachPixelData();
-        int width = ResolveDecodedWidth(transform, originalWidth);
-        int height = ResolveDecodedHeight(transform, originalHeight);
         int expected = checked(width * height * 8);
-        if (rgba16.Length != expected || rgba16.Length > MaxDecodedHdrImageBytes)
+        if (rgba16.Length != expected || (region is null && rgba16.Length > MaxDecodedHdrImageBytes))
             return null;
 
         (byte[] fp16, byte[] bgra) = ConvertPqToScRgb(rgba16, width, height);
@@ -259,7 +274,10 @@ internal static class SystemImageDecoder
         string logicalName,
         CancellationToken cancellationToken,
         uint targetWidth,
-        uint targetHeight)
+        uint targetHeight,
+        ImageRegion? region = null,
+        int? orientation = null,
+        bool fullSize = false)
     {
         string ext = Path.GetExtension(logicalName).ToLowerInvariant();
         BitmapDecoder decoder = await BitmapDecoder.CreateAsync(stream).AsTask(cancellationToken);
@@ -267,25 +285,45 @@ internal static class SystemImageDecoder
 
         uint originalWidth = decoder.OrientedPixelWidth > 0 ? decoder.OrientedPixelWidth : decoder.PixelWidth;
         uint originalHeight = decoder.OrientedPixelHeight > 0 ? decoder.OrientedPixelHeight : decoder.PixelHeight;
+        if (orientation is { } known)
+        {
+            (originalWidth, originalHeight) = known >= 5
+                ? (decoder.PixelHeight, decoder.PixelWidth)
+                : (decoder.PixelWidth, decoder.PixelHeight);
+        }
         if (originalWidth == 0 || originalHeight == 0)
             return null;
 
-        BitmapTransform transform = BuildTransform(originalWidth, originalHeight, targetWidth, targetHeight);
+        if (region is not null && !region.Matches(originalWidth, originalHeight))
+            return null;
+        (BitmapTransform transform, int width, int height) = BuildTransform(
+            decoder, originalWidth, originalHeight, targetWidth, targetHeight, region, fullSize);
+        if (orientation is { } explicitOrientation)
+            ApplyOrientation(transform, explicitOrientation);
 
         PixelDataProvider pixels = await decoder.GetPixelDataAsync(
             BitmapPixelFormat.Bgra8,
             BitmapAlphaMode.Premultiplied,
             transform,
-            ExifOrientationMode.RespectExifOrientation,
+            orientation is null ? ExifOrientationMode.RespectExifOrientation : ExifOrientationMode.IgnoreExifOrientation,
             ColorManagementMode.ColorManageToSRgb).AsTask(cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
 
         byte[] bgra = pixels.DetachPixelData();
-        if (bgra.Length <= 0 || bgra.Length > MaxDecodedImageBytes || bgra.Length % 4 != 0)
+        if (region is not null)
+        {
+            DiagLog.Write(
+                "RasterHost",
+                $"system image region decoded ext={ext}; scaled={region.ScaledWidth}x{region.ScaledHeight}; " +
+                $"original={originalWidth}x{originalHeight}; rect={region.X},{region.Y},{region.Width}x{region.Height}");
+            return bgra.Length == checked(region.Width * region.Height * 4)
+                ? new NativeDecodedImage(
+                    bgra, region.Width, region.Height, checked((int)originalWidth), checked((int)originalHeight))
+                : null;
+        }
+        if (bgra.Length <= 0 || bgra.Length > (fullSize ? ImageCopyBudget.MaxBgraBytes : MaxDecodedImageBytes) || bgra.Length % 4 != 0)
             return null;
 
-        int width = ResolveDecodedWidth(transform, originalWidth);
-        int height = ResolveDecodedHeight(transform, originalHeight);
         if (bgra.Length != width * height * 4)
         {
             int pixelCount = bgra.Length / 4;
@@ -302,28 +340,59 @@ internal static class SystemImageDecoder
         return new NativeDecodedImage(bgra, width, height, checked((int)originalWidth), checked((int)originalHeight));
     }
 
-    private static BitmapTransform BuildTransform(
+    /// <summary>The orientation of a RAW preview often lives in the RAW file, not in its JPEG.</summary>
+    private static void ApplyOrientation(BitmapTransform transform, int orientation)
+    {
+        // Windows mirrors before it rotates.
+        (transform.Flip, transform.Rotation) = orientation switch
+        {
+            2 => (BitmapFlip.Horizontal, BitmapRotation.None),
+            3 => (BitmapFlip.None, BitmapRotation.Clockwise180Degrees),
+            4 => (BitmapFlip.Vertical, BitmapRotation.None),
+            5 => (BitmapFlip.Horizontal, BitmapRotation.Clockwise270Degrees),
+            6 => (BitmapFlip.None, BitmapRotation.Clockwise90Degrees),
+            7 => (BitmapFlip.Horizontal, BitmapRotation.Clockwise90Degrees),
+            8 => (BitmapFlip.None, BitmapRotation.Clockwise270Degrees),
+            _ => (BitmapFlip.None, BitmapRotation.None),
+        };
+    }
+
+    /// <summary>The transform and the size of the pixels it returns, as the user sees them.</summary>
+    private static (BitmapTransform Transform, int Width, int Height) BuildTransform(
+        BitmapDecoder decoder,
         uint originalWidth,
         uint originalHeight,
         uint targetWidth,
-        uint targetHeight)
+        uint targetHeight,
+        ImageRegion? region,
+        bool fullSize = false)
     {
         var transform = new BitmapTransform();
-        (int width, int height) = PreviewRasterBudget.Fit(originalWidth, originalHeight, targetWidth, targetHeight);
+        (int width, int height) = region is not null
+            ? (region.ScaledWidth, region.ScaledHeight)
+            : fullSize
+                ? ImageCopyBudget.Fit(originalWidth, originalHeight)
+                : PreviewRasterBudget.Fit(originalWidth, originalHeight, targetWidth, targetHeight);
         if (width != originalWidth || height != originalHeight)
         {
-            transform.ScaledWidth = (uint)width;
-            transform.ScaledHeight = (uint)height;
+            // Windows scales before it applies the photo orientation, so a photo stored on its side
+            // needs its scaled size on its side too. Bounds are measured afterwards, upright.
+            bool sideways = originalWidth != decoder.PixelWidth || originalHeight != decoder.PixelHeight;
+            transform.ScaledWidth = (uint)(sideways ? height : width);
+            transform.ScaledHeight = (uint)(sideways ? width : height);
             transform.InterpolationMode = BitmapInterpolationMode.Fant;
         }
-        return transform;
+        if (region is null)
+            return (transform, width, height);
+        transform.Bounds = new BitmapBounds
+        {
+            X = (uint)region.X,
+            Y = (uint)region.Y,
+            Width = (uint)region.Width,
+            Height = (uint)region.Height,
+        };
+        return (transform, region.Width, region.Height);
     }
-
-    private static int ResolveDecodedWidth(BitmapTransform transform, uint originalWidth)
-        => transform.ScaledWidth > 0 ? checked((int)transform.ScaledWidth) : checked((int)originalWidth);
-
-    private static int ResolveDecodedHeight(BitmapTransform transform, uint originalHeight)
-        => transform.ScaledHeight > 0 ? checked((int)transform.ScaledHeight) : checked((int)originalHeight);
 
     internal static (byte[] Rgba16Float, byte[] Bgra) ConvertPqToScRgb(
         byte[] rgba16,
@@ -334,6 +403,7 @@ internal static class SystemImageDecoder
         if (width <= 0 || height <= 0 || rgba16.Length != checked(pixelCount * 8))
             throw new ArgumentException("RGBA16 input dimensions do not match.", nameof(rgba16));
 
+        float[] pq = PqTable.Value;
         byte[] fp16 = new byte[checked(pixelCount * 8)];
         byte[] bgra = new byte[checked(pixelCount * 4)];
         for (int pixel = 0; pixel < pixelCount; pixel++)
@@ -342,9 +412,9 @@ internal static class SystemImageDecoder
             int fp16Offset = sourceOffset;
             int bgraOffset = pixel * 4;
             float alpha = BinaryPrimitives.ReadUInt16LittleEndian(rgba16.AsSpan(sourceOffset + 6, 2)) / 65535f;
-            float red = PqCodeToScRgb(BinaryPrimitives.ReadUInt16LittleEndian(rgba16.AsSpan(sourceOffset, 2)));
-            float green = PqCodeToScRgb(BinaryPrimitives.ReadUInt16LittleEndian(rgba16.AsSpan(sourceOffset + 2, 2)));
-            float blue = PqCodeToScRgb(BinaryPrimitives.ReadUInt16LittleEndian(rgba16.AsSpan(sourceOffset + 4, 2)));
+            float red = pq[BinaryPrimitives.ReadUInt16LittleEndian(rgba16.AsSpan(sourceOffset, 2))];
+            float green = pq[BinaryPrimitives.ReadUInt16LittleEndian(rgba16.AsSpan(sourceOffset + 2, 2))];
+            float blue = pq[BinaryPrimitives.ReadUInt16LittleEndian(rgba16.AsSpan(sourceOffset + 4, 2))];
 
             WriteHalf(fp16, fp16Offset, red * alpha);
             WriteHalf(fp16, fp16Offset + 2, green * alpha);
@@ -359,7 +429,16 @@ internal static class SystemImageDecoder
         return (fp16, bgra);
     }
 
-    private static float PqCodeToScRgb(ushort code)
+    // Every 16-bit code once: a pixel then costs a lookup instead of two powers per channel.
+    private static readonly Lazy<float[]> PqTable = new(static () =>
+    {
+        var table = new float[ushort.MaxValue + 1];
+        for (int code = 0; code < table.Length; code++)
+            table[code] = ComputePqCodeToScRgb((ushort)code);
+        return table;
+    });
+
+    private static float ComputePqCodeToScRgb(ushort code)
     {
         const float C1 = 3424f / 4096f;
         const float C2 = 2413f / 128f;

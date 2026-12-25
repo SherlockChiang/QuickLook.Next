@@ -48,14 +48,19 @@ internal sealed class PreviewContentLoader(NativeBridge native)
         PreviewReady? mediaInfo = await Task.Run(() => native.TryPreview($"media-info-{generation}", path, probe, previewToken), previewToken);
         previewToken.ThrowIfCancellationRequested();
         DiagLog.Write("App", $"preview native media info end gen={generation}; hasInfo={mediaInfo is not null}");
+        bool audio = probe.Kind.Equals("audio", StringComparison.OrdinalIgnoreCase);
+        bool waveform = audio && MediaPlaybackPolicy.HasWaveform(probe.Extension);
         return new PreviewReady(
             $"media-{generation}",
             "media",
             System.IO.Path.GetFileName(path),
             800,
-            probe.Kind.Equals("audio", StringComparison.OrdinalIgnoreCase) ? 140 : 450)
+            waveform ? 260 : audio ? 140 : 450)
         {
             MediaPath = path,
+            ShowsWaveform = waveform,
+            SourceWidth = audio ? 0 : mediaInfo?.SourceWidth ?? 0,
+            SourceHeight = audio ? 0 : mediaInfo?.SourceHeight ?? 0,
             TextContent = mediaInfo?.TextContent,
             TextFormat = mediaInfo?.TextFormat,
             TextLanguage = mediaInfo?.TextLanguage,

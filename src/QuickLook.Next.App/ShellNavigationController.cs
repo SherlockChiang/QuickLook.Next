@@ -36,6 +36,7 @@ internal sealed class ShellNavigationController(
     {
         ".png", ".jpg", ".jpeg", ".jpe", ".gif", ".bmp", ".dib", ".tif", ".tiff", ".webp", ".ico",
         ".heic", ".heif", ".avif", ".jxl", ".svg",
+        ".arw", ".cr2", ".cr3", ".dng", ".nef", ".orf", ".pef", ".raf", ".rw2",
     };
     private static readonly string ImageExtensionFilter = string.Join(';', ImageExtensions);
 

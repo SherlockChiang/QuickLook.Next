@@ -53,7 +53,7 @@ if ($mainWindow.Length -gt 0) {
             "CloudProgress panel and bar must expose their localized accessible name."),
         @('new CloudPreviewController\([\s\S]{0,160}?_reveal\?\.Reveal\(activate:\s*false,\s*finalContent:\s*false\)',
             "Cloud progress must reveal the window without activation or finalizing content."),
-        @('_reset = new PreviewCleanup\(\s*_imageRefresh\.Clear, _cloudPreview\.ResetCloudProgressUi,[\s\S]*private void ResetPreview\(\)[\s\S]{0,200}_reset\.Run\(\)',
+        @('_reset = new PreviewCleanup\(\s*_imageRefresh\.Clear, _imageDetail\.Clear, _cloudPreview\.ResetCloudProgressUi,[\s\S]*private void ResetPreview\(\)[\s\S]{0,200}_reset\.Run\(\)',
             "Preview reset must clear visible CloudProgress state.")
     )
     foreach ($requirement in $requirements) {

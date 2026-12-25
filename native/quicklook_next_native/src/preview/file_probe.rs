@@ -181,7 +181,8 @@ fn classify(file_name: &str, ext: &str, magic: &[u8], is_empty: bool) -> &'stati
     const EBOOK_EXTS: &[&str] = &[".epub", ".fb2", ".mobi", ".azw", ".azw3"];
     const IMAGE_EXTS: &[&str] = &[
         ".png", ".jpg", ".jpeg", ".jpe", ".gif", ".bmp", ".dib", ".tif", ".tiff", ".webp", ".ico",
-        ".heic", ".heif", ".avif", ".jxl", ".svg",
+        ".heic", ".heif", ".avif", ".jxl", ".svg", ".arw", ".cr2", ".cr3", ".dng", ".nef", ".orf",
+        ".pef", ".raf", ".rw2",
     ];
     const PACKAGE_EXTS: &[&str] = &[
         ".apk",

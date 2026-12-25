@@ -66,6 +66,12 @@ pub(super) fn append_metadata(text: &mut String, bytes: &[u8]) {
     }
 }
 
+pub(super) fn video_size(bytes: &[u8]) -> Option<(u32, u32)> {
+    let summary = parse_summary(bytes)?;
+    let edge = |value: u64| u16::try_from(value).ok().filter(|edge| *edge > 0);
+    Some((edge(summary.width)?.into(), edge(summary.height)?.into()))
+}
+
 fn parse_summary(bytes: &[u8]) -> Option<Summary> {
     if !bytes.starts_with(&[0x1A, 0x45, 0xDF, 0xA3]) {
         return None;
@@ -281,7 +287,7 @@ fn read_string(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::super::container_name;
-    use super::{append_metadata, parse_summary};
+    use super::{append_metadata, parse_summary, video_size};
 
     #[test]
     fn media_info_reads_mkv_info_and_tracks() {
@@ -344,6 +350,7 @@ mod tests {
         assert_eq!(summary.tracks, 2);
         assert_eq!(summary.width, 1920);
         assert_eq!(summary.height, 1080);
+        assert_eq!(video_size(&bytes), Some((1920, 1080)));
         assert_eq!(summary.video_codec, "V_MPEG4");
         assert_eq!(summary.audio_codec, "A_OPUS");
         assert_eq!(summary.audio_channels, 2);

@@ -14,7 +14,7 @@ internal sealed class PreviewWindowLayout(
     PreviewWindowController controller, Func<bool> isVisible, Func<bool> isPending)
 {
     public (uint Width, uint Height) GetRasterDecodeTargetSize()
-        => PreviewWindowBounds.DecodeTarget(GetMaxContentSize(PreviewWindowBounds.Raster));
+        => PreviewWindowBounds.DecodeTarget(GetMaxContentSize(PreviewWindowBounds.Raster), WindowDpiScale);
 
     public void ResizeForTextContent(double width, double height, bool raiseWindow = true)
         => ResizeWindowForContent(width, height, PreviewWindowBounds.Text, raiseWindow);

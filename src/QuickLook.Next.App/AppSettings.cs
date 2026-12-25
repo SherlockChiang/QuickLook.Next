@@ -12,7 +12,10 @@ internal sealed record AppSettings(
     string TextSize = "default",
     bool TextLineNumbers = false,
     string PreviewWindowLevel = PreviewWindowPolicy.StandardLevelSetting,
-    bool ClosePreviewOnFocusLoss = false)
+    bool ClosePreviewOnFocusLoss = false,
+    // Added without a new schema version: older releases ignore both and keep every other setting.
+    double MediaVolume = 1,
+    bool MediaMuted = false)
 {
     public const int CurrentSchemaVersion = 4;
     private static readonly string SettingsDirectory = Path.Combine(
@@ -68,6 +71,12 @@ internal sealed record AppSettings(
 
     public static bool SaveClosePreviewOnFocusLoss(bool enabled)
         => Save(Current with { ClosePreviewOnFocusLoss = enabled });
+
+    public static void SaveMediaSound(double volume, bool muted)
+    {
+        if (volume != Current.MediaVolume || muted != Current.MediaMuted)
+            Save(Current with { MediaVolume = volume, MediaMuted = muted });
+    }
 
     private static bool Save(AppSettings updated)
     {

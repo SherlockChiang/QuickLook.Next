@@ -147,7 +147,7 @@ if ($protocolText -notmatch 'MaxEdge = 96' -or
 $hostServicesText = Get-Content -LiteralPath (Join-Path $appRoot "PreviewHostServices.cs") -Raw
 $surfaceReceiverText = if (Test-Path $surfaceReceiverPath) { Get-Content -LiteralPath $surfaceReceiverPath -Raw } else { "" }
 if ($rasterText -notmatch '(?s)surfacePublishGate.Release\(\);.*ImageThumbnailBuilder.Create.*sessions\.IsCurrent\(parent\).*SendAsync\(thumbnail, cancellationToken\)' -or
-    $mainWindowText -notmatch '_hosts\.Attach\(surfaceReceiver, _imageRefresh\);' -or
+    $mainWindowText -notmatch '_hosts\.Attach\(surfaceReceiver, _imageRefresh, _imageDetail\);' -or
     $hostServicesText -notmatch 'Raster\.ImageThumbnailReceived\s*\+=\s*receiver\.OnImageThumbnailReceived' -or
     $surfaceReceiverText -notmatch 'void OnImageThumbnailReceived[\s\S]{0,240}?IsCurrentRequest\(message\.RequestId\)[\s\S]{0,180}?HasValidPixels\(\)') {
     Add-Failure 'Thumbnail sidecars must follow surface publication and retain cancellation/current-request validation.'
@@ -155,6 +155,16 @@ if ($rasterText -notmatch '(?s)surfacePublishGate.Release\(\);.*ImageThumbnailBu
 if ($sidecarText -notmatch '(?s)void Clear\(\).*?_previewThumbnail = null' -or
     $sidecarText -notmatch 'PreviewThumbnailFor\(path\) \?\? source') {
     Add-Failure 'Active surface thumbnails must clear on reset and take precedence over Shell cache batches.'
+}
+
+# Misses go to the host as an exact HANDLE. The App must not let the Shell generate them in-process.
+$dispatcherText = Get-Content -LiteralPath (Join-Path $Root 'src/QuickLook.Next.RasterHost/RasterControlDispatcher.cs') -Raw
+$neighborText = Get-Content -LiteralPath (Join-Path $appRoot 'NeighborThumbnailLoader.cs') -Raw
+if ($mainWindowText -notmatch 'new NeighborThumbnailLoader\(\s*_hosts\.Raster, path => Task\.Run\(\(\) => ImagePrefetchController\.OpenNeighbor\(' -or
+    $neighborText -notmatch '!file\.IsLocal\)\s*return null;[\s\S]*!_skipped\.Add\(file\)[\s\S]*host\.MakeThumbnailAsync\(' -or
+    $dispatcherText -notmatch 'case PreviewNeighborThumbnail neighbor:\s*if \(TryAdoptSource\([\s\S]*MakeThumbnailAsync\([\s\S]*IsValidNeighbor\([\s\S]*thumbnails\.RunAsync\([\s\S]*PreviewNeighborThumbnailReady' -or
+    $dispatcherText -notmatch 'Task BeginAsync\([^)]*\)\s*\{\s*thumbnails\.Cancel\(\);') {
+    Add-Failure 'Missing filmstrip thumbnails must be made by RasterHost from local HANDLEs, once per file, and yield to an open.'
 }
 
 if ($failures.Count -gt 0) {

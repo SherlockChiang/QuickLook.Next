@@ -382,22 +382,22 @@
   <data name="RevealPreviewFileText.Text" xml:space="preserve">
     <value>Reveal in Explorer</value>
   </data>
-  <data name="DimensionsLabel.Text" xml:space="preserve">
+  <data name="PreviewDetailDimensions" xml:space="preserve">
     <value>Dimensions</value>
   </data>
   <data name="ImageWaveformLabel.Text" xml:space="preserve"><value>RGB waveform</value></data>
   <data name="ImageWaveformImage.AutomationProperties.Name" xml:space="preserve"><value>RGB image waveform</value></data>
   <data name="ImageWaveformPanel.AutomationProperties.HelpText" xml:space="preserve"><value>Horizontal position follows the image; vertical position shows channel intensity from 0 to 255.</value></data>
-  <data name="SizeLabel.Text" xml:space="preserve">
+  <data name="PreviewDetailSize" xml:space="preserve">
     <value>Size</value>
   </data>
-  <data name="TypeLabel.Text" xml:space="preserve">
+  <data name="PreviewDetailType" xml:space="preserve">
     <value>Type</value>
   </data>
-  <data name="ModifiedLabel.Text" xml:space="preserve">
+  <data name="PreviewDetailModified" xml:space="preserve">
     <value>Modified</value>
   </data>
-  <data name="PathLabel.Text" xml:space="preserve">
+  <data name="PreviewDetailPath" xml:space="preserve">
     <value>Path</value>
   </data>
   <data name="OpenFileLocationText.Text" xml:space="preserve">
@@ -647,4 +647,23 @@
   <data name="OfficePageCoverageFormat" xml:space="preserve"><value>Showing {0:N0} of {1:N0} approximate pages (preview limit {2:N0}).</value></data>
   <data name="CopyDiagnostics" xml:space="preserve"><value>Copy diagnostics</value></data>
   <data name="DiagnosticsCopied" xml:space="preserve"><value>Diagnostics copied.</value></data>
+  <data name="ImageCopied" xml:space="preserve"><value>Image copied</value></data>
+  <data name="CopyImageFailed" xml:space="preserve"><value>Could not copy the image.</value></data>
+  <data name="CopyImageText.Text" xml:space="preserve"><value>Copy image</value></data>
+  <data name="CopyImageButton.AutomationProperties.Name" xml:space="preserve"><value>Copy image</value></data>
+  <data name="CopyImageTooltip" xml:space="preserve"><value>Copy image (Ctrl+C)</value></data>
+  <data name="RotateImageButton.AutomationProperties.Name" xml:space="preserve"><value>Rotate clockwise</value></data>
+  <data name="RotateImageTooltip" xml:space="preserve"><value>Rotate clockwise (R), counterclockwise (Shift+R)</value></data>
+  <data name="KeepImageViewText.Text" xml:space="preserve"><value>Keep zoom between images</value></data>
+  <data name="KeepImageViewToggle.AutomationProperties.Name" xml:space="preserve"><value>Keep zoom and position when switching images</value></data>
+  <data name="PlaybackSpeedFormat" xml:space="preserve"><value>Speed {0}×</value></data>
+  <data name="CopyDetailText.Text" xml:space="preserve"><value>Copy</value></data>
+  <data name="CopyAllDetailsText.Text" xml:space="preserve"><value>Copy all</value></data>
+  <data name="CopyDetailFormat" xml:space="preserve"><value>Copy {0}</value></data>
+  <data name="DetailLineFormat" xml:space="preserve"><value>{0}: {1}</value></data>
+  <data name="DetailCopied" xml:space="preserve"><value>Copied</value></data>
+  <data name="CopyPreviewPathText.Text" xml:space="preserve"><value>Copy path</value></data>
+  <data name="CopyPreviewPathButton.AutomationProperties.Name" xml:space="preserve"><value>Copy path of previewed file</value></data>
+  <data name="RotateImageRightText.Text" xml:space="preserve"><value>Rotate right</value></data>
+  <data name="RotateImageLeftText.Text" xml:space="preserve"><value>Rotate left</value></data>
 </root>

@@ -2910,10 +2910,10 @@ if ($failures.Count -eq 0) {
 
     $mediaMp4Exports = [regex]::Matches(
         $mediaMp4Text,
-        '(?m)^pub\(super\) fn\s+\w+\s*\(')
-    if ($mediaMp4Exports.Count -ne 1 -or
-        $mediaMp4Exports[0].Value -notmatch 'append_metadata') {
-        $failures.Add("MP4 must expose only the append_metadata composition API.")
+        '(?m)^pub\(super\) fn\s+(\w+)\s*[<(]')
+    $mediaMp4ExportNames = @($mediaMp4Exports | ForEach-Object { $_.Groups[1].Value } | Sort-Object)
+    if (($mediaMp4ExportNames -join ',') -cne 'append_metadata,video_size') {
+        $failures.Add("MP4 must expose only the append_metadata and video_size composition APIs.")
     }
 
     foreach ($required in @(

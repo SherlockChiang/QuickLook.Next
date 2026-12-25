@@ -10,29 +10,16 @@ using QuickLook.Next.Core;
 
 namespace QuickLook.Next.App;
 
-internal sealed class AnimatedImagePreviewPresenter : IImageInputTarget
+internal sealed class AnimatedImagePreviewPresenter : ImageViewPresenter
 {
-    private const double MinZoom = 0.1;
-    private const double MaxZoom = 12.0;
     private const int WaveformUpdateIntervalMilliseconds = 100;
 
-    private readonly Border _previewRoot;
     private readonly Image _image;
-    private readonly TextBlock _zoomText;
     private readonly CompositeTransform _transform = new();
-    private readonly RectangleGeometry _clip = new();
     private double _sourceWidth;
     private double _sourceHeight;
     // Width of the original image when frames were downsampled for playback; zero when unknown.
     private int _originalWidth;
-    private double _zoom = 1.0;
-    private bool _isFitMode = true;
-    private double _panX;
-    private double _panY;
-    private bool _isPanning;
-    private Windows.Foundation.Point _panStart;
-    private double _panStartX;
-    private double _panStartY;
     private int _layoutVersion;
     private NativeAnimationFrames? _nativeFrames;
     private WriteableBitmap? _nativeFrameBitmap;
@@ -49,14 +36,13 @@ internal sealed class AnimatedImagePreviewPresenter : IImageInputTarget
     private string _currentPath = "";
 
     public AnimatedImagePreviewPresenter(Border previewRoot, Image image, TextBlock zoomText)
+        : base(previewRoot, zoomText)
     {
-        _previewRoot = previewRoot;
         _image = image;
-        _zoomText = zoomText;
         _image.Stretch = Stretch.Fill;
+        _image.RenderTransformOrigin = new Point(0.5, 0.5);
         _image.RenderTransform = _transform;
-        _previewRoot.Clip = _clip;
-        _previewRoot.Loaded += (_, _) => ScheduleLayoutUpdate();
+        PreviewRoot.Loaded += (_, _) => ScheduleLayoutUpdate();
         _image.ImageOpened += (_, _) =>
         {
             if (_openWatch is { } watch)
@@ -71,10 +57,10 @@ internal sealed class AnimatedImagePreviewPresenter : IImageInputTarget
     }
 
     public bool HasImage => _image.Source is not null;
+    protected override bool HasContent => HasImage;
     public bool CanTogglePlayback => _nativeFrames?.FrameCount > 1 && _nativeFrameClock is not null;
     public bool IsPlaybackPaused { get; private set; }
     public Action<ImageWaveform>? WaveformChanged { get; init; }
-    public Action<ImageZoomPreset>? ZoomPresetChanged { get; init; }
 
     public PreviewRenderResult RenderNativeFrames(
         string path,
@@ -110,10 +96,10 @@ internal sealed class AnimatedImagePreviewPresenter : IImageInputTarget
                 ? ready.SourceWidth
                 : 0;
             _lastWaveformUpdateMilliseconds = 0;
-            _image.Width = frames.Width;
-            _image.Height = frames.Height;
+            SyncSource();
             PresentNativeFrame(_nativeFrameIndex);
-            ResetView();
+            BeginView();
+            UpdateLayout();
             ScheduleLayoutUpdate();
 
             if (frames.FrameCount > 1)
@@ -133,6 +119,7 @@ internal sealed class AnimatedImagePreviewPresenter : IImageInputTarget
 
     public void Clear()
     {
+        CaptureKeptView();
         _layoutVersion++;
         StopNativePlayback();
         _openWatch = null;
@@ -141,6 +128,8 @@ internal sealed class AnimatedImagePreviewPresenter : IImageInputTarget
         _sourceWidth = 0;
         _sourceHeight = 0;
         _originalWidth = 0;
+        SyncSource();
+        View.ResetRotation();
         ResetView();
     }
 
@@ -164,41 +153,40 @@ internal sealed class AnimatedImagePreviewPresenter : IImageInputTarget
         }
     }
 
+    /// <summary>The frame on screen, as decoded for playback.</summary>
+    public bool TryCopyFrame(out byte[] bgra, out int width, out int height)
+    {
+        (bgra, width, height) = ([], 0, 0);
+        if (_nativeFrames is not { } frames)
+            return false;
+        using var stream = new MemoryStream(checked(frames.Width * frames.Height * 4));
+        if (!frames.TryWriteFrame(_nativeFrameIndex, stream))
+            return false;
+        (bgra, width, height) = (stream.ToArray(), frames.Width, frames.Height);
+        return true;
+    }
+
     public void PausePlayback()
     {
         if (CanTogglePlayback && !IsPlaybackPaused)
             TogglePlayback();
     }
 
-    public void UpdateLayout()
+    protected override void ApplyLayout(ImageViewLayout layout)
     {
-        if (_image.Source is null || _sourceWidth <= 0 || _sourceHeight <= 0)
+        bool sideways = (View.QuarterTurns & 1) != 0;
+        double width = sideways ? layout.Height : layout.Width;
+        double height = sideways ? layout.Width : layout.Height;
+        // Keep the element inside its slot, where XAML does not clip it, and enlarge it when drawing.
+        double fitted = Math.Min(1.0, Math.Min(PreviewRoot.ActualWidth / width, PreviewRoot.ActualHeight / height));
+        if (!(fitted > 0))
             return;
-
-        double availableWidth = _previewRoot.ActualWidth;
-        double availableHeight = _previewRoot.ActualHeight;
-        if (availableWidth <= 1 || availableHeight <= 1)
-            return;
-
-        _clip.Rect = new Rect(0, 0, availableWidth, availableHeight);
-        double fitScale = Math.Min(1.0, Math.Min(availableWidth / _sourceWidth, availableHeight / _sourceHeight));
-        double scale = fitScale * _zoom;
-        double scaledWidth = _sourceWidth * scale;
-        double scaledHeight = _sourceHeight * scale;
-
-        double maxPanX = Math.Max(0, (scaledWidth - availableWidth) / 2);
-        double maxPanY = Math.Max(0, (scaledHeight - availableHeight) / 2);
-        _panX = Math.Clamp(_panX, -maxPanX, maxPanX);
-        _panY = Math.Clamp(_panY, -maxPanY, maxPanY);
-
-        _image.Width = scaledWidth;
-        _image.Height = scaledHeight;
-        _image.Stretch = Stretch.Fill;
-        _transform.ScaleX = 1;
-        _transform.ScaleY = 1;
-        _transform.TranslateX = Math.Round(_panX);
-        _transform.TranslateY = Math.Round(_panY);
-        UpdateZoomLabel();
+        _image.Width = width * fitted;
+        _image.Height = height * fitted;
+        _transform.ScaleX = _transform.ScaleY = 1 / fitted;
+        _transform.Rotation = 90 * View.QuarterTurns;
+        _transform.TranslateX = layout.Left + layout.Width / 2 - PreviewRoot.ActualWidth / 2;
+        _transform.TranslateY = layout.Top + layout.Height / 2 - PreviewRoot.ActualHeight / 2;
     }
 
     private void AdvanceNativeFrame()
@@ -278,7 +266,7 @@ internal sealed class AnimatedImagePreviewPresenter : IImageInputTarget
         int version = _waveformVersion;
         _ = Task.Run(() => frames.CreateWaveform(frameIndex)).ContinueWith(task =>
         {
-            _previewRoot.DispatcherQueue.TryEnqueue(() =>
+            PreviewRoot.DispatcherQueue.TryEnqueue(() =>
             {
                 if (version != _waveformVersion)
                     return;
@@ -329,7 +317,7 @@ internal sealed class AnimatedImagePreviewPresenter : IImageInputTarget
             return;
 
         int version = _layoutVersion;
-        _previewRoot.DispatcherQueue.TryEnqueue(() =>
+        PreviewRoot.DispatcherQueue.TryEnqueue(() =>
         {
             if (version != _layoutVersion)
                 return;
@@ -347,153 +335,12 @@ internal sealed class AnimatedImagePreviewPresenter : IImageInputTarget
     {
         _ = Task.Delay(delayMs).ContinueWith(_ =>
         {
-            _previewRoot.DispatcherQueue.TryEnqueue(() =>
+            PreviewRoot.DispatcherQueue.TryEnqueue(() =>
             {
                 if (version == _layoutVersion)
                     UpdateLayout();
             });
         }, TaskScheduler.Default);
-    }
-
-    public void UpdateZoomLabel()
-    {
-        if (_isFitMode && Math.Abs(_zoom - 1.0) < 0.01)
-        {
-            _zoomText.Text = UiStrings.FitZoom;
-            ZoomPresetChanged?.Invoke(ImageZoomPreset.Fit);
-            return;
-        }
-
-        double scale = ActualScale();
-        _zoomText.Text = $"{scale * 100:0}%";
-        ZoomPresetChanged?.Invoke(RasterZoomPolicy.ResolveActivePreset(_isFitMode, scale));
-    }
-
-    public void ResetView()
-    {
-        _isFitMode = true;
-        _zoom = 1.0;
-        _panX = 0;
-        _panY = 0;
-        UpdateLayout();
-        UpdateZoomLabel();
-    }
-
-    public void ZoomBy(double factor)
-    {
-        if (_image.Source is null)
-            return;
-        _isFitMode = false;
-        _zoom = Math.Clamp(_zoom * factor, MinZoom, MaxZoom);
-        UpdateLayout();
-    }
-
-    private void ZoomAt(double factor, Windows.Foundation.Point point)
-    {
-        if (_image.Source is null)
-            return;
-
-        _isFitMode = false;
-        double previousZoom = _zoom;
-        _zoom = Math.Clamp(_zoom * factor, MinZoom, MaxZoom);
-        double appliedFactor = _zoom / previousZoom;
-        double centerX = _previewRoot.ActualWidth / 2;
-        double centerY = _previewRoot.ActualHeight / 2;
-        _panX = (point.X - centerX) * (1 - appliedFactor) + _panX * appliedFactor;
-        _panY = (point.Y - centerY) * (1 - appliedFactor) + _panY * appliedFactor;
-        UpdateLayout();
-    }
-
-    public void SetZoom(double zoom)
-    {
-        if (_image.Source is null)
-            return;
-        _isFitMode = false;
-        double fitScale = FitScale();
-        // Percentages refer to original pixels, matching still images and the header dimensions.
-        double target = _originalWidth > 0
-            ? RasterZoomPolicy.ZoomForSourceScale(zoom, fitScale, (uint)_sourceWidth, _originalWidth)
-            : zoom / Math.Max(0.001, fitScale);
-        _zoom = Math.Clamp(target, MinZoom, MaxZoom);
-        _panX = 0;
-        _panY = 0;
-        UpdateLayout();
-    }
-
-    public void SetActualSize()
-        => SetZoom(1.0);
-
-    public void PanBy(double x, double y)
-    {
-        if (_image.Source is null)
-            return;
-        _panX += x;
-        _panY += y;
-        UpdateLayout();
-    }
-
-    public void OnPointerPressed(Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
-    {
-        if (_image.Source is null || _previewRoot.Visibility != Visibility.Visible)
-            return;
-        if (!e.GetCurrentPoint(_previewRoot).Properties.IsLeftButtonPressed)
-            return;
-        _isPanning = true;
-        _panStart = e.GetCurrentPoint(_previewRoot).Position;
-        _panStartX = _panX;
-        _panStartY = _panY;
-        _previewRoot.CapturePointer(e.Pointer);
-    }
-
-    public void OnPointerMoved(Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
-    {
-        if (!_isPanning)
-            return;
-        var point = e.GetCurrentPoint(_previewRoot).Position;
-        _panX = _panStartX + (point.X - _panStart.X);
-        _panY = _panStartY + (point.Y - _panStart.Y);
-        UpdateLayout();
-    }
-
-    public void OnPointerReleased(Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
-    {
-        if (!_isPanning)
-            return;
-        _isPanning = false;
-        _previewRoot.ReleasePointerCapture(e.Pointer);
-    }
-
-    public void OnPointerCaptureLost()
-        => _isPanning = false;
-
-    public void OnPointerWheelChanged(Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
-    {
-        if (_image.Source is null || _previewRoot.Visibility != Visibility.Visible)
-            return;
-
-        var point = e.GetCurrentPoint(_previewRoot);
-        int delta = point.Properties.MouseWheelDelta;
-        if (delta == 0)
-            return;
-
-        OnMouseWheel(delta, point.Position);
-        e.Handled = true;
-    }
-
-    public void OnMouseWheel(int delta, Windows.Foundation.Point point)
-    {
-        if (_image.Source is null || delta == 0)
-            return;
-        ZoomAt(delta > 0 ? 1.15 : 1.0 / 1.15, point);
-    }
-
-    public void OnDoubleTapped(Microsoft.UI.Xaml.Input.DoubleTappedRoutedEventArgs e)
-    {
-        if (_image.Source is null || _previewRoot.Visibility != Visibility.Visible)
-            return;
-
-        ResetView();
-        e.Handled = true;
     }
 
     private void SyncDecodedImageSize()
@@ -512,22 +359,15 @@ internal sealed class AnimatedImagePreviewPresenter : IImageInputTarget
 
         _sourceWidth = bitmap.PixelWidth;
         _sourceHeight = bitmap.PixelHeight;
-        _image.Width = _sourceWidth;
-        _image.Height = _sourceHeight;
+        SyncSource();
     }
 
-    private double FitScale()
+    // Percentages refer to original pixels, matching still images and the header dimensions.
+    // The fitted view never enlarges playback frames.
+    private void SyncSource()
     {
-        if (_sourceWidth <= 0 || _sourceHeight <= 0)
-            return 1.0;
-
-        double availableWidth = Math.Max(1, _previewRoot.ActualWidth);
-        double availableHeight = Math.Max(1, _previewRoot.ActualHeight);
-        return Math.Min(1.0, Math.Min(availableWidth / _sourceWidth, availableHeight / _sourceHeight));
+        double shrink = _originalWidth > 0 && _sourceWidth > 0 ? _sourceWidth / _originalWidth : 1.0;
+        View.MaxFitDipScale = shrink;
+        View.SetSource(_sourceWidth / shrink, _sourceHeight / shrink);
     }
-
-    private double ActualScale()
-        => _originalWidth > 0
-            ? RasterZoomPolicy.SourceScale(_zoom, FitScale(), (uint)_sourceWidth, _originalWidth)
-            : FitScale() * _zoom;
 }

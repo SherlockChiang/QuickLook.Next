@@ -67,6 +67,23 @@ internal sealed class PreviewFileActions(
             UiStrings.PathCopied,
             static ex => DiagLog.Write("App", "copy preview file failed: " + ex.Message));
 
+    public void CopyPath()
+    {
+        if (!session.TryBeginFileAction(out var snapshot))
+            return;
+        try
+        {
+            var package = new DataPackage();
+            package.SetText(snapshot.Path);
+            Clipboard.SetContent(package);
+            showStatus(UiStrings.PathCopied);
+        }
+        catch (Exception ex)
+        {
+            DiagLog.Write("App", "copy preview path failed: " + ex.GetType().Name);
+        }
+    }
+
     public Task DeleteAsync()
         => PreviewFileActionWorkflow.DeleteAsync(
             session,

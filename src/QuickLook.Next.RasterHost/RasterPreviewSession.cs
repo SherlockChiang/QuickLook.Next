@@ -22,8 +22,15 @@ internal sealed class RasterPreviewSession(
 {
     private readonly object _gate = new();
     private bool _disposed;
-    private long _lastGeneration;
-    private Refresh? _activeRefresh;
+    // The whole image and its sharp region refresh independently, each keeping only the newest.
+    private readonly Lane _image = new();
+    private readonly Lane _region = new();
+
+    internal sealed class Lane
+    {
+        public long LastGeneration;
+        public Refresh? Active;
+    }
 
     public SafeFileHandle Handle { get; } = handle;
     public long Length { get; } = length;
@@ -56,54 +63,68 @@ internal sealed class RasterPreviewSession(
         }
     }
 
-    public Refresh? TryBeginRefresh(long generation)
+    public Refresh? TryBeginRefresh(long generation) => TryBegin(_image, generation);
+
+    public Refresh? TryBeginRegion(long generation) => TryBegin(_region, generation);
+
+    private Refresh? TryBegin(Lane lane, long generation)
     {
         Refresh? previous;
         Refresh next;
         lock (_gate)
         {
-            if (generation <= _lastGeneration
+            if (generation <= lane.LastGeneration
                 || !TryAcquire(RetainedRasterOperations.StaticImage, out var lease)
                 || lease is null)
                 return null;
 
-            previous = _activeRefresh;
-            _lastGeneration = generation;
-            _activeRefresh = next = new Refresh(this, lease);
+            previous = lane.Active;
+            lane.LastGeneration = generation;
+            lane.Active = next = new Refresh(this, lane, lease);
         }
         previous?.Cancel();
         return next;
     }
 
-    public void CancelRefresh(long? generation = null)
+    public void CancelRefresh(long? generation = null) => Cancel(_image, generation);
+
+    public void CancelRegion(long generation) => Cancel(_region, generation);
+
+    private void Cancel(Lane lane, long? generation)
     {
         Refresh? current;
         lock (_gate)
-            current = generation is null || generation == _lastGeneration ? _activeRefresh : null;
+            current = generation is null || generation == lane.LastGeneration ? lane.Active : null;
         current?.Cancel();
     }
 
     public void Dispose()
     {
-        Refresh? current;
+        Refresh? image, region;
         lock (_gate)
         {
             if (_disposed)
                 return;
             _disposed = true;
-            current = _activeRefresh;
-            _activeRefresh = null;
+            (image, region) = (_image.Active, _region.Active);
+            _image.Active = _region.Active = null;
             Handle.Dispose();
         }
-        current?.Cancel();
+        image?.Cancel();
+        region?.Cancel();
     }
 
-    internal sealed class Refresh(RasterPreviewSession owner, RetainedRasterSourceLease source) : IDisposable
+    internal sealed class Refresh : IDisposable
     {
         private readonly CancellationTokenSource _cancellation = new();
+        private readonly RasterPreviewSession _owner;
+        private readonly Lane _lane;
         private int _disposed;
 
-        public RetainedRasterSourceLease Source { get; } = source;
+        internal Refresh(RasterPreviewSession owner, Lane lane, RetainedRasterSourceLease source)
+            => (_owner, _lane, Source) = (owner, lane, source);
+
+        public RetainedRasterSourceLease Source { get; }
         public CancellationToken Token => _cancellation.Token;
 
         internal void Cancel()
@@ -117,10 +138,10 @@ internal sealed class RasterPreviewSession(
         {
             if (Interlocked.Exchange(ref _disposed, 1) != 0)
                 return;
-            lock (owner._gate)
+            lock (_owner._gate)
             {
-                if (ReferenceEquals(owner._activeRefresh, this))
-                    owner._activeRefresh = null;
+                if (ReferenceEquals(_lane.Active, this))
+                    _lane.Active = null;
             }
             Source.Dispose();
             _cancellation.Dispose();

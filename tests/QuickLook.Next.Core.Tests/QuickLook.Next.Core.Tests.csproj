@@ -2,6 +2,7 @@
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
     <IsPackable>false</IsPackable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <SupervisedHostCrashProbeOutput>$(MSBuildThisFileDirectory)..\QuickLook.Next.SupervisedHostCrashProbe\bin\$(Configuration)\net10.0\win-x64\</SupervisedHostCrashProbeOutput>
   </PropertyGroup>
   <ItemGroup>
@@ -42,6 +43,8 @@
              Link="AppModel\FilmstripDrag.cs" />
     <Compile Include="..\..\src\QuickLook.Next.App\PreviewFileActionWorkflow.cs"
              Link="AppModel\PreviewFileActionWorkflow.cs" />
+    <Compile Include="..\..\src\QuickLook.Next.App\PreviewDetail.cs"
+             Link="AppModel\PreviewDetail.cs" />
     <Compile Include="..\..\src\QuickLook.Next.App\PreviewHeroPolicy.cs"
              Link="AppModel\PreviewHeroPolicy.cs" />
     <Compile Include="..\..\src\QuickLook.Next.App\SwitchIntentDebouncer.cs"
@@ -86,6 +89,8 @@
              Link="AppModel\ImageRefreshController.cs" />
     <Compile Include="..\..\src\QuickLook.Next.App\ImagePrefetchController.cs"
              Link="AppModel\ImagePrefetchController.cs" />
+    <Compile Include="..\..\src\QuickLook.Next.App\NeighborThumbnailLoader.cs"
+             Link="AppModel\NeighborThumbnailLoader.cs" />
     <Compile Include="..\..\src\QuickLook.Next.App\ImageDisplayRefreshState.cs"
              Link="AppModel\ImageDisplayRefreshState.cs" />
     <Compile Include="..\..\src\QuickLook.Next.App\PreviewLifecycleTiming.cs"
@@ -102,6 +107,18 @@
              Link="AppModel\ShellNavigationController.cs" />
     <Compile Include="..\..\src\QuickLook.Next.App\ShellNeighborResult.cs"
              Link="AppModel\ShellNeighborResult.cs" />
+    <Compile Include="..\..\src\QuickLook.Next.App\ImageViewState.cs"
+             Link="ImageViewState.cs" />
+    <Compile Include="..\..\src\QuickLook.Next.App\ImageDetailPolicy.cs"
+             Link="ImageDetailPolicy.cs" />
+    <Compile Include="..\..\src\QuickLook.Next.App\ImageDetailController.cs"
+             Link="ImageDetailController.cs" />
+    <Compile Include="..\..\src\QuickLook.Next.App\AudioWaveformTimeline.cs"
+             Link="AppModel\AudioWaveformTimeline.cs" />
+    <Compile Include="..\..\src\QuickLook.Next.App\MediaPlaybackPolicy.cs"
+             Link="MediaPlaybackPolicy.cs" />
+    <Compile Include="..\..\src\QuickLook.Next.App\ImageClipboard.cs"
+             Link="ImageClipboard.cs" />
     <Compile Include="..\..\src\QuickLook.Next.App\RasterZoomPolicy.cs"
              Link="AppModel\RasterZoomPolicy.cs" />
     <Compile Include="..\..\src\QuickLook.Next.App\PreviewWindowPolicy.cs"

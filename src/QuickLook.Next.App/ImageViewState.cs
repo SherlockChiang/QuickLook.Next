@@ -1,0 +1,180 @@
+using QuickLook.Next.Core;
+
+namespace QuickLook.Next.App;
+
+/// <summary>Where the rotated image box is drawn, in DIPs relative to the viewport.</summary>
+internal readonly record struct ImageViewLayout(double Left, double Top, double Width, double Height);
+
+/// <summary>What "keep zoom" carries to the next image. The centre is a fraction of the shown image.</summary>
+internal readonly record struct ImageViewSnapshot(double Scale, double CenterX, double CenterY);
+
+/// <summary>
+/// Zoom, pan and rotation of one image, shared by still and animated previews. Scale is physical
+/// screen pixels per source pixel, so 100% draws every source pixel on exactly one screen pixel.
+/// </summary>
+internal sealed class ImageViewState(double maxFitDipScale = double.PositiveInfinity)
+{
+    private double _sourceWidth;
+    private double _sourceHeight;
+    private double _viewportWidth = 1;
+    private double _viewportHeight = 1;
+    private double _dpi = 1;
+    private double _scale;
+    private double _panX;
+    private double _panY;
+
+    public bool IsFit { get; private set; } = true;
+    /// <summary>Clockwise quarter turns applied to the view only.</summary>
+    public int QuarterTurns { get; private set; }
+    public bool HasImage => _sourceWidth > 0 && _sourceHeight > 0;
+    public double Scale => IsFit ? FitScale : _scale;
+    /// <summary>Limits enlargement in the fitted view, in DIPs per source pixel.</summary>
+    public double MaxFitDipScale { get; set; } = maxFitDipScale;
+
+    private bool Sideways => (QuarterTurns & 1) != 0;
+    private double RotatedWidth => Sideways ? _sourceHeight : _sourceWidth;
+    private double RotatedHeight => Sideways ? _sourceWidth : _sourceHeight;
+
+    private double FitScale => HasImage
+        ? Math.Min(
+            MaxFitDipScale * _dpi,
+            Math.Min(_viewportWidth * _dpi / RotatedWidth, _viewportHeight * _dpi / RotatedHeight))
+        : 1;
+
+    public void SetSource(double width, double height)
+    {
+        _sourceWidth = double.IsFinite(width) && width > 0 ? width : 0;
+        _sourceHeight = double.IsFinite(height) && height > 0 ? height : 0;
+    }
+
+    /// <summary>A zoomed image keeps its scale when the window or display changes.</summary>
+    public void SetViewport(double width, double height, double dpi)
+    {
+        _viewportWidth = double.IsFinite(width) ? Math.Max(1, width) : 1;
+        _viewportHeight = double.IsFinite(height) ? Math.Max(1, height) : 1;
+        _dpi = double.IsFinite(dpi) && dpi > 0 ? dpi : 1;
+    }
+
+    public void Fit()
+    {
+        IsFit = true;
+        _panX = 0;
+        _panY = 0;
+    }
+
+    public void ResetRotation() => QuarterTurns = 0;
+
+    /// <summary>Turn the view, keeping the same part of the image in the centre.</summary>
+    public void Rotate(int quarterTurns)
+    {
+        int turns = ((quarterTurns % 4) + 4) % 4;
+        (_panX, _panY) = Pan;
+        QuarterTurns = (QuarterTurns + turns) % 4;
+        for (int i = 0; i < turns; i++)
+            (_panX, _panY) = (-_panY, _panX);
+    }
+
+    public void SetScale(double scale)
+    {
+        if (!HasImage || !double.IsFinite(scale))
+            return;
+        SetScaleCore(scale);
+        _panX = 0;
+        _panY = 0;
+    }
+
+    /// <summary>Zoom around a viewport point in DIPs, or around the centre.</summary>
+    public void ZoomBy(double factor, double? x = null, double? y = null)
+    {
+        if (!HasImage || !double.IsFinite(factor) || factor <= 0)
+            return;
+        double previous = Scale;
+        (double panX, double panY) = Pan;
+        SetScaleCore(previous * factor);
+        double applied = _scale / previous;
+        double fromCenterX = (x ?? _viewportWidth / 2) - _viewportWidth / 2;
+        double fromCenterY = (y ?? _viewportHeight / 2) - _viewportHeight / 2;
+        _panX = fromCenterX * (1 - applied) + panX * applied;
+        _panY = fromCenterY * (1 - applied) + panY * applied;
+    }
+
+    /// <summary>
+    /// The pan that is really shown. A stored pan outside the image is kept until the next gesture,
+    /// so a view restored before the window has its final size is not cut to the old one.
+    /// </summary>
+    public (double X, double Y) Pan
+    {
+        get
+        {
+            double maxPanX = Math.Max(0, (RotatedWidth * Scale / _dpi - _viewportWidth) / 2);
+            double maxPanY = Math.Max(0, (RotatedHeight * Scale / _dpi - _viewportHeight) / 2);
+            return (Math.Clamp(_panX, -maxPanX, maxPanX), Math.Clamp(_panY, -maxPanY, maxPanY));
+        }
+    }
+
+    public void SetPan(double x, double y)
+    {
+        _panX = double.IsFinite(x) ? x : 0;
+        _panY = double.IsFinite(y) ? y : 0;
+    }
+
+    /// <summary>Current placement on whole physical pixels, so an unscaled image is never resampled.</summary>
+    public ImageViewLayout Layout()
+    {
+        double width = RotatedWidth * Scale / _dpi;
+        double height = RotatedHeight * Scale / _dpi;
+        (double panX, double panY) = Pan;
+        return new ImageViewLayout(
+            Snap((_viewportWidth - width) / 2 + panX),
+            Snap((_viewportHeight - height) / 2 + panY),
+            width,
+            height);
+    }
+
+    /// <summary>Null in the fitted view, which every image already starts with.</summary>
+    public ImageViewSnapshot? Capture()
+    {
+        if (!HasImage || IsFit)
+            return null;
+        (double panX, double panY) = Pan;
+        return new ImageViewSnapshot(
+            _scale,
+            Math.Clamp(0.5 - panX * _dpi / (RotatedWidth * _scale), 0, 1),
+            Math.Clamp(0.5 - panY * _dpi / (RotatedHeight * _scale), 0, 1));
+    }
+
+    public void Restore(ImageViewSnapshot snapshot)
+    {
+        if (!HasImage || !double.IsFinite(snapshot.Scale) || snapshot.Scale <= 0)
+            return;
+        SetScaleCore(snapshot.Scale);
+        _panX = (0.5 - snapshot.CenterX) * RotatedWidth * _scale / _dpi;
+        _panY = (0.5 - snapshot.CenterY) * RotatedHeight * _scale / _dpi;
+    }
+
+    /// <summary>The part of the unrotated source image inside the viewport, as fractions of its size.</summary>
+    public (double Left, double Top, double Right, double Bottom) VisibleSource()
+    {
+        ImageViewLayout layout = Layout();
+        double left = Math.Clamp(-layout.Left / layout.Width, 0, 1);
+        double top = Math.Clamp(-layout.Top / layout.Height, 0, 1);
+        double right = Math.Clamp((_viewportWidth - layout.Left) / layout.Width, 0, 1);
+        double bottom = Math.Clamp((_viewportHeight - layout.Top) / layout.Height, 0, 1);
+        return QuarterTurns switch
+        {
+            1 => (top, 1 - right, bottom, 1 - left),
+            2 => (1 - right, 1 - bottom, 1 - left, 1 - top),
+            3 => (1 - bottom, left, 1 - top, right),
+            _ => (left, top, right, bottom),
+        };
+    }
+
+    private void SetScaleCore(double scale)
+    {
+        double fit = FitScale;
+        IsFit = false;
+        _scale = Math.Clamp(scale, RasterZoomPolicy.MinScale(fit), RasterZoomPolicy.MaxScale(fit));
+    }
+
+    private double Snap(double dips) => Math.Round(dips * _dpi, MidpointRounding.AwayFromZero) / _dpi;
+}

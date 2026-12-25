@@ -18,6 +18,8 @@ use zip::ZipArchive;
 mod animation_probe;
 mod archive;
 mod bounded;
+mod boxes;
+mod camera_raw;
 mod chm;
 mod common;
 mod database;

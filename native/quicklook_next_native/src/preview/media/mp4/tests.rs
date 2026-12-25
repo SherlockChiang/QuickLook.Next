@@ -4,7 +4,7 @@ use super::{
     mp4_time_to_unix, parse_chunk_summary, parse_co64_offsets, parse_ctts_summary,
     parse_elst_summary, parse_movie_created_unix, parse_movie_duration_seconds,
     parse_sample_descriptions, parse_stco_offsets, parse_stsc_entries, parse_stts_timeline,
-    rotation_degrees, summarize_chunks, tracks, SampleSizes, StscEntry, TrackSummary,
+    rotation_degrees, summarize_chunks, tracks, video_size, SampleSizes, StscEntry, TrackSummary,
     MAX_CHUNK_TABLE_ENTRIES, MAX_COLLECTED_ATOMS, MAX_SAMPLE_COUNT, MAX_TIMELINE_ENTRIES,
     MP4_TO_UNIX_SECONDS,
 };
@@ -412,4 +412,69 @@ fn declared_table(version: u8, entries: u32, length: usize) -> Vec<u8> {
     payload[0] = version;
     payload[4..8].copy_from_slice(&entries.to_be_bytes());
     payload
+}
+
+/// A track with a handler, a size and the matrix entries that say how far it is turned.
+fn sized_track(handler: &[u8; 4], width: u32, height: u32, turned: (i32, i32)) -> Vec<u8> {
+    let mut header = vec![0u8; 84];
+    header[40..44].copy_from_slice(&(turned.0 << 16).to_be_bytes());
+    header[44..48].copy_from_slice(&(turned.1 << 16).to_be_bytes());
+    header[76..80].copy_from_slice(&(width << 16).to_be_bytes());
+    header[80..84].copy_from_slice(&(height << 16).to_be_bytes());
+    let mut kind = vec![0u8; 24];
+    kind[8..12].copy_from_slice(handler);
+    let mut track = atom(b"tkhd", &header);
+    track.extend(atom(b"mdia", &atom(b"hdlr", &kind)));
+    atom(b"trak", &track)
+}
+
+fn size_of(tracks: &[Vec<u8>]) -> Option<(u32, u32)> {
+    // The index follows more picture data than the header prefix covers, as phones write it.
+    let mut file = atom(b"ftyp", b"isom0000");
+    file.extend(atom(b"mdat", &vec![0u8; 2 * 1024 * 1024]));
+    file.extend(atom(b"moov", &tracks.concat()));
+    let length = file.len() as u64;
+    video_size(&mut std::io::Cursor::new(file), length)
+}
+
+#[test]
+fn video_size_is_found_behind_the_pictures_and_follows_rotation() {
+    let sound = sized_track(b"soun", 0, 0, (1, 0));
+    let upright = sized_track(b"vide", 1920, 1080, (1, 0));
+    let portrait = sized_track(b"vide", 1920, 1080, (0, 1));
+    let other_portrait = sized_track(b"vide", 1920, 1080, (0, -1));
+    let upside_down = sized_track(b"vide", 1920, 1080, (-1, 0));
+    let cover = sized_track(b"vide", 320, 320, (1, 0));
+
+    assert_eq!(
+        size_of(&[sound.clone(), upright.clone()]),
+        Some((1920, 1080))
+    );
+    assert_eq!(size_of(&[portrait]), Some((1080, 1920)));
+    assert_eq!(size_of(&[other_portrait]), Some((1080, 1920)));
+    assert_eq!(size_of(&[upside_down]), Some((1920, 1080)));
+    assert_eq!(size_of(&[cover, upright]), Some((1920, 1080)));
+    assert_eq!(size_of(&[sound]), None);
+    assert_eq!(size_of(&[sized_track(b"vide", 0, 0, (1, 0))]), None);
+}
+
+#[test]
+fn video_size_survives_damaged_files() {
+    let mut file = atom(b"ftyp", b"isom0000");
+    file.extend(atom(b"moov", &sized_track(b"vide", 640, 480, (1, 0))));
+    let whole = file.len() as u64;
+    assert_eq!(
+        video_size(&mut std::io::Cursor::new(&file), whole),
+        Some((640, 480))
+    );
+    for length in 0..file.len() {
+        let cut = &file[..length];
+        assert_eq!(
+            video_size(&mut std::io::Cursor::new(cut), length as u64),
+            None
+        );
+    }
+    // Many tracks end at the read budget instead of walking the whole file.
+    let crowd = vec![sized_track(b"soun", 0, 0, (1, 0)); 4096];
+    assert_eq!(size_of(&crowd), None);
 }

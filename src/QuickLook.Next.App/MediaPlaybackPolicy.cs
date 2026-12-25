@@ -1,0 +1,86 @@
+namespace QuickLook.Next.App;
+
+internal enum MediaKeyCommand
+{
+    None,
+    Seek,
+    ChangeRate,
+    ToggleMute,
+    TogglePlayback,
+}
+
+/// <summary>Keys and limits for the media preview, independent of the player.</summary>
+internal static class MediaPlaybackPolicy
+{
+    private static readonly double[] Rates = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
+    // The player's own buttons need about this much room.
+    private const double MinVideoWidth = 480;
+    private const double MinVideoHeight = 270;
+    private const double AspectTolerance = 0.02;
+    private const int Left = 0x25;
+    private const int Right = 0x27;
+    private const int OpenBracket = 0xDB;
+    private const int CloseBracket = 0xDD;
+
+    /// <summary>
+    /// Left and Right move within the file, so Up and Down remain the way to the next file.
+    /// The amount is in seconds for seeking and in steps for the speed.
+    /// </summary>
+    public static (MediaKeyCommand Command, int Amount) Resolve(int virtualKey, bool controlDown, bool shiftDown)
+        => (virtualKey, controlDown, shiftDown) switch
+        {
+            (Left, false, _) => (MediaKeyCommand.Seek, shiftDown ? -30 : -5),
+            (Right, false, _) => (MediaKeyCommand.Seek, shiftDown ? 30 : 5),
+            (OpenBracket, false, false) => (MediaKeyCommand.ChangeRate, -1),
+            (CloseBracket, false, false) => (MediaKeyCommand.ChangeRate, 1),
+            ('M', false, false) => (MediaKeyCommand.ToggleMute, 0),
+            ('P', false, false) => (MediaKeyCommand.TogglePlayback, 0),
+            _ => (MediaKeyCommand.None, 0),
+        };
+
+    /// <summary>Holding a key keeps seeking, but must not flip a switch back and forth.</summary>
+    public static bool ActsWhileHeld(MediaKeyCommand command)
+        => command is MediaKeyCommand.Seek or MediaKeyCommand.ChangeRate;
+
+    public static TimeSpan SeekTarget(TimeSpan from, TimeSpan duration, int seconds)
+    {
+        TimeSpan target = from + TimeSpan.FromSeconds(seconds);
+        return target < TimeSpan.Zero ? TimeSpan.Zero : target > duration ? duration : target;
+    }
+
+    /// <summary>The next listed speed, also from one that the player's own menu offers.</summary>
+    public static double NextRate(double current, int steps)
+        => steps < 0
+            ? Rates.LastOrDefault(rate => rate < current - 0.01, Math.Min(current, Rates[0]))
+            : Rates.FirstOrDefault(rate => rate > current + 0.01, Math.Max(current, Rates[^1]));
+
+    /// <summary>
+    /// Windows plays Ogg files and MIDI scores, but gives their sound to no one except its own player.
+    /// </summary>
+    public static bool HasWaveform(string extension)
+        => extension.ToLowerInvariant() is not (".ogg" or ".oga" or ".opus" or ".mid" or ".midi");
+
+    /// <summary>Content size for a video, never enlarged; the preferred size stands in for an unknown one.</summary>
+    public static (double Width, double Height) FitContent(
+        int videoWidth, int videoHeight, double preferredWidth, double preferredHeight, (double Width, double Height) max)
+    {
+        bool known = videoWidth > 0 && videoHeight > 0;
+        double width = known ? videoWidth : preferredWidth;
+        double height = known ? videoHeight : preferredHeight;
+        double scale = Math.Min(1.0, Math.Min(max.Width / width, max.Height / height));
+        return known
+            ? (Math.Max(width * scale, Math.Min(MinVideoWidth, max.Width)),
+               Math.Max(height * scale, Math.Min(MinVideoHeight, max.Height)))
+            : (width * scale, height * scale);
+    }
+
+    /// <summary>Whether the player's size corrects the one read from the file, which may be missing.</summary>
+    public static bool CorrectsSize(int knownWidth, int knownHeight, uint naturalWidth, uint naturalHeight)
+        => naturalWidth is > 0 and <= 65_535
+            && naturalHeight is > 0 and <= 65_535
+            && (knownWidth <= 0 || knownHeight <= 0
+                || Math.Abs((double)naturalWidth / naturalHeight * knownHeight / knownWidth - 1) > AspectTolerance);
+
+    public static double NormalizeVolume(double volume)
+        => double.IsFinite(volume) ? Math.Clamp(volume, 0, 1) : 1;
+}
