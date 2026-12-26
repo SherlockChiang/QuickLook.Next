@@ -664,8 +664,14 @@
   <data name="PageCountFormat" xml:space="preserve">
     <value>{0:N0} 頁</value>
   </data>
-  <data name="PageCountEstimateFormat" xml:space="preserve">
-    <value>約 {0:N0} 頁</value>
+  <data name="PageCountPending" xml:space="preserve">
+    <value>總頁數待確認</value>
+  </data>
+  <data name="PageIndicatorPendingFormat" xml:space="preserve">
+    <value>{0:N0} / …</value>
+  </data>
+  <data name="OfficePagePendingNameFormat" xml:space="preserve">
+    <value>第 {0:N0} 頁，總頁數待確認。{1}</value>
   </data>
   <data name="PdfPageTimedOutStatusFormat" xml:space="preserve">
     <value>PDF 第 {0:N0} 頁轉譯逾時。請重新開啟檔案後再試一次。</value>

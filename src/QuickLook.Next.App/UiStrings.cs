@@ -72,7 +72,9 @@ internal static class UiStrings
     public static string PreviewModifiedMetadataFormat => Get(nameof(PreviewModifiedMetadataFormat));
     public static string PageCountSingularFormat => Get(nameof(PageCountSingularFormat));
     public static string PageCountFormat => Get(nameof(PageCountFormat));
-    public static string PageCountEstimateFormat => Get(nameof(PageCountEstimateFormat));
+    public static string PageCountPending => Get(nameof(PageCountPending));
+    public static string PageIndicatorPendingFormat => Get(nameof(PageIndicatorPendingFormat));
+    public static string OfficePagePendingNameFormat => Get(nameof(OfficePagePendingNameFormat));
     public static string PdfPageTimedOutStatusFormat => Get(nameof(PdfPageTimedOutStatusFormat));
     public static string PdfPageFailedStatusFormat => Get(nameof(PdfPageFailedStatusFormat));
     public static string PdfDocumentEmptyStatus => Get(nameof(PdfDocumentEmptyStatus));

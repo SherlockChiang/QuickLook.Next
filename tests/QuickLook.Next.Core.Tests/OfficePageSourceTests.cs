@@ -121,6 +121,44 @@ public sealed class OfficePageSourceTests
     }
 
     [Fact]
+    public void Only_the_current_parent_reports_a_confirmed_total_even_if_the_guess_was_right()
+    {
+        var host = new FakeHost();
+        var source = host.Open(Layout(1, 16, 256, total: 7_770, isEstimate: true));
+        var changes = new List<(string, int)>();
+        source.PageCountResolved += (parent, total) => changes.Add((parent, total));
+        source.Want(0, 0);
+        source.Start("other", Layout(1, 16, 256, total: 600, isEstimate: true));
+        host.Requests[0].Answer(Layout(17, 16, 500));
+        Assert.True(source.TotalIsEstimate);
+        Assert.Empty(changes);
+        source.Want(0, 0);
+        host.Requests[1].Answer(Layout(17, 16, 600));
+        Assert.False(source.TotalIsEstimate);
+        source.Want(32, 32);
+        host.Requests[2].Answer(Layout(33, 16, 600));
+        Assert.Equal(("other", 600), Assert.Single(changes));
+    }
+
+    [Fact]
+    public void Failed_count_probe_never_promotes_a_guess_to_a_confirmed_total()
+    {
+        var host = new FakeHost();
+        var source = host.Open(Layout(1, 16, 256, total: 7_770, isEstimate: true));
+        var totals = new List<int>();
+        source.PageCountResolved += (_, total) => totals.Add(total);
+        source.Want(0, 0);
+        host.Requests[0].Answer(null);
+        Assert.True(source.TotalIsEstimate);
+        Assert.Empty(totals);
+        source.Want(32, 32);
+        host.Requests[1].Answer(Layout(33, 16, 600));
+        Assert.False(source.TotalIsEstimate);
+        Assert.Equal(600, source.PageCount);
+        Assert.Equal(600, Assert.Single(totals));
+    }
+
+    [Fact]
     public void Document_that_ends_before_the_requested_pages_only_corrects_the_count()
     {
         var host = new FakeHost();

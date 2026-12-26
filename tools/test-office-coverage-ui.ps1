@@ -76,7 +76,7 @@ Require-Pattern $pageSourceTests 'Estimated_page_count_is_replaced_by_the_exact_
     "Office page-source tests must cover estimated counts and previews without follow-up pages."
 Require-Pattern $presenter 'OfficeCoveragePolicy\.Evaluate\(\s*_pages\.PageCount,\s*_pages\.PageCount,\s*_pages\.TotalPageCount,\s*layout\.PageLimit,\s*MaxPresentedPages\)' `
     "Office rendering must combine the reported page counts with the WinUI presentation bound."
-Require-Pattern $presenter 'bool\s+showsCoverage\s*=\s*IsWorkbook\(layout\)\s*\|\|\s*_coverage\.IsPartial;\s*if\s*\(showsCoverage\)\s*ShowCoverage\(layout\.LayoutKind,\s*_coverage\);\s*else\s*HideCoverage\(\);' `
+Require-Pattern $presenter 'bool\s+showsCoverage\s*=\s*IsWorkbook\(layout\)\s*\|\|\s*\(_coverage\.IsPartial && !_pages.TotalIsEstimate\);\s*if\s*\(showsCoverage\)\s*ShowCoverage\(layout\.LayoutKind,\s*_coverage\);\s*else\s*HideCoverage\(\);' `
     "Office previews that cannot show every page must say so."
 Require-Pattern $presenter 'AutomationProperties\.SetName\(slot\.Host,[\s\S]{0,220}?_coverage\.TotalPages[\s\S]{0,260}?SetSizeOfSet\(slot\.Host,\s*_coverage\.TotalPages\)' `
     "Office page accessibility totals must use normalized coverage."
@@ -89,7 +89,11 @@ Require-Pattern $presenter 'void\s+ShowPictures\(PageSlot\s+slot\)[\s\S]{0,300}?
 $metadataFormatter = Read-RequiredFile "src/QuickLook.Next.App/PreviewMetadataFormatter.cs"
 $chrome = Read-RequiredFile "src/QuickLook.Next.App/PreviewChromePresenter.cs"
 Require-Pattern $mainWindow 'new PreviewChromePresenter\([\s\S]{0,200}InfoDetailsList,' "The chrome presenter must receive the XAML details list."
-Require-Pattern $chrome 'PreviewMetadataFormatter\.Build\(ready, coordinator\.Session\.CurrentPath, coordinator\.CurrentProbe\);[\s\S]{0,180}header\.Meta\.Text = metadata\.BuildSummary\([^;]+\);\s*rail\.SetEnabled\(showRasterTools\);\s*details\.Show\(\s*\[\s*new\(UiStrings\.Get\("PreviewDetailDimensions"\), metadata\.Dimensions\)' "The details rail must display dimensions from the current metadata."
+Require-Pattern $chrome 'PreviewMetadataFormatter\.Build\(ready, coordinator\.Session\.CurrentPath, coordinator\.CurrentProbe\);[\s\S]{0,300}rail\.SetEnabled\(showRasterTools\);\s*ShowMetadata\(metadata\);' "The details rail must receive the current metadata."
+Require-Pattern $chrome 'ShowMetadata\(PreviewMetadata metadata\)\s*\{\s*header\.Meta\.Text = metadata\.BuildSummary\([^;]+\);\s*details\.Show\(\s*\[\s*new\(UiStrings\.Get\("PreviewDetailDimensions"\), metadata\.Dimensions\)' "Header and details must use the same dimensions."
+Require-Pattern $mainWindow '_officePresenter\.PageCountResolved \+= _chrome\.UpdateOfficePageCount;' "Resolved Office counts must reach the header."
+Require-Pattern $chrome 'UpdateOfficePageCount[\s\S]{0,250}IsCurrentRequest\(requestId\)[\s\S]{0,120}ShowMetadata\(current.Metadata with \{ Dimensions = PreviewMetadataFormatter\.FormatPageCount\(total\)' "Only the current preview may correct its page count."
+Require-Pattern $presenter '_pager.Update\(index, _pages.PageCount, _pages.TotalIsEstimate\)[\s\S]*UiStrings.OfficePagePendingNameFormat' "The pager and screen reader must distinguish an estimate."
 Require-Pattern $metadataFormatter 'string dimensions = BuildDimensionsText\(ready\);[\s\S]{0,1150}new PreviewMetadata\([\s\S]{0,180}dimensions, size, type, modified' "Preview metadata must include the formatted dimensions."
 Require-Pattern $metadataFormatter 'BuildDimensionsText\(PreviewReady ready\)[\s\S]{0,700}?Math\.Max\(layout\.Pages\.Length,\s*layout\.TotalPageCount\)' `
     "Preview details must report the source total rather than only retained Office pages."
@@ -98,6 +102,9 @@ if ($metadataFormatter -match 'Preferred(?:Width|Height)') {
 }
 
 $resourceKeys = @(
+    "PageCountPending",
+    "PageIndicatorPendingFormat",
+    "OfficePagePendingNameFormat",
     "OfficeSlideCoverageFormat",
     "OfficeSheetCoverageFormat",
     "OfficePageCoverageFormat"

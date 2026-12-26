@@ -22,15 +22,16 @@ internal sealed class PreviewPagerBar(Border bar, Button previousButton, Button 
     }
 
     /// <summary>Shows a page, counted from zero, and which way there are more.</summary>
-    public void Update(int currentPage, int pageCount)
+    public void Update(int currentPage, int pageCount, bool totalIsEstimate = false)
     {
+        string format = totalIsEstimate ? UiStrings.PageIndicatorPendingFormat : UiStrings.PageIndicatorFormat;
         string text = pageCount == 0
             ? UiStrings.PageIndicatorEmpty
-            : UiStrings.Format(UiStrings.PageIndicatorFormat, currentPage + 1, pageCount);
+            : UiStrings.Format(format, currentPage + 1, pageCount);
         // Room for the highest page number keeps the buttons in place while pages turn.
         pageIndicator.MinWidth = Math.Max(
             MinIndicatorWidth,
-            UiStrings.Format(UiStrings.PageIndicatorFormat, pageCount, pageCount).Length * IndicatorCharacterWidth);
+            UiStrings.Format(format, pageCount, pageCount).Length * IndicatorCharacterWidth);
         // Setting the same text again would announce it again.
         if (pageIndicator.Text != text)
             pageIndicator.Text = text;

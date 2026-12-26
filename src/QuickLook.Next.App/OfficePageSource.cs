@@ -38,11 +38,15 @@ internal sealed class OfficePageSource(
     public int PageCount { get; private set; }
     /// <summary>Pages of the file, which may be more than can be shown.</summary>
     public int TotalPageCount { get; private set; }
+    // An estimate provides scroll extent only. Never announce it as a file property.
+    public bool TotalIsEstimate { get; private set; }
+    public event Action<string, int>? PageCountResolved;
 
     public void Start(string? parentPreviewRequestId, OfficeLayout layout)
     {
         Clear();
         _layout = layout with { Pages = [] };
+        TotalIsEstimate = layout.TotalIsEstimate;
         int count = Math.Min(layout.Pages.Length, NativeAbi.MaxOfficePages);
         for (int index = 0; index < count; index++)
             _pages.Add(index, new OfficeLoadedPage(_layout, layout.Pages[index]));
@@ -77,6 +81,7 @@ internal sealed class OfficePageSource(
         _wantsExactCount = false;
         PageCount = 0;
         TotalPageCount = 0;
+        TotalIsEstimate = false;
     }
 
     public OfficeLoadedPage? PageOrNull(int index) => _pages.GetValueOrDefault(index);
@@ -176,11 +181,17 @@ internal sealed class OfficePageSource(
         if (!ReferenceEquals(_request, request))
             return;
         _request = null;
+        bool wasEstimate = TotalIsEstimate;
+        int previousTotal = TotalPageCount;
         if (!Accept(request, layout))
         {
             _wantsExactCount = false;
             for (int index = request.First; index < request.First + request.Count; index++)
                 _failedPages.Add(index);
+        }
+        else if (!TotalIsEstimate && (wasEstimate || previousTotal != TotalPageCount))
+        {
+            PageCountResolved?.Invoke(parent, TotalPageCount);
         }
         changed();
         RequestNext();
@@ -195,6 +206,7 @@ internal sealed class OfficePageSource(
             return false;
         }
         _wantsExactCount = false;
+        TotalIsEstimate = layout.TotalIsEstimate;
         SetPageCount(layout.RepresentedPageCount, layout.TotalPageCount);
         ReadSizes(layout);
         OfficeLayout shared = layout with { Pages = [] };

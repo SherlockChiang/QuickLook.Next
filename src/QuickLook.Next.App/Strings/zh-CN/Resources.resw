@@ -220,7 +220,9 @@
   <data name="PreviewModifiedMetadataFormat" xml:space="preserve"><value>修改时间：{0}</value></data>
   <data name="PageCountSingularFormat" xml:space="preserve"><value>{0:N0} 页</value></data>
   <data name="PageCountFormat" xml:space="preserve"><value>{0:N0} 页</value></data>
-  <data name="PageCountEstimateFormat" xml:space="preserve"><value>约 {0:N0} 页</value></data>
+  <data name="PageCountPending" xml:space="preserve"><value>总页数待确认</value></data>
+  <data name="PageIndicatorPendingFormat" xml:space="preserve"><value>{0:N0} / …</value></data>
+  <data name="OfficePagePendingNameFormat" xml:space="preserve"><value>第 {0:N0} 页，总页数待确认。{1}</value></data>
   <data name="PdfPageTimedOutStatusFormat" xml:space="preserve"><value>PDF 第 {0:N0} 页渲染超时。请重新打开文件后重试。</value></data>
   <data name="PdfPageFailedStatusFormat" xml:space="preserve"><value>无法渲染 PDF 第 {0:N0} 页。</value></data>
   <data name="TextPreviewTruncatedAtCharacterCountFormat" xml:space="preserve"><value>[预览在 {0:N0} 个字符处截断]</value></data>

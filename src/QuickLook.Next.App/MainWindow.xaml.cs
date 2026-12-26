@@ -204,6 +204,7 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
             InfoDetailsList,
             ImageZoomText,
             ApplyZoomPreset);
+        _officePresenter.PageCountResolved += _chrome.UpdateOfficePageCount;
         _contentView = CreateContentView(thumbnailScheduler);
         _cloudPreview = new CloudPreviewController(
             _previewSession, _dialogs.ConfirmCloudHydrationAsync,

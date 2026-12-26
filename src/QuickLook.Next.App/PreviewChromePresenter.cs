@@ -15,8 +15,11 @@ internal sealed class PreviewChromePresenter(
     TextBlock zoom,
     Action<ImageZoomPreset>? setZoomPreset = null)
 {
+    private (string RequestId, PreviewMetadata Metadata)? _office;
+
     public void ShowLoading(string path)
     {
+        _office = null;
         window.Title = header.Title.Text = System.IO.Path.GetFileName(path);
         SetStatus(UiStrings.Format(UiStrings.OpeningFileFormat, window.Title));
     }
@@ -24,10 +27,23 @@ internal sealed class PreviewChromePresenter(
     public void Show(PreviewReady ready, bool showRasterTools)
     {
         var metadata = PreviewMetadataFormatter.Build(ready, coordinator.Session.CurrentPath, coordinator.CurrentProbe);
+        _office = ready.OfficeLayout is null ? null : (ready.RequestId, metadata);
         window.Title = header.Title.Text = metadata.Title;
         header.Kind.Text = metadata.Kind;
-        header.Meta.Text = metadata.BuildSummary(UiStrings.EmptyValue, UiStrings.PreviewModifiedMetadataFormat);
         rail.SetEnabled(showRasterTools);
+        ShowMetadata(metadata);
+    }
+
+    public void UpdateOfficePageCount(string requestId, int total)
+    {
+        if (_office is not { } current || current.RequestId != requestId || !coordinator.Session.IsCurrentRequest(requestId))
+            return;
+        ShowMetadata(current.Metadata with { Dimensions = PreviewMetadataFormatter.FormatPageCount(total) });
+    }
+
+    private void ShowMetadata(PreviewMetadata metadata)
+    {
+        header.Meta.Text = metadata.BuildSummary(UiStrings.EmptyValue, UiStrings.PreviewModifiedMetadataFormat);
         details.Show(
         [
             new(UiStrings.Get("PreviewDetailDimensions"), metadata.Dimensions),
@@ -40,6 +56,7 @@ internal sealed class PreviewChromePresenter(
 
     public void ShowError(string title, string message)
     {
+        _office = null;
         header.Title.Text = title;
         header.Meta.Text = message;
         header.Kind.Text = UiStrings.ErrorKind;
@@ -50,6 +67,7 @@ internal sealed class PreviewChromePresenter(
 
     public void Reset()
     {
+        _office = null;
         window.Title = header.Title.Text = UiStrings.AppName;
         header.Meta.Text = UiStrings.Ready;
         header.Kind.Text = UiStrings.ReadyKind;

@@ -39,7 +39,7 @@ internal static class PreviewMetadataFormatter
         {
             int pageCount = Math.Max(layout.Pages.Length, layout.TotalPageCount);
             return layout.TotalIsEstimate
-                ? UiStrings.Format(UiStrings.PageCountEstimateFormat, pageCount)
+                ? UiStrings.PageCountPending
                 : FormatPageCount(pageCount);
         }
         if (ready.Listing is { } listing)
@@ -51,7 +51,7 @@ internal static class PreviewMetadataFormatter
             ?? UiStrings.EmptyValue;
     }
 
-    private static string FormatPageCount(int pageCount)
+    public static string FormatPageCount(int pageCount)
         => UiStrings.Format(pageCount == 1 ? UiStrings.PageCountSingularFormat : UiStrings.PageCountFormat, pageCount);
 
     private static string PreviewTypeTextFor(string kind, string? path)

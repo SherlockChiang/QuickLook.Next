@@ -88,6 +88,12 @@ internal sealed class OfficePreviewPresenter : IPagedPreview
         _scrollViewer.SizeChanged += (_, _) => QueueVirtualPageUpdate();
     }
 
+    public event Action<string, int>? PageCountResolved
+    {
+        add => _pages.PageCountResolved += value;
+        remove => _pages.PageCountResolved -= value;
+    }
+
     public bool CanTurnPages
         => _scrollViewer.Visibility == Visibility.Visible && _layout is { } layout && HasPageBar(layout);
 
@@ -178,7 +184,7 @@ internal sealed class OfficePreviewPresenter : IPagedPreview
             MaxPresentedPages);
         _pager.IsVisible = HasPageBar(layout);
         SetCurrentPage(Math.Clamp(_currentPage, 0, Math.Max(0, _pages.PageCount - 1)));
-        bool showsCoverage = IsWorkbook(layout) || _coverage.IsPartial;
+        bool showsCoverage = IsWorkbook(layout) || (_coverage.IsPartial && !_pages.TotalIsEstimate);
         if (showsCoverage)
             ShowCoverage(layout.LayoutKind, _coverage);
         else
@@ -196,7 +202,7 @@ internal sealed class OfficePreviewPresenter : IPagedPreview
     {
         _currentPage = index;
         if (_pager.IsVisible)
-            _pager.Update(index, _pages.PageCount);
+            _pager.Update(index, _pages.PageCount, _pages.TotalIsEstimate);
     }
 
     private void ShowCoverage(string layoutKind, OfficeCoverage coverage)
@@ -305,6 +311,14 @@ internal sealed class OfficePreviewPresenter : IPagedPreview
             _ => UiStrings.OfficePageAccessibleNameFormat,
         };
         int number = slot.Index + 1;
+        if (_pages.TotalIsEstimate)
+        {
+            AutomationProperties.SetName(slot.Host, UiStrings.Format(
+                UiStrings.OfficePagePendingNameFormat, number, _pages.PageOrNull(slot.Index)?.Page.Title ?? ""));
+            AutomationProperties.SetPositionInSet(slot.Host, number);
+            AutomationProperties.SetSizeOfSet(slot.Host, -1);
+            return;
+        }
         AutomationProperties.SetName(slot.Host, _pages.PageOrNull(slot.Index) is { } loaded
             ? UiStrings.Format(format, number, _coverage.TotalPages, loaded.Page.Title)
             : UiStrings.Format(UiStrings.PdfPageAccessibleNameFormat, number, _coverage.TotalPages));
