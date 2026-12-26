@@ -485,8 +485,11 @@ Require-Pattern $officePresenter 'HostPages\(layout,\s*0,\s*Math\.Min\(1,\s*_pag
     "Office preview must not eagerly materialize more than the first two pages."
 Require-Pattern $nativeAbi 'MaxOfficePages\s*=\s*10_000;[\s\S]*MaxOfficePagesPerRequest\s*=\s*32;' `
     "Office previews must remain capped at 10000 pages and 32 pages per request."
-Require-Pattern $officePageSource 'PagesPerRequest\s*=\s*16;[\s\S]*PagesAhead\s*=\s*8;[\s\S]*PagesBehind\s*=\s*4;[\s\S]*MaxLoadedPages\s*=\s*96;[\s\S]*if\s*\(_request\s+is\s*\{\s*\}\s*running\)[\s\S]*running\.First\s*==\s*index\)\s*return;\s*CancelRequest\(\);[\s\S]*\.Take\(_pages\.Count\s*-\s*MaxLoadedPages\)' `
+Require-Pattern $officePageSource 'PagesPerRequest\s*=\s*16;[\s\S]*PagesAhead\s*=\s*8;[\s\S]*PagesBehind\s*=\s*4;[\s\S]*MaxLoadedPages\s*=\s*96;[\s\S]*if\s*\(_request\s+is\s*\{\s*\}\s*running\)[\s\S]*running\.Contains\(index\)\)\s*return;\s*CancelRequest\(\);[\s\S]*\.Take\(_pages\.Count\s*-\s*MaxLoadedPages\)' `
     "Office page loading must keep one request in flight, cancel superseded ones, and retain at most 96 pages."
+# Every request lays the document out from its start again.
+Require-Pattern $officePageSource 'last\s*<\s*_wanted\.First\)\s*\{\s*while\s*\(last\s*-\s*first\s*\+\s*1\s*<\s*_pagesPerAnswer\s*&&\s*IsMissing\(first\s*-\s*1\)\)\s*first--;' `
+    "Scrolling back through an Office document must read whole batches instead of a few pages per request."
 Require-Pattern $officePageSource 'if\s*\(!ReferenceEquals\(_request,\s*request\)\)\s*return;[\s\S]*OfficePagesJson\.IsValid\(layout,\s*request\.First\s*\+\s*1,\s*request\.Count\)' `
     "Late Office pages must be discarded and accepted pages must match their request."
 Require-Pattern $officePagesJson 'MaxOfficePages[\s\S]*MaxOfficePagesPerRequest' `
@@ -779,7 +782,7 @@ Require-Pattern $nativeOfficeWindow 'MAX_OFFICE_PAGES:\s*usize\s*=\s*10_000[\s\S
     "Office page windows must retain their page, request, and first-response limits."
 Require-Pattern $nativeOfficeWindow 'fn\s+admit\([\s\S]*json_length\([\s\S]*json_bytes\s*>\s*MAX_OFFICE_LAYOUT_JSON_BYTES\s*\|\|\s*pictures\.len\(\)\s*>\s*MAX_OFFICE_LAYOUT_IMAGES' `
     "Every Office response must end before its JSON or its image references outgrow their budgets."
-Require-Pattern $nativeOfficeWindow 'budgeted_json_length\(page\)[\s\S]*simplify::remove_decoration\(page, layers\);[\s\S]*simplify::summarize\(page\);\s*json_bytes = cost\(page, layers\);' `
+Require-Pattern $nativeOfficeWindow 'budgeted_json_length\(page\)[\s\S]*simplify::drop_artwork\(page, layers, json_bytes - MAX_OFFICE_LAYOUT_JSON_BYTES\)[\s\S]*simplify::summarize\(page, layers\);\s*json_bytes = cost\(page, layers\);' `
     "An oversized first Office page must reduce artwork and fall back to bounded text with a fresh size check."
 Require-Pattern $nativeOfficeWindowTests 'page_windows_accept_only_reachable_pages[\s\S]*responses_end_before_the_page_with_too_many_pictures[\s\S]*a_first_page_keeps_the_pictures_one_response_can_carry[\s\S]*responses_end_before_their_json_outgrows_the_control_message' `
     "Office page-window tests must retain range, image, and JSON-size coverage."

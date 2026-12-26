@@ -56,11 +56,60 @@ public sealed class OfficePageSourceTests
         host.Requests[0].Answer(Layout(301, 16, 500));
 
         source.Want(299, 300);
-        Assert.True(host.Requests[1].Token.IsCancellationRequested);
-        Assert.Equal((300, 1), (host.Requests[^1].FirstPage, host.Requests[^1].PageCount));
-        host.Requests[^1].Answer(Layout(300, 1, 500));
-        Assert.NotNull(source.PageOrNull(299));
-        Assert.Equal((296, 4), (host.Requests[^1].FirstPage, host.Requests[^1].PageCount));
+        Assert.Equal((285, 16), (host.Requests[^1].FirstPage, host.Requests[^1].PageCount));
+    }
+
+    [Fact]
+    public void Scrolling_back_steadily_reads_whole_batches_and_never_starts_over()
+    {
+        var host = new FakeHost();
+        OfficePageSource source = host.Open(Layout(1, 16, 500));
+        source.Want(400, 400);
+        host.Requests[0].Answer(Layout(401, 16, 500));
+
+        for (int page = 399; page >= 300; page--)
+        {
+            source.Want(page, page + 1);
+            // Two more pages pass by before an answer comes.
+            if (page % 2 == 0 && host.Requests[^1] is { IsAnswered: false } request)
+                request.Answer(Layout(request.FirstPage, request.PageCount, 500));
+            Assert.NotNull(source.PageOrNull(page + 1));
+        }
+
+        Assert.InRange(host.Requests.Count, 1, 10);
+        Assert.DoesNotContain(host.Requests, static request => request.Token.IsCancellationRequested);
+    }
+
+    [Fact]
+    public void Running_request_that_brings_the_page_in_view_is_not_started_over()
+    {
+        var host = new FakeHost();
+        OfficePageSource source = host.Open(Layout(1, 16, 500));
+        source.Want(100, 101);
+
+        source.Want(105, 106);
+
+        FakeRequest request = Assert.Single(host.Requests);
+        Assert.False(request.Token.IsCancellationRequested);
+        // The answer ended before the page in view, so that page comes next.
+        request.Answer(Layout(101, 3, 500));
+        Assert.Equal(106, host.Requests[^1].FirstPage);
+    }
+
+    [Fact]
+    public void Scrolling_back_asks_only_for_what_an_answer_can_carry()
+    {
+        var host = new FakeHost();
+        OfficePageSource source = host.Open(Layout(1, 16, 500));
+        source.Want(400, 400);
+        host.Requests[^1].Answer(Layout(401, 3, 500));
+        Assert.Equal(404, host.Requests[^1].FirstPage);
+        host.Requests[^1].Answer(Layout(404, 3, 500));
+        Assert.Equal(407, host.Requests[^1].FirstPage);
+        host.Requests[^1].Answer(Layout(407, 3, 500));
+
+        // A longer range would end before the pages next to the viewport.
+        Assert.Equal((398, 3), (host.Requests[^1].FirstPage, host.Requests[^1].PageCount));
     }
 
     [Fact]
@@ -73,7 +122,7 @@ public sealed class OfficePageSourceTests
         Assert.Equal((500, 1), (request.FirstPage, request.PageCount));
         request.Answer(Layout(500, 1, 500));
         Assert.NotNull(source.PageOrNull(499));
-        Assert.Equal(496, host.Requests[^1].FirstPage);
+        Assert.Equal((484, 16), (host.Requests[^1].FirstPage, host.Requests[^1].PageCount));
     }
 
     [Fact]
@@ -84,9 +133,9 @@ public sealed class OfficePageSourceTests
         source.Want(400, 400);
         source.Want(200, 200);
         host.Requests[^1].Answer(Layout(201, 1, 500));
-        Assert.Equal(197, host.Requests[^1].FirstPage);
-        host.Requests[^1].Answer(Layout(197, 4, 500));
-        Assert.Equal(202, host.Requests[^1].FirstPage);
+        Assert.Equal((200, 1), (host.Requests[^1].FirstPage, host.Requests[^1].PageCount));
+        host.Requests[^1].Answer(Layout(200, 1, 500));
+        Assert.Equal((198, 2), (host.Requests[^1].FirstPage, host.Requests[^1].PageCount));
     }
 
     [Fact]

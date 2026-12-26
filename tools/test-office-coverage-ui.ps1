@@ -72,6 +72,10 @@ Require-Pattern $pageSource 'SetPageCount\(count,\s*layout\.TotalPageCount\)[\s\
     "The Office page source must bound the page counts reported by the first and later answers."
 Require-Pattern $pageSource 'bool\s+hasMore\s*=\s*loadPages\s+is\s+not\s+null\s*&&\s*!string\.IsNullOrWhiteSpace\(parentPreviewRequestId\)[\s\S]{0,160}?layout\.RepresentedPageCount\s*>\s*layout\.Pages\.Length' `
     "Previews without a parent to ask must present only the pages they brought along."
+Require-Pattern $presenter 'ViewChanging \+= \(_, args\)\s*=> _turn\.OnViewChanging\(args\.FinalView\.VerticalOffset, _scrollViewer\.ScrollableHeight\);[\s\S]*_turn\.AimAt\(place\);\s*_scrollViewer\.ChangeView\(null, place, null, disableAnimation: !_turn\.IsTurning\);[\s\S]*_turn\.AimAt\(place\);\s*_scrollViewer\.ChangeView\(null, place, null, disableAnimation: false\);' `
+    "Scrolling elsewhere during an Office page turn must give the page up, so that arriving pages do not bring the reader back."
+Require-Pattern $pageSourceTests 'Scrolling_back_steadily_reads_whole_batches_and_never_starts_over[\s\S]*Running_request_that_brings_the_page_in_view_is_not_started_over' `
+    "Tests must cover steady scrolling back and pages that are already on their way."
 Require-Pattern $pageSourceTests 'Estimated_page_count_is_replaced_by_the_exact_one_without_scrolling[\s\S]*Preview_without_follow_up_pages_shows_only_what_it_brought' `
     "Office page-source tests must cover estimated counts and previews without follow-up pages."
 Require-Pattern $presenter 'OfficeCoveragePolicy\.Evaluate\(\s*_pages\.PageCount,\s*_pages\.PageCount,\s*_pages\.TotalPageCount,\s*layout\.PageLimit,\s*MaxPresentedPages\)' `

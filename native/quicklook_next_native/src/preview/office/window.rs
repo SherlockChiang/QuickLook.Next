@@ -109,8 +109,8 @@ impl ResponseBudget {
         layers: &mut [OfficeLayerDto],
     ) -> bool {
         let mut pictures = self.pictures.clone();
-        retain_page_pictures(page, layers, &mut |reference| {
-            pictures.insert(reference.to_string());
+        retain_page_items(page, layers, &mut |item| {
+            pictures.extend(item.image_ref.clone());
             true
         });
         // Reserve the envelope, separators and at most 1,000 runs of page sizes.
@@ -132,18 +132,24 @@ impl ResponseBudget {
         if pictures.len() > MAX_OFFICE_LAYOUT_IMAGES {
             page.simplified = true;
             pictures.clear();
-            retain_page_pictures(page, layers, &mut |reference| {
-                pictures.contains(reference)
-                    || (pictures.len() < MAX_OFFICE_LAYOUT_IMAGES
-                        && pictures.insert(reference.to_string()))
+            retain_page_items(page, layers, &mut |item| {
+                item.image_ref.as_ref().is_none_or(|reference| {
+                    pictures.contains(reference)
+                        || (pictures.len() < MAX_OFFICE_LAYOUT_IMAGES
+                            && pictures.insert(reference.clone()))
+                })
             });
             json_bytes = cost(page, layers);
         }
         if json_bytes > MAX_OFFICE_LAYOUT_JSON_BYTES {
-            simplify::remove_decoration(page, layers);
-            json_bytes = cost(page, layers);
+            page.simplified = true;
+            while json_bytes > MAX_OFFICE_LAYOUT_JSON_BYTES
+                && simplify::drop_artwork(page, layers, json_bytes - MAX_OFFICE_LAYOUT_JSON_BYTES)
+            {
+                json_bytes = cost(page, layers);
+            }
             if json_bytes > MAX_OFFICE_LAYOUT_JSON_BYTES {
-                simplify::summarize(page);
+                simplify::summarize(page, layers);
                 json_bytes = cost(page, layers);
             }
         }
@@ -159,40 +165,37 @@ impl ResponseBudget {
     }
 }
 
-type Keep<'k> = dyn FnMut(&str) -> bool + 'k;
+/// Decides about one drawn item. They always come in the same order.
+type Keep<'k> = dyn FnMut(&mut OfficeLayoutItemDto) -> bool + 'k;
 
-fn retain_page_pictures(
-    page: &mut OfficePageDto,
-    layers: &mut [OfficeLayerDto],
-    keep: &mut Keep<'_>,
-) {
+fn retain_page_items(page: &mut OfficePageDto, layers: &mut [OfficeLayerDto], keep: &mut Keep<'_>) {
     for layer in layers {
-        retain_pictures(&mut layer.items, keep);
+        retain_items(&mut layer.items, keep);
     }
-    retain_pictures(&mut page.items, keep);
+    retain_items(&mut page.items, keep);
     for blocks in [&mut page.header, &mut page.blocks, &mut page.footer] {
-        retain_block_pictures(blocks, keep);
+        retain_block_items(blocks, keep);
     }
 }
 
-fn retain_pictures(items: &mut Vec<OfficeLayoutItemDto>, keep: &mut Keep<'_>) {
+fn retain_items(items: &mut Vec<OfficeLayoutItemDto>, keep: &mut Keep<'_>) {
     items.retain_mut(|item| {
-        retain_block_pictures(&mut item.blocks, keep);
-        item.image_ref.as_deref().is_none_or(&mut *keep)
+        retain_block_items(&mut item.blocks, keep);
+        keep(item)
     });
 }
 
-fn retain_block_pictures(blocks: &mut [OfficeBlockDto], keep: &mut Keep<'_>) {
+fn retain_block_items(blocks: &mut [OfficeBlockDto], keep: &mut Keep<'_>) {
     for block in blocks {
         if let Some(drawing) = &mut block.drawing {
-            retain_pictures(&mut drawing.items, keep);
+            retain_items(&mut drawing.items, keep);
         }
         for column in block.columns.iter_mut().flat_map(|set| &mut set.columns) {
-            retain_block_pictures(column, keep);
+            retain_block_items(column, keep);
         }
         for row in block.table.iter_mut().flat_map(|table| &mut table.rows) {
             for cell in &mut row.cells {
-                retain_block_pictures(&mut cell.blocks, keep);
+                retain_block_items(&mut cell.blocks, keep);
             }
         }
     }

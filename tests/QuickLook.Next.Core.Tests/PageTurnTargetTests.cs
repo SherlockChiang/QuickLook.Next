@@ -65,6 +65,55 @@ public sealed class PageTurnTargetTests
     }
 
     [Fact]
+    public void Scrolling_elsewhere_during_the_turn_gives_the_page_up_at_once()
+    {
+        var turn = new PageTurnTarget();
+        turn.TurnTo(4);
+        turn.AimAt(400);
+        turn.OnViewChanging(destination: 400.4, scrollableHeight: 900);
+        Assert.Equal(4, turn.Page);
+        Assert.True(turn.IsTurning);
+
+        turn.OnViewChanging(destination: 150, scrollableHeight: 900);
+
+        Assert.Null(turn.Page);
+        Assert.False(turn.IsTurning);
+    }
+
+    [Fact]
+    public void Quick_turns_and_moving_pages_do_not_look_like_the_reader_scrolling()
+    {
+        var turn = new PageTurnTarget();
+        for (int page = 1; page <= 40; page++)
+        {
+            turn.TurnTo(page);
+            turn.AimAt(OffsetOf(page));
+            // The scroll that is being replaced reports once more.
+            turn.OnViewChanging(OffsetOf(Math.Max(1, page - 1)), scrollableHeight: 9_000);
+            turn.OnViewChanging(OffsetOf(page), scrollableHeight: 9_000);
+        }
+        // A page above it grew.
+        turn.AimAt(4_060);
+        turn.OnViewChanging(OffsetOf(40), scrollableHeight: 9_000);
+        turn.OnViewChanging(4_060, scrollableHeight: 9_000);
+
+        Assert.Equal(40, turn.Page);
+        Assert.True(turn.IsTurning);
+    }
+
+    [Fact]
+    public void Turn_to_the_end_stops_where_the_document_cannot_scroll_further()
+    {
+        var turn = new PageTurnTarget();
+        turn.TurnTo(9);
+        turn.AimAt(900);
+
+        turn.OnViewChanging(destination: 700, scrollableHeight: 700);
+
+        Assert.Equal(9, turn.Page);
+    }
+
+    [Fact]
     public void Clear_forgets_the_page()
     {
         var turn = new PageTurnTarget();

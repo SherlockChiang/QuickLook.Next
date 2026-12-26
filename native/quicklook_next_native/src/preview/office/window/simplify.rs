@@ -1,27 +1,73 @@
 //! Degrade only a page that exceeds the entire response budget by itself.
+
+use std::collections::BTreeSet;
+
 use super::super::super::types::{
     OfficeBlockDto, OfficeLayerDto, OfficeLayoutItemDto, OfficePageDto, OfficeParagraphDto,
     OfficeRunDto,
 };
+use super::super::package::budgeted_json_length;
+use super::retain_page_items;
+
+#[cfg(test)]
+mod tests;
 
 const SUMMARY_BYTES: usize = 4096;
 
-pub(super) fn remove_decoration(page: &mut OfficePageDto, layers: &mut [OfficeLayerDto]) {
-    page.simplified = true;
-    page.layer = None;
-    for layer in layers {
-        layer.items.clear();
-    }
-    page.background_gradient = None;
-    page.items.retain_mut(|item| {
-        item.path = None;
-        item.gradient = None;
-        item.image_ref.is_some() || item.text.is_some() || !item.blocks.is_empty()
+/// Drops artwork worth `excess` bytes, the largest first. What is cheap stays, above all the backdrop
+/// that makes light text readable. False when there is nothing left to drop.
+pub(super) fn drop_artwork(
+    page: &mut OfficePageDto,
+    layers: &mut [OfficeLayerDto],
+    excess: usize,
+) -> bool {
+    let mut costs = Vec::new();
+    retain_page_items(page, layers, &mut |item| {
+        costs.push((artwork_cost(item), costs.len()));
+        true
     });
+    costs.sort_unstable_by(|left, right| right.cmp(left));
+    let mut saved = 0;
+    let dropped = costs
+        .into_iter()
+        .take_while(|(cost, _)| {
+            let wanted = *cost > 0 && saved < excess;
+            saved += cost;
+            wanted
+        })
+        .map(|(_, position)| position)
+        .collect::<BTreeSet<_>>();
+    let mut position = 0;
+    retain_page_items(page, layers, &mut |item| {
+        position += 1;
+        if !dropped.contains(&(position - 1)) {
+            return true;
+        }
+        // The plain box of a shape keeps its fill behind its own text.
+        item.path = None;
+        item.shape = None;
+        has_content(item)
+    });
+    !dropped.is_empty()
+}
+
+fn has_content(item: &OfficeLayoutItemDto) -> bool {
+    item.image_ref.is_some() || item.text.is_some() || !item.blocks.is_empty()
+}
+
+fn artwork_cost(item: &OfficeLayoutItemDto) -> usize {
+    if has_content(item) {
+        item.path.as_ref().map_or(0, String::len)
+    } else {
+        budgeted_json_length(item)
+    }
 }
 
 /// Keep identity, dimensions and a plain excerpt even if one text box exceeds the budget.
-pub(super) fn summarize(page: &mut OfficePageDto) {
+pub(super) fn summarize(page: &mut OfficePageDto, layers: &mut [OfficeLayerDto]) {
+    for layer in layers {
+        layer.items.clear();
+    }
     let mut excerpt = Excerpt::default();
     excerpt.blocks(&page.blocks);
     excerpt.items(&page.items);

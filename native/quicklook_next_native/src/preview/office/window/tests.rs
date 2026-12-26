@@ -129,7 +129,7 @@ fn excessive_master_artwork_keeps_the_slide_content_and_ends_the_window() {
         }],
     }];
     assert!(budget.admit(&mut page, &mut layers));
-    assert!(page.simplified && page.layer.is_none());
+    assert!(page.simplified);
     assert_eq!(page.items.len(), 1);
     assert!(layers[0].items.is_empty());
     assert!(!budget.admit(&mut OfficePageDto::default(), &mut []));

@@ -33,6 +33,7 @@ internal sealed class OfficePageSource(
     private bool _scrollingBack;
     private PageRequest? _request;
     private bool _wantsExactCount;
+    private int _pagesPerAnswer = PagesPerRequest;
 
     /// <summary>Pages that can be shown.</summary>
     public int PageCount { get; private set; }
@@ -79,6 +80,7 @@ internal sealed class OfficePageSource(
         _wanted = default;
         _scrollingBack = false;
         _wantsExactCount = false;
+        _pagesPerAnswer = PagesPerRequest;
         PageCount = 0;
         TotalPageCount = 0;
         TotalIsEstimate = false;
@@ -123,8 +125,9 @@ internal sealed class OfficePageSource(
         if (_request is { } running)
         {
             int? missing = FirstMissing(_wanted.First, _wanted.Last);
-            // Only the first page of a range is guaranteed to fit in the reply.
-            if (missing is not { } index || running.First == index)
+            // Starting over for a page that is already on its way would leave it blank for as long as
+            // someone keeps scrolling. If the answer ends before it, the next request starts with it.
+            if (missing is not { } index || running.Contains(index))
                 return;
             CancelRequest();
         }
@@ -148,6 +151,14 @@ internal sealed class OfficePageSource(
         int last = first;
         while (last - first + 1 < PagesPerRequest && IsMissing(last + 1))
             last++;
+        // Every request lays the document out again, so scrolling back also reads whole batches. They
+        // end next to the viewport and hold no more than an answer can carry: it drops their end.
+        if (last < _wanted.First)
+        {
+            while (last - first + 1 < _pagesPerAnswer && IsMissing(first - 1))
+                first--;
+            first = Math.Max(first, last - _pagesPerAnswer + 1);
+        }
         return (first, last - first + 1);
     }
 
@@ -209,6 +220,10 @@ internal sealed class OfficePageSource(
         TotalIsEstimate = layout.TotalIsEstimate;
         SetPageCount(layout.RepresentedPageCount, layout.TotalPageCount);
         ReadSizes(layout);
+        // Pages with a lot on them come a few at a time.
+        _pagesPerAnswer = layout.Pages.Length < Math.Min(request.Count, PageCount - request.First)
+            ? Math.Max(1, layout.Pages.Length)
+            : Math.Min(PagesPerRequest, _pagesPerAnswer * 2);
         OfficeLayout shared = layout with { Pages = [] };
         for (int offset = 0; offset < layout.Pages.Length; offset++)
             _pages[request.First + offset] = new OfficeLoadedPage(shared, layout.Pages[offset]);
@@ -267,6 +282,8 @@ internal sealed class OfficePageSource(
         public int First { get; } = first;
         public int Count { get; } = count;
         public CancellationToken Token => _cancellation.Token;
+
+        public bool Contains(int index) => index >= First && index < First + Count;
 
         public void Cancel() => _cancellation.Cancel();
 

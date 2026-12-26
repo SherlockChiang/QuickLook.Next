@@ -561,7 +561,8 @@ The shared bounded-reader helpers now live in `preview/bounded.rs`. Its
   The caption and accessible name both disclose the reduction.
   PDF, Word, and PowerPoint share one page bar and the same page keys, and
   `PageTurnTarget` keeps the page turned to as the current one while the view
-  still scrolls there, so quick turns are all counted. This is intentionally
+  still scrolls there, so quick turns are all counted. In Word and PowerPoint a
+  scroll that heads elsewhere gives that page up at once. This is intentionally
   not a full Office rendering engine. Full style parity, macros, animations, formula recalculation, and
   complete Office compatibility remain out of scope for the default preview
   boundary.

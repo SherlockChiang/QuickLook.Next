@@ -84,6 +84,8 @@ internal sealed class OfficePreviewPresenter : IPagedPreview
         _images = new OfficeImageLoader(pagesPanel.DispatcherQueue, loadOfficeImage);
         _pages = new OfficePageSource(loadOfficePages, OnPagesChanged);
         _pagesPanel.Spacing = 0;
+        _scrollViewer.ViewChanging += (_, args)
+            => _turn.OnViewChanging(args.FinalView.VerticalOffset, _scrollViewer.ScrollableHeight);
         _scrollViewer.ViewChanged += (_, args) => OnViewChanged(args.IsIntermediate);
         _scrollViewer.SizeChanged += (_, _) => QueueVirtualPageUpdate();
     }
@@ -404,6 +406,7 @@ internal sealed class OfficePreviewPresenter : IPagedPreview
             return;
         if (!duringLayout)
             _pagesPanel.UpdateLayout();
+        _turn.AimAt(place);
         _scrollViewer.ChangeView(null, place, null, disableAnimation: !_turn.IsTurning);
     }
 
@@ -432,7 +435,9 @@ internal sealed class OfficePreviewPresenter : IPagedPreview
         _startAtTop = false;
         _turn.TurnTo(index);
         SetCurrentPage(index);
-        _scrollViewer.ChangeView(null, _stack.OffsetOf(index, _scrollViewer.ViewportHeight), null, disableAnimation: false);
+        double place = _stack.OffsetOf(index, _scrollViewer.ViewportHeight);
+        _turn.AimAt(place);
+        _scrollViewer.ChangeView(null, place, null, disableAnimation: false);
         QueueVirtualPageUpdate();
         return true;
     }

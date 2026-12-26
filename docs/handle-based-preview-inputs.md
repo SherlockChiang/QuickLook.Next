@@ -600,11 +600,16 @@ OfficePagesClose
 - The first response lays out at most 256 Word pages. For longer documents `totalIsEstimate` gives
   the App a provisional scroll extent only. The first successful follow-up supplies the preview count
   for the header, details, page bar and accessibility information. Late answers from old files are ignored.
-- A new window starts at the first missing visible page. Prefetch follows the scrolling direction.
-  Word and PowerPoint windows budget 1.5 MiB of native layout JSON and account for escaping on the
-  managed pipe. If the first page alone is too large, Rust drops decorative artwork, then falls back
-  to a 4 KiB plain-text excerpt if needed. `simplified` marks a reduced page in its caption and
-  accessible name. A later oversized page starts its own window. The pipe limit stays at 4 Mi characters.
+- A new window starts at the first missing visible page. Prefetch follows the scrolling direction in
+  whole batches: every request paginates the document again, so few large ones are cheaper than many
+  small ones. Backwards a batch holds no more pages than the last answers could carry, because an
+  answer drops the end of its range, which is what lies next to the viewport. A request that already
+  brings the missing page is left to finish.
+- Word and PowerPoint windows budget 1.5 MiB of native layout JSON and account for escaping on the
+  managed pipe. If the first page alone is too large, Rust drops artwork without content, the
+  largest first and only as much as it has to, so that light text keeps its plain dark backdrop. A
+  shape with text keeps its filled box. If that is not enough, a 4 KiB plain-text excerpt remains.
+  `simplified` marks a reduced page in its caption and accessible name. A later oversized page starts its own window. The pipe limit stays at 4 Mi characters.
 - At most 10,000 pages can be reached. An answer may hold fewer pages than asked for, but never none
   while the first of them exists; the App asks again from where it ended. `OfficePagesJson` checks the
   range, the page numbers, and the counts on both sides of the pipe.
