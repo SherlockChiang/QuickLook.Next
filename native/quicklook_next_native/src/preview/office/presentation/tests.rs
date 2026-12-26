@@ -1,322 +1,363 @@
-use std::collections::BTreeMap;
 use std::io::{Cursor, Write};
 
 use zip::ZipArchive;
 
+mod content;
+
+use super::super::package::{json_length, MAX_OFFICE_LAYOUT_JSON_BYTES};
 use super::{
-    build_pptx_layout, extract_ppt_text, normalize_ppt_slide_title, parse_ppt_slide_items,
-    ppt_slide_summary, ppt_slide_title, OfficeContext, PptSlideInput,
+    build_pptx_layout, normalize_ppt_slide_title, ppt_slide_summary, slide_text, OfficeBlockDto,
+    OfficeContext, OfficeLayoutDto, OfficeLayoutItemDto, OfficeReadError, Package, PageWindow,
 };
 
-fn test_office_context() -> OfficeContext {
-    OfficeContext::new(None)
+extern "C" fn always_cancel() -> bool {
+    true
 }
 
-fn test_zip_bytes(entries: &[(&str, &[u8])]) -> Vec<u8> {
+const RELATIONSHIPS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+const FRAME: &str =
+    r#"<a:xfrm><a:off x="914400" y="457200"/><a:ext cx="7315200" cy="914400"/></a:xfrm>"#;
+
+type Entry = (String, Vec<u8>);
+
+fn entry(name: &str, xml: impl Into<String>) -> Entry {
+    (name.to_string(), xml.into().into_bytes())
+}
+
+fn rels(part: &str, targets: &[(&str, &str, &str)]) -> Entry {
+    let (folder, name) = part.rsplit_once('/').expect("part folder");
+    let targets = targets
+        .iter()
+        .map(|(id, kind, target)| {
+            format!(r#"<Relationship Id="{id}" Type="{RELATIONSHIPS}/{kind}" Target="{target}"/>"#)
+        })
+        .collect::<String>();
+    entry(
+        &format!("{folder}/_rels/{name}.rels"),
+        format!("<Relationships>{targets}</Relationships>"),
+    )
+}
+
+fn slide(index: usize, shapes: &str) -> Entry {
+    entry(
+        &format!("ppt/slides/slide{index}.xml"),
+        format!("<p:sld><p:cSld><p:spTree>{shapes}</p:spTree></p:cSld></p:sld>"),
+    )
+}
+
+fn presentation() -> Entry {
+    entry(
+        "ppt/presentation.xml",
+        r#"<p:presentation><p:sldSz cx="9144000" cy="5143500"/></p:presentation>"#,
+    )
+}
+
+/// A shape with a placeholder, position and paragraphs, all optional.
+fn shape(placeholder: &str, frame: &str, paragraphs: &str) -> String {
+    format!(
+        "<p:sp><p:nvSpPr><p:nvPr>{placeholder}</p:nvPr></p:nvSpPr><p:spPr>{frame}</p:spPr>\
+         <p:txBody><a:bodyPr/>{paragraphs}</p:txBody></p:sp>"
+    )
+}
+
+fn frame(y: usize, height: usize) -> String {
+    format!(r#"<a:xfrm><a:off x="0" y="{y}"/><a:ext cx="9144000" cy="{height}"/></a:xfrm>"#)
+}
+
+fn words(text: &str) -> String {
+    format!("<a:p><a:r><a:t>{text}</a:t></a:r></a:p>")
+}
+
+fn archive(entries: &[Entry]) -> ZipArchive<Cursor<Vec<u8>>> {
     let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
     for (name, bytes) in entries {
         writer
-            .start_file(*name, zip::write::SimpleFileOptions::default())
+            .start_file(name, zip::write::SimpleFileOptions::default())
             .expect("start ZIP entry");
         writer.write_all(bytes).expect("write ZIP entry");
     }
-    writer.finish().expect("finish ZIP").into_inner()
+    ZipArchive::new(writer.finish().expect("finish ZIP")).expect("PPTX archive")
 }
 
-#[test]
-fn ppt_layout_reports_represented_total_and_limit_counts() {
-    let mut writer = zip::ZipWriter::new(Cursor::new(Vec::<u8>::new()));
-    writer
-        .start_file(
-            "ppt/presentation.xml",
-            zip::write::SimpleFileOptions::default(),
-        )
-        .expect("presentation part");
-    writer
-        .write_all(br#"<p:presentation xmlns:p="p"/>"#)
-        .expect("presentation xml");
-    for slide_index in 1..=31 {
-        writer
-            .start_file(
-                format!("ppt/slides/slide{slide_index}.xml"),
-                zip::write::SimpleFileOptions::default(),
-            )
-            .expect("slide part");
-        writer
-            .write_all(br#"<p:sld xmlns:p="p"/>"#)
-            .expect("slide xml");
-    }
-    let mut cursor = writer.finish().expect("PPTX bytes");
-    cursor.set_position(0);
-    let mut zip = ZipArchive::new(cursor).expect("PPTX archive");
-    let mut context = test_office_context();
+fn layout_with(context: &mut OfficeContext, entries: &[Entry]) -> OfficeLayoutDto {
+    layout_window(context, entries, PageWindow::ONLY)
+}
 
-    let layout = build_pptx_layout(&mut context, &mut zip)
+fn layout_window(
+    context: &mut OfficeContext,
+    entries: &[Entry],
+    window: PageWindow,
+) -> OfficeLayoutDto {
+    let mut zip = archive(entries);
+    let mut package = Package::open(context, &mut zip, "ppt/media/").expect("package");
+    build_pptx_layout(context, &mut zip, &mut package, window)
         .expect("PPTX layout")
-        .expect("presentation pages");
+        .expect("presentation pages")
+}
 
-    assert_eq!(layout.pages.len(), 30);
-    assert_eq!(layout.represented_page_count, 30);
-    assert_eq!(layout.total_page_count, 31);
-    assert_eq!(layout.page_limit, 30);
+fn layout(entries: &[Entry]) -> OfficeLayoutDto {
+    layout_with(&mut OfficeContext::new(None), entries)
+}
+
+fn one_slide(shapes: &str) -> OfficeLayoutDto {
+    layout(&[presentation(), slide(1, shapes)])
+}
+
+fn runs(blocks: &[OfficeBlockDto]) -> Vec<(&str, f64, Option<&str>)> {
+    blocks
+        .iter()
+        .filter_map(|block| block.paragraph.as_ref())
+        .flat_map(|paragraph| &paragraph.runs)
+        .map(|run| (run.text.as_str(), run.font_size, run.color.as_deref()))
+        .collect()
+}
+
+fn item(layout: &OfficeLayoutDto, index: usize) -> &OfficeLayoutItemDto {
+    &layout.pages[0].items[index]
 }
 
 #[test]
-fn ppt_text_extraction_preserves_paragraphs_tabs_and_breaks() {
-    let context = test_office_context();
-    let text = extract_ppt_text(
-        &context,
-        r#"<p:sld xmlns:p="p" xmlns:a="a">
-            <p:sp><p:txBody>
-                <a:p><a:r><a:t>Title</a:t></a:r></a:p>
-                <a:p><a:r><a:t>Left</a:t></a:r><a:tab/><a:r><a:t>Right</a:t></a:r></a:p>
-                <a:p><a:r><a:t>Line 1</a:t></a:r><a:br/><a:r><a:t>Line 2</a:t></a:r></a:p>
-            </p:txBody></p:sp>
-        </p:sld>"#,
+fn ppt_slides_arrive_in_windows_and_keep_their_place() {
+    let mut entries = vec![presentation()];
+    // Slide 120 is listed but missing from the package.
+    let slides = (1..=150)
+        .map(|index| format!(r#"<p:sldId id="{}" r:id="rId{index}"/>"#, 255 + index))
+        .collect::<String>();
+    entries[0].1 = format!(
+        r#"<p:presentation firstSlideNum="5"><p:sldIdLst>{slides}</p:sldIdLst><p:sldSz cx="9144000" cy="5143500"/></p:presentation>"#
     )
-    .expect("ppt text");
-
-    assert_eq!(text, "Title\nLeft\tRight\nLine 1\nLine 2");
-}
-
-#[test]
-fn ppt_layout_text_items_preserve_paragraph_boundaries() {
-    let mut cursor = zip::ZipWriter::new(Cursor::new(Vec::<u8>::new()))
-        .finish()
-        .expect("empty zip archive bytes");
-    cursor.set_position(0);
-    let mut zip = ZipArchive::new(cursor).expect("empty zip archive");
-    let mut image_budget = 0;
-    let mut context = OfficeContext::new(None);
-    let items = parse_ppt_slide_items(
-        &mut context,
-        &mut zip,
-        PptSlideInput {
-            base_dir: "ppt/slides/",
-            xml: r#"<p:sld xmlns:p="p" xmlns:a="a">
-            <p:sp>
-                <p:nvSpPr><p:nvPr><p:ph type="ctrTitle"/></p:nvPr></p:nvSpPr>
-                <p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="914400" cy="457200"/></a:xfrm></p:spPr>
-                <p:txBody>
-                    <a:p><a:r><a:rPr b="1" i="1" sz="2400"/><a:t>First</a:t></a:r></a:p>
-                    <a:p><a:r><a:t>Second</a:t></a:r></a:p>
-                </p:txBody>
-            </p:sp>
-        </p:sld>"#,
-            rels: &BTreeMap::new(),
-            inherited_placeholders: &BTreeMap::new(),
-            slide_width: 960.0,
-            slide_height: 540.0,
-        },
-        &mut image_budget,
-    )
-    .expect("text-only layout");
-
-    assert_eq!(items.len(), 1);
-    assert_eq!(items[0].z_index, 0);
-    assert_eq!(items[0].text.as_deref(), Some("First\nSecond"));
-    assert_eq!(items[0].placeholder_type.as_deref(), Some("ctrTitle"));
-    assert!(items[0].bold);
-    assert!(items[0].italic);
-    assert_eq!(items[0].font_size, Some(24.0));
-    assert_eq!(ppt_slide_title(&items, 1, 540.0), "First Second");
-}
-
-#[test]
-fn ppt_layout_text_items_preserve_bullets_and_alignment_hints() {
-    let mut cursor = zip::ZipWriter::new(Cursor::new(Vec::<u8>::new()))
-        .finish()
-        .expect("empty zip archive bytes");
-    cursor.set_position(0);
-    let mut zip = ZipArchive::new(cursor).expect("empty zip archive");
-    let mut image_budget = 0;
-    let mut context = OfficeContext::new(None);
-    let items = parse_ppt_slide_items(
-        &mut context,
-        &mut zip,
-        PptSlideInput {
-            base_dir: "ppt/slides/",
-            xml: r#"<p:sld xmlns:p="p" xmlns:a="a">
-            <p:sp>
-                <p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="914400" cy="457200"/></a:xfrm></p:spPr>
-                <p:txBody>
-                    <a:p><a:pPr algn="ctr"><a:buChar char="•"/></a:pPr><a:r><a:t>Centered bullet</a:t></a:r></a:p>
-                    <a:p><a:pPr algn="r"/><a:r><a:t>Right aligned</a:t></a:r></a:p>
-                </p:txBody>
-            </p:sp>
-        </p:sld>"#,
-            rels: &BTreeMap::new(),
-            inherited_placeholders: &BTreeMap::new(),
-            slide_width: 960.0,
-            slide_height: 540.0,
-        },
-        &mut image_budget,
-    )
-    .expect("text-only layout");
-
-    assert_eq!(items.len(), 1);
-    assert_eq!(
-        items[0].text.as_deref(),
-        Some("[center] • Centered bullet\n[right] Right aligned")
+    .into_bytes();
+    let targets = (1..=150)
+        .map(|index| (format!("rId{index}"), format!("slides/slide{index}.xml")))
+        .collect::<Vec<_>>();
+    let targets = targets
+        .iter()
+        .map(|(id, target)| (id.as_str(), "slide", target.as_str()))
+        .collect::<Vec<_>>();
+    entries.push(rels("ppt/presentation.xml", &targets));
+    let number = r#"<a:p><a:fld type="slidenum"><a:t>0</a:t></a:fld></a:p>"#;
+    entries.extend(
+        (1..=150)
+            .filter(|index| *index != 120)
+            .map(|index| slide(index, &shape("", FRAME, number))),
     );
-    assert_eq!(
-        ppt_slide_title(&items, 2, 540.0),
-        "• Centered bullet Right aligned"
+    let window = |first, count| {
+        let window = PageWindow::new(first, count).expect("window");
+        layout_window(&mut OfficeContext::new(None), &entries, window)
+    };
+
+    let first = layout_window(&mut OfficeContext::new(None), &entries, PageWindow::FIRST);
+    assert!(first.pages.len() < 40);
+    assert_eq!(first.represented_page_count, 150);
+    assert_eq!(first.total_page_count, 150);
+    assert!(!first.total_is_estimate);
+
+    let later = window(119, 4);
+    let indexes = later.pages.iter().map(|page| page.index);
+    assert_eq!(indexes.collect::<Vec<_>>(), [119, 120, 121, 122]);
+    assert_eq!(later.represented_page_count, 150);
+    assert_eq!(slide_text(&later.pages[0].items), "123");
+    assert!(
+        later.pages[1].items.is_empty(),
+        "the missing slide is blank"
     );
+    assert_eq!(later.pages[1].title, "Slide 120");
+    assert_eq!(later.pages[1].width, later.pages[0].width);
+    assert_eq!(slide_text(&later.pages[2].items), "125");
+
+    assert_eq!(window(149, 20).pages.len(), 2);
+    assert!(window(151, 20).pages.is_empty());
 }
 
 #[test]
-fn ppt_layout_inherits_title_placeholder_type_from_slide_layout() {
-    let bytes = test_zip_bytes(&[
-        (
+fn ppt_slides_follow_the_presentation_order() {
+    let layout = layout(&[
+        entry(
             "ppt/presentation.xml",
-            br#"<p:presentation xmlns:p="p"><p:sldSz cx="9144000" cy="5143500"/></p:presentation>"#,
+            r#"<p:presentation><p:sldIdLst><p:sldId id="256" r:id="rId9"/><p:sldId id="257" r:id="rId2"/></p:sldIdLst></p:presentation>"#,
         ),
-        (
-            "ppt/slides/_rels/slide1.xml.rels",
-            br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rIdLayout" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout" Target="../slideLayouts/slideLayout1.xml"/></Relationships>"#,
+        rels(
+            "ppt/presentation.xml",
+            &[
+                ("rId2", "slide", "slides/slide1.xml"),
+                ("rId9", "slide", "slides/slide2.xml"),
+            ],
         ),
-        (
-            "ppt/slideLayouts/slideLayout1.xml",
-            br#"<p:sldLayout xmlns:p="p" xmlns:a="a"><p:cSld><p:spTree><p:sp><p:nvSpPr><p:nvPr><p:ph type="title" idx="7"/></p:nvPr></p:nvSpPr><p:spPr><a:xfrm><a:off x="914400" y="457200"/><a:ext cx="7315200" cy="914400"/></a:xfrm></p:spPr></p:sp></p:spTree></p:cSld></p:sldLayout>"#,
-        ),
-        (
+        slide(1, &shape("", FRAME, &words("Written first"))),
+        slide(2, &shape("", FRAME, &words("Shown first"))),
+        slide(3, &shape("", FRAME, &words("Deleted"))),
+    ]);
+
+    let titles = layout.pages.iter().map(|page| page.title.as_str());
+    assert_eq!(titles.collect::<Vec<_>>(), ["Shown first", "Written first"]);
+    assert_eq!(layout.total_page_count, 2);
+}
+
+#[test]
+fn ppt_text_keeps_paragraphs_breaks_and_run_styles() {
+    let layout = one_slide(&shape(
+        r#"<p:ph type="ctrTitle"/>"#,
+        FRAME,
+        r#"<a:p><a:r><a:rPr b="1" i="1" sz="2400"/><a:t>First</a:t></a:r><a:br/><a:r><a:t>line</a:t></a:r></a:p>
+           <a:p><a:pPr algn="ctr"><a:buChar char="••"/></a:pPr><a:r><a:t>Second</a:t></a:r></a:p>"#,
+    ));
+
+    let item = item(&layout, 0);
+    assert_eq!(item.placeholder_type.as_deref(), Some("ctrTitle"));
+    let [first, second] = item.blocks.as_slice() else {
+        panic!("two paragraphs");
+    };
+    let first = first.paragraph.as_ref().expect("paragraph");
+    assert_eq!(first.runs[0].text, "First");
+    assert!(first.runs[0].bold && first.runs[0].italic);
+    assert_eq!(first.runs[0].font_size, 32.0);
+    assert_eq!(first.runs[1].text, "\nline");
+    let second = second.paragraph.as_ref().expect("paragraph");
+    assert_eq!(second.alignment, Some("center"));
+    assert_eq!(second.bullet.as_ref().expect("bullet").text, "•");
+    assert_eq!(layout.pages[0].title, "First line • Second");
+    assert_eq!(slide_text(&layout.pages[0].items), "First\nline\n• Second");
+}
+
+/// Two slides on one layout and master with a theme.
+fn themed_deck(slide_shapes: &str) -> Vec<Entry> {
+    vec![
+        presentation(),
+        rels(
             "ppt/slides/slide1.xml",
-            br#"<p:sld xmlns:p="p" xmlns:a="a"><p:cSld><p:spTree><p:sp><p:nvSpPr><p:nvPr><p:ph idx="7"/></p:nvPr></p:nvSpPr><p:spPr/><p:txBody><a:p><a:pPr algn="ctr"/><a:r><a:t>Inherited title</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>"#,
+            &[("rId1", "slideLayout", "../slideLayouts/slideLayout1.xml")],
         ),
-    ]);
-    let mut zip = ZipArchive::new(Cursor::new(bytes)).expect("PPTX archive");
-    let mut context = OfficeContext::new(None);
-
-    let layout = build_pptx_layout(&mut context, &mut zip)
-        .expect("PPTX layout")
-        .expect("presentation pages");
-
-    assert_eq!(layout.pages.len(), 1);
-    assert_eq!(layout.pages[0].title, "Inherited title");
-    assert_eq!(layout.pages[0].items[0].x, 96.0);
-    assert_eq!(layout.pages[0].items[0].width, 768.0);
-    assert_eq!(
-        layout.pages[0].items[0].placeholder_type.as_deref(),
-        Some("title")
-    );
+        rels(
+            "ppt/slides/slide2.xml",
+            &[("rId1", "slideLayout", "../slideLayouts/slideLayout1.xml")],
+        ),
+        entry(
+            "ppt/slideLayouts/slideLayout1.xml",
+            format!(
+                "<p:sldLayout><p:cSld><p:spTree>{}</p:spTree></p:cSld></p:sldLayout>",
+                shape("<p:ph/>", "", "")
+            ),
+        ),
+        rels(
+            "ppt/slideLayouts/slideLayout1.xml",
+            &[("rId1", "slideMaster", "../slideMasters/slideMaster1.xml")],
+        ),
+        entry(
+            "ppt/slideMasters/slideMaster1.xml",
+            format!(
+                r#"<p:sldMaster><p:cSld><p:bg><p:bgPr><a:solidFill><a:schemeClr val="bg2"/></a:solidFill></p:bgPr></p:bg><p:spTree>{}
+                   <p:sp><p:nvSpPr/><p:spPr>{FRAME}<a:prstGeom prst="rect"/><a:solidFill><a:schemeClr val="accent1"/></a:solidFill></p:spPr></p:sp></p:spTree></p:cSld>
+                   <p:clrMap bg1="lt1" tx1="dk1" bg2="lt2" tx2="dk2" accent1="accent1" accent2="accent2" accent3="accent3" accent4="accent4" accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink"/>
+                   <p:txStyles><p:titleStyle><a:lvl1pPr algn="ctr"><a:defRPr sz="4400"><a:solidFill><a:schemeClr val="tx2"/></a:solidFill><a:latin typeface="+mj-lt"/></a:defRPr></a:lvl1pPr></p:titleStyle></p:txStyles></p:sldMaster>"#,
+                shape(r#"<p:ph type="title"/>"#, FRAME, &words("Click to edit"))
+            ),
+        ),
+        rels(
+            "ppt/slideMasters/slideMaster1.xml",
+            &[("rId1", "theme", "../theme/theme1.xml")],
+        ),
+        entry(
+            "ppt/theme/theme1.xml",
+            r#"<a:theme><a:themeElements><a:clrScheme><a:dk2><a:srgbClr val="1F497D"/></a:dk2><a:lt2><a:srgbClr val="EEECE1"/></a:lt2><a:accent1><a:srgbClr val="4F81BD"/></a:accent1></a:clrScheme><a:fontScheme><a:majorFont><a:latin typeface="Cambria"/></a:majorFont></a:fontScheme></a:themeElements></a:theme>"#,
+        ),
+        slide(1, slide_shapes),
+        slide(2, slide_shapes),
+    ]
 }
 
 #[test]
-fn ppt_layout_inherits_title_type_and_geometry_from_master_once() {
-    let presentation_xml =
-        br#"<p:presentation xmlns:p="p"><p:sldSz cx="9144000" cy="5143500"/></p:presentation>"#;
-    let slide_rels_xml = br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rIdLayout" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout" Target="../slideLayouts/slideLayout1.xml"/></Relationships>"#;
-    let layout_xml = br#"<p:sldLayout xmlns:p="p"><p:cSld><p:spTree><p:sp><p:nvSpPr><p:nvPr><p:ph/></p:nvPr></p:nvSpPr><p:spPr/></p:sp></p:spTree></p:cSld></p:sldLayout>"#;
-    let layout_rels_xml = br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rIdMaster" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideMaster" Target="../slideMasters/slideMaster1.xml"/></Relationships>"#;
-    let master_xml = br#"<p:sldMaster xmlns:p="p" xmlns:a="a"><p:cSld><p:spTree><p:sp><p:nvSpPr><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr><p:spPr><a:xfrm><a:off x="914400" y="457200"/><a:ext cx="7315200" cy="914400"/></a:xfrm></p:spPr></p:sp></p:spTree></p:cSld></p:sldMaster>"#;
-    let slide1_xml = br#"<p:sld xmlns:p="p" xmlns:a="a"><p:cSld><p:spTree><p:sp><p:nvSpPr><p:nvPr><p:ph/></p:nvPr></p:nvSpPr><p:spPr/><p:txBody><a:p><a:r><a:t>Master title one</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>"#;
-    let slide2_xml = br#"<p:sld xmlns:p="p" xmlns:a="a"><p:cSld><p:spTree><p:sp><p:nvSpPr><p:nvPr><p:ph/></p:nvPr></p:nvSpPr><p:spPr/><p:txBody><a:p><a:r><a:t>Master title two</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>"#;
-    let bytes = test_zip_bytes(&[
-        ("ppt/presentation.xml", presentation_xml),
-        ("ppt/slides/_rels/slide1.xml.rels", slide_rels_xml),
-        ("ppt/slides/_rels/slide2.xml.rels", slide_rels_xml),
-        ("ppt/slideLayouts/slideLayout1.xml", layout_xml),
-        (
-            "ppt/slideLayouts/_rels/slideLayout1.xml.rels",
-            layout_rels_xml,
-        ),
-        ("ppt/slideMasters/slideMaster1.xml", master_xml),
-        ("ppt/slides/slide1.xml", slide1_xml),
-        ("ppt/slides/slide2.xml", slide2_xml),
-    ]);
-    let mut zip = ZipArchive::new(Cursor::new(bytes)).expect("PPTX archive");
+fn ppt_slides_inherit_place_style_and_artwork_from_their_master_once() {
+    let entries = themed_deck(&shape("<p:ph/>", "", &words("Inherited title")));
     let mut context = OfficeContext::new(None);
-    let initial_budget = context.remaining_decompressed_bytes;
+    let budget = context.remaining_decompressed_bytes;
 
-    let layout = build_pptx_layout(&mut context, &mut zip)
-        .expect("PPTX layout")
-        .expect("presentation pages");
+    let layout = layout_with(&mut context, &entries);
 
     assert_eq!(layout.pages.len(), 2);
-    assert_eq!(layout.pages[0].title, "Master title one");
-    assert_eq!(layout.pages[1].title, "Master title two");
-    for page in &layout.pages {
-        assert_eq!(page.items[0].placeholder_type.as_deref(), Some("title"));
-        assert_eq!(page.items[0].x, 96.0);
-        assert_eq!(page.items[0].y, 48.0);
-        assert_eq!(page.items[0].width, 768.0);
-        assert_eq!(page.items[0].height, 96.0);
-    }
-    let expected_read_bytes = presentation_xml.len()
-        + slide_rels_xml.len() * 2
-        + layout_xml.len()
-        + layout_rels_xml.len()
-        + master_xml.len()
-        + slide1_xml.len()
-        + slide2_xml.len();
     assert_eq!(
-        initial_budget - context.remaining_decompressed_bytes,
-        expected_read_bytes as u64,
+        layout.layers.len(),
+        1,
+        "both slides share the master's artwork"
+    );
+    let artwork = &layout.layers[0].items;
+    assert_eq!(artwork.len(), 1, "a master's placeholders are not artwork");
+    assert_eq!(artwork[0].fill_color.as_deref(), Some("#4F81BD"));
+    for page in &layout.pages {
+        assert_eq!(page.layer, Some(0));
+        assert_eq!(page.title, "Inherited title");
+        assert_eq!(page.background_color.as_deref(), Some("#EEECE1"));
+        let title = &page.items[0];
+        assert_eq!(title.placeholder_type.as_deref(), Some("title"));
+        assert_eq!(
+            (title.x, title.y, title.width, title.height),
+            (96.0, 48.0, 768.0, 96.0)
+        );
+        let paragraph = title.blocks[0].paragraph.as_ref().expect("paragraph");
+        assert_eq!(paragraph.alignment, Some("center"));
+        assert_eq!(paragraph.runs[0].color.as_deref(), Some("#1F497D"));
+        assert_eq!(paragraph.runs[0].font.as_deref(), Some("Cambria"));
+    }
+    assert_eq!(
+        budget - context.remaining_decompressed_bytes,
+        entries
+            .iter()
+            .map(|(_, bytes)| bytes.len() as u64)
+            .sum::<u64>(),
         "shared layout/master parts must only consume the decompression budget once"
     );
 }
 
 #[test]
-fn ppt_vertical_title_is_retained_without_explicit_geometry() {
-    let mut cursor = zip::ZipWriter::new(Cursor::new(Vec::<u8>::new()))
-        .finish()
-        .expect("empty zip archive bytes");
-    cursor.set_position(0);
-    let mut zip = ZipArchive::new(cursor).expect("empty zip archive");
-    let mut image_budget = 0;
-    let mut context = OfficeContext::new(None);
-    let items = parse_ppt_slide_items(
-        &mut context,
-        &mut zip,
-        PptSlideInput {
-            base_dir: "ppt/slides/",
-            xml: r#"<p:sld xmlns:p="p" xmlns:a="a"><p:sp><p:nvSpPr><p:nvPr><p:ph type="vertTitle"/></p:nvPr></p:nvSpPr><p:spPr/><p:txBody><a:p><a:r><a:t>Vertical title</a:t></a:r></a:p></p:txBody></p:sp></p:sld>"#,
-            rels: &BTreeMap::new(),
-            inherited_placeholders: &BTreeMap::new(),
-            slide_width: 960.0,
-            slide_height: 540.0,
-        },
-        &mut image_budget,
-    )
-    .expect("vertical title layout");
+fn ppt_slides_can_hide_their_masters_artwork() {
+    let mut entries = themed_deck("");
+    let slide = entries.last_mut().expect("slide 2");
+    slide.1 = br#"<p:sld showMasterSp="0"><p:cSld><p:spTree/></p:cSld></p:sld>"#.to_vec();
 
-    assert_eq!(items.len(), 1);
-    assert_eq!(items[0].placeholder_type.as_deref(), Some("vertTitle"));
-    assert_eq!(items[0].width, 864.0);
-    assert_eq!(ppt_slide_title(&items, 1, 540.0), "Vertical title");
+    let layout = layout(&entries);
+
+    assert_eq!(layout.pages[0].layer, Some(0));
+    assert_eq!(layout.pages[1].layer, None);
+}
+
+#[test]
+fn ppt_vertical_title_is_retained_without_explicit_geometry() {
+    let layout = one_slide(&shape(
+        r#"<p:ph type="vertTitle"/>"#,
+        "",
+        &words("Vertical title"),
+    ));
+
+    assert_eq!(
+        item(&layout, 0).placeholder_type.as_deref(),
+        Some("vertTitle")
+    );
+    assert!(item(&layout, 0).width > 0.0);
+    assert_eq!(layout.pages[0].title, "Vertical title");
 }
 
 #[test]
 fn ppt_fallback_prefers_large_top_text_over_header_subtitle_and_footer() {
-    let mut cursor = zip::ZipWriter::new(Cursor::new(Vec::<u8>::new()))
-        .finish()
-        .expect("empty zip archive bytes");
-    cursor.set_position(0);
-    let mut zip = ZipArchive::new(cursor).expect("empty zip archive");
-    let mut image_budget = 0;
-    let mut context = OfficeContext::new(None);
-    let items = parse_ppt_slide_items(
-        &mut context,
-        &mut zip,
-        PptSlideInput {
-            base_dir: "ppt/slides/",
-            xml: r#"<p:sld xmlns:p="p" xmlns:a="a">
-            <p:sp><p:spPr><a:xfrm><a:off x="0" y="95250"/><a:ext cx="9144000" cy="190500"/></a:xfrm></p:spPr><p:txBody><a:p><a:r><a:rPr sz="1000"/><a:t>Small header</a:t></a:r></a:p></p:txBody></p:sp>
-            <p:sp><p:nvSpPr><p:nvPr><p:ph type="ftr"/></p:nvPr></p:nvSpPr><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="9144000" cy="190500"/></a:xfrm></p:spPr><p:txBody><a:p><a:r><a:rPr sz="6000"/><a:t>Footer metadata</a:t></a:r></a:p></p:txBody></p:sp>
-            <p:sp><p:nvSpPr><p:nvPr><p:ph type="subTitle"/></p:nvPr></p:nvSpPr><p:spPr><a:xfrm><a:off x="0" y="2857500"/><a:ext cx="9144000" cy="457200"/></a:xfrm></p:spPr><p:txBody><a:p><a:r><a:rPr sz="1800"/><a:t>Lower subtitle</a:t></a:r></a:p></p:txBody></p:sp>
-            <p:sp><p:spPr><a:xfrm><a:off x="0" y="476250"/><a:ext cx="9144000" cy="914400"/></a:xfrm></p:spPr><p:txBody><a:p><a:r><a:rPr sz="4400"/><a:t>Manual title</a:t></a:r></a:p></p:txBody></p:sp>
-        </p:sld>"#,
-            rels: &BTreeMap::new(),
-            inherited_placeholders: &BTreeMap::new(),
-            slide_width: 960.0,
-            slide_height: 540.0,
-        },
-        &mut image_budget,
-    )
-    .expect("fallback title candidates");
+    let sized = |size: usize, text: &str| {
+        format!(r#"<a:p><a:r><a:rPr sz="{size}"/><a:t>{text}</a:t></a:r></a:p>"#)
+    };
+    let shapes = [
+        shape("", &frame(95_250, 190_500), &sized(1_000, "Small header")),
+        shape(
+            r#"<p:ph type="ftr"/>"#,
+            &frame(0, 190_500),
+            &sized(6_000, "Footer metadata"),
+        ),
+        shape(
+            r#"<p:ph type="subTitle"/>"#,
+            &frame(2_857_500, 457_200),
+            &sized(1_800, "Lower subtitle"),
+        ),
+        shape("", &frame(476_250, 914_400), &sized(4_400, "Manual title")),
+    ]
+    .concat();
 
-    assert_eq!(ppt_slide_title(&items, 1, 540.0), "Manual title");
+    assert_eq!(one_slide(&shapes).pages[0].title, "Manual title");
+    assert_eq!(one_slide("").pages[0].title, "Slide 1");
 }
 
 #[test]
@@ -329,38 +370,29 @@ fn ppt_slide_summary_removes_one_multiline_title_occurrence() {
 }
 
 #[test]
-fn ppt_slide_title_uses_top_text_box_when_no_title_placeholder_exists() {
-    let mut cursor = zip::ZipWriter::new(Cursor::new(Vec::<u8>::new()))
-        .finish()
-        .expect("empty zip archive bytes");
-    cursor.set_position(0);
-    let mut zip = ZipArchive::new(cursor).expect("empty zip archive");
-    let mut image_budget = 0;
-    let mut context = OfficeContext::new(None);
-    let items = parse_ppt_slide_items(
-        &mut context,
-        &mut zip,
-        PptSlideInput {
-            base_dir: "ppt/slides/",
-            xml: r#"<p:sld xmlns:p="p" xmlns:a="a">
-            <p:sp>
-                <p:spPr><a:xfrm><a:off x="0" y="457200"/><a:ext cx="9144000" cy="914400"/></a:xfrm></p:spPr>
-                <p:txBody><a:p><a:r><a:t>Manual title</a:t></a:r></a:p></p:txBody>
-            </p:sp>
-            <p:sp>
-                <p:spPr><a:xfrm><a:off x="0" y="2286000"/><a:ext cx="9144000" cy="1828800"/></a:xfrm></p:spPr>
-                <p:txBody><a:p><a:r><a:t>Body content</a:t></a:r></a:p></p:txBody>
-            </p:sp>
-        </p:sld>"#,
-            rels: &BTreeMap::new(),
-            inherited_placeholders: &BTreeMap::new(),
-            slide_width: 960.0,
-            slide_height: 540.0,
-        },
-        &mut image_budget,
-    )
-    .expect("text-only layout");
+fn ppt_layout_stops_before_its_json_outgrows_the_control_message() {
+    let text = words(&"x".repeat(60_000)).repeat(20);
+    let mut entries = vec![presentation()];
+    entries.extend((1..=4).map(|index| slide(index, &shape("", FRAME, &text))));
 
-    assert_eq!(ppt_slide_title(&items, 3, 540.0), "Manual title");
-    assert_eq!(ppt_slide_title(&[], 3, 540.0), "Slide 3");
+    let layout = layout(&entries);
+
+    assert!(layout.pages.len() < 4);
+    assert_eq!(layout.total_page_count, 4);
+    if layout.pages.len() > 1 {
+        assert!(json_length(&layout) < MAX_OFFICE_LAYOUT_JSON_BYTES + 4_096);
+    }
+}
+
+#[test]
+fn ppt_layout_honors_cancellation() {
+    let mut zip = archive(&[presentation(), slide(1, "")]);
+    let mut context = OfficeContext::new(Some(always_cancel));
+
+    assert!(matches!(
+        Package::open(&mut context, &mut zip, "ppt/media/").and_then(|mut package| {
+            build_pptx_layout(&mut context, &mut zip, &mut package, PageWindow::FIRST)
+        }),
+        Err(OfficeReadError::Cancelled)
+    ));
 }

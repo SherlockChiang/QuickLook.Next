@@ -50,7 +50,7 @@ pub(crate) use ffi::file_probe::ql_probe_file;
 #[allow(unused_imports)]
 pub(crate) use ffi::handle_container::{
     ql_preview_archive_handle, ql_preview_ebook_handle, ql_preview_office_handle,
-    ql_preview_package_handle,
+    ql_preview_office_pages_handle, ql_preview_package_handle,
 };
 // Keep moved Office/package Hero exports available to crate-local tests and adapters.
 #[allow(unused_imports)]
@@ -5471,6 +5471,39 @@ mod handle_v2_tests {
         }
     }
 
+    /// One window of Office pages through the exported call, sized by a first empty one.
+    fn office_pages(
+        file: &fs::File,
+        logical_name: &str,
+        first_page: u32,
+        page_count: u32,
+    ) -> std::result::Result<serde_json::Value, i32> {
+        let mut output = Vec::new();
+        loop {
+            let mut required = 0usize;
+            // SAFETY: The file, name and output live across the call and do not overlap.
+            let status = unsafe {
+                ql_preview_office_pages_handle(
+                    file.as_raw_handle() as isize,
+                    file.metadata().unwrap().len(),
+                    logical_name.as_ptr(),
+                    logical_name.len(),
+                    first_page,
+                    page_count,
+                    output.as_mut_ptr(),
+                    output.len(),
+                    &mut required,
+                    None,
+                )
+            };
+            match status {
+                QL_OK => return Ok(serde_json::from_slice(&output[..required]).expect("JSON")),
+                QL_ERROR_BUFFER_TOO_SMALL => output.resize(required, 0),
+                error => return Err(error),
+            }
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn call_office_image_handle(
         source_handle: isize,
@@ -6839,6 +6872,49 @@ mod handle_v2_tests {
     }
 
     #[test]
+    fn office_pages_follow_the_preview_from_the_same_pinned_file() {
+        let paragraph =
+            r#"<w:p><w:pPr><w:pageBreakBefore/></w:pPr><w:r><w:t>Page</w:t></w:r></w:p>"#;
+        let xml = format!(
+            "<w:document><w:body>{}</w:body></w:document>",
+            paragraph.repeat(50)
+        );
+        let bytes = zip_bytes(&[("word/document.xml", xml.as_bytes())]);
+        let (path, mut file) = create_input("bin", &bytes);
+        file.seek(SeekFrom::Start(13))
+            .expect("position Office handle");
+        let logical_name = r"C:\missing\logical.docx";
+
+        let preview = preview_json_with(call_office_handle, &file, logical_name);
+        let shown = preview["officeLayout"]["pages"].as_array().unwrap().len();
+        assert_eq!(preview["officeLayout"]["representedPageCount"], 50);
+        assert!(shown < 50);
+
+        let next = office_pages(&file, logical_name, shown as u32 + 1, 20).expect("next pages");
+        assert_eq!(next["layoutKind"], "document");
+        assert_eq!(next["pages"].as_array().unwrap().len(), 20);
+        assert_eq!(next["pages"][0]["index"], shown + 1);
+        assert_eq!(next["totalPageCount"], 50);
+        assert_eq!(file.stream_position().unwrap(), 13);
+
+        let status = |name, first, count| office_pages(&file, name, first, count).err();
+        assert_eq!(status(logical_name, 0, 4), Some(QL_ERROR_INVALID_ARGUMENT));
+        assert_eq!(status(logical_name, 4, 0), Some(QL_ERROR_INVALID_ARGUMENT));
+        assert_eq!(
+            status(logical_name, 1, 10_000),
+            Some(QL_ERROR_LIMIT_EXCEEDED)
+        );
+        assert_eq!(
+            status(logical_name, u32::MAX, 1),
+            Some(QL_ERROR_LIMIT_EXCEEDED)
+        );
+        assert_eq!(status("logical.xlsx", 1, 4), Some(QL_ERROR_MALFORMED));
+
+        drop(file);
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
     fn office_layout_json_uses_image_references_instead_of_base64() {
         let mut encoded = Cursor::new(Vec::new());
         image::DynamicImage::ImageRgba8(image::ImageBuffer::from_pixel(
@@ -6852,7 +6928,11 @@ mod handle_v2_tests {
         let bytes = zip_bytes(&[
             (
                 "word/document.xml",
-                br#"<w:document xmlns:w="w"><w:body><w:p><w:r><w:t>Lazy image</w:t></w:r></w:p></w:body></w:document>"#,
+                br#"<w:document xmlns:w="w"><w:body><w:p><w:r><w:t>Lazy image</w:t></w:r></w:p><w:p><w:r><w:drawing><wp:inline><wp:extent cx="952500" cy="952500"/><a:graphic><a:graphicData><pic:pic><pic:blipFill><a:blip r:embed="rId1"/></pic:blipFill><pic:spPr/></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p></w:body></w:document>"#,
+            ),
+            (
+                "word/_rels/document.xml.rels",
+                br#"<Relationships><Relationship Id="rId1" Type="r/image" Target="media/image1.png"/></Relationships>"#,
             ),
             ("word/media/image1.png", image.as_slice()),
             ("word/media/../traversal.png", b"unsafe"),
@@ -6861,9 +6941,9 @@ mod handle_v2_tests {
         ]);
         let (path, file) = create_input("bin", &bytes);
         let json = preview_json_with(call_office_handle, &file, r"C:\missing\layout.docx");
-        let items = json["officeLayout"]["pages"][0]["items"]
+        let items = json["officeLayout"]["pages"][0]["blocks"][1]["drawing"]["items"]
             .as_array()
-            .expect("Office layout items");
+            .expect("Office drawing items");
         let image_item = items
             .iter()
             .find(|item| item["kind"] == "image")
@@ -6887,8 +6967,9 @@ mod handle_v2_tests {
     }
 
     #[test]
-    fn office_layout_with_eighteen_large_images_stays_below_pipe_limit() {
-        let mut pixels = vec![0u8; 384 * 384 * 4];
+    fn office_layout_with_the_most_large_images_stays_below_pipe_limit() {
+        let image_count = preview::MAX_OFFICE_LAYOUT_IMAGES;
+        let mut pixels = vec![0u8; 160 * 160 * 4];
         let mut state = 0x8f31_29abu32;
         for pixel in pixels.chunks_exact_mut(4) {
             state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
@@ -6899,18 +6980,17 @@ mod handle_v2_tests {
         }
         let mut encoded = Cursor::new(Vec::new());
         image::DynamicImage::ImageRgba8(
-            image::ImageBuffer::from_raw(384, 384, pixels).expect("large image pixels"),
+            image::ImageBuffer::from_raw(160, 160, pixels).expect("large image pixels"),
         )
         .write_to(&mut encoded, image::ImageFormat::Png)
         .expect("encode large Office image");
         let image = encoded.into_inner();
-        assert!(image.len() > 256 * 1024);
-        assert!(image.len() <= 768 * 1024);
+        assert!(image.len() * image_count > 4 * 1024 * 1024);
 
         let mut slide =
             String::from(r#"<p:sld xmlns:p="p" xmlns:a="a" xmlns:r="r"><p:cSld><p:spTree>"#);
         let mut relationships = String::from(r#"<Relationships xmlns="rels">"#);
-        for index in 1..=18 {
+        for index in 1..=image_count {
             slide.push_str(&format!(
                 r#"<p:pic><p:blipFill><a:blip r:embed="rId{index}"/></p:blipFill><p:spPr><a:xfrm><a:off x="{}" y="{}"/><a:ext cx="914400" cy="914400"/></a:xfrm></p:spPr></p:pic>"#,
                 ((index - 1) % 6) * 1_000_000,
@@ -6941,7 +7021,7 @@ mod handle_v2_tests {
             writer.start_file(name, options).expect("start PPT part");
             writer.write_all(payload).expect("write PPT part");
         }
-        for index in 1..=18 {
+        for index in 1..=image_count {
             writer
                 .start_file(format!("ppt/media/image{index}.png"), options)
                 .expect("start PPT image");
@@ -6984,7 +7064,7 @@ mod handle_v2_tests {
         let image_items = json["officeLayout"]["pages"][0]["items"]
             .as_array()
             .expect("PPT layout items");
-        assert_eq!(image_items.len(), 18);
+        assert_eq!(image_items.len(), image_count);
         assert!(image_items.iter().all(|item| {
             item.get("imageBase64").is_none()
                 && item["imageRef"].as_str().is_some()
@@ -7083,7 +7163,7 @@ mod handle_v2_tests {
         assert_eq!(&packet[8..12], &[110, 60, 20, 128]);
         assert_eq!(file.stream_position().unwrap(), position);
 
-        for (target_width, target_height) in [(0, 64), (64, 0), (1025, 64), (64, 1025)] {
+        for (target_width, target_height) in [(0, 64), (64, 0), (2049, 64), (64, 2049)] {
             assert_eq!(
                 call_office_layout_image_handle(
                     file.as_raw_handle() as isize,
@@ -7221,7 +7301,7 @@ mod handle_v2_tests {
         drop(file);
         let _ = fs::remove_file(path);
 
-        let oversized = vec![0u8; 768 * 1024 + 1];
+        let oversized = vec![0u8; preview::MAX_OFFICE_LAYOUT_IMAGE_BYTES as usize + 1];
         let bytes = zip_bytes(&[("word/media/large.png", oversized.as_slice())]);
         let (oversized_path, oversized_file) = create_input("bin", &bytes);
         let image_ref = b"word/media/large.png";

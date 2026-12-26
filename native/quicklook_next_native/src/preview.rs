@@ -89,6 +89,7 @@ use image_metadata::{
     parse_jpeg_exif_metadata, parse_jpeg_exif_metadata_from_bytes, parse_tiff_exif_metadata,
 };
 pub(crate) use mail::render_mail_reader;
+use office::{docx_pages, pptx_pages, PageWindow};
 use office::{render_docx, render_odf, render_pptx, render_xlsx};
 pub(crate) use package::{
     extract_package_icon_bgra, extract_package_icon_bgra_reader, render_package_reader,
@@ -138,9 +139,12 @@ const MAX_OFFICE_INPUT_BYTES: u64 = 128 * 1024 * 1024;
 const MAX_OFFICE_DECOMPRESSED_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_OFFICE_ZIP_ENTRIES: usize = 8_192;
 const MAX_OFFICE_MEDIA_BYTES: u64 = 16 * 1024 * 1024;
-const MAX_OFFICE_LAYOUT_IMAGES: usize = 18;
-const MAX_OFFICE_INLINE_IMAGE_BYTES: u64 = 768 * 1024;
-pub(crate) const MAX_OFFICE_LAYOUT_IMAGE_DIMENSION: u32 = 1024;
+/// Different pictures one layout may refer to. They load one by one as their pages come into view.
+pub(crate) const MAX_OFFICE_LAYOUT_IMAGES: usize = 96;
+pub(crate) const MAX_OFFICE_LAYOUT_IMAGE_BYTES: u64 = 16 * 1024 * 1024;
+pub(crate) const MAX_OFFICE_LAYOUT_IMAGE_DIMENSION: u32 = 2048;
+/// XML elements kept in memory across all parts of one preview.
+const MAX_OFFICE_XML_NODES: usize = 1_000_000;
 const OFFICE_EMUS_PER_DIP: f64 = 9525.0;
 
 type OfficeResult<T> = Result<T, OfficeReadError>;
@@ -153,6 +157,7 @@ enum OfficeReadError {
 
 struct OfficeContext {
     remaining_decompressed_bytes: u64,
+    remaining_xml_nodes: usize,
     cancel_cb: Option<extern "C" fn() -> bool>,
 }
 
@@ -160,6 +165,7 @@ impl OfficeContext {
     fn new(cancel_cb: Option<extern "C" fn() -> bool>) -> Self {
         Self {
             remaining_decompressed_bytes: MAX_OFFICE_DECOMPRESSED_BYTES,
+            remaining_xml_nodes: MAX_OFFICE_XML_NODES,
             cancel_cb,
         }
     }
@@ -207,9 +213,10 @@ pub fn render_office(path: &str, cancel_cb: Option<extern "C" fn() -> bool>) -> 
         Ok(metadata) => metadata,
         Err(_) => return String::new(),
     };
-    render_office_reader(
+    render_office_window(
         file,
         path,
+        PageWindow::ONLY,
         metadata.len(),
         metadata
             .modified()
@@ -229,17 +236,70 @@ pub fn render_office_reader<R: Read + Seek>(
     modified_unix: i64,
     cancel_cb: Option<extern "C" fn() -> bool>,
 ) -> Result<String, ReaderPreviewError> {
+    render_office_window(
+        reader,
+        logical_name,
+        PageWindow::FIRST,
+        source_len,
+        modified_unix,
+        cancel_cb,
+    )
+}
+
+/// Pages of a document or slides of a presentation whose preview is already open, as an
+/// `OfficeLayoutDto`. Nothing is kept between calls: the pages are where they were because the
+/// source is the same.
+pub(crate) fn render_office_pages_reader<R: Read + Seek>(
+    reader: R,
+    logical_name: &str,
+    source_len: u64,
+    first_page: u32,
+    page_count: u32,
+    cancel_cb: Option<extern "C" fn() -> bool>,
+) -> Result<String, ReaderPreviewError> {
+    let window =
+        PageWindow::new(first_page, page_count).ok_or(ReaderPreviewError::LimitExceeded)?;
+    if source_len > MAX_OFFICE_INPUT_BYTES {
+        return Err(ReaderPreviewError::LimitExceeded);
+    }
+    let extension = office_extension(logical_name);
+    let mut zip = open_validated_zip(reader, source_len, MAX_OFFICE_ZIP_ENTRIES as u64, cancel_cb)?;
+    let mut context = OfficeContext::new(cancel_cb);
+    let layout = match extension.as_str() {
+        "docx" | "docm" => docx_pages(&mut zip, &mut context, window),
+        "pptx" | "pptm" => pptx_pages(&mut zip, &mut context, window),
+        _ => return Err(ReaderPreviewError::Malformed),
+    };
+    match layout {
+        Ok(Some(layout)) => Ok(to_json(&layout)),
+        Ok(None) => Err(ReaderPreviewError::Malformed),
+        Err(error) => Err(office_reader_error(error)),
+    }
+}
+
+fn office_extension(logical_name: &str) -> String {
+    Path::new(logical_name)
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase()
+}
+
+fn render_office_window<R: Read + Seek>(
+    reader: R,
+    logical_name: &str,
+    window: PageWindow,
+    source_len: u64,
+    modified_unix: i64,
+    cancel_cb: Option<extern "C" fn() -> bool>,
+) -> Result<String, ReaderPreviewError> {
     if source_len > MAX_OFFICE_INPUT_BYTES {
         return Err(ReaderPreviewError::LimitExceeded);
     }
     if preview_cancelled(cancel_cb) {
         return Err(ReaderPreviewError::Cancelled);
     }
-    let ext = Path::new(logical_name)
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or("")
-        .to_ascii_lowercase();
+    let ext = office_extension(logical_name);
 
     if !matches!(
         ext.as_str(),
@@ -256,9 +316,9 @@ pub fn render_office_reader<R: Read + Seek>(
     let mut zip = open_validated_zip(reader, source_len, MAX_OFFICE_ZIP_ENTRIES as u64, cancel_cb)?;
     let mut context = OfficeContext::new(cancel_cb);
     let rendered = match ext.as_str() {
-        "docx" | "docm" => render_docx(logical_name, &mut zip, &mut context),
+        "docx" | "docm" => render_docx(logical_name, &mut zip, &mut context, window),
         "xlsx" | "xlsm" => render_xlsx(logical_name, &mut zip, &mut context),
-        "pptx" | "pptm" => render_pptx(logical_name, &mut zip, &mut context),
+        "pptx" | "pptm" => render_pptx(logical_name, &mut zip, &mut context, window),
         "odt" | "ods" | "odp" => render_odf(logical_name, &mut zip, &mut context),
         _ => unreachable!(),
     };
@@ -329,26 +389,6 @@ fn attr_bool(e: &BytesStart<'_>, name: &str) -> Option<bool> {
         "0" | "false" | "FALSE" | "False" => Some(false),
         _ => None,
     })
-}
-
-fn office_color_from_element(e: &BytesStart<'_>) -> Option<String> {
-    if local_xml_name(e.name().as_ref()) == "srgbclr" {
-        return attr_value(e, "val").and_then(|value| normalize_hex_color(&value));
-    }
-    if local_xml_name(e.name().as_ref()) == "schemeclr" {
-        return attr_value(e, "val").and_then(|value| match value.as_str() {
-            "bg1" | "lt1" => Some("#FFFFFF".to_string()),
-            "tx1" | "dk1" => Some("#000000".to_string()),
-            "accent1" => Some("#4472C4".to_string()),
-            "accent2" => Some("#ED7D31".to_string()),
-            "accent3" => Some("#A5A5A5".to_string()),
-            "accent4" => Some("#FFC000".to_string()),
-            "accent5" => Some("#5B9BD5".to_string()),
-            "accent6" => Some("#70AD47".to_string()),
-            _ => None,
-        });
-    }
-    None
 }
 
 fn normalize_hex_color(value: &str) -> Option<String> {
@@ -598,16 +638,16 @@ fn read_office_zip_bytes<R: Read + Seek>(
 
     for i in 0..zip.len().min(MAX_OFFICE_ZIP_ENTRIES) {
         context.check_cancelled()?;
-        let mut entry = match zip.by_index(i) {
-            Ok(entry) => entry,
-            Err(_) => return Ok(None),
-        };
-        if !entry
-            .name()
-            .is_ok_and(|entry_name| entry_name.replace('\\', "/").eq_ignore_ascii_case(name))
-        {
+        let matches = zip.name_for_index(i).is_some_and(|entry_name| {
+            entry_name
+                .is_ok_and(|entry_name| entry_name.replace('\\', "/").eq_ignore_ascii_case(name))
+        });
+        if !matches {
             continue;
         }
+        let Ok(mut entry) = zip.by_index(i) else {
+            return Ok(None);
+        };
         if entry.size() > max_size {
             return Ok(None);
         }
@@ -919,6 +959,7 @@ mod tests {
     fn office_reads_share_a_decompression_budget() {
         let mut context = OfficeContext {
             remaining_decompressed_bytes: 4,
+            remaining_xml_nodes: 0,
             cancel_cb: None,
         };
         let mut first = Cursor::new(vec![1, 2, 3]);

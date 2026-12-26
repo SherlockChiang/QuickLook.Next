@@ -260,10 +260,10 @@ items remain open.
   have focused modules as well. Most path/HANDLE FFI families are isolated, including static
   image and waveform HANDLE adapters; animation ABI, decode implementation, and Explorer/hook
   ownership still share the native root. Schema v2 generates ABI constants and
-  compile-time checks for all 68 project C exports and three callback types.
+  compile-time checks for all 71 project C exports and three callback types.
   Version/capability getters are constant-evaluated and runtime-tested against
   exact schema values. Function implementations and managed declarations remain
-  handwritten. Schema bindings cover 67 P/Invokes in seven owners across App,
+  handwritten. Schema bindings cover 70 P/Invokes in seven owners across App,
   ParserHost, RasterHost and ShellBroker, plus eight unmanaged callback
   definitions. Release metadata is checked without loading target assemblies,
   including fixed-arity exact-name Cdecl imports, PreserveSig, byte-array In/In-Out and
@@ -401,7 +401,7 @@ items remain open.
      HANDLE probe (13), general raster image input (14), general GIF/WebP/APNG animation (15),
      Office layout image decode (16), Rust image waveform packets (17), caller-owned archive
      entry output (18), optional retained-HANDLE image metadata (19), optional direct GIF output
-     (20), and ParserHost mail input (21).
+     (20), ParserHost mail input (21), PDF text (22), and further Office pages (23).
      Bit 8 remains the published ICO-only static-image capability; bit 14 gates
      PNG/JPEG/BMP/TIFF/WebP native HANDLE fallback. Bit 15 is additive and optional for ABI 3
      consumers; the stable GIF export and bit 10 remain available as a compatibility fallback.
@@ -552,10 +552,15 @@ The shared bounded-reader helpers now live in `preview/bounded.rs`. Its
   be justified by profiling before adding cross-process D3D synchronization.
 - Expand the allowlisted Property Handler field mapping only when a concrete Windows metadata gap is
   demonstrated; keep every supplement inside RasterHost and HANDLE-stream based.
-- Keep Office approximate layout in maintenance mode. This is intentionally
-  not a full Office rendering engine: PPT/XLSX should prioritize slide/sheet
-  layout, text positions, table/cell geometry, relationships, and embedded
-  images. Full style parity, macros, animations, formula recalculation, and
+- Keep Office layout approximate and bounded. Word and PowerPoint previews show
+  themes, master artwork, shapes, tables, charts, headers, and page breaks from
+  the Rust parser (`preview/office/`), drawn page by page near the viewport by
+  `OfficePageRenderer`. The first 16 pages come with the preview and the others,
+  up to 10,000, on request (`OfficePageSource`, `ql_preview_office_pages_handle`);
+  PDF, Word, and PowerPoint share one page bar and the same page keys, and
+  `PageTurnTarget` keeps the page turned to as the current one while the view
+  still scrolls there, so quick turns are all counted. This is intentionally
+  not a full Office rendering engine. Full style parity, macros, animations, formula recalculation, and
   complete Office compatibility remain out of scope for the default preview
   boundary.
 - Expand real-world smoke assets for larger PDFs, malformed archives, unusual

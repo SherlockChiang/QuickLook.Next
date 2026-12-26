@@ -174,6 +174,21 @@ pub(crate) fn office_reader(
     container_reader(file, "office", name, length, Some(modified), cb)
 }
 
+// The range every page request of this fixture asks for.
+const OFFICE_PAGES: (u32, u32) = (17, 16);
+
+pub(crate) fn office_pages_reader(
+    file: File,
+    name: &str,
+    length: u64,
+    first_page: u32,
+    page_count: u32,
+    cb: Option<CancelCallback>,
+) -> Result<String, ReaderPreviewError> {
+    assert_eq!((first_page, page_count), OFFICE_PAGES);
+    container_reader(file, "office-pages", name, length, None, cb)
+}
+
 pub(crate) fn ebook_reader(
     file: File,
     name: &str,
@@ -382,6 +397,7 @@ enum FamilyExport {
     Archive,
     Package,
     Office,
+    OfficePages,
     Ebook,
     Text,
     Executable,
@@ -428,6 +444,18 @@ impl FamilyExport {
                     input.length,
                     input.name,
                     input.name_len,
+                    out,
+                    cap,
+                    required,
+                    cb,
+                ),
+                Self::OfficePages => ffi::handle_container::ql_preview_office_pages_handle(
+                    input.raw,
+                    input.length,
+                    input.name,
+                    input.name_len,
+                    OFFICE_PAGES.0,
+                    OFFICE_PAGES.1,
                     out,
                     cap,
                     required,
@@ -492,6 +520,7 @@ impl FamilyExport {
             Self::Archive => "archive",
             Self::Package => "package",
             Self::Office => "office",
+            Self::OfficePages => "office-pages",
             Self::Ebook => "ebook",
             Self::Text => "text",
             Self::Executable => "executable",
@@ -501,10 +530,11 @@ impl FamilyExport {
     }
 }
 
-const CONTAINER_EXPORTS: [FamilyExport; 4] = [
+const CONTAINER_EXPORTS: [FamilyExport; 5] = [
     FamilyExport::Archive,
     FamilyExport::Package,
     FamilyExport::Office,
+    FamilyExport::OfficePages,
     FamilyExport::Ebook,
 ];
 
@@ -969,6 +999,40 @@ fn container_dispatch() {
     family_dispatch(&CONTAINER_EXPORTS);
 }
 
+fn office_page_ranges() {
+    let mut source = Source::new(7);
+    let input = source.input(HINT.as_bytes());
+    let baseline = handles();
+    for (first_page, page_count) in [(0, 16), (17, 0)] {
+        reset(Mode::Success);
+        let mut out = [0xa5; 64];
+        let mut required = usize::MAX;
+        assert_eq!(
+            // SAFETY: Borrowed input and exclusive initialized outputs remain live.
+            unsafe {
+                ffi::handle_container::ql_preview_office_pages_handle(
+                    input.raw,
+                    input.length,
+                    input.name,
+                    input.name_len,
+                    first_page,
+                    page_count,
+                    out.as_mut_ptr(),
+                    out.len(),
+                    &mut required,
+                    None,
+                )
+            },
+            QL_ERROR_INVALID_ARGUMENT
+        );
+        assert_eq!(required, 0);
+        assert_eq!(calls(), 0);
+        assert_eq!(out, [0xa5; 64]);
+        source.unchanged();
+        assert_eq!(handles(), baseline);
+    }
+}
+
 fn structured_dispatch() {
     family_dispatch(&STRUCTURED_EXPORTS);
 }
@@ -1043,7 +1107,10 @@ fn family_dispatch(exports: &[FamilyExport]) {
                 assert_eq!(call.length, DATA.len() as u64);
                 assert_eq!(
                     call.modified,
-                    if matches!(export, FamilyExport::Package | FamilyExport::Text) {
+                    if matches!(
+                        export,
+                        FamilyExport::Package | FamilyExport::OfficePages | FamilyExport::Text
+                    ) {
                         None
                     } else {
                         Some(expected_modified)
@@ -1228,7 +1295,7 @@ fn text_empty_semantics() {
 
 fn main() {
     std::panic::set_hook(Box::new(|_| {}));
-    let cases: [(&str, fn()); 24] = [
+    let cases: [(&str, fn()); 25] = [
         ("native_ownership", native_ownership),
         ("handle_outputs", handle_outputs),
         ("handle_arguments", handle_arguments),
@@ -1237,6 +1304,7 @@ fn main() {
         ("handle_cancellation", handle_cancellation),
         ("handle_panics", handle_panics),
         ("container_dispatch", container_dispatch),
+        ("office_page_ranges", office_page_ranges),
         (
             "container_errors_cancellation",
             container_errors_cancellation,

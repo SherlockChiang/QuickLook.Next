@@ -2,159 +2,182 @@ use std::io::{Cursor, Write};
 
 use zip::ZipArchive;
 
+mod content;
+mod floating;
+mod text;
+mod windows;
+
+use super::super::super::types::{OfficeBlockDto, OfficeParagraphDto};
 use super::super::super::OfficeReadError;
 use super::{
-    build_docx_layout, docx_header_footer_entries, extract_docx_header_footer_text,
-    extract_wordprocessing_text, OfficeContext,
+    build_docx_layout, header_footer_text, load_document, parse_parts, wordprocessing_text,
+    OfficeContext, OfficeLayoutDto, OfficeResult, Package, PageWindow, XmlTree,
 };
 
 extern "C" fn always_cancel() -> bool {
     true
 }
 
-fn test_office_context() -> OfficeContext {
-    OfficeContext::new(None)
+const RELATIONSHIPS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+const LETTER: &str = r#"<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720"/></w:sectPr>"#;
+
+type Entry = (&'static str, String);
+
+fn body(content: &str) -> Entry {
+    (
+        "word/document.xml",
+        format!("<w:document><w:body>{content}</w:body></w:document>"),
+    )
 }
 
-#[test]
-fn docx_layout_reports_represented_total_and_limit_counts() {
-    let mut cursor = zip::ZipWriter::new(Cursor::new(Vec::<u8>::new()))
-        .finish()
-        .expect("empty ZIP bytes");
-    cursor.set_position(0);
-    let mut zip = ZipArchive::new(cursor).expect("empty ZIP archive");
-    let body = (0..70)
-        .map(|index| format!("{index:02} {}", "x".repeat(420)))
-        .collect::<Vec<_>>()
-        .join("\n");
-    let mut context = test_office_context();
+fn relationships(targets: &[(&str, &str, &str)]) -> Entry {
+    let targets = targets
+        .iter()
+        .map(|(id, kind, target)| {
+            format!(r#"<Relationship Id="{id}" Type="{RELATIONSHIPS}/{kind}" Target="{target}"/>"#)
+        })
+        .collect::<String>();
+    (
+        "word/_rels/document.xml.rels",
+        format!("<Relationships>{targets}</Relationships>"),
+    )
+}
 
-    let layout = build_docx_layout(&mut context, &mut zip, &body, &[])
+fn paragraph(properties: &str, text: &str) -> String {
+    format!("<w:p><w:pPr>{properties}</w:pPr><w:r><w:t>{text}</w:t></w:r></w:p>")
+}
+
+/// Builds the layout and the header and footer text of a document made of these parts.
+fn document(
+    context: &mut OfficeContext,
+    entries: &[Entry],
+) -> OfficeResult<(OfficeLayoutDto, String)> {
+    document_window(context, entries, PageWindow::ONLY)
+}
+
+fn document_window(
+    context: &mut OfficeContext,
+    entries: &[Entry],
+    window: PageWindow,
+) -> OfficeResult<(OfficeLayoutDto, String)> {
+    let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for (name, xml) in entries {
+        writer
+            .start_file(*name, zip::write::SimpleFileOptions::default())
+            .expect("start ZIP entry");
+        writer.write_all(xml.as_bytes()).expect("write ZIP entry");
+    }
+    let mut zip = ZipArchive::new(writer.finish().expect("finish ZIP")).expect("DOCX archive");
+    let mut package = Package::open(context, &mut zip, "word/media/")?;
+    let part = load_document(context, &mut zip, &mut package)?.expect("main part");
+    let parts = parse_parts(context, &package, &part)?;
+    let stories = header_footer_text(context, &package, &parts, &part)?;
+    let layout =
+        build_docx_layout(context, &package, &parts, &part, window)?.expect("document pages");
+    Ok((layout, stories))
+}
+
+fn layout(entries: &[Entry]) -> OfficeLayoutDto {
+    document(&mut OfficeContext::new(None), entries)
         .expect("DOCX layout")
-        .expect("document pages");
+        .0
+}
 
-    assert_eq!(layout.pages.len(), 8);
-    assert_eq!(layout.represented_page_count, 8);
-    assert!(layout.total_page_count > layout.represented_page_count);
-    assert_eq!(layout.page_limit, 8);
+fn paragraphs(blocks: &[OfficeBlockDto]) -> Vec<&OfficeParagraphDto> {
+    blocks
+        .iter()
+        .filter_map(|block| block.paragraph.as_deref())
+        .collect()
+}
+
+fn text(paragraph: &OfficeParagraphDto) -> String {
+    paragraph.runs.iter().map(|run| run.text.as_str()).collect()
+}
+
+fn plain_text(xml: &str) -> String {
+    let mut context = OfficeContext::new(None);
+    let tree = XmlTree::parse(&mut context, xml).expect("document tree");
+    wordprocessing_text(&context, tree.root()).expect("docx text")
 }
 
 #[test]
-fn office_xml_parser_honors_cancellation() {
-    let xml = format!(
-        "<w:document xmlns:w=\"w\"><w:body>{}</w:body></w:document>",
-        "<w:p><w:r><w:t>x</w:t></w:r></w:p>".repeat(128)
-    );
-    let context = OfficeContext::new(Some(always_cancel));
+fn docx_pages_use_the_section_size_and_break_when_full() {
+    let layout = layout(&[body(&format!(
+        "{}{LETTER}",
+        paragraph(r#"<w:spacing w:line="480" w:lineRule="exact"/>"#, "Line").repeat(30)
+    ))]);
+
+    // 9 inches of text hold 27 lines of a third of an inch.
+    assert_eq!(layout.pages.len(), 2);
+    assert_eq!(layout.total_page_count, 2);
+    assert_eq!((layout.width, layout.height), (816.0, 1056.0));
+    assert_eq!(layout.pages[0].margins, Some([96.0; 4]));
+    assert_eq!(paragraphs(&layout.pages[0].blocks).len(), 27);
+    assert_eq!(paragraphs(&layout.pages[1].blocks).len(), 3);
+}
+
+#[test]
+fn docx_headers_footers_and_page_numbers_reach_every_page() {
+    let (layout, stories) = document(
+        &mut OfficeContext::new(None),
+        &[
+            relationships(&[("rId1", "header", "header1.xml"), ("rId2", "footer", "footer1.xml")]),
+            ("word/header1.xml", format!("<w:hdr>{}</w:hdr>", paragraph("", "Confidential"))),
+            (
+                "word/footer1.xml",
+                r#"<w:ftr><w:p><w:r><w:t xml:space="preserve">Page </w:t></w:r><w:fldSimple w:instr=" PAGE "><w:r><w:t>9</w:t></w:r></w:fldSimple></w:p></w:ftr>"#
+                    .to_string(),
+            ),
+            body(&format!(
+                r#"{}{}<w:sectPr><w:headerReference w:type="default" r:id="rId1"/><w:footerReference w:type="default" r:id="rId2"/></w:sectPr>"#,
+                paragraph("", "First"),
+                paragraph("<w:pageBreakBefore/>", "Second")
+            )),
+        ],
+    )
+    .expect("DOCX layout");
+
+    let line = |blocks: &[OfficeBlockDto]| text(paragraphs(blocks)[0]);
+    assert_eq!(layout.pages.len(), 2);
+    assert_eq!(layout.pages[0].header_footer_distance, Some([48.0, 48.0]));
+    assert_eq!(line(&layout.pages[1].header), "Confidential");
+    assert_eq!(line(&layout.pages[0].footer), "Page 1");
+    assert_eq!(line(&layout.pages[1].footer), "Page 2");
+    assert!(stories.contains("header1.xml: Confidential"));
+    assert!(stories.contains("footer1.xml: Page"));
+}
+
+#[test]
+fn docx_layout_honors_cancellation() {
+    let mut context = OfficeContext::new(Some(always_cancel));
 
     assert!(matches!(
-        extract_wordprocessing_text(&context, &xml),
+        document(&mut context, &[body(&paragraph("", "x").repeat(128))]),
         Err(OfficeReadError::Cancelled)
     ));
 }
 
 #[test]
-fn docx_text_extraction_marks_headings() {
-    let context = test_office_context();
-    let text = extract_wordprocessing_text(
-        &context,
-        r#"<w:document xmlns:w="w"><w:body>
-            <w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Overview</w:t></w:r></w:p>
-            <w:p><w:pPr><w:pStyle w:val="Heading3"/></w:pPr><w:r><w:t>Details</w:t></w:r></w:p>
-            <w:p><w:r><w:t>Body copy</w:t></w:r></w:p>
-        </w:body></w:document>"#,
-    )
-    .expect("docx text");
-
-    assert_eq!(text, "# Overview\n### Details\nBody copy");
-}
-
-#[test]
-fn docx_text_extraction_formats_table_rows() {
-    let context = test_office_context();
-    let text = extract_wordprocessing_text(
-        &context,
-        r#"<w:document xmlns:w="w"><w:body>
-            <w:tbl>
-                <w:tr>
-                    <w:tc><w:p><w:r><w:t>Name</w:t></w:r></w:p></w:tc>
-                    <w:tc><w:p><w:r><w:t>Value</w:t></w:r></w:p></w:tc>
-                </w:tr>
-                <w:tr>
-                    <w:tc><w:p><w:r><w:t>Rows</w:t></w:r></w:p></w:tc>
-                    <w:tc><w:p><w:r><w:t>42</w:t></w:r></w:p></w:tc>
-                </w:tr>
-            </w:tbl>
-        </w:body></w:document>"#,
-    )
-    .expect("docx text");
-
-    assert_eq!(text, "| Name | Value |\n| Rows | 42 |");
-}
-
-#[test]
-fn docx_text_extraction_marks_page_and_section_breaks() {
-    let context = test_office_context();
-    let text = extract_wordprocessing_text(&context,
-        r#"<w:document xmlns:w="w"><w:body>
-            <w:p><w:r><w:t>First page</w:t></w:r><w:r><w:br w:type="page"/></w:r><w:r><w:t>Second page</w:t></w:r></w:p>
-            <w:sectPr/>
-            <w:p><w:r><w:t>Next section</w:t></w:r></w:p>
-        </w:body></w:document>"#,
-    )
-    .expect("docx text");
-
-    assert!(text.contains("First page\n[page break]\nSecond page"));
-    assert!(text.contains("[section break]\nNext section"));
-}
-
-#[test]
-fn docx_text_extraction_marks_numbered_paragraphs_as_list_items() {
-    let context = test_office_context();
-    let text = extract_wordprocessing_text(&context,
-        r#"<w:document xmlns:w="w"><w:body>
-            <w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr><w:r><w:t>First</w:t></w:r></w:p>
-            <w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr><w:r><w:t>Second</w:t></w:r></w:p>
-        </w:body></w:document>"#,
-    )
-    .expect("docx text");
-
-    assert_eq!(text, "- First\n- Second");
-}
-
-#[test]
-fn docx_header_footer_entries_extract_text() {
-    let cursor = Cursor::new(Vec::<u8>::new());
-    let mut writer = zip::ZipWriter::new(cursor);
-    let options = zip::write::SimpleFileOptions::default();
-    writer
-        .start_file("word/header1.xml", options)
-        .expect("header file");
-    writer
-        .write_all(br#"<w:hdr xmlns:w="w"><w:p><w:r><w:t>Confidential</w:t></w:r></w:p></w:hdr>"#)
-        .expect("header xml");
-    writer
-        .start_file("word/footer1.xml", options)
-        .expect("footer file");
-    writer
-        .write_all(br#"<w:ftr xmlns:w="w"><w:p><w:r><w:t>Page footer</w:t></w:r></w:p></w:ftr>"#)
-        .expect("footer xml");
-    let mut cursor = writer.finish().expect("zip bytes");
-    cursor.set_position(0);
-    let mut zip = ZipArchive::new(cursor).expect("docx zip");
-
-    let entries = docx_header_footer_entries(&mut OfficeContext::new(None), &mut zip)
-        .expect("header and footer entries");
-    let text = extract_docx_header_footer_text(&mut OfficeContext::new(None), &mut zip, &entries)
-        .expect("header and footer text");
-
-    assert_eq!(
-        entries,
-        vec![
-            "word/footer1.xml".to_string(),
-            "word/header1.xml".to_string()
-        ]
+fn docx_page_break_before_adds_no_page_at_the_top_of_one() {
+    let heading = |text: &str| paragraph("<w:pageBreakBefore/>", text);
+    let content = format!(
+        r#"{}<w:p><w:r><w:br w:type="page"/></w:r></w:p>{}{}"#,
+        heading("One"),
+        heading("Two"),
+        heading("Three"),
     );
-    assert!(text.contains("footer1.xml: Page footer"));
-    assert!(text.contains("header1.xml: Confidential"));
+    let layout = layout(&[body(&content)]);
+    let titles = layout
+        .pages
+        .iter()
+        .map(|page| {
+            paragraphs(&page.blocks)
+                .into_iter()
+                .map(text)
+                .collect::<String>()
+                .trim()
+                .to_string()
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(titles, ["One", "Two", "Three"]);
 }

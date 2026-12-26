@@ -49,6 +49,7 @@ var officeImageRasters = new ConcurrentDictionary<string, NativeRasterSection>()
 var officeImageHandoffGates = new ConcurrentDictionary<string, SemaphoreSlim>();
 var officeImageParents = new ConcurrentDictionary<string, string>();
 var retainedPreviewSources = new ConcurrentDictionary<string, RetainedPreviewSource>();
+var officePages = new OfficePageRequests(channel, requests, retainedPreviewSources);
 bool authenticated = false;
 string? activePreviewRequestId = null;
 
@@ -286,8 +287,8 @@ while (true)
                                 RetainedPreviewFollowUps followUps;
                                 if (kind == "office")
                                 {
-                                    if (!TryCollectOfficeLayoutImages(
-                                        handleReady!,
+                                    if (!OfficePageRequests.TryCollectOfficeLayoutImages(
+                                        handleReady!.OfficeLayout,
                                         out Dictionary<string, long> collectedImages))
                                     {
                                         await channel.SendAsync(new PreviewError(
@@ -297,7 +298,10 @@ while (true)
                                     }
                                     officeLayoutImages = collectedImages;
                                     followUps = RetainedPreviewFollowUps.OfficeHero;
-                                    if (collectedImages.Count > 0)
+                                    bool hasMorePages = OfficePageRequests.HasMorePages(handleReady!.OfficeLayout);
+                                    if (hasMorePages)
+                                        followUps |= RetainedPreviewFollowUps.OfficePages;
+                                    if (hasMorePages || collectedImages.Count > 0)
                                         followUps |= RetainedPreviewFollowUps.OfficeLayoutImage;
                                 }
                                 else
@@ -941,6 +945,15 @@ while (true)
             }
             break;
 
+        case OfficePagesOpen open when IsValidRequestId(open.RequestId)
+                                       && IsValidRequestId(open.ParentPreviewRequestId):
+            await officePages.OpenAsync(open);
+            break;
+
+        case OfficePagesClose close when IsValidRequestId(close.RequestId):
+            Cancel(close.RequestId);
+            break;
+
         case HeroRasterExtract extract:
             if (!IsValidHeroKind(extract.Kind) || !IsValidRequestId(extract.RequestId))
             {
@@ -1149,55 +1162,6 @@ static bool IsValidProbe(
        && !string.IsNullOrWhiteSpace(probe.Kind)
        && probe.Size >= 0;
 
-static bool TryCollectOfficeLayoutImages(
-    PreviewReady ready,
-    out Dictionary<string, long> images)
-{
-    images = new Dictionary<string, long>(StringComparer.Ordinal);
-    if (ready.OfficeLayout is null)
-        return true;
-
-    foreach (var item in ready.OfficeLayout.Pages.SelectMany(static page => page.Items))
-    {
-        if (item.ImageRef is null)
-        {
-            if (item.ImageByteLength != 0)
-            {
-                images.Clear();
-                return false;
-            }
-            continue;
-        }
-        if (!string.Equals(item.Kind, "image", StringComparison.OrdinalIgnoreCase)
-            || !ParserNativePreview.IsCanonicalOfficeImageRef(item.ImageRef)
-            || System.Text.Encoding.UTF8.GetByteCount(item.ImageRef)
-                > NativeAbi.MaxOfficeImageRefUtf8Bytes
-            || item.ImageByteLength is <= 0 or > NativeAbi.MaxOfficeImageSourceBytes)
-        {
-            images.Clear();
-            return false;
-        }
-
-        if (images.TryGetValue(item.ImageRef, out long existingLength))
-        {
-            if (existingLength != item.ImageByteLength)
-            {
-                images.Clear();
-                return false;
-            }
-            continue;
-        }
-
-        if (images.Count >= 18)
-        {
-            images.Clear();
-            return false;
-        }
-        images.Add(item.ImageRef, item.ImageByteLength);
-    }
-    return true;
-}
-
 void DeleteRetainedPreviewSource(string requestId)
 {
     if (retainedPreviewSources.TryRemove(requestId, out var source))
@@ -1206,6 +1170,7 @@ void DeleteRetainedPreviewSource(string requestId)
 
 async Task CloseOfficeImagesForParentAsync(string parentRequestId)
 {
+    officePages.CancelForParent(parentRequestId);
     string[] childRequestIds = officeImageParents
         .Where(pair => string.Equals(pair.Value, parentRequestId, StringComparison.Ordinal))
         .Select(static pair => pair.Key)

@@ -72,12 +72,12 @@ session's focus policy. A replacement error or an Explorer switch invalidates th
 | Input | Explorer owns keyboard focus | Preview window owns keyboard focus |
 | --- | --- | --- |
 | Space | Hook toggles the preview: close when visible, open otherwise (`WM_QL_PREVIEW` / `WM_QL_CLOSE`) | `PreviewKeyboardRouter.CloseFromKeyboard` unless the focused element uses Space. The media picture does not: only a focused player button or slider keeps the key |
-| Arrow keys | Delayed selection switch: generation-checked 80 ms timer re-reads the active Explorer tab or desktop selection (`WM_QL_SWITCH_DELAYED`) | PDF Left/Up and Right/Down move by whole pages; bare Left/Right during image preview tunnel at `RootGrid.PreviewKeyDown` (unless modal, search, or text input is active) so filmstrip/rail controls cannot swallow image switching; other arrow keys navigate neighboring images or files when unhandled by the focused control. While media plays, bare Left/Right seek 5 seconds and Shift+Left/Right 30 seconds, so only Up/Down switch files; Shift+arrows pan a zoomed image |
+| Arrow keys | Delayed selection switch: generation-checked 80 ms timer re-reads the active Explorer tab or desktop selection (`WM_QL_SWITCH_DELAYED`) | In PDF, Word and PowerPoint previews Left/Up and Right/Down move by whole pages (`IPagedPreview`), when there is more than one; bare Left/Right during image preview tunnel at `RootGrid.PreviewKeyDown` (unless modal, search, or text input is active) so filmstrip/rail controls cannot swallow image switching; other arrow keys navigate neighboring images or files when unhandled by the focused control. While media plays, bare Left/Right seek 5 seconds and Shift+Left/Right 30 seconds, so only Up/Down switch files; Shift+arrows pan a zoomed image |
 | [ / ] | — | Media: slower / faster |
 | M, P | — | Media: mute, play or pause |
 | R / Shift+R | — | Image: rotate clockwise / counterclockwise, for this view only |
 | Ctrl+C | — | Selected text in the details rail copies itself; otherwise image: copy the picture as shown |
-| Page Up / Page Down | — | PDF previous/next page |
+| Page Up / Page Down | — | PDF, Word, PowerPoint: previous/next page |
 | Mouse click on an Explorer item | Delayed selection switch (`mouse_proc`) | Ownership transfer to the preview window |
 | Right click, Shift+F10, Menu key | Shell menu | Image or detail row: its context menu. An open menu consumes Esc, arrows and Space, and closing it returns focus to the image or value rather than to the first button |
 | Esc | Close a visible preview (`WM_QL_CLOSE`) unless an Explorer text input has focus | WinUI controls/search bars dismiss themselves first; the root event or HWND-only focus fallback calls `PreviewKeyboardRouter.TryHandleWindowEscape` |
@@ -105,7 +105,7 @@ session's focus policy. A replacement error or an Explorer switch invalidates th
 - Duplicate close intents (hook and window key handling can both fire for one physical key)
   are deduplicated by `_keyboardCloseQueued` and the duplicate open/close reveal guard in
   `MainWindow`.
-- PDF page keys are also observed from the nested `ScrollViewer` after its class handling. The
+- Page keys are also observed from the nested PDF or Office `ScrollViewer` after its class handling. The
   window subclass routes navigation, media and image keys when the top-level HWND owns focus. Repeats
   resolve from `PreviewSession.ActivePath`; one lookup per preview generation is in flight.
 - Media keys tunnel at `RootGrid.PreviewKeyDown`, because the player's sliders and buttons would

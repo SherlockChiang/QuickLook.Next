@@ -143,13 +143,13 @@
   <data name="ListingOpenBreadcrumbFormat" xml:space="preserve">
     <value>Open {0} in listing</value>
   </data>
-  <data name="PdfPageIndicatorFormat" xml:space="preserve">
+  <data name="PageIndicatorFormat" xml:space="preserve">
     <value>{0:N0} / {1:N0}</value>
   </data>
   <data name="PdfPageIndicatorPagedFormat" xml:space="preserve">
     <value>{0:N0} / {1:N0} (paged)</value>
   </data>
-  <data name="PdfPageIndicatorEmpty" xml:space="preserve">
+  <data name="PageIndicatorEmpty" xml:space="preserve">
     <value>0 / 0</value>
   </data>
   <data name="TrayShowPreview" xml:space="preserve">
@@ -305,7 +305,7 @@
   <data name="AnimatedImagePreviewRoot.AutomationProperties.Name" xml:space="preserve"><value>Animated image preview</value></data>
   <data name="AnimatedImagePreviewRoot.AutomationProperties.HelpText" xml:space="preserve"><value>Use the mouse wheel to zoom, drag to pan, or hold Shift and press an arrow key to pan.</value></data>
   <data name="PdfScrollViewer.AutomationProperties.Name" xml:space="preserve"><value>PDF preview pages</value></data>
-  <data name="PdfPagerBar.AutomationProperties.Name" xml:space="preserve"><value>PDF page navigation</value></data>
+  <data name="PagerBar.AutomationProperties.Name" xml:space="preserve"><value>Page navigation</value></data>
   <data name="MarkdownOutlinePanel.AutomationProperties.Name" xml:space="preserve"><value>Markdown headings</value></data>
   <data name="TextPreviewContainer.AutomationProperties.Name" xml:space="preserve"><value>Text preview</value></data>
   <data name="MediaPreviewElement.AutomationProperties.Name" xml:space="preserve"><value>Media preview player</value></data>
@@ -334,6 +334,7 @@
   <data name="PreviewModifiedMetadataFormat" xml:space="preserve"><value>Modified: {0}</value></data>
   <data name="PageCountSingularFormat" xml:space="preserve"><value>{0:N0} page</value></data>
   <data name="PageCountFormat" xml:space="preserve"><value>{0:N0} pages</value></data>
+  <data name="PageCountEstimateFormat" xml:space="preserve"><value>About {0:N0} pages</value></data>
   <data name="PdfPageTimedOutStatusFormat" xml:space="preserve"><value>PDF page {0:N0} timed out. Reopen the file to try again.</value></data>
   <data name="PdfPageFailedStatusFormat" xml:space="preserve"><value>PDF page {0:N0} could not be rendered.</value></data>
   <data name="TextPreviewTruncatedAtCharacterCountFormat" xml:space="preserve"><value>[Preview truncated at {0:N0} characters]</value></data>
@@ -417,7 +418,7 @@
   </data>
   <data name="AppTitleBar.AutomationProperties.Name" xml:space="preserve"><value>Preview title bar</value></data>
   <data name="AnimatedImagePreviewImage.AutomationProperties.Name" xml:space="preserve"><value>Animated image content</value></data>
-  <data name="PdfPageIndicatorText.AutomationProperties.Name" xml:space="preserve"><value>Current PDF page</value></data>
+  <data name="PageIndicatorText.AutomationProperties.Name" xml:space="preserve"><value>Current page</value></data>
   <data name="MarkdownOutlineList.AutomationProperties.Name" xml:space="preserve"><value>Markdown heading navigation</value></data>
   <data name="MarkdownListView.AutomationProperties.Name" xml:space="preserve"><value>Markdown document content</value></data>
   <data name="TextPreviewBlock.AutomationProperties.Name" xml:space="preserve"><value>Text preview content</value></data>
@@ -429,8 +430,8 @@
   <data name="ListingPanel.AutomationProperties.Name" xml:space="preserve"><value>Folder or archive preview</value></data>
   <data name="ListingBreadcrumbPanel.AutomationProperties.Name" xml:space="preserve"><value>Listing path breadcrumbs</value></data>
   <data name="ListingListView.AutomationProperties.Name" xml:space="preserve"><value>Preview listing</value></data>
-  <data name="PreviousPdfPageButton.AutomationProperties.Name" xml:space="preserve"><value>Previous PDF page</value></data>
-  <data name="NextPdfPageButton.AutomationProperties.Name" xml:space="preserve"><value>Next PDF page</value></data>
+  <data name="PreviousPageButton.AutomationProperties.Name" xml:space="preserve"><value>Previous page</value></data>
+  <data name="NextPageButton.AutomationProperties.Name" xml:space="preserve"><value>Next page</value></data>
   <data name="InfoTabButton.AutomationProperties.Name" xml:space="preserve"><value>Show file information</value></data>
   <data name="ExifTabButton.AutomationProperties.Name" xml:space="preserve"><value>Show EXIF information</value></data>
   <data name="MoreTabButton.AutomationProperties.Name" xml:space="preserve"><value>Show more preview actions</value></data>
@@ -645,6 +646,7 @@
   <data name="OfficeSlideCoverageFormat" xml:space="preserve"><value>Showing {0:N0} of {1:N0} slides (preview limit {2:N0}).</value></data>
   <data name="OfficeSheetCoverageFormat" xml:space="preserve"><value>Showing {0:N0} of {1:N0} sheets (preview limit {2:N0}).</value></data>
   <data name="OfficePageCoverageFormat" xml:space="preserve"><value>Showing {0:N0} of {1:N0} approximate pages (preview limit {2:N0}).</value></data>
+  <data name="OfficePageFailedStatusFormat" xml:space="preserve"><value>Page {0:N0} could not be loaded.</value></data>
   <data name="CopyDiagnostics" xml:space="preserve"><value>Copy diagnostics</value></data>
   <data name="DiagnosticsCopied" xml:space="preserve"><value>Diagnostics copied.</value></data>
   <data name="ImageCopied" xml:space="preserve"><value>Image copied</value></data>

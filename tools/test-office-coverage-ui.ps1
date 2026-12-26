@@ -30,6 +30,8 @@ Write-Host "root: $Root"
 $xaml = Read-RequiredFile "src/QuickLook.Next.App/MainWindow.xaml"
 $mainWindow = Read-RequiredFile "src/QuickLook.Next.App/MainWindow.xaml.cs"
 $presenter = Read-RequiredFile "src/QuickLook.Next.App/OfficePreviewPresenter.cs"
+$pageSource = Read-RequiredFile "src/QuickLook.Next.App/OfficePageSource.cs"
+$pageSourceTests = Read-RequiredFile "tests/QuickLook.Next.Core.Tests/OfficePageSourceTests.cs"
 $policy = Read-RequiredFile "src/QuickLook.Next.App/OfficeCoveragePolicy.cs"
 $panelController = Read-RequiredFile "src/QuickLook.Next.App/PreviewPanelController.cs"
 $contracts = Read-RequiredFile "src/QuickLook.Next.Contracts/Contracts.cs"
@@ -55,25 +57,35 @@ Require-Pattern $parserIntegrationTests 'Generated_docx_returns_office_text_and_
 
 Require-Pattern $xaml '<ScrollViewer\s+[^>]*x:Name="OfficeScrollViewer"[^>]*Padding="20,58,20,20"[\s\S]{0,700}?</ScrollViewer>\s*<Border\s+[^>]*x:Name="OfficeCoveragePanel"[^>]*Visibility="Collapsed"[^>]*IsHitTestVisible="False"[^>]*>[\s\S]{0,600}?x:Name="OfficeCoverageText"[\s\S]{0,300}?AutomationProperties\.LiveSetting="Polite"' `
     "Office coverage must use a stable non-interactive live panel without covering the first page."
+Require-Pattern $xaml 'x:Name="PdfScrollViewer"[\s\S]*x:Name="OfficeScrollViewer"[\s\S]*<Border\s+x:Name="PagerBar"' `
+    "The shared page bar must lie above the PDF and Office viewers, or they cover it and take its clicks."
 Require-Pattern $mainWindow 'new\s+PreviewPanelController\([\s\S]{0,340}?OfficeScrollViewer,[\s\S]{0,80}?OfficeCoveragePanel,' `
     "The panel controller must own the Office coverage panel."
-Require-Pattern $mainWindow 'new\s+OfficePreviewPresenter\([\s\S]{0,220}?OfficePagesPanel,[\s\S]{0,80}?OfficeCoveragePanel,[\s\S]{0,80}?OfficeCoverageText,' `
-    "OfficePreviewPresenter must receive the stable coverage controls."
+Require-Pattern $mainWindow 'new\s+OfficePreviewPresenter\([\s\S]{0,220}?OfficePagesPanel,[\s\S]{0,80}?OfficeCoveragePanel,[\s\S]{0,80}?OfficeCoverageText,\s*_pagerBar,' `
+    "OfficePreviewPresenter must receive the stable coverage controls and the shared page bar."
 Require-Pattern $panelController '_officeCoveragePanel\.Visibility\s*=\s*Visibility\.Collapsed' `
     "Switching preview kinds must hide stale Office coverage."
 
-Require-Pattern $presenter 'MaxPresentedPages\s*=\s*16' `
-    "Office rendering must retain the 16-page WinUI presentation bound."
-Require-Pattern $presenter 'OfficeCoveragePolicy\.Evaluate\([\s\S]{0,260}?layout\.RepresentedPageCount[\s\S]{0,160}?layout\.TotalPageCount[\s\S]{0,160}?layout\.PageLimit[\s\S]{0,120}?MaxPresentedPages' `
-    "Office rendering must combine Rust metadata with the WinUI presentation bound."
-Require-Pattern $presenter 'Take\(renderedPageCount\)[\s\S]{0,360}?CreatePageHost\([\s\S]{0,160}?coverage\.TotalPages' `
-    "Office page materialization and accessibility totals must use normalized coverage."
+Require-Pattern $presenter 'MaxPresentedPages\s*=\s*NativeAbi\.MaxOfficePages;' `
+    "Office rendering must retain the shared bound on presented pages."
+Require-Pattern $pageSource 'SetPageCount\(count,\s*layout\.TotalPageCount\)[\s\S]*SetPageCount\(layout\.RepresentedPageCount,\s*layout\.TotalPageCount\)[\s\S]*Math\.Clamp\(shown,\s*0,\s*NativeAbi\.MaxOfficePages\)[\s\S]*Math\.Max\(total,\s*PageCount\)' `
+    "The Office page source must bound the page counts reported by the first and later answers."
+Require-Pattern $pageSource 'bool\s+hasMore\s*=\s*loadPages\s+is\s+not\s+null\s*&&\s*!string\.IsNullOrWhiteSpace\(parentPreviewRequestId\)[\s\S]{0,160}?layout\.RepresentedPageCount\s*>\s*layout\.Pages\.Length' `
+    "Previews without a parent to ask must present only the pages they brought along."
+Require-Pattern $pageSourceTests 'Estimated_page_count_is_replaced_by_the_exact_one_without_scrolling[\s\S]*Preview_without_follow_up_pages_shows_only_what_it_brought' `
+    "Office page-source tests must cover estimated counts and previews without follow-up pages."
+Require-Pattern $presenter 'OfficeCoveragePolicy\.Evaluate\(\s*_pages\.PageCount,\s*_pages\.PageCount,\s*_pages\.TotalPageCount,\s*layout\.PageLimit,\s*MaxPresentedPages\)' `
+    "Office rendering must combine the reported page counts with the WinUI presentation bound."
+Require-Pattern $presenter 'bool\s+showsCoverage\s*=\s*IsWorkbook\(layout\)\s*\|\|\s*_coverage\.IsPartial;\s*if\s*\(showsCoverage\)\s*ShowCoverage\(layout\.LayoutKind,\s*_coverage\);\s*else\s*HideCoverage\(\);' `
+    "Office previews that cannot show every page must say so."
+Require-Pattern $presenter 'AutomationProperties\.SetName\(slot\.Host,[\s\S]{0,220}?_coverage\.TotalPages[\s\S]{0,260}?SetSizeOfSet\(slot\.Host,\s*_coverage\.TotalPages\)' `
+    "Office page accessibility totals must use normalized coverage."
 Require-Pattern $presenter 'ShowCoverage\([\s\S]{0,900}?OfficeSlideCoverageFormat[\s\S]{0,180}?OfficeSheetCoverageFormat[\s\S]{0,180}?OfficePageCoverageFormat[\s\S]{0,420}?coverage\.RepresentedPages[\s\S]{0,120}?coverage\.TotalPages[\s\S]{0,120}?coverage\.PageLimit[\s\S]{0,420}?Visibility\.Visible' `
     "Office coverage must visibly distinguish slides, sheets, and approximate document pages."
 Require-Pattern $presenter 'public\s+void\s+Clear\(\)[\s\S]{0,600}?HideCoverage\(\)' `
     "Closing or reopening Office content must clear its visible coverage state."
-Require-Pattern $presenter 'BuildImageDecodeTargets\([\s\S]{0,500}?layout\.Pages\.Take\(MaxPresentedPages\)' `
-    "Lazy Office image discovery must remain aligned with the displayed page limit."
+Require-Pattern $presenter 'void\s+ShowPictures\(PageSlot\s+slot\)[\s\S]{0,300}?slot\.Pictures[\s\S]{0,80}?_images\.Show\(' `
+    "Office pictures must load only for pages that are built, which the presentation bound limits."
 $metadataFormatter = Read-RequiredFile "src/QuickLook.Next.App/PreviewMetadataFormatter.cs"
 $chrome = Read-RequiredFile "src/QuickLook.Next.App/PreviewChromePresenter.cs"
 Require-Pattern $mainWindow 'new PreviewChromePresenter\([\s\S]{0,200}InfoDetailsList,' "The chrome presenter must receive the XAML details list."

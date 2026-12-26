@@ -39,7 +39,9 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
     private readonly PreviewInfoRailPresenter _infoRail;
     private readonly ImageSidecarController _imageSidecarController;
     private readonly ExifPreviewPresenter _exifPresenter;
+    private readonly PreviewPagerBar _pagerBar;
     private readonly PdfPreviewPresenter _pdfPresenter;
+    private readonly OfficePreviewPresenter _officePresenter;
     private readonly MediaPreviewPresenter _mediaPresenter;
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _statusTimer;
     private Compositor? _compositor;
@@ -177,7 +179,9 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
             path => _navigation.OpenWindowAsync(path));
         _exifPresenter = CreateExifPreviewPresenter();
 
+        _pagerBar = new PreviewPagerBar(PagerBar, PreviousPageButton, NextPageButton, PageIndicatorText);
         _pdfPresenter = CreatePdfPreviewPresenter();
+        _officePresenter = CreateOfficePreviewPresenter(childResources);
         _revealView = new PreviewRevealView(
             _previewSession, _appearance, PreviewContentHost, ErrorPanel, ErrorText, LoadingRing, StatusText);
         _search = new PreviewSearchController(
@@ -200,7 +204,7 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
             InfoDetailsList,
             ImageZoomText,
             ApplyZoomPreset);
-        _contentView = CreateContentView(thumbnailScheduler, childResources);
+        _contentView = CreateContentView(thumbnailScheduler);
         _cloudPreview = new CloudPreviewController(
             _previewSession, _dialogs.ConfirmCloudHydrationAsync,
             () => _reveal?.Reveal(activate: false, finalContent: false),
@@ -225,7 +229,7 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
                 _search.PdfPreviewVisible,
                 _currentProbe?.Kind,
                 ShellNavigationController.IsImagePath(_previewSession.ActivePath)),
-            _pdfPresenter, _listingPresenter, _mediaPresenter, _navigation.QueueCloseIntent, ListingPanel);
+            GetActivePages, _listingPresenter, _mediaPresenter, _navigation.QueueCloseIntent, ListingPanel);
         _shutdown = new PreviewShutdown(_lifetimeCts, _navigation.StopAsync, new PreviewCleanup(
             _previewDisplayTracker.Stop, _hdrDisplayCapability.Dispose,
             () => _uiWatchdog?.Dispose(), () => _trayShell?.RemoveTrayIcon(),
@@ -254,12 +258,11 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
         _listingPresenter.UpdateSortHeaders();
     }
 
-    private PreviewContentView CreateContentView(
-        NativeThumbnailScheduler thumbnailScheduler, PreviewChildResourceLoader childResources)
+    private PreviewContentView CreateContentView(NativeThumbnailScheduler thumbnailScheduler)
     {
         var documents = new PreviewDocumentRenderer(
             _previewSession, _reveal, _pdfPresenter, _textPresenter,
-            CreateTablePreviewPresenter(), CreateOfficePreviewPresenter(childResources),
+            CreateTablePreviewPresenter(), _officePresenter,
             _listingPresenter, CreateHeroPresenter(thumbnailScheduler), _mediaPresenter);
         var sidecars = new ImageSidecarScheduler(
             DispatcherQueue, _previewSession, () => _currentPreviewWasCloudPlaceholder,
@@ -340,7 +343,7 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
             PreviewRoot,
             AnimatedImagePreviewRoot,
             PdfScrollViewer,
-            PdfPagerBar,
+            PagerBar,
             PdfSearchBar,
             PdfDocumentStatePanel,
             TextPreviewContainer,
@@ -391,8 +394,10 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
             OfficePagesPanel,
             OfficeCoveragePanel,
             OfficeCoverageText,
+            _pagerBar,
             _appearance.GetHighContrastPalette,
-            childResources.LoadOfficeLayoutImageAsync);
+            childResources.LoadOfficeLayoutImageAsync,
+            childResources.LoadOfficePagesAsync);
 
     private ExifPreviewPresenter CreateExifPreviewPresenter()
         => new ExifPreviewPresenter(
@@ -408,10 +413,7 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
         => new PdfPreviewPresenter(
             PdfScrollViewer,
             PdfPagesPanel,
-            PdfPagerBar,
-            PreviousPdfPageButton,
-            NextPdfPageButton,
-            PdfPageIndicatorText,
+            _pagerBar,
             PdfDocumentStatePanel,
             PdfDocumentStateText,
             DispatcherQueue,
@@ -476,10 +478,13 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
         PreviewContentHost.SizeChanged += OnPreviewContentHostSizeChanged;
         RootGrid.PreviewKeyDown += _keyboard.OnRootGridPreviewKeyDown;
         RootGrid.KeyDown += _keyboard.OnRootGridKeyDown;
-        PdfScrollViewer.AddHandler(
-            UIElement.KeyDownEvent,
-            new Microsoft.UI.Xaml.Input.KeyEventHandler(_keyboard.OnPdfScrollViewerKeyDown),
-            handledEventsToo: true);
+        foreach (ScrollViewer pages in new[] { PdfScrollViewer, OfficeScrollViewer })
+        {
+            pages.AddHandler(
+                UIElement.KeyDownEvent,
+                new Microsoft.UI.Xaml.Input.KeyEventHandler(_keyboard.OnPagesScrollViewerKeyDown),
+                handledEventsToo: true);
+        }
         var appWindow = _layout.GetAppWindow();
         appWindow.Closing += (sender, args) =>
         {
@@ -715,11 +720,16 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
         _animatedImagePresenter?.ScheduleLayoutUpdate();
     }
 
-    private void OnPreviousPdfPageClick(object sender, RoutedEventArgs e)
-        => _pdfPresenter?.GoToPreviousPage();
+    private void OnPreviousPageClick(object sender, RoutedEventArgs e)
+        => GetActivePages()?.GoToPreviousPage();
 
-    private void OnNextPdfPageClick(object sender, RoutedEventArgs e)
-        => _pdfPresenter?.GoToNextPage();
+    private void OnNextPageClick(object sender, RoutedEventArgs e)
+        => GetActivePages()?.GoToNextPage();
+
+    private IPagedPreview? GetActivePages()
+        => _pdfPresenter is { CanTurnPages: true } ? _pdfPresenter
+            : _officePresenter is { CanTurnPages: true } ? _officePresenter
+            : null;
 
     private void OnListingSortClick(object sender, RoutedEventArgs e)
         => _listingPresenter?.OnSortClick(sender);

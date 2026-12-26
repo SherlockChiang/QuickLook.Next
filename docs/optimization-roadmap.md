@@ -66,16 +66,21 @@ validation evidence instead of inferring completion from this historical list.
 
 ## Office Targets
 
-Office preview is now in maintenance mode. Keep it approximate, bounded, and
-identification-focused. Avoid turning QuickLook.Next into a partial Office
-renderer.
+Office preview stays approximate, bounded, and focused on recognizing a file at
+a glance. The owner asked for Word and PowerPoint previews that look like the
+document (2026-12), so the parser now covers what decides that first look:
 
-- PPTX: parse placeholder type (`title`, `subtitle`, `body`), basic text style,
-  bullet level, alignment, grouped shapes, and z-order.
+- PPTX: master and layout artwork, placeholders, theme colours and fonts,
+  gradients, preset and custom shapes, cropped pictures, tables, simple charts,
+  and the saved drawing of SmartArt.
+- DOCX: sections and page sizes, styles, numbering, tables, headers and footers,
+  columns, floating objects, and page breaks close to Word's own.
+- Both load further pages while scrolling and turn pages like PDF. Only documents
+  whose text part exceeds 16 MiB unpacked still show no content.
+- Out of scope: EMF/WMF pictures, picture effects, animations, exact line
+  breaking, change tracking, and legacy binary `.doc`/`.ppt` content.
 - XLSX: parse `styles.xml` number formats so dates, currency, percentages, and
   common numeric formats preview honestly.
-- DOCX: improve headings, sections, paragraphs, images, and tables before
-  attempting richer layout fidelity.
 
 ## Maintainability Targets
 

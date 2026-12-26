@@ -148,9 +148,9 @@
   <data name="ListingEntriesCannotBePreviewed" xml:space="preserve"><value>此列表仅供浏览，暂不能在此打开其中的文件。</value></data>
   <data name="ListingEncryptedRowAccessibleNameFormat" xml:space="preserve"><value>{0}，已加密，{1}</value></data>
   <data name="ListingOpenBreadcrumbFormat" xml:space="preserve"><value>在列表中打开 {0}</value></data>
-  <data name="PdfPageIndicatorFormat" xml:space="preserve"><value>{0:N0} / {1:N0}</value></data>
+  <data name="PageIndicatorFormat" xml:space="preserve"><value>{0:N0} / {1:N0}</value></data>
   <data name="PdfPageIndicatorPagedFormat" xml:space="preserve"><value>{0:N0} / {1:N0}（分页）</value></data>
-  <data name="PdfPageIndicatorEmpty" xml:space="preserve"><value>0 / 0</value></data>
+  <data name="PageIndicatorEmpty" xml:space="preserve"><value>0 / 0</value></data>
   <data name="CertificateHeroSubtitle" xml:space="preserve"><value>证书</value></data>
   <data name="PackageHeroSubtitle" xml:space="preserve"><value>应用包图标</value></data>
   <data name="ExecutableHeroSubtitle" xml:space="preserve"><value>应用程序图标</value></data>
@@ -191,7 +191,7 @@
   <data name="AnimatedImagePreviewRoot.AutomationProperties.Name" xml:space="preserve"><value>动态图像预览</value></data>
   <data name="AnimatedImagePreviewRoot.AutomationProperties.HelpText" xml:space="preserve"><value>使用鼠标滚轮缩放，拖动以平移，或按住 Shift 并按方向键平移。</value></data>
   <data name="PdfScrollViewer.AutomationProperties.Name" xml:space="preserve"><value>PDF 预览页面</value></data>
-  <data name="PdfPagerBar.AutomationProperties.Name" xml:space="preserve"><value>PDF 页面导航</value></data>
+  <data name="PagerBar.AutomationProperties.Name" xml:space="preserve"><value>页面导航</value></data>
   <data name="MarkdownOutlinePanel.AutomationProperties.Name" xml:space="preserve"><value>Markdown 标题</value></data>
   <data name="TextPreviewContainer.AutomationProperties.Name" xml:space="preserve"><value>文本预览</value></data>
   <data name="MediaPreviewElement.AutomationProperties.Name" xml:space="preserve"><value>媒体预览播放器</value></data>
@@ -220,6 +220,7 @@
   <data name="PreviewModifiedMetadataFormat" xml:space="preserve"><value>修改时间：{0}</value></data>
   <data name="PageCountSingularFormat" xml:space="preserve"><value>{0:N0} 页</value></data>
   <data name="PageCountFormat" xml:space="preserve"><value>{0:N0} 页</value></data>
+  <data name="PageCountEstimateFormat" xml:space="preserve"><value>约 {0:N0} 页</value></data>
   <data name="PdfPageTimedOutStatusFormat" xml:space="preserve"><value>PDF 第 {0:N0} 页渲染超时。请重新打开文件后重试。</value></data>
   <data name="PdfPageFailedStatusFormat" xml:space="preserve"><value>无法渲染 PDF 第 {0:N0} 页。</value></data>
   <data name="TextPreviewTruncatedAtCharacterCountFormat" xml:space="preserve"><value>[预览在 {0:N0} 个字符处截断]</value></data>
@@ -255,7 +256,7 @@
   <data name="ZoomPreset200Text.Text" xml:space="preserve"><value>200%</value></data>
   <data name="AppTitleBar.AutomationProperties.Name" xml:space="preserve"><value>预览标题栏</value></data>
   <data name="AnimatedImagePreviewImage.AutomationProperties.Name" xml:space="preserve"><value>动态图像内容</value></data>
-  <data name="PdfPageIndicatorText.AutomationProperties.Name" xml:space="preserve"><value>当前 PDF 页面</value></data>
+  <data name="PageIndicatorText.AutomationProperties.Name" xml:space="preserve"><value>当前页面</value></data>
   <data name="MarkdownOutlineList.AutomationProperties.Name" xml:space="preserve"><value>Markdown 标题导航</value></data>
   <data name="MarkdownListView.AutomationProperties.Name" xml:space="preserve"><value>Markdown 文档内容</value></data>
   <data name="TextPreviewBlock.AutomationProperties.Name" xml:space="preserve"><value>文本预览内容</value></data>
@@ -267,8 +268,8 @@
   <data name="ListingPanel.AutomationProperties.Name" xml:space="preserve"><value>文件夹或压缩包预览</value></data>
   <data name="ListingBreadcrumbPanel.AutomationProperties.Name" xml:space="preserve"><value>列表路径导航</value></data>
   <data name="ListingListView.AutomationProperties.Name" xml:space="preserve"><value>预览列表</value></data>
-  <data name="PreviousPdfPageButton.AutomationProperties.Name" xml:space="preserve"><value>上一 PDF 页</value></data>
-  <data name="NextPdfPageButton.AutomationProperties.Name" xml:space="preserve"><value>下一 PDF 页</value></data>
+  <data name="PreviousPageButton.AutomationProperties.Name" xml:space="preserve"><value>上一页</value></data>
+  <data name="NextPageButton.AutomationProperties.Name" xml:space="preserve"><value>下一页</value></data>
   <data name="InfoTabButton.AutomationProperties.Name" xml:space="preserve"><value>显示文件信息</value></data>
   <data name="ExifTabButton.AutomationProperties.Name" xml:space="preserve"><value>显示 EXIF 信息</value></data>
   <data name="MoreTabButton.AutomationProperties.Name" xml:space="preserve"><value>显示更多预览操作</value></data>
@@ -483,6 +484,7 @@
   <data name="OfficeSlideCoverageFormat" xml:space="preserve"><value>正在显示 {1:N0} 张幻灯片中的 {0:N0} 张（预览上限 {2:N0} 张）。</value></data>
   <data name="OfficeSheetCoverageFormat" xml:space="preserve"><value>正在显示 {1:N0} 个工作表中的 {0:N0} 个（预览上限 {2:N0} 个）。</value></data>
   <data name="OfficePageCoverageFormat" xml:space="preserve"><value>正在显示 {1:N0} 个近似页面中的 {0:N0} 个（预览上限 {2:N0} 个）。</value></data>
+  <data name="OfficePageFailedStatusFormat" xml:space="preserve"><value>无法加载第 {0:N0} 页。</value></data>
   <data name="CopyDiagnostics" xml:space="preserve"><value>复制诊断信息</value></data>
   <data name="DiagnosticsCopied" xml:space="preserve"><value>诊断信息已复制。</value></data>
   <data name="ImageCopied" xml:space="preserve"><value>图片已复制</value></data>

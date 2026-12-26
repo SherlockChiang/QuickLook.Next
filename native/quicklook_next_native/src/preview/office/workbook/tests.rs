@@ -3,6 +3,7 @@ use std::io::{Cursor, Write};
 use zip::ZipArchive;
 
 use super::super::super::OfficeContext;
+use super::super::image::MediaIndex;
 use super::{
     build_xlsx_layout, parse_shared_strings, parse_worksheet_rows, parse_xlsx_drawing_items,
     parse_xlsx_freeze_pane, parse_xlsx_merge_regions, parse_xlsx_style_number_formats,
@@ -48,7 +49,7 @@ fn xlsx_layout_reports_represented_total_and_limit_counts() {
     let mut zip = ZipArchive::new(cursor).expect("XLSX archive");
     let mut context = test_office_context();
 
-    let layout = build_xlsx_layout(&mut context, &mut zip, &[])
+    let layout = build_xlsx_layout(&mut context, &mut zip, &MediaIndex::default(), &[])
         .expect("XLSX layout")
         .expect("workbook pages");
 
@@ -201,15 +202,16 @@ fn xlsx_drawing_anchor_resolves_image_reference_and_geometry() {
     let entries = [("xl/media/image1.png", b"not-a-decoded-image".as_slice())];
     let bytes = test_zip_bytes(&entries);
     let mut zip = ZipArchive::new(Cursor::new(bytes)).expect("drawing ZIP");
-    let mut context = test_office_context();
+    let context = test_office_context();
     let rels = [("rId1".to_string(), "../media/image1.png".to_string())]
         .into_iter()
         .collect();
     let metrics = XlsxSheetMetrics::default();
     let mut image_budget = 1;
+    let media = MediaIndex::build(&context, &mut zip, "xl/media/").expect("media index");
     let items = parse_xlsx_drawing_items(
-        &mut context,
-        &mut zip,
+        &context,
+        &media,
         "xl/drawings/",
         r#"<xdr:wsDr xmlns:xdr="xdr" xmlns:a="a" xmlns:r="r">
             <xdr:twoCellAnchor>
@@ -232,4 +234,15 @@ fn xlsx_drawing_anchor_resolves_image_reference_and_geometry() {
     assert_eq!(items[0].y, 56.0);
     assert!(items[0].width > 0.0);
     assert!(items[0].height > 0.0);
+}
+
+#[test]
+fn xlsx_cells_beyond_the_last_excel_column_cost_no_memory() {
+    let xml = r#"<worksheet><sheetData><row r="1">
+        <c r="A1" t="inlineStr"><is><t>First</t></is></c>
+        <c r="ZZZZZZZ1" t="inlineStr"><is><t>Far away</t></is></c>
+        <c r="C1" t="inlineStr"><is><t>Third</t></is></c>
+    </row></sheetData></worksheet>"#;
+    let rows = parse_worksheet_rows(&OfficeContext::new(None), xml, &[]).expect("rows");
+    assert_eq!(rows, [["First", "", "Third"]]);
 }

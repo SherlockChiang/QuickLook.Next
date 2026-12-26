@@ -40,7 +40,7 @@ Require-Pattern $xaml '<Border\s+[^>]*x:Name="PdfDocumentStatePanel"[^>]*Visibil
     "PDF empty/partial state must use a stable non-interactive XAML panel and polite live text."
 Require-Pattern $mainWindow 'new\s+PreviewPanelController\([\s\S]{0,260}?PdfSearchBar,[\s\S]{0,80}?PdfDocumentStatePanel,' `
     "The panel controller must own the PDF document-state panel."
-Require-Pattern $mainWindow 'new\s+PdfPreviewPresenter\([\s\S]{0,360}?PdfPageIndicatorText,[\s\S]{0,100}?PdfDocumentStatePanel,[\s\S]{0,80}?PdfDocumentStateText,' `
+Require-Pattern $mainWindow 'new\s+PdfPreviewPresenter\([\s\S]{0,360}?_pagerBar,[\s\S]{0,100}?PdfDocumentStatePanel,[\s\S]{0,80}?PdfDocumentStateText,' `
     "PdfPreviewPresenter must receive the stable document-state controls."
 Require-Pattern $panelController '_pdfDocumentStatePanel\.Visibility\s*=\s*Visibility\.Collapsed' `
     "Switching preview kinds must hide any stale PDF document-level state."
@@ -69,6 +69,10 @@ Require-Pattern $presenter 'MarkPageFailed\(Border host,\s*int pageIndex,\s*bool
     "Page failure accounting must update both the affected page and the aggregate notice."
 Require-Pattern $presenter 'UpdateDocumentState\(\)[\s\S]{0,1100}?PdfDocumentStatePolicy\.Evaluate\(_pageCount,\s*_failedPages\.Count\)[\s\S]{0,420}?PdfDocumentEmptyStatus[\s\S]{0,300}?PdfDocumentPartialStatusFormat[\s\S]{0,300}?PdfDocumentFailedStatus[\s\S]{0,650}?_documentStatePanel\.Visibility' `
     "The aggregate PDF notice must map empty, partial, and failed states to localized visible UI."
+Require-Pattern $presenter 'ViewChanged \+= \(_, args\) =>\s*\{\s*_turn\.OnViewChanged\(args\.IsIntermediate\);\s*QueueVisiblePageRequest\(\);[\s\S]*?SetCurrentPage\(_turn\.Follow\(scrollOffset, ScrollOffsetOf\) \?\? centered\)[\s\S]*?bool ScrollToPage\(int pageIndex\)[\s\S]{0,240}?_turn\.TurnTo\(pageIndex\);\s*SetCurrentPage\(pageIndex\);' `
+    "The page turned to must stay the current PDF page while the view scrolls there, so that no quick turn is lost."
+Require-Pattern $testProject 'PageTurnTarget\.cs[\s\S]{0,100}?Link="AppModel\\PageTurnTarget\.cs"' `
+    "Core tests must compile the shared page-turn target."
 Require-Pattern $presenter 'public\s+void\s+Clear\(\)[\s\S]{0,900}?_failedPages\.Clear\(\)[\s\S]{0,420}?_requestId\s*=\s*null[\s\S]{0,260}?UpdateDocumentState\(\)' `
     "Closing or reopening a PDF must clear aggregate failure state and hide its notice."
 

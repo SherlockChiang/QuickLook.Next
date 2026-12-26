@@ -10,7 +10,7 @@ use super::super::{
     image_to_bgra, is_supported_zip_image_name, load_bounded_embedded_image, office_reader_error,
     open_validated_zip, preview_cancelled, read_office_limited_to_end, read_office_zip_bytes,
     OfficeContext, OfficeResult, ReaderPreviewError, MAX_EMBEDDED_IMAGE_DIMENSION,
-    MAX_EMBEDDED_IMAGE_PIXELS, MAX_OFFICE_INLINE_IMAGE_BYTES, MAX_OFFICE_INPUT_BYTES,
+    MAX_EMBEDDED_IMAGE_PIXELS, MAX_OFFICE_INPUT_BYTES, MAX_OFFICE_LAYOUT_IMAGE_BYTES,
     MAX_OFFICE_LAYOUT_IMAGE_DIMENSION, MAX_OFFICE_MEDIA_BYTES, MAX_OFFICE_ZIP_ENTRIES,
 };
 
@@ -19,39 +19,67 @@ mod tests;
 
 const OFFICE_MEDIA_ROOTS: &[&str] = &["word/media/", "ppt/media/", "xl/media/"];
 
-pub(super) fn office_media_entries<R: Read + Seek>(
-    context: &mut OfficeContext,
-    zip: &mut ZipArchive<R>,
-    roots: &[&str],
-) -> OfficeResult<Vec<String>> {
-    let mut entry_counts = BTreeMap::new();
-    for i in 0..zip.len().min(MAX_OFFICE_ZIP_ENTRIES) {
-        context.check_cancelled()?;
-        let Ok(entry) = zip.by_index_raw(i) else {
-            continue;
-        };
-        if entry.size() > MAX_OFFICE_MEDIA_BYTES {
-            continue;
-        }
+/// The pictures of one Office file by name, read from the ZIP directory without decompressing any.
+#[derive(Default)]
+pub(super) struct MediaIndex {
+    root: Option<&'static str>,
+    /// Entries under each case-folded name, with their declared sizes.
+    entries: BTreeMap<String, Vec<(String, u64)>>,
+}
 
-        let Ok(entry_name) = entry.name() else {
-            continue;
-        };
-        let Some(normalized) = canonical_office_media_ref(&entry_name, None) else {
-            continue;
-        };
-        let folded = normalized.to_ascii_lowercase();
-        if roots.iter().any(|root| folded.starts_with(root)) {
-            let (_, count) = entry_counts
-                .entry(folded)
-                .or_insert_with(|| (normalized, 0usize));
-            *count += 1;
+impl MediaIndex {
+    pub(super) fn build<R: Read + Seek>(
+        context: &OfficeContext,
+        zip: &mut ZipArchive<R>,
+        root: &'static str,
+    ) -> OfficeResult<Self> {
+        let mut entries: BTreeMap<String, Vec<(String, u64)>> = BTreeMap::new();
+        for index in 0..zip.len().min(MAX_OFFICE_ZIP_ENTRIES) {
+            context.check_cancelled()?;
+            let Some(name) = zip
+                .name_for_index(index)
+                .and_then(Result::ok)
+                .and_then(|name| canonical_office_media_ref(&name, Some(root)))
+            else {
+                continue;
+            };
+            let Ok(entry) = zip.by_index_raw(index) else {
+                continue;
+            };
+            entries
+                .entry(name.to_ascii_lowercase())
+                .or_default()
+                .push((name, entry.size()));
         }
+        Ok(Self {
+            root: Some(root),
+            entries,
+        })
     }
-    Ok(entry_counts
-        .into_iter()
-        .filter_map(|(_, (entry, count))| (count == 1).then_some(entry))
-        .collect())
+
+    /// The entry a relationship target means and its size. Ambiguous names mean nothing.
+    pub(super) fn find(&self, target: &str) -> Option<(&str, u64)> {
+        let target = canonical_office_media_ref(target, Some(self.root?))?;
+        let entries = self.entries.get(&target.to_ascii_lowercase())?;
+        let mut exact = entries.iter().filter(|(name, _)| *name == target);
+        let selected = match (exact.next(), exact.next()) {
+            (Some(entry), None) => entry,
+            (None, _) if entries.len() == 1 => &entries[0],
+            _ => return None,
+        };
+        (1..=MAX_OFFICE_LAYOUT_IMAGE_BYTES)
+            .contains(&selected.1)
+            .then_some((selected.0.as_str(), selected.1))
+    }
+
+    /// Every picture with a name of its own, in name order.
+    pub(super) fn names(&self) -> Vec<String> {
+        self.entries
+            .values()
+            .filter(|entries| entries.len() == 1 && entries[0].1 <= MAX_OFFICE_MEDIA_BYTES)
+            .map(|entries| entries[0].0.clone())
+            .collect()
+    }
 }
 
 pub(super) fn append_office_media_summary(out: &mut String, entries: &[String]) {
@@ -67,19 +95,6 @@ pub(super) fn append_office_media_summary(out: &mut String, entries: &[String]) 
         .collect::<Vec<_>>()
         .join(", ");
     out.push_str(&format!("Image files: {names}\n"));
-}
-
-pub(super) fn office_media_root_for_part(part_path: &str) -> Option<&'static str> {
-    let lower = part_path.to_ascii_lowercase();
-    if lower.starts_with("word/") {
-        Some("word/media/")
-    } else if lower.starts_with("ppt/") {
-        Some("ppt/media/")
-    } else if lower.starts_with("xl/") {
-        Some("xl/media/")
-    } else {
-        None
-    }
 }
 
 fn office_media_root_for_path(path: &str) -> Option<&'static str> {
@@ -126,8 +141,7 @@ fn canonical_office_media_ref(path: &str, expected_root: Option<&str>) -> Option
             .copied()
             .find(|root| lower.starts_with(root))?,
     };
-    if !lower.starts_with(root) || lower.len() <= root.len() || !is_supported_zip_image_name(&lower)
-    {
+    if !lower.starts_with(root) || lower.len() <= root.len() || image_mime_type(&lower).is_none() {
         return None;
     }
     Some(normalized)
@@ -149,76 +163,6 @@ pub(super) fn image_mime_type(lower: &str) -> Option<&'static str> {
     } else {
         None
     }
-}
-
-pub(super) fn read_office_layout_image_reference<R: Read + Seek>(
-    context: &mut OfficeContext,
-    zip: &mut ZipArchive<R>,
-    requested_ref: &str,
-    expected_root: &str,
-) -> OfficeResult<Option<(String, u64)>> {
-    let Some(requested_ref) = canonical_office_media_ref(requested_ref, Some(expected_root)) else {
-        return Ok(None);
-    };
-    let mut exact_match: Option<(usize, String, u64)> = None;
-    let mut exact_ambiguous = false;
-    let mut folded_match: Option<(usize, String, u64)> = None;
-    let mut folded_ambiguous = false;
-
-    for i in 0..zip.len().min(MAX_OFFICE_ZIP_ENTRIES) {
-        context.check_cancelled()?;
-        let Ok(entry) = zip.by_index_raw(i) else {
-            continue;
-        };
-        let Ok(entry_name) = entry.name() else {
-            continue;
-        };
-        let Some(actual_ref) = canonical_office_media_ref(&entry_name, Some(expected_root)) else {
-            continue;
-        };
-        if actual_ref == requested_ref {
-            if exact_match.is_some() {
-                exact_ambiguous = true;
-            } else {
-                exact_match = Some((i, actual_ref, entry.size()));
-            }
-        } else if actual_ref.eq_ignore_ascii_case(&requested_ref) {
-            if folded_match.is_some() {
-                folded_ambiguous = true;
-            } else {
-                folded_match = Some((i, actual_ref, entry.size()));
-            }
-        }
-    }
-
-    let selected = if exact_ambiguous {
-        None
-    } else if exact_match.is_some() {
-        exact_match
-    } else if folded_ambiguous {
-        None
-    } else {
-        folded_match
-    };
-    let Some((index, image_ref, declared_length)) = selected else {
-        return Ok(None);
-    };
-    if declared_length == 0 || declared_length > MAX_OFFICE_INLINE_IMAGE_BYTES {
-        return Ok(None);
-    }
-    let mut entry = match zip.by_index(index) {
-        Ok(entry) => entry,
-        Err(_) => return Ok(None),
-    };
-    let Some(bytes) =
-        read_office_limited_to_end(context, &mut entry, MAX_OFFICE_INLINE_IMAGE_BYTES)?
-    else {
-        return Ok(None);
-    };
-    if bytes.is_empty() || bytes.len() as u64 != declared_length {
-        return Ok(None);
-    }
-    Ok(Some((image_ref, bytes.len() as u64)))
 }
 
 pub(in crate::preview) fn extract_office_image_bgra(
@@ -387,7 +331,7 @@ pub(in crate::preview) fn extract_office_layout_image_bgra_reader<R: Read + Seek
     let Some((index, declared_length)) = selected else {
         return Err(ReaderPreviewError::Malformed);
     };
-    if declared_length == 0 || declared_length > MAX_OFFICE_INLINE_IMAGE_BYTES {
+    if declared_length == 0 || declared_length > MAX_OFFICE_LAYOUT_IMAGE_BYTES {
         return Err(ReaderPreviewError::LimitExceeded);
     }
 
@@ -395,7 +339,7 @@ pub(in crate::preview) fn extract_office_layout_image_bgra_reader<R: Read + Seek
     let mut entry = zip
         .by_index(index)
         .map_err(|_| ReaderPreviewError::Malformed)?;
-    let bytes = read_office_limited_to_end(&mut context, &mut entry, MAX_OFFICE_INLINE_IMAGE_BYTES)
+    let bytes = read_office_limited_to_end(&mut context, &mut entry, MAX_OFFICE_LAYOUT_IMAGE_BYTES)
         .map_err(office_reader_error)?
         .ok_or(ReaderPreviewError::LimitExceeded)?;
     if bytes.is_empty() || bytes.len() as u64 != declared_length {
@@ -441,6 +385,8 @@ fn office_image_format(image_ref: &str) -> Option<ImageFormat> {
         Some(ImageFormat::Png)
     } else if lower.ends_with(".jpg") || lower.ends_with(".jpeg") {
         Some(ImageFormat::Jpeg)
+    } else if lower.ends_with(".gif") {
+        Some(ImageFormat::Gif)
     } else if lower.ends_with(".ico") {
         Some(ImageFormat::Ico)
     } else if lower.ends_with(".webp") {

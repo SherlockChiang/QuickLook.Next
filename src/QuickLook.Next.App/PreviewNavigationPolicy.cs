@@ -14,8 +14,8 @@ internal enum PreviewNavigationKey
 internal enum PreviewNavigationAction
 {
     None,
-    PreviousPdfPage,
-    NextPdfPage,
+    PreviousPage,
+    NextPage,
     PreviousImage,
     NextImage,
     PreviousFile,
@@ -25,7 +25,7 @@ internal enum PreviewNavigationAction
 internal static class PreviewNavigationPolicy
 {
     public static PreviewNavigationAction Resolve(
-        bool pdfVisible,
+        bool pagesVisible,
         bool imageVisible,
         bool modifierDown,
         PreviewNavigationKey key,
@@ -34,14 +34,14 @@ internal static class PreviewNavigationPolicy
         if (modifierDown)
             return PreviewNavigationAction.None;
 
-        if (pdfVisible)
+        if (pagesVisible)
         {
             return key switch
             {
                 PreviewNavigationKey.Left or PreviewNavigationKey.Up or PreviewNavigationKey.PageUp
-                    => PreviewNavigationAction.PreviousPdfPage,
+                    => PreviewNavigationAction.PreviousPage,
                 PreviewNavigationKey.Right or PreviewNavigationKey.Down or PreviewNavigationKey.PageDown
-                    => PreviewNavigationAction.NextPdfPage,
+                    => PreviewNavigationAction.NextPage,
                 _ => PreviewNavigationAction.None,
             };
         }

@@ -5,7 +5,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
-$behaviorGroupCount = 24
+$behaviorGroupCount = 25
 $Root = [IO.Path]::GetFullPath($Root)
 $sourceRoot = Join-Path $Root 'native/quicklook_next_native/src'
 $fixturePath = Join-Path $PSScriptRoot 'fixtures/rust-handle-preview-behavior.rs'
@@ -104,10 +104,14 @@ foreach ($export in @(
         'ql_preview_archive_handle',
         'ql_preview_package_handle',
         'ql_preview_office_handle',
+        'ql_preview_office_pages_handle',
         'ql_preview_ebook_handle')) {
     $family = $export.Replace('ql_preview_', '').Replace('_handle', '')
     $providerCall = if ($family -ceq 'package') {
         'preview::render_package_reader(file, logical_name, expected_length, cancel_cb)'
+    }
+    elseif ($family -ceq 'office_pages') {
+        "preview::render_office_pages_reader(`n                    file,`n                    logical_name,`n                    expected_length,`n                    first_page,`n                    page_count,`n                    cancel_cb,`n                )"
     }
     else {
         "preview::render_${family}_reader(`n                    file,`n                    logical_name,`n                    expected_length,`n                    modified_unix,`n                    cancel_cb,`n                )"
@@ -120,7 +124,7 @@ foreach ($export in @(
             Scope = $export; Before = $providerCall;
             After = $providerCall.Replace($mutation.Argument, $mutation.Replacement); Count = 1 }
     }
-    if ($family -cne 'package') {
+    if ($family -cnotin @('package', 'office_pages')) {
         $cases += @{ Name = "$export-modified"; Expected = 'container_dispatch'; Target = 'container';
             Scope = $export; Before = $providerCall;
             After = $providerCall.Replace('modified_unix', 'modified_unix.saturating_add(1)'); Count = 1 }
@@ -129,10 +133,19 @@ foreach ($export in @(
         Scope = $export; Before = "out_required,`n            cancel_cb,";
         After = "out_required,`n            None,"; Count = 1 }
 }
+foreach ($mutation in @(
+        @{ Name = 'first-page'; Before = "                    first_page,`n"; After = "                    first_page.saturating_add(1),`n"; Expected = 'container_dispatch' },
+        @{ Name = 'page-count'; Before = "                    page_count,`n"; After = "                    page_count.saturating_add(1),`n"; Expected = 'container_dispatch' },
+        @{ Name = 'first-page-zero'; Before = 'first_page == 0'; After = 'std::hint::black_box(false) && first_page == 0'; Expected = 'office_page_ranges' },
+        @{ Name = 'page-count-zero'; Before = 'page_count == 0'; After = 'std::hint::black_box(false) && page_count == 0'; Expected = 'office_page_ranges' })) {
+    $cases += @{ Name = "ql_preview_office_pages_handle-$($mutation.Name)"; Target = 'container'; Scope = 'ql_preview_office_pages_handle'
+        Expected = $mutation.Expected; Before = $mutation.Before; After = $mutation.After; Count = 1 }
+}
 foreach ($export in @(
         'ql_preview_archive_handle',
         'ql_preview_package_handle',
         'ql_preview_office_handle',
+        'ql_preview_office_pages_handle',
         'ql_preview_ebook_handle')) {
     $cases += @{ Name = "$export-reader-status"; Expected = 'container_errors_cancellation'; Target = 'container';
         Scope = $export; Before = '.map_err(reader_preview_status)'; After = '.map_err(|_| crate::QL_ERROR_INTERNAL)'; Count = 1 }
@@ -443,6 +456,7 @@ mod preview {
         executable_reader as render_executable_reader,
         image_reader as render_image_metadata_reader,
         mail_reader as render_mail_reader,
+        office_pages_reader as render_office_pages_reader,
         office_reader as render_office_reader,
         package_reader as render_package_reader,
         pdf_reader as render_pdf_text_reader,

@@ -16,13 +16,15 @@ use super::super::{
     OFFICE_EMUS_PER_DIP,
 };
 use super::count_numbered_parts;
-use super::image::{append_office_media_summary, office_media_entries};
+use super::image::{append_office_media_summary, MediaIndex};
 use super::layout::{
     image_item_from_relationship, parse_relationships, part_base_dir, rels_path_for_part,
     OfficeImagePlacement,
 };
 
 const MAX_OFFICE_ROWS: usize = 48;
+/// The most columns Excel itself has. Cells that claim to lie beyond them are ignored.
+const MAX_XLSX_COLUMNS: usize = 16_384;
 const MAX_OFFICE_SHEETS: usize = 6;
 const MAX_OFFICE_TABLE_CELL_WIDTH: usize = 36;
 const XLSX_CELL_WIDTH: f64 = 96.0;
@@ -34,7 +36,7 @@ pub(in crate::preview) fn render_xlsx<R: Read + Seek>(
     context: &mut OfficeContext,
 ) -> OfficeResult<String> {
     let filename = file_name(path);
-    let media_entries = office_media_entries(context, zip, &["xl/media/"])?;
+    let media = MediaIndex::build(context, zip, "xl/media/")?;
     let shared_strings =
         read_office_zip_text(context, zip, "xl/sharedStrings.xml", 16 * 1024 * 1024)?
             .map(|xml| parse_shared_strings(context, &xml))
@@ -66,10 +68,10 @@ pub(in crate::preview) fn render_xlsx<R: Read + Seek>(
         sections.join("\n\n")
     };
     let mut text = format!("Name: {filename}\nKind: Excel workbook\n");
-    append_office_media_summary(&mut text, &media_entries);
+    append_office_media_summary(&mut text, &media.names());
     text.push('\n');
     text.push_str(&truncate_preview_text(&body));
-    let layout = build_xlsx_layout(context, zip, &shared_strings)?;
+    let layout = build_xlsx_layout(context, zip, &media, &shared_strings)?;
     Ok(office_preview_json_with_layout(
         path,
         "Excel workbook",
@@ -83,6 +85,7 @@ pub(in crate::preview) fn render_xlsx<R: Read + Seek>(
 fn build_xlsx_layout<R: Read + Seek>(
     context: &mut OfficeContext,
     zip: &mut ZipArchive<R>,
+    media: &MediaIndex,
     shared_strings: &[String],
 ) -> OfficeResult<Option<OfficeLayoutDto>> {
     let total_page_count = count_numbered_parts(context, zip, "xl/worksheets/", "sheet")?;
@@ -116,6 +119,7 @@ fn build_xlsx_layout<R: Read + Seek>(
         let mut items = parse_xlsx_sheet_images(
             context,
             zip,
+            media,
             sheet_idx,
             &sheet_xml,
             &metrics,
@@ -137,6 +141,7 @@ fn build_xlsx_layout<R: Read + Seek>(
             freeze_columns,
             cells,
             items,
+            ..OfficePageDto::default()
         });
     }
 
@@ -153,8 +158,11 @@ fn build_xlsx_layout<R: Read + Seek>(
         height,
         represented_page_count,
         total_page_count: total_page_count.max(represented_page_count),
+        total_is_estimate: false,
         page_limit: MAX_OFFICE_SHEETS,
+        page_sizes: Vec::new(),
         pages,
+        layers: Vec::new(),
     }))
 }
 
@@ -205,7 +213,7 @@ fn parse_worksheet_layout_cells(
                         cell_col = attr_value(&e, "r")
                             .and_then(|reference| cell_reference_column(&reference))
                             .unwrap_or(next_col);
-                        next_col = cell_col + 1;
+                        next_col = cell_col.saturating_add(1);
                         cell_style = attr_value(&e, "s")
                             .and_then(|value| value.parse::<usize>().ok())
                             .unwrap_or(0);
@@ -624,6 +632,7 @@ fn xlsx_builtin_number_format(id: u32) -> Option<&'static str> {
 fn parse_xlsx_sheet_images<R: Read + Seek>(
     context: &mut OfficeContext,
     zip: &mut ZipArchive<R>,
+    media: &MediaIndex,
     sheet_idx: usize,
     sheet_xml: &str,
     metrics: &XlsxSheetMetrics,
@@ -653,7 +662,7 @@ fn parse_xlsx_sheet_images<R: Read + Seek>(
     let base = part_base_dir(&drawing_path);
     parse_xlsx_drawing_items(
         context,
-        zip,
+        media,
         &base,
         &drawing_xml,
         &drawing_rels,
@@ -683,9 +692,9 @@ fn parse_worksheet_drawing_rid(context: &OfficeContext, xml: &str) -> OfficeResu
     Ok(None)
 }
 
-fn parse_xlsx_drawing_items<R: Read + Seek>(
-    context: &mut OfficeContext,
-    zip: &mut ZipArchive<R>,
+fn parse_xlsx_drawing_items(
+    context: &OfficeContext,
+    media: &MediaIndex,
     base_dir: &str,
     xml: &str,
     rels: &BTreeMap<String, String>,
@@ -770,8 +779,7 @@ fn parse_xlsx_drawing_items<R: Read + Seek>(
                         ext_h.max(90.0)
                     };
                     if let Some(item) = image_item_from_relationship(
-                        context,
-                        zip,
+                        media,
                         base_dir,
                         rels,
                         OfficeImagePlacement {
@@ -783,7 +791,7 @@ fn parse_xlsx_drawing_items<R: Read + Seek>(
                             z_index: items.len(),
                         },
                         image_budget,
-                    )? {
+                    ) {
                         items.push(item);
                     }
                     in_anchor = false;
@@ -1152,6 +1160,10 @@ fn parse_worksheet_rows(
                     "c" if in_cell => {
                         let value = resolve_cell_value(&cell_value, &cell_type, shared_strings);
                         if let Some(col) = cell_col {
+                            if col >= MAX_XLSX_COLUMNS {
+                                in_cell = false;
+                                continue;
+                            }
                             while row.len() < col {
                                 row.push(String::new());
                             }
@@ -1208,7 +1220,9 @@ fn cell_reference_column(reference: &str) -> Option<usize> {
             break;
         }
         saw_letter = true;
-        col = col * 26 + (ch.to_ascii_uppercase() as usize - 'A' as usize + 1);
+        col = col
+            .saturating_mul(26)
+            .saturating_add(ch.to_ascii_uppercase() as usize - 'A' as usize + 1);
     }
     saw_letter.then_some(col.saturating_sub(1))
 }
@@ -1224,10 +1238,14 @@ fn cell_reference_position(reference: &str) -> Option<(usize, usize)> {
                 return None;
             }
             saw_letter = true;
-            col = col * 26 + (ch.to_ascii_uppercase() as usize - 'A' as usize + 1);
+            col = col
+                .saturating_mul(26)
+                .saturating_add(ch.to_ascii_uppercase() as usize - 'A' as usize + 1);
         } else if ch.is_ascii_digit() {
             saw_digit = true;
-            row = row * 10 + (ch as usize - '0' as usize);
+            row = row
+                .saturating_mul(10)
+                .saturating_add(ch as usize - '0' as usize);
         } else if ch == '$' {
             continue;
         } else {

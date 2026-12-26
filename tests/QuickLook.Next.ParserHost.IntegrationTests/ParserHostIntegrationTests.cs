@@ -1887,9 +1887,10 @@ public sealed partial class ParserHostIntegrationTests
             Assert.NotEmpty(layout.Pages);
             Assert.Equal(layout.Pages.Length, layout.RepresentedPageCount);
             Assert.True(layout.TotalPageCount >= layout.RepresentedPageCount);
-            Assert.Equal(8, layout.PageLimit);
-            Assert.Contains(layout.Pages.SelectMany(page => page.Items),
-                item => item.Text?.Contains("ParserHost DOCX marker", StringComparison.Ordinal) == true);
+            Assert.Equal(100, layout.PageLimit);
+            Assert.Equal(
+                ["ParserHost DOCX marker", "Second integration paragraph"],
+                layout.Pages[0].Blocks!.Select(block => string.Concat(block.Paragraph!.Runs.Select(run => run.Text))));
         }
         finally
         {
@@ -1959,9 +1960,11 @@ public sealed partial class ParserHostIntegrationTests
             Assert.Equal("presentation", presentation.LayoutKind);
             Assert.Equal(1, presentation.RepresentedPageCount);
             Assert.Equal(1, presentation.TotalPageCount);
-            Assert.Equal(30, presentation.PageLimit);
+            Assert.Equal(100, presentation.PageLimit);
             Assert.Equal("ParserHost PPTX marker", Assert.Single(presentation.Pages).Title);
-            Assert.Contains(presentation.Pages.SelectMany(page => page.Items), item => item.Text == "ParserHost PPTX marker");
+            OfficeLayoutItem title = Assert.Single(presentation.Pages[0].Items);
+            Assert.Equal((96, 48, 768, 96), (title.X, title.Y, title.Width, title.Height));
+            Assert.Equal("ParserHost PPTX marker", Assert.Single(Assert.Single(title.Blocks!).Paragraph!.Runs).Text);
 
             PreviewReady pptm = await PreviewOfficeAsync(channel, pptmPath, timeout.Token);
             OfficeLayout macroPresentation = Assert.IsType<OfficeLayout>(pptm.OfficeLayout);

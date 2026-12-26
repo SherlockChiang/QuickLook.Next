@@ -72,6 +72,7 @@ internal static class UiStrings
     public static string PreviewModifiedMetadataFormat => Get(nameof(PreviewModifiedMetadataFormat));
     public static string PageCountSingularFormat => Get(nameof(PageCountSingularFormat));
     public static string PageCountFormat => Get(nameof(PageCountFormat));
+    public static string PageCountEstimateFormat => Get(nameof(PageCountEstimateFormat));
     public static string PdfPageTimedOutStatusFormat => Get(nameof(PdfPageTimedOutStatusFormat));
     public static string PdfPageFailedStatusFormat => Get(nameof(PdfPageFailedStatusFormat));
     public static string PdfDocumentEmptyStatus => Get(nameof(PdfDocumentEmptyStatus));
@@ -224,9 +225,9 @@ internal static class UiStrings
     public static string ListingEntriesCannotBePreviewed => Get(nameof(ListingEntriesCannotBePreviewed));
     public static string ListingEncryptedRowAccessibleNameFormat => Get(nameof(ListingEncryptedRowAccessibleNameFormat));
     public static string ListingOpenBreadcrumbFormat => Get(nameof(ListingOpenBreadcrumbFormat));
-    public static string PdfPageIndicatorFormat => Get(nameof(PdfPageIndicatorFormat));
+    public static string PageIndicatorFormat => Get(nameof(PageIndicatorFormat));
     public static string PdfPageIndicatorPagedFormat => Get(nameof(PdfPageIndicatorPagedFormat));
-    public static string PdfPageIndicatorEmpty => Get(nameof(PdfPageIndicatorEmpty));
+    public static string PageIndicatorEmpty => Get(nameof(PageIndicatorEmpty));
     public static string PdfPageAccessibleNameFormat => Get(nameof(PdfPageAccessibleNameFormat));
     public static string CertificateHeroSubtitle => Get(nameof(CertificateHeroSubtitle));
     public static string PackageHeroSubtitle => Get(nameof(PackageHeroSubtitle));
@@ -248,6 +249,7 @@ internal static class UiStrings
     public static string OfficeSlideCoverageFormat => Get(nameof(OfficeSlideCoverageFormat));
     public static string OfficeSheetCoverageFormat => Get(nameof(OfficeSheetCoverageFormat));
     public static string OfficePageCoverageFormat => Get(nameof(OfficePageCoverageFormat));
+    public static string OfficePageFailedStatusFormat => Get(nameof(OfficePageFailedStatusFormat));
     public static string OfficeColumnHeaderAccessibleNameFormat => Get(nameof(OfficeColumnHeaderAccessibleNameFormat));
     public static string OfficeRowHeaderAccessibleNameFormat => Get(nameof(OfficeRowHeaderAccessibleNameFormat));
     public static string OfficeCellAccessibleNameFormat => Get(nameof(OfficeCellAccessibleNameFormat));

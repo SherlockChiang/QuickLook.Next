@@ -1,40 +1,50 @@
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::io::{Read, Seek};
 
 use zip::ZipArchive;
 
+mod chart;
 mod document;
+mod drawing_text;
+mod geometry;
 mod image;
 mod layout;
+mod package;
 mod presentation;
+mod shapes;
+mod theme;
+mod window;
 mod workbook;
+mod xml;
 
 use super::{OfficeContext, OfficeResult, MAX_OFFICE_ZIP_ENTRIES};
 
+pub(super) use document::docx_pages;
 pub(super) use document::{render_docx, render_odf};
 pub(super) use image::{
     extract_office_image_bgra, extract_office_image_bgra_reader,
     extract_office_layout_image_bgra_reader, office_layout_image_ref_is_valid,
 };
+pub(super) use presentation::pptx_pages;
 pub(super) use presentation::render_pptx;
+pub(super) use window::PageWindow;
 pub(super) use workbook::render_xlsx;
 
-fn count_numbered_parts<R: Read + Seek>(
+/// Parts named `{directory}{stem}{number}.xml`, in number order. Reads names only.
+fn numbered_parts<R: Read + Seek>(
     context: &OfficeContext,
-    zip: &mut ZipArchive<R>,
+    zip: &ZipArchive<R>,
     directory: &str,
     stem: &str,
-) -> OfficeResult<usize> {
-    let mut indices = BTreeSet::new();
+) -> OfficeResult<Vec<String>> {
+    let mut parts = BTreeMap::new();
     for index in 0..zip.len().min(MAX_OFFICE_ZIP_ENTRIES) {
         context.check_cancelled()?;
-        let Ok(entry) = zip.by_index_raw(index) else {
+        let Some(Ok(entry_name)) = zip.name_for_index(index) else {
             continue;
         };
-        let Ok(entry_name) = entry.name() else {
-            continue;
-        };
-        let normalized = entry_name.replace('\\', "/").to_ascii_lowercase();
+        let name = entry_name.replace('\\', "/");
+        let normalized = name.to_ascii_lowercase();
         let Some(file_name) = normalized.strip_prefix(directory) else {
             continue;
         };
@@ -47,7 +57,16 @@ fn count_numbered_parts<R: Read + Seek>(
         else {
             continue;
         };
-        indices.insert(number);
+        parts.entry(number).or_insert(name);
     }
-    Ok(indices.len())
+    Ok(parts.into_values().collect())
+}
+
+fn count_numbered_parts<R: Read + Seek>(
+    context: &OfficeContext,
+    zip: &ZipArchive<R>,
+    directory: &str,
+    stem: &str,
+) -> OfficeResult<usize> {
+    Ok(numbered_parts(context, zip, directory, stem)?.len())
 }

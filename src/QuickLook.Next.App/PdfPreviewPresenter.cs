@@ -12,11 +12,12 @@ using QuickLook.Next.Core;
 
 namespace QuickLook.Next.App;
 
-internal sealed class PdfPreviewPresenter
+internal sealed class PdfPreviewPresenter : IPagedPreview
 {
     public event Action<int>? CurrentPageChanged;
 
     public bool IsVisible => _scrollViewer.Visibility == Visibility.Visible;
+    public bool CanTurnPages => IsVisible;
     public void FocusContent() => _scrollViewer.Focus(FocusState.Programmatic);
 
     private enum PdfPageState
@@ -39,10 +40,7 @@ internal sealed class PdfPreviewPresenter
 
     private readonly ScrollViewer _scrollViewer;
     private readonly StackPanel _pagesPanel;
-    private readonly Border _pagerBar;
-    private readonly Button _previousButton;
-    private readonly Button _nextButton;
-    private readonly TextBlock _pageIndicator;
+    private readonly PreviewPagerBar _pager;
     private readonly Border _documentStatePanel;
     private readonly TextBlock _documentStateText;
     private readonly DispatcherQueue _dispatcherQueue;
@@ -56,6 +54,7 @@ internal sealed class PdfPreviewPresenter
     private readonly Dictionary<int, long> _pageGenerations = new();
     private readonly Dictionary<int, long> _pageLastTouched = new();
     private readonly HashSet<int> _failedPages = new();
+    private readonly PageTurnTarget _turn = new();
 
     private string? _requestId;
     private double _scale = 1.0;
@@ -72,10 +71,7 @@ internal sealed class PdfPreviewPresenter
     public PdfPreviewPresenter(
         ScrollViewer scrollViewer,
         StackPanel pagesPanel,
-        Border pagerBar,
-        Button previousButton,
-        Button nextButton,
-        TextBlock pageIndicator,
+        PreviewPagerBar pager,
         Border documentStatePanel,
         TextBlock documentStateText,
         DispatcherQueue dispatcherQueue,
@@ -84,10 +80,7 @@ internal sealed class PdfPreviewPresenter
     {
         _scrollViewer = scrollViewer;
         _pagesPanel = pagesPanel;
-        _pagerBar = pagerBar;
-        _previousButton = previousButton;
-        _nextButton = nextButton;
-        _pageIndicator = pageIndicator;
+        _pager = pager;
         _documentStatePanel = documentStatePanel;
         _documentStateText = documentStateText;
         _dispatcherQueue = dispatcherQueue;
@@ -97,7 +90,11 @@ internal sealed class PdfPreviewPresenter
             callback => _dispatcherQueue.TryEnqueue(DispatcherQueuePriority.Normal, () => callback()),
             RequestVisiblePages);
         _pagesPanel.Spacing = 0;
-        _scrollViewer.ViewChanged += (_, _) => QueueVisiblePageRequest();
+        _scrollViewer.ViewChanged += (_, args) =>
+        {
+            _turn.OnViewChanged(args.IsIntermediate);
+            QueueVisiblePageRequest();
+        };
         _scrollViewer.SizeChanged += (_, _) => QueueVisiblePageRequest();
     }
 
@@ -117,7 +114,7 @@ internal sealed class PdfPreviewPresenter
             _pageDisplayHeights = [];
             _pageTopOffsets = [];
             _scrollViewer.ChangeView(null, 0, null, disableAnimation: true);
-            _pagerBar.Visibility = Visibility.Collapsed;
+            _pager.IsVisible = false;
             UpdatePager();
             UpdateDocumentState();
             return new PreviewRenderResult(
@@ -159,7 +156,7 @@ internal sealed class PdfPreviewPresenter
         UpdatePageHosts(0, Math.Min(_pageCount - 1, MaxActivePageHosts - 1));
 
         _scrollViewer.ChangeView(null, 0, null, disableAnimation: true);
-        _pagerBar.Visibility = _pageCount > 1 ? Visibility.Visible : Visibility.Collapsed;
+        _pager.IsVisible = _pageCount > 1;
         UpdatePager();
         UpdateDocumentState();
         Task.Delay(100).ContinueWith(_ => _dispatcherQueue.TryEnqueue(() =>
@@ -264,7 +261,7 @@ internal sealed class PdfPreviewPresenter
         int firstVisible = FindPageAtOffset(scrollOffset - PagePanelTopPadding);
         int lastVisible = FindPageAtOffset(scrollOffset + viewportHeight - PagePanelTopPadding);
         int centered = FindPageAtOffset(scrollOffset + viewportHeight * 0.45 - PagePanelTopPadding);
-        SetCurrentPage(centered);
+        SetCurrentPage(_turn.Follow(scrollOffset, ScrollOffsetOf) ?? centered);
 
         int renderFirst = Math.Max(0, firstVisible - 1);
         int renderLast = Math.Min(pageCount - 1, lastVisible + 2);
@@ -320,6 +317,7 @@ internal sealed class PdfPreviewPresenter
         _pageLastTouched.Clear();
         _failedPages.Clear();
         _touchTick = 0;
+        _turn.Clear();
         _currentPageIndex = 0;
         _pageCount = 0;
         _pageDisplayWidths = [];
@@ -328,7 +326,7 @@ internal sealed class PdfPreviewPresenter
         _lastScrollOffset = 0;
         _requestId = null;
         _renderVersion++;
-        _pagerBar.Visibility = Visibility.Collapsed;
+        _pager.IsVisible = false;
         UpdatePager();
         UpdateDocumentState();
     }
@@ -338,12 +336,16 @@ internal sealed class PdfPreviewPresenter
         if (_pageCount == 0 || pageIndex < 0 || pageIndex >= _pageCount)
             return false;
 
-        double targetOffset = PagePanelTopPadding + _pageTopOffsets[pageIndex];
+        _turn.TurnTo(pageIndex);
         SetCurrentPage(pageIndex);
-        _scrollViewer.ChangeView(null, targetOffset, null, disableAnimation: false);
+        _scrollViewer.ChangeView(null, ScrollOffsetOf(pageIndex), null, disableAnimation: false);
         RequestVisiblePages();
         return true;
     }
+
+    // Brings a page to the top, as far as the document can be scrolled.
+    private double ScrollOffsetOf(int pageIndex)
+        => Math.Min(PagePanelTopPadding + _pageTopOffsets[pageIndex], _scrollViewer.ScrollableHeight);
 
     private void QueueVisiblePageRequest()
     {
@@ -372,16 +374,7 @@ internal sealed class PdfPreviewPresenter
         CurrentPageChanged?.Invoke(pageIndex);
     }
 
-    private void UpdatePager()
-    {
-        int pageCount = _pageCount;
-        int displayPage = pageCount == 0 ? 0 : _currentPageIndex + 1;
-        _pageIndicator.Text = pageCount == 0
-            ? UiStrings.PdfPageIndicatorEmpty
-            : UiStrings.Format(UiStrings.PdfPageIndicatorFormat, displayPage, pageCount);
-        _previousButton.IsEnabled = pageCount > 1 && _currentPageIndex > 0;
-        _nextButton.IsEnabled = pageCount > 1 && _currentPageIndex < pageCount - 1;
-    }
+    private void UpdatePager() => _pager.Update(_currentPageIndex, _pageCount);
 
     private void TouchPage(int pageIndex)
     {
@@ -397,7 +390,9 @@ internal sealed class PdfPreviewPresenter
         int last = Math.Min(_pageCount - 1, renderLast + PageHostOverscan);
         if (last - first + 1 > MaxActivePageHosts)
         {
-            first = Math.Clamp(_currentPageIndex - MaxActivePageHosts / 2, 0, _pageCount - MaxActivePageHosts);
+            // Around the pages in view: the current page may be one that is still being scrolled to.
+            int middle = (renderFirst + renderLast) / 2;
+            first = Math.Clamp(middle - MaxActivePageHosts / 2, 0, _pageCount - MaxActivePageHosts);
             last = first + MaxActivePageHosts - 1;
         }
 

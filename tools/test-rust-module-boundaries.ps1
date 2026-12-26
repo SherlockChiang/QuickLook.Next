@@ -74,6 +74,36 @@ $officePresentationPath = Join-Path $Root "native\quicklook_next_native\src\prev
 $officePresentationTestsPath = Join-Path $Root "native\quicklook_next_native\src\preview\office\presentation\tests.rs"
 $officeWorkbookPath = Join-Path $Root "native\quicklook_next_native\src\preview\office\workbook.rs"
 $officeWorkbookTestsPath = Join-Path $Root "native\quicklook_next_native\src\preview\office\workbook\tests.rs"
+# The focused Office modules below the format renderers, with the most lines each may have.
+$officePartRoot = Join-Path $Root "native\quicklook_next_native\src\preview\office"
+$officePartLineLimits = [ordered]@{
+    "chart.rs" = 1150
+    "chart\tests.rs" = 220
+    "document\flow.rs" = 1050
+    "document\flow\floating.rs" = 750
+    "document\flow\tables.rs" = 550
+    "document\measure.rs" = 150
+    "document\numbering.rs" = 260
+    "document\pages.rs" = 800
+    "document\styles.rs" = 700
+    "document\tests\content.rs" = 220
+    "document\tests\floating.rs" = 220
+    "document\tests\text.rs" = 220
+    "document\tests\windows.rs" = 220
+    "drawing_text.rs" = 850
+    "drawing_text\tests.rs" = 120
+    "geometry.rs" = 1000
+    "geometry\tests.rs" = 160
+    "package.rs" = 300
+    "presentation\tests\content.rs" = 220
+    "shapes.rs" = 1300
+    "theme.rs" = 750
+    "theme\tests.rs" = 160
+    "window.rs" = 220
+    "window\tests.rs" = 160
+    "xml.rs" = 350
+    "xml\tests.rs" = 120
+}
 $archivePath = Join-Path $Root "native\quicklook_next_native\src\preview\archive\mod.rs"
 $archiveListingPath = Join-Path $Root "native\quicklook_next_native\src\preview\archive\listing.rs"
 $archiveListingTestsPath = Join-Path $Root "native\quicklook_next_native\src\preview\archive\listing\tests.rs"
@@ -159,7 +189,7 @@ foreach ($path in @(
         $packagePath,
         $packageAndroidPath,
         $packageTestsPath,
-        $packageAndroidTestsPath)) {
+        $packageAndroidTestsPath) + @($officePartLineLimits.Keys | ForEach-Object { Join-Path $officePartRoot $_ })) {
     if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
         $failures.Add("Missing Rust module boundary source: $path")
     }
@@ -228,6 +258,15 @@ if ($failures.Count -eq 0) {
     $officePresentationTestsText = Get-Content -LiteralPath $officePresentationTestsPath -Raw
     $officeWorkbookText = Get-Content -LiteralPath $officeWorkbookPath -Raw
     $officeWorkbookTestsText = Get-Content -LiteralPath $officeWorkbookTestsPath -Raw
+    $officePartTexts = @{}
+    foreach ($officePart in $officePartLineLimits.Keys) {
+        $officePartTexts[$officePart] = Get-Content -LiteralPath (Join-Path $officePartRoot $officePart) -Raw
+    }
+    $officeDocumentTestsText += $officePartTexts["document\tests\content.rs"] +
+        $officePartTexts["document\tests\floating.rs"] +
+        $officePartTexts["document\tests\text.rs"] +
+        $officePartTexts["document\tests\windows.rs"]
+    $officePresentationTestsText += $officePartTexts["presentation\tests\content.rs"]
     $archiveText = Get-Content -LiteralPath $archivePath -Raw
     $archiveListingText = Get-Content -LiteralPath $archiveListingPath -Raw
     $archiveListingTestsText = Get-Content -LiteralPath $archiveListingTestsPath -Raw
@@ -246,7 +285,7 @@ if ($failures.Count -eq 0) {
     if ($libText -notmatch '(?m)^include!\("abi_generated\.rs"\);\s*$' -or
         $libText -match '(?m)^const\s+QL_(?:NATIVE_ABI_VERSION|FEATURE_|OK|ERROR_)' -or
         $abiGeneratedText -notmatch '(?m)^const\s+QL_NATIVE_ABI_VERSION:\s*u32\s*=\s*3;\s*$' -or
-        ([regex]::Matches($abiGeneratedText, '(?m)^const\s+QL_FEATURE_[A-Z0-9_]+:\s*u64\s*=')).Count -ne 23 -or
+        ([regex]::Matches($abiGeneratedText, '(?m)^const\s+QL_FEATURE_[A-Z0-9_]+:\s*u64\s*=')).Count -ne 24 -or
         ([regex]::Matches($abiGeneratedText, '(?m)^const\s+QL_(?:OK|ERROR_[A-Z0-9_]+):\s*i32\s*=')).Count -ne 10 -or
         $abiGeneratedText -match '#\[no_mangle\]' -or
         $abiGeneratedText -match 'pub(?:\([^)]+\))?\s+(?:unsafe\s+)?extern\s+"C"') {
@@ -1139,6 +1178,7 @@ if ($failures.Count -eq 0) {
         "ql_preview_archive_handle",
         "ql_preview_package_handle",
         "ql_preview_office_handle",
+        "ql_preview_office_pages_handle",
         "ql_preview_ebook_handle")
     $handleContainerReExportMatch = [regex]::Match(
         $libText,
@@ -1169,7 +1209,7 @@ if ($failures.Count -eq 0) {
         '(?m)^\s*#\[no_mangle\]\s*$').Count
     if ($handleContainerExports.Count -ne $expectedHandleContainerExports.Count -or
         $handleContainerNoMangleCount -ne $expectedHandleContainerExports.Count) {
-        $failures.Add("ffi::handle_container must expose exactly four unsafe C ABI exports.")
+        $failures.Add("ffi::handle_container must expose exactly five unsafe C ABI exports.")
     }
     foreach ($handleContainerExport in $expectedHandleContainerExports) {
         $handleContainerPattern = '(?m)^pub\s+unsafe\s+extern\s+"C"\s+fn\s+' +
@@ -1944,9 +1984,14 @@ if ($failures.Count -eq 0) {
         $officeText -notmatch '(?m)^mod image;\s*$' -or
         $officeText -notmatch '(?m)^mod layout;\s*$' -or
         $officeText -notmatch '(?m)^mod presentation;\s*$' -or
+        $officeText -notmatch '(?m)^mod window;\s*$' -or
         $officeText -notmatch '(?m)^mod workbook;\s*$' -or
+        $officeText -match '(?m)^pub(?:\([^)]+\))?\s+mod\s' -or
         $officeText -notmatch '(?m)^pub\(super\) use document::\{render_docx, render_odf\};\s*$' -or
+        $officeText -notmatch '(?m)^pub\(super\) use document::docx_pages;\s*$' -or
         $officeText -notmatch '(?m)^pub\(super\) use presentation::render_pptx;\s*$' -or
+        $officeText -notmatch '(?m)^pub\(super\) use presentation::pptx_pages;\s*$' -or
+        $officeText -notmatch '(?m)^pub\(super\) use window::PageWindow;\s*$' -or
         $officeText -notmatch '(?m)^pub\(super\) use workbook::render_xlsx;\s*$' -or
         $officeText -match '(?m)^pub\(super\) use presentation::\{') {
         $failures.Add(
@@ -1969,6 +2014,14 @@ if ($failures.Count -eq 0) {
         [regex]::Matches(
             $previewText,
             '"xlsx"\s*\|\s*"xlsm"\s*=>\s*render_xlsx\('
+        ).Count -ne 1 -or
+        [regex]::Matches(
+            $previewText,
+            '"docx"\s*\|\s*"docm"\s*=>\s*docx_pages\('
+        ).Count -ne 1 -or
+        [regex]::Matches(
+            $previewText,
+            '"pptx"\s*\|\s*"pptm"\s*=>\s*pptx_pages\('
         ).Count -ne 1) {
         $failures.Add("preview.rs must route document, presentation, and workbook formats exactly once through preview::office.")
     }
@@ -1980,7 +2033,7 @@ if ($failures.Count -eq 0) {
             'fn\s+ppt_',
             'struct\s+PptPlaceholder',
             'struct\s+PptSlideInput',
-            'MAX_OFFICE_SLIDES',
+            'MAX_OFFICE_PAGES',
             'MAX_PPT_SLIDE_TITLE_CHARS',
             'fn\s+render_docx\s*\(',
             'fn\s+render_odf\s*\(',
@@ -2013,6 +2066,12 @@ if ($failures.Count -eq 0) {
             'XlsxStyle',
             'XlsxSheetMetrics',
             'XlsxMergeRegion',
+            'struct\s+XmlTree',
+            'struct\s+MediaIndex',
+            'MAX_WINDOW_PAGES',
+            'struct\s+ResponseBudget',
+            'MAX_OFFICE_PAGE_ELEMENTS',
+            'MAX_OFFICE_LAYOUT_JSON_BYTES',
             'MAX_OFFICE_ROWS',
             'MAX_OFFICE_SHEETS',
             'MAX_OFFICE_TABLE_CELL_WIDTH',
@@ -2026,32 +2085,41 @@ if ($failures.Count -eq 0) {
 
     foreach ($requiredDocument in @(
             'pub\(in crate::preview\) fn render_docx(?:<[^>]+>)?\(',
+            'pub\(in crate::preview\) fn docx_pages(?:<[^>]+>)?\(',
             'pub\(in crate::preview\) fn render_odf(?:<[^>]+>)?\(',
+            'fn load_document(?:<[^>]+>)?\(',
             'fn build_docx_layout(?:<[^>]+>)?\(',
-            'fn push_docx_page\(',
-            'fn docx_header_footer_entries(?:<[^>]+>)?\(',
-            'fn extract_docx_header_footer_text(?:<[^>]+>)?\(',
-            'fn extract_wordprocessing_text\(',
-            'fn append_docx_block_marker\(',
-            'fn docx_paragraph_prefix\(',
-            'fn docx_numbered_paragraph_prefix\(',
+            'fn header_footer_parts\(',
+            'fn header_footer_text\(',
+            'fn wordprocessing_text\(',
+            'fn paragraph_prefix\(',
+            'fn extract_open_document_text\(',
             'context\.check_xml_event\(event_count\)',
-            'const MAX_OFFICE_DOCUMENT_PAGES: usize = 8;',
-            'entries\.truncate\(8\)',
-            'MAX_OFFICE_LAYOUT_IMAGES\.min\(6\)')) {
+            'const MAX_DOCUMENT_PART_BYTES: u64 = 16 \* 1024 \* 1024;',
+            'const MAX_HEADER_PARTS: usize = 24;',
+            'parts\.truncate\(MAX_HEADER_PARTS\)',
+            '\.build\(window\)\?')) {
         if ($officeDocumentText -notmatch $requiredDocument) {
             $failures.Add("Document module lost a bounded parser/routing invariant: $requiredDocument")
         }
     }
 
     foreach ($requiredDocumentTest in @(
-            'fn office_xml_parser_honors_cancellation\(',
+            'fn docx_layout_honors_cancellation\(',
             'fn docx_text_extraction_marks_headings\(',
             'fn docx_text_extraction_formats_table_rows\(',
             'fn docx_text_extraction_marks_page_and_section_breaks\(',
             'fn docx_text_extraction_marks_numbered_paragraphs_as_list_items\(',
-            'fn docx_header_footer_entries_extract_text\(',
-            'fn docx_layout_reports_represented_total_and_limit_counts\(')) {
+            'fn docx_headers_footers_and_page_numbers_reach_every_page\(',
+            'fn docx_pages_use_the_section_size_and_break_when_full\(',
+            'fn docx_page_break_before_adds_no_page_at_the_top_of_one\(',
+            'fn docx_tables_keep_spans_borders_and_shading\(',
+            'fn docx_floating_objects_use_shares_of_the_page_and_outer_edges\(',
+            'fn docx_windows_show_the_same_pages_as_one_layout\(',
+            'fn docx_layout_reports_the_size_of_every_page\(',
+            'fn docx_first_response_estimates_the_length_of_long_documents\(',
+            'fn docx_page_count_leaves_out_empty_pages_at_the_end\(',
+            'fn docx_layout_stops_at_the_page_limit_and_says_so\(')) {
         if ($officeDocumentTestsText -notmatch $requiredDocumentTest) {
             $failures.Add("Document tests lost text/layout/cancellation coverage: $requiredDocumentTest")
         }
@@ -2059,19 +2127,19 @@ if ($failures.Count -eq 0) {
 
     foreach ($requiredPresentation in @(
             'pub\(in crate::preview\) fn render_pptx(?:<[^>]+>)?\(',
+            'pub\(in crate::preview\) fn pptx_pages(?:<[^>]+>)?\(',
             'fn build_pptx_layout(?:<[^>]+>)?\(',
-            'fn parse_ppt_slide_size\(',
-            'fn parse_ppt_slide_background\(',
-            'fn parse_ppt_slide_items(?:<[^>]+>)?\(',
-            'struct PptPlaceholderInfo',
-            'struct PptPlaceholderCache',
-            'struct PptSlideInput',
-            'fn cache_ppt_slide_layout_placeholders(?:<[^>]+>)?\(',
-            'fn cache_ppt_slide_master_placeholders(?:<[^>]+>)?\(',
-            'fn extract_ppt_text\(',
-            'const MAX_OFFICE_SLIDES: usize = 30;',
+            'fn slide_order(?:<[^>]+>)?\(',
+            'fn load_slides(?:<[^>]+>)?\(',
+            'fn parse_shared_parts(?:<[^>]+>)?\(',
+            'fn background_fill\(',
+            'fn slide_text\(',
+            'fn ppt_slide_title\(',
+            'const MAX_SLIDE_PART_BYTES: u64 = 8 \* 1024 \* 1024;',
             'const MAX_PPT_SLIDE_TITLE_CHARS: usize = 160;',
-            'context\.check_xml_event\(event_count\)')) {
+            'order\.truncate\(MAX_OFFICE_PAGES\)',
+            'order\.iter\(\)\.skip\(window\.first\(\)\)\.take\(window\.count\(\)\)',
+            '!budget\.admit\(')) {
         if ($officePresentationText -notmatch $requiredPresentation) {
             $failures.Add(
                 "Presentation module lost a bounded parser/routing invariant: $requiredPresentation")
@@ -2079,16 +2147,18 @@ if ($failures.Count -eq 0) {
     }
 
     foreach ($requiredPresentationTest in @(
-            'fn ppt_text_extraction_preserves_paragraphs_tabs_and_breaks\(',
-            'fn ppt_layout_text_items_preserve_paragraph_boundaries\(',
-            'fn ppt_layout_text_items_preserve_bullets_and_alignment_hints\(',
-            'fn ppt_layout_inherits_title_placeholder_type_from_slide_layout\(',
-            'fn ppt_layout_inherits_title_type_and_geometry_from_master_once\(',
+            'fn ppt_text_keeps_paragraphs_breaks_and_run_styles\(',
+            'fn ppt_slides_follow_the_presentation_order\(',
+            'fn ppt_slides_inherit_place_style_and_artwork_from_their_master_once\(',
+            'fn ppt_groups_place_their_children\(',
+            'fn ppt_pictures_become_references_and_stay_within_the_image_budget\(',
+            'fn ppt_tables_keep_spans_fills_and_text\(',
+            'fn ppt_layout_stops_before_its_json_outgrows_the_control_message\(',
+            'fn ppt_layout_honors_cancellation\(',
             'fn ppt_vertical_title_is_retained_without_explicit_geometry\(',
             'fn ppt_fallback_prefers_large_top_text_over_header_subtitle_and_footer\(',
             'fn ppt_slide_summary_removes_one_multiline_title_occurrence\(',
-            'fn ppt_slide_title_uses_top_text_box_when_no_title_placeholder_exists\(',
-            'fn ppt_layout_reports_represented_total_and_limit_counts\(')) {
+            'fn ppt_slides_arrive_in_windows_and_keep_their_place\(')) {
         if ($officePresentationTestsText -notmatch $requiredPresentationTest) {
             $failures.Add("Presentation tests lost layout/title/cancellation coverage: $requiredPresentationTest")
         }
@@ -2109,6 +2179,7 @@ if ($failures.Count -eq 0) {
             'fn parse_worksheet_rows\(',
             'const MAX_OFFICE_ROWS: usize = 48;',
             'const MAX_OFFICE_SHEETS: usize = 6;',
+            'col >= MAX_XLSX_COLUMNS',
             'const MAX_OFFICE_TABLE_CELL_WIDTH: usize = 36;',
             'const XLSX_CELL_WIDTH: f64 = 96\.0;',
             'const XLSX_ROW_HEIGHT: f64 = 28\.0;',
@@ -2125,6 +2196,7 @@ if ($failures.Count -eq 0) {
             'fn xlsx_styles_include_fill_colors\(',
             'fn xlsx_shared_strings_and_worksheet_rows_resolve_cells\(',
             'fn xlsx_drawing_anchor_resolves_image_reference_and_geometry\(',
+            'fn xlsx_cells_beyond_the_last_excel_column_cost_no_memory\(',
             'fn xlsx_layout_reports_represented_total_and_limit_counts\(')) {
         if ($officeWorkbookTestsText -notmatch $requiredWorkbookTest) {
             $failures.Add("Workbook tests lost XLSX layout/parser coverage: $requiredWorkbookTest")
@@ -2134,11 +2206,13 @@ if ($failures.Count -eq 0) {
     foreach ($requiredLayout in @(
             'pub\(super\) struct OfficeImagePlacement',
             'pub\(super\) fn image_item_from_relationship(?:<[^>]+>)?\(',
+            'pub\(super\) fn image_item\(',
             'pub\(super\) fn parse_relationships\(',
             'pub\(super\) fn rels_path_for_part\(',
             'pub\(super\) fn part_base_dir\(',
             'context\.check_xml_event\(event_count\)',
-            'read_office_layout_image_reference\(')) {
+            'media: &MediaIndex',
+            'media\.find\(')) {
         if ($officeLayoutText -notmatch $requiredLayout) {
             $failures.Add("Office layout module lost a shared relationship/anchor invariant: $requiredLayout")
         }
@@ -2153,18 +2227,19 @@ if ($failures.Count -eq 0) {
     }
 
     foreach ($requiredImage in @(
-            'pub\(super\) fn office_media_entries(?:<[^>]+>)?\(',
+            'pub\(super\) struct MediaIndex \{',
+            'fn build<R: Read \+ Seek>\([\s\S]{0,400}zip\.len\(\)\.min\(MAX_OFFICE_ZIP_ENTRIES\)[\s\S]{0,60}context\.check_cancelled\(\)\?',
+            '\(1\.\.=MAX_OFFICE_LAYOUT_IMAGE_BYTES\)\s*\.contains\(&selected\.1\)',
             'pub\(super\) fn append_office_media_summary\(',
-            'pub\(super\) fn office_media_root_for_part\(',
             'fn canonical_office_media_ref\(',
             'pub\(super\) fn image_mime_type\(',
-            'pub\(super\) fn read_office_layout_image_reference(?:<[^>]+>)?\(',
             'pub\(in crate::preview\) fn extract_office_image_bgra(?:<[^>]+>)?\(',
             'pub\(in crate::preview\) fn extract_office_image_bgra_reader<R: Read \+ Seek>\(',
             'pub\(in crate::preview\) fn office_layout_image_ref_is_valid\(',
             'pub\(in crate::preview\) fn extract_office_layout_image_bgra_reader<R: Read \+ Seek>\(',
             'open_validated_zip\([\s\S]*MAX_OFFICE_ZIP_ENTRIES',
-            'read_office_limited_to_end\([\s\S]*MAX_OFFICE_INLINE_IMAGE_BYTES',
+            'declared_length == 0 \|\| declared_length > MAX_OFFICE_LAYOUT_IMAGE_BYTES',
+            'read_office_limited_to_end\(&mut context, &mut entry, MAX_OFFICE_LAYOUT_IMAGE_BYTES\)',
             'MAX_EMBEDDED_IMAGE_DIMENSION[\s\S]*MAX_EMBEDDED_IMAGE_PIXELS')) {
         if ($officeImageText -notmatch $requiredImage) {
             $failures.Add("Office image module lost a bounded discovery/reference/extraction invariant: $requiredImage")
@@ -2182,6 +2257,75 @@ if ($failures.Count -eq 0) {
         }
     }
 
+    # Limits on untrusted input that the format renderers share.
+    foreach ($requiredOfficePart in @(
+            @("xml.rs", 'const MAX_OFFICE_XML_DEPTH: usize = 128;'),
+            @("xml.rs", 'open\.len\(\) > MAX_OFFICE_XML_DEPTH'),
+            @("xml.rs", 'context\.check_xml_event\(event_count\)\?;'),
+            @("xml.rs", 'tree\.nodes\.len\(\) > context\.remaining_xml_nodes'),
+            @("xml\tests.rs", 'fn tree_shares_one_node_budget_and_honors_cancellation\('),
+            @("xml\tests.rs", 'fn tree_survives_malformed_and_very_deep_markup\('),
+            @("package.rs", 'const MAX_RELATIONSHIP_BYTES: u64 = 2 \* 1024 \* 1024;'),
+            @("package.rs", 'const MAX_OFFICE_PAGE_ELEMENTS: usize = 4_000;'),
+            @("package.rs", 'const MAX_OFFICE_LAYOUT_JSON_BYTES: usize = 1536 \* 1024;'),
+            @("window.rs", 'const MAX_OFFICE_PAGES: usize = 10_000;'),
+            @("window.rs", 'const MAX_WINDOW_PAGES: usize = 32;'),
+            @("window.rs", 'const FIRST_WINDOW_PAGES: usize = 16;'),
+            @("window.rs", 'const ONLY_WINDOW_PAGES: usize = 100;'),
+            @("window.rs", 'const FIRST_LAYOUT_PAGES: usize = 256;'),
+            @("window.rs", 'first < MAX_OFFICE_PAGES && \(1\.\.=MAX_WINDOW_PAGES\)\.contains\(&count\)'),
+            @("window.rs", 'json_bytes > MAX_OFFICE_LAYOUT_JSON_BYTES \|\| pictures\.len\(\) > MAX_OFFICE_LAYOUT_IMAGES'),
+            @("window\tests.rs", 'fn page_windows_accept_only_reachable_pages\('),
+            @("window\tests.rs", 'fn responses_end_before_the_page_with_too_many_pictures\('),
+            @("window\tests.rs", 'fn responses_end_before_their_json_outgrows_the_control_message\('),
+            @("document\pages.rs", 'self\.closed >= self\.window\.layout_limit\(\)'),
+            @("document\pages.rs", 'if self\.window\.contains\(self\.closed\) \{'),
+            @("document\pages.rs", '!budget\.admit\('),
+            @("package.rs", 'target: \(!external\)\.then\('),
+            @("shapes.rs", 'groups\.len\(\) >= MAX_GROUP_DEPTH'),
+            @("shapes.rs", '\.take\(MAX_TABLE_ROWS\)'),
+            @("shapes.rs", '\.take\(MAX_TABLE_COLUMNS\)'),
+            @("chart.rs", 'series_count >= MAX_SERIES'),
+            @("chart.rs", '\.take\(MAX_POINTS\)'),
+            @("chart\tests.rs", 'fn charts_without_usable_values_draw_nothing_harmful\('),
+            @("geometry.rs", 'self\.commands >= MAX_PATH_COMMANDS'),
+            @("geometry.rs", '\.take\(MAX_GUIDES\)'),
+            @("geometry\tests.rs", 'fn hostile_geometry_stays_bounded_and_finite\('),
+            @("theme.rs", '\.take\(MAX_GRADIENT_STOPS\)'),
+            @("theme\tests.rs", 'fn font_names_cannot_name_files_or_uris\('),
+            @("drawing_text.rs", '\.take\(MAX_PARAGRAPHS\)'),
+            @("drawing_text.rs", '\.take\(MAX_RUN_CHARS\)'),
+            @("document\styles.rs", 'chain\.len\(\) >= MAX_STYLE_DEPTH'),
+            @("document\flow.rs", 'scope\.depth >= MAX_NESTING'),
+            @("document\flow\floating.rs", 'scope\.depth >= MAX_NESTING'),
+            @("document\flow\tables.rs", '\.take\(MAX_TABLE_ROWS\)'),
+            @("document\flow\tables.rs", '\.take\(MAX_TABLE_COLUMNS\)'))) {
+        if ($officePartTexts[$requiredOfficePart[0]] -notmatch $requiredOfficePart[1]) {
+            $failures.Add("Office $($requiredOfficePart[0]) lost an input limit or its coverage: $($requiredOfficePart[1])")
+        }
+    }
+    foreach ($officePart in $officePartLineLimits.Keys) {
+        $officePartLineCount = @(Get-Content -LiteralPath (Join-Path $officePartRoot $officePart)).Count
+        if ($officePartLineCount -gt $officePartLineLimits[$officePart]) {
+            $failures.Add(
+                "The focused Office module $officePart grew beyond $($officePartLineLimits[$officePart]) lines: $officePartLineCount")
+        }
+        # preview.rs picks the page window, and that type is all it may see of these modules.
+        $officePartOwnText = $officePartTexts[$officePart]
+        if ($officePart -ceq "window.rs") {
+            foreach ($windowExport in @(
+                    "pub(in crate::preview) struct PageWindow {",
+                    "pub(in crate::preview) const FIRST: Self",
+                    "pub(in crate::preview) const ONLY: Self",
+                    "pub(in crate::preview) fn new(first_page: u32, page_count: u32) -> Option<Self>")) {
+                $officePartOwnText = $officePartOwnText.Replace($windowExport, "")
+            }
+        }
+        if ($officePartOwnText -match '(?m)^\s*pub(?:\((?!super\))[^)]+\))?\s') {
+            $failures.Add("Office module $officePart may only expose items to its parent module.")
+        }
+    }
+
     foreach ($officeModule in @(
             $officeText,
             $officeImageText,
@@ -2193,7 +2337,7 @@ if ($failures.Count -eq 0) {
             $officePresentationText,
             $officePresentationTestsText,
             $officeWorkbookText,
-            $officeWorkbookTestsText)) {
+            $officeWorkbookTestsText) + @($officePartTexts.Values)) {
         if ($officeModule -match '(?m)^\s*(?:pub(?:\([^)]+\))?\s+)?use\s+[^;\r\n]*::\*[^;\r\n]*;' -or
             $officeModule -match '#\[no_mangle\]' -or
             $officeModule -match 'pub\s+(?:unsafe\s+)?extern\s+"C"') {
@@ -2205,18 +2349,20 @@ if ($failures.Count -eq 0) {
     $officeDocumentExports = [regex]::Matches(
         $officeDocumentText,
         '(?m)^pub(?:\([^)]+\))?\s+')
-    if ($officeDocumentExports.Count -ne 2 -or
+    if ($officeDocumentExports.Count -ne 3 -or
+        $officeDocumentText -notmatch '(?m)^pub\(in crate::preview\) fn docx_pages(?:<[^>]+>)?\(' -or
         $officeDocumentText -notmatch '(?m)^pub\(in crate::preview\) fn render_docx(?:<[^>]+>)?\(' -or
         $officeDocumentText -notmatch '(?m)^pub\(in crate::preview\) fn render_odf(?:<[^>]+>)?\(') {
-        $failures.Add("The document module must expose only its two narrow renderers to office/mod.rs.")
+        $failures.Add("The document module must expose only its three narrow renderers to office/mod.rs.")
     }
 
     $officePresentationExports = [regex]::Matches(
         $officePresentationText,
         '(?m)^pub(?:\([^)]+\))?\s+')
-    if ($officePresentationExports.Count -ne 1 -or
+    if ($officePresentationExports.Count -ne 2 -or
+        $officePresentationText -notmatch '(?m)^pub\(in crate::preview\) fn pptx_pages(?:<[^>]+>)?\(' -or
         $officePresentationText -notmatch '(?m)^pub\(in crate::preview\) fn render_pptx(?:<[^>]+>)?\(') {
-        $failures.Add("The presentation module must expose only its narrow renderer to office/mod.rs.")
+        $failures.Add("The presentation module must expose only its two narrow renderers to office/mod.rs.")
     }
 
     $officeWorkbookExports = [regex]::Matches(
@@ -2230,20 +2376,20 @@ if ($failures.Count -eq 0) {
     $officeLayoutExports = [regex]::Matches(
         $officeLayoutText,
         '(?m)^pub\(super\)\s+')
-    if ($officeLayoutExports.Count -ne 5 -or
+    if ($officeLayoutExports.Count -ne 6 -or
         $officeLayoutText -notmatch '(?m)^pub\(super\) struct OfficeImagePlacement' -or
         $officeLayoutText -notmatch '(?m)^pub\(super\) fn image_item_from_relationship') {
-        $failures.Add("The Office layout module must expose only its five shared relationship/anchor helpers to sibling format modules.")
+        $failures.Add("The Office layout module must expose only its six shared relationship/anchor helpers to sibling format modules.")
     }
 
     $officeImageExports = [regex]::Matches(
         $officeImageText,
         '(?m)^pub(?:\([^)]+\))?\s+')
-    if ($officeImageExports.Count -ne 9 -or
+    if ($officeImageExports.Count -ne 7 -or
         $officeImageText -match '(?m)^pub\s+fn\s+' -or
-        $officeImageText -notmatch '(?m)^pub\(super\) fn office_media_entries' -or
+        $officeImageText -notmatch '(?m)^pub\(super\) struct MediaIndex' -or
         $officeImageText -notmatch '(?m)^pub\(in crate::preview\) fn extract_office_layout_image_bgra_reader') {
-        $failures.Add("The Office image module must expose only its nine narrow discovery/reference/extraction helpers.")
+        $failures.Add("The Office image module must expose only its seven narrow discovery/reference/extraction helpers.")
     }
 
     $officeLineCount = @(Get-Content -LiteralPath $officePath).Count

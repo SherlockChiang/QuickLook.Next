@@ -95,6 +95,50 @@ public sealed class PreviewChildResourceWorkflowTests
     }
 
     [Fact]
+    public async Task LoadOfficePagesAsyncDiscardsStaleSwitchesAndHandlesErrors()
+    {
+        var session = new PreviewSession();
+        session.SetRequestId("office-1");
+        var pages = new OfficeLayout("document");
+        int hostStarts = 0;
+        int requests = 0;
+        Exception? loggedError = null;
+        Task<OfficeLayout?> Load(
+            string parent,
+            int firstPage,
+            Func<Task>? startHost = null,
+            Func<Task<OfficeLayout?>>? answer = null,
+            CancellationToken token = default)
+            => PreviewChildResourceWorkflow.LoadOfficePagesAsync(
+                session,
+                parent,
+                firstPage,
+                16,
+                _ => { hostStarts++; return startHost?.Invoke() ?? Task.CompletedTask; },
+                (_, _, _, _) => { requests++; return answer?.Invoke() ?? Task.FromResult<OfficeLayout?>(pages); },
+                ex => loggedError = ex,
+                token);
+
+        Assert.Null(await Load("office-1", firstPage: 0));
+        Assert.Null(await Load("office-0", firstPage: 1));
+        Assert.Equal(0, hostStarts);
+        Assert.Same(pages, await Load("office-1", firstPage: 17));
+        Assert.Equal(1, requests);
+
+        // Another file opens while the host starts, and while it lays the pages out.
+        Assert.Null(await Load("office-1", 17, startHost: () => { session.SetRequestId("office-2"); return Task.CompletedTask; }));
+        Assert.Equal(1, requests);
+        Assert.Null(await Load("office-2", 17, answer: () => { session.SetRequestId("office-3"); return Task.FromResult<OfficeLayout?>(pages); }));
+
+        using var cancelled = new CancellationTokenSource();
+        cancelled.Cancel();
+        Assert.Null(await Load("office-3", 17, token: cancelled.Token));
+        Assert.Null(loggedError);
+        Assert.Null(await Load("office-3", 17, answer: () => Task.FromException<OfficeLayout?>(new IOException("pipe broken"))));
+        Assert.IsType<IOException>(loggedError);
+    }
+
+    [Fact]
     public async Task OpenListingItemAsyncReleasesStaleArchiveHandoffWhenSessionSwitches()
     {
         var session = new PreviewSession();

@@ -1,64 +1,93 @@
+use std::cell::Cell;
+use std::collections::BTreeMap;
 use std::io::{Read, Seek};
 
-use quick_xml::events::{BytesStart, Event};
+use quick_xml::events::Event;
 use quick_xml::Reader;
 use zip::ZipArchive;
+
+mod flow;
+mod measure;
+mod numbering;
+mod pages;
+mod styles;
 
 #[cfg(test)]
 mod tests;
 
 use super::super::{
-    attr_value, file_name, local_xml_name, normalize_preview_lines, office_error_json,
+    file_name, local_xml_name, normalize_preview_lines, office_error_json,
     office_preview_json_with_layout, office_text_json, read_office_zip_text, truncate_preview_text,
-    xml_general_ref, xml_unescape_str, OfficeContext, OfficeLayoutDto, OfficeLayoutItemDto,
-    OfficePageDto, OfficeResult, MAX_OFFICE_LAYOUT_IMAGES, MAX_OFFICE_ZIP_ENTRIES,
+    xml_general_ref, xml_unescape_str, OfficeContext, OfficeLayoutDto, OfficeResult,
+    MAX_OFFICE_TEXT_CHARS,
 };
-use super::image::{
-    append_office_media_summary, image_mime_type, office_media_entries,
-    read_office_layout_image_reference,
-};
+use super::image::append_office_media_summary;
+use super::package::{alternate_content, Package};
+use super::theme::{Color, ColorMap, Palette, Theme};
+use super::window::{PageWindow, MAX_OFFICE_PAGES};
+use super::xml::{XmlNode, XmlTree};
+use flow::Converter;
+use numbering::Numbering;
+use pages::{sections, Document};
+use styles::{dips, toggle, Styles, WordTheme};
 
-const MAX_OFFICE_DOCUMENT_PAGES: usize = 8;
+const MAX_DOCUMENT_PART_BYTES: u64 = 16 * 1024 * 1024;
+const MAX_HEADER_PARTS: usize = 24;
+const PACKAGE_PART: &str = "_rels/.rels";
+const PROPERTIES_PART: &str = "docProps/app.xml";
 
 pub(in crate::preview) fn render_docx<R: Read + Seek>(
     path: &str,
     zip: &mut ZipArchive<R>,
     context: &mut OfficeContext,
+    window: PageWindow,
 ) -> OfficeResult<String> {
     let filename = file_name(path);
-    let media_entries = office_media_entries(context, zip, &["word/media/"])?;
-    let header_footer_entries = docx_header_footer_entries(context, zip)?;
-    let xml = match read_office_zip_text(context, zip, "word/document.xml", 16 * 1024 * 1024)? {
-        Some(xml) => xml,
-        None => {
-            return Ok(office_error_json(
-                path,
-                "DOCX",
-                "word/document.xml not found",
-            ))
-        }
+    let mut package = Package::open(context, zip, "word/media/")?;
+    let Some(document) = load_document(context, zip, &mut package)? else {
+        return Ok(office_error_json(
+            path,
+            "DOCX",
+            "word/document.xml not found",
+        ));
     };
-    let header_footer_text = extract_docx_header_footer_text(context, zip, &header_footer_entries)?;
-    let body = extract_wordprocessing_text(context, &xml)?;
-    let layout = build_docx_layout(context, zip, &body, &media_entries)?;
+    let package = &package;
+    let parts = parse_parts(context, package, &document)?;
+    let Some(root) = parts.get(&document).map(XmlTree::root) else {
+        return Ok(office_error_json(path, "DOCX", "the document is empty"));
+    };
+
     let mut text = format!("Name: {filename}\nKind: Word document\n");
-    append_office_media_summary(&mut text, &media_entries);
-    if !header_footer_text.is_empty() {
-        text.push_str("Headers/footers:\n");
-        text.push_str(&header_footer_text);
-        text.push('\n');
+    append_office_media_summary(&mut text, &package.media_names());
+    let stories = header_footer_text(context, package, &parts, &document)?;
+    if !stories.is_empty() {
+        text.push_str(&format!("Headers/footers:\n{stories}\n"));
     }
-    let text = if body.trim().is_empty() {
+    let body = wordprocessing_text(context, root)?;
+    if body.trim().is_empty() {
         text.push_str("Status: no extractable text");
-        text
     } else {
         text.push('\n');
         text.push_str(&truncate_preview_text(&body));
-        text
-    };
+    }
+    let layout = build_docx_layout(context, package, &parts, &document, window)?;
     Ok(office_preview_json_with_layout(
         path, "DOCX", text, "plain", "text", layout,
     ))
+}
+
+/// Some pages of a document whose preview is already open.
+pub(in crate::preview) fn docx_pages<R: Read + Seek>(
+    zip: &mut ZipArchive<R>,
+    context: &mut OfficeContext,
+    window: PageWindow,
+) -> OfficeResult<Option<OfficeLayoutDto>> {
+    let mut package = Package::open(context, zip, "word/media/")?;
+    let Some(document) = load_document(context, zip, &mut package)? else {
+        return Ok(None);
+    };
+    let parts = parse_parts(context, &package, &document)?;
+    build_docx_layout(context, &package, &parts, &document, window)
 }
 
 pub(in crate::preview) fn render_odf<R: Read + Seek>(
@@ -67,17 +96,15 @@ pub(in crate::preview) fn render_odf<R: Read + Seek>(
     context: &mut OfficeContext,
 ) -> OfficeResult<String> {
     let filename = file_name(path);
-    let xml = match read_office_zip_text(context, zip, "content.xml", 16 * 1024 * 1024)? {
-        Some(xml) => xml,
-        None => {
-            return Ok(office_error_json(
-                path,
-                "OpenDocument",
-                "content.xml not found",
-            ))
-        }
+    let Some(xml) = read_office_zip_text(context, zip, "content.xml", MAX_DOCUMENT_PART_BYTES)?
+    else {
+        return Ok(office_error_json(
+            path,
+            "OpenDocument",
+            "content.xml not found",
+        ));
     };
-    let body = extract_wordprocessing_text(context, &xml)?;
+    let body = extract_open_document_text(context, &xml)?;
     Ok(office_text_json(
         path,
         "OpenDocument",
@@ -88,395 +115,391 @@ pub(in crate::preview) fn render_odf<R: Read + Seek>(
     ))
 }
 
-fn build_docx_layout<R: Read + Seek>(
+/// Reads the main part and everything its pages use. Returns the main part's name.
+fn load_document<R: Read + Seek>(
     context: &mut OfficeContext,
     zip: &mut ZipArchive<R>,
-    body: &str,
-    media_entries: &[String],
-) -> OfficeResult<Option<OfficeLayoutDto>> {
-    let page_width = 760.0;
-    let page_height = 980.0;
-    let margin = 58.0;
-    let mut pages = Vec::new();
-    let mut items = Vec::new();
-    let mut page_index = 1usize;
-    let mut y = margin;
-    let mut has_layout_content = false;
-
-    for paragraph in body.lines().map(str::trim).filter(|line| !line.is_empty()) {
-        let clipped_char_count = paragraph.chars().take(420).count();
-        let line_count = (clipped_char_count as f64 / 72.0).ceil().clamp(1.0, 5.0);
-        let height = 24.0 * line_count + 10.0;
-        if y + height > page_height - margin {
-            if page_index <= MAX_OFFICE_DOCUMENT_PAGES && !items.is_empty() {
-                push_docx_page(&mut pages, page_index, page_width, page_height, items);
-            }
-            page_index += 1;
-            items = Vec::new();
-            y = margin;
-        }
-
-        has_layout_content = true;
-        if page_index <= MAX_OFFICE_DOCUMENT_PAGES {
-            let clipped = paragraph.chars().take(420).collect::<String>();
-            items.push(OfficeLayoutItemDto {
-                kind: "text".to_string(),
-                x: margin,
-                y,
-                width: page_width - margin * 2.0,
-                height,
-                z_index: items.len(),
-                text: Some(clipped),
-                shape: None,
-                placeholder_type: None,
-                bold: false,
-                italic: false,
-                font_size: None,
-                fill_color: None,
-                stroke_color: None,
-                image_name: None,
-                mime_type: None,
-                image_ref: None,
-                image_byte_length: None,
-            });
-        }
-        y += height + 6.0;
-    }
-
-    let mut image_budget = MAX_OFFICE_LAYOUT_IMAGES.min(6);
-    for entry in media_entries.iter().take(6) {
-        if image_budget == 0 {
-            break;
-        }
-        let Some((image_ref, image_byte_length)) =
-            read_office_layout_image_reference(context, zip, entry, "word/media/")?
-        else {
-            continue;
+    package: &mut Package,
+) -> OfficeResult<Option<String>> {
+    let mut document = "word/document.xml".to_string();
+    if !package.load(context, zip, &document, MAX_DOCUMENT_PART_BYTES)? {
+        // Word on the web names the part differently.
+        package.load_optional(context, zip, PACKAGE_PART, 1024 * 1024)?;
+        let target = package
+            .parse(context, PACKAGE_PART)?
+            .and_then(|tree| main_part(tree.root()));
+        let Some(target) = target else {
+            return Ok(None);
         };
-        if y + 180.0 > page_height - margin {
-            if page_index <= MAX_OFFICE_DOCUMENT_PAGES && !items.is_empty() {
-                push_docx_page(&mut pages, page_index, page_width, page_height, items);
+        if !package.load(context, zip, &target, MAX_DOCUMENT_PART_BYTES)? {
+            return Ok(None);
+        }
+        document = target;
+    }
+    for kind in ["styles", "numbering", "settings", "theme"] {
+        if let Some(part) = package.target_of_kind(&document, kind) {
+            package.load_optional(context, zip, &part, 8 * 1024 * 1024)?;
+        }
+    }
+    let stories = header_footer_parts(package, &document);
+    for owner in std::iter::once(&document).chain(&stories) {
+        if *owner != document {
+            package.load_optional(context, zip, owner, 1024 * 1024)?;
+        }
+        for kind in ["chart", "diagramDrawing"] {
+            for part in package.targets_of_kind(owner, kind) {
+                package.load_optional(context, zip, &part, 8 * 1024 * 1024)?;
             }
-            page_index += 1;
-            items = Vec::new();
-            y = margin;
         }
-        let lower = image_ref.to_ascii_lowercase();
-        image_budget = image_budget.saturating_sub(1);
-        has_layout_content = true;
-        if page_index <= MAX_OFFICE_DOCUMENT_PAGES {
-            items.push(OfficeLayoutItemDto {
-                kind: "image".to_string(),
-                x: margin,
-                y,
-                width: 260.0,
-                height: 170.0,
-                z_index: items.len(),
-                text: None,
-                shape: None,
-                placeholder_type: None,
-                bold: false,
-                italic: false,
-                font_size: None,
-                fill_color: None,
-                stroke_color: None,
-                image_name: Some(
-                    image_ref
-                        .rsplit('/')
-                        .next()
-                        .unwrap_or(image_ref.as_str())
-                        .to_string(),
-                ),
-                mime_type: image_mime_type(&lower).map(str::to_string),
-                image_ref: Some(image_ref),
-                image_byte_length: Some(image_byte_length),
-            });
-        }
-        y += 188.0;
     }
+    package.load_optional(context, zip, PROPERTIES_PART, 256 * 1024)?;
+    Ok(Some(document))
+}
 
-    if !has_layout_content {
+fn main_part(relationships: XmlNode<'_>) -> Option<String> {
+    relationships
+        .children()
+        .find(|node| {
+            node.attr("Type")
+                .is_some_and(|kind| kind.ends_with("/officeDocument"))
+        })
+        .and_then(|node| node.attr("Target"))
+        .map(|target| target.trim_start_matches('/').to_string())
+        .filter(|target| target.starts_with("word/"))
+}
+
+fn header_footer_parts(package: &Package, document: &str) -> Vec<String> {
+    let mut parts = package.targets_of_kind(document, "header");
+    parts.extend(package.targets_of_kind(document, "footer"));
+    parts.sort();
+    parts.dedup();
+    parts.truncate(MAX_HEADER_PARTS);
+    parts
+}
+
+fn parse_parts<'a>(
+    context: &mut OfficeContext,
+    package: &'a Package,
+    document: &str,
+) -> OfficeResult<BTreeMap<String, XmlTree<'a>>> {
+    let mut parts = BTreeMap::new();
+    for name in package.part_names() {
+        if name == PACKAGE_PART || name == document {
+            continue;
+        }
+        if let Some(tree) = package.parse(context, name)? {
+            parts.insert(name.to_string(), tree);
+        }
+    }
+    // Last, so that a huge body cannot use up the budget of its own styles.
+    if let Some(tree) = package.parse(context, document)? {
+        parts.insert(document.to_string(), tree);
+    }
+    Ok(parts)
+}
+
+fn build_docx_layout(
+    context: &OfficeContext,
+    package: &Package,
+    parts: &BTreeMap<String, XmlTree<'_>>,
+    document: &str,
+    window: PageWindow,
+) -> OfficeResult<Option<OfficeLayoutDto>> {
+    let Some(tree) = parts.get(document) else {
         return Ok(None);
+    };
+    let root = tree.root();
+    let Some(body) = root.child("body") else {
+        return Ok(None);
+    };
+    let related = |kind: &str| {
+        let part = package.target_of_kind(document, kind)?;
+        let (name, tree) = parts.get_key_value(&part)?;
+        Some((name.as_str(), tree.root()))
+    };
+    let settings = related("settings").map(|(_, root)| root);
+    let theme = related("theme")
+        .map(|(part, root)| Theme::parse(part, root))
+        .unwrap_or_default();
+    let colors = ColorMap::default();
+    let theme = WordTheme {
+        palette: Palette {
+            theme: &theme,
+            map: &colors,
+            placeholder: None,
+        },
+        script: east_asian_script(settings),
+    };
+    let mut numbering = Numbering::parse(related("numbering").map(|(_, root)| root));
+    let styles = Styles::parse(related("styles").map(|(_, root)| root), theme);
+    numbering.link_styles(&styles);
+    let converter = Converter {
+        office: context,
+        package,
+        parts,
+        theme,
+        styles: &styles,
+        numbering: &numbering,
+        default_tab: settings
+            .and_then(|node| node.child("defaultTabStop"))
+            .and_then(|node| dips(node, "val"))
+            .filter(|value| *value > 1.0)
+            .unwrap_or(48.0),
+        grid: Cell::new(None),
+    };
+    let setting = |name: &str| settings.and_then(|node| toggle(node, name)) == Some(true);
+    let sections = sections(body, document, package, setting("mirrorMargins"));
+    package.start_page();
+    let result = Document {
+        converter: &converter,
+        sections: &sections,
+        part: document,
+        has_rendered_breaks: body.descendant("lastRenderedPageBreak").is_some(),
+        different_even_pages: setting("evenAndOddHeaders"),
+        background: root
+            .child("background")
+            .filter(|_| setting("displayBackgroundShape"))
+            .and_then(|node| node.attr("color"))
+            .and_then(|value| Color::from_hex(&value))
+            .map(Color::hex),
     }
-    if page_index <= MAX_OFFICE_DOCUMENT_PAGES && !items.is_empty() {
-        push_docx_page(&mut pages, page_index, page_width, page_height, items);
-    }
-
-    let represented_page_count = pages.len();
+    .build(window)?;
+    let represented_page_count = result.count;
+    let is_cut = result.share < 1.0 || tree.is_cut();
+    let Some(size) = result.sizes.first() else {
+        return Ok(None);
+    };
+    let (width, height) = (size.width, size.height);
+    let total_page_count = if is_cut {
+        let stored = parts
+            .get(PROPERTIES_PART)
+            .and_then(|tree| tree.root().child("Pages"))
+            .and_then(|node| node.text().trim().parse::<usize>().ok())
+            .unwrap_or(0);
+        let estimated = represented_page_count as f64 / result.share.max(0.001);
+        let estimated = (estimated.ceil() as usize).min(100_000);
+        (if stored > represented_page_count {
+            stored
+        } else {
+            estimated
+        })
+        .max(represented_page_count + 1)
+    } else {
+        represented_page_count
+    };
     Ok(Some(OfficeLayoutDto {
         layout_kind: "document".to_string(),
-        width: page_width,
-        height: page_height,
-        represented_page_count,
-        total_page_count: page_index.max(represented_page_count),
-        page_limit: MAX_OFFICE_DOCUMENT_PAGES,
-        pages,
+        width,
+        height,
+        represented_page_count: window.reachable(represented_page_count, result.pages.len()),
+        total_page_count,
+        total_is_estimate: result.share < 1.0 && window.layout_limit() < MAX_OFFICE_PAGES,
+        page_limit: window.page_limit(),
+        page_sizes: if result.sizes.len() > 1 {
+            result.sizes
+        } else {
+            Vec::new()
+        },
+        pages: result.pages,
+        layers: Vec::new(),
     }))
 }
 
-fn push_docx_page(
-    pages: &mut Vec<OfficePageDto>,
-    page_index: usize,
-    width: f64,
-    height: f64,
-    items: Vec<OfficeLayoutItemDto>,
-) {
-    pages.push(OfficePageDto {
-        title: format!("Page {page_index}"),
-        index: page_index,
-        width,
-        height,
-        background_color: Some("#FFFFFF".to_string()),
-        freeze_rows: None,
-        freeze_columns: None,
-        cells: Vec::new(),
-        items,
-    });
-}
-
-fn docx_header_footer_entries<R: Read + Seek>(
-    context: &mut OfficeContext,
-    zip: &mut ZipArchive<R>,
-) -> OfficeResult<Vec<String>> {
-    let mut entries = Vec::new();
-    for i in 0..zip.len().min(MAX_OFFICE_ZIP_ENTRIES) {
-        context.check_cancelled()?;
-        let Ok(entry) = zip.by_index_raw(i) else {
-            continue;
-        };
-        if entry.size() > 1024 * 1024 {
-            continue;
-        }
-        let Ok(entry_name) = entry.name() else {
-            continue;
-        };
-        let normalized = entry_name.replace('\\', "/");
-        if is_docx_header_footer_name(&normalized) {
-            entries.push(normalized);
-        }
+/// The theme's script tag for the document's East Asian language.
+fn east_asian_script(settings: Option<XmlNode<'_>>) -> &'static str {
+    let language = settings
+        .and_then(|node| node.child("themeFontLang"))
+        .and_then(|node| node.attr("eastAsia"))
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    if language.starts_with("ja") {
+        "Jpan"
+    } else if language.starts_with("ko") {
+        "Hang"
+    } else if matches!(language.as_str(), "zh-tw" | "zh-hk" | "zh-mo") {
+        "Hant"
+    } else {
+        "Hans"
     }
-    entries.sort();
-    entries.truncate(8);
-    Ok(entries)
 }
 
-fn is_docx_header_footer_name(name: &str) -> bool {
-    let lower = name.to_ascii_lowercase();
-    let Some(file) = lower.rsplit('/').next() else {
-        return false;
-    };
-    lower.starts_with("word/")
-        && lower.ends_with(".xml")
-        && (file.starts_with("header") || file.starts_with("footer"))
-}
-
-fn extract_docx_header_footer_text<R: Read + Seek>(
-    context: &mut OfficeContext,
-    zip: &mut ZipArchive<R>,
-    entries: &[String],
+fn header_footer_text(
+    context: &OfficeContext,
+    package: &Package,
+    parts: &BTreeMap<String, XmlTree<'_>>,
+    document: &str,
 ) -> OfficeResult<String> {
-    let mut out = Vec::new();
-    for entry in entries.iter().take(8) {
-        let Some(xml) = read_office_zip_text(context, zip, entry, 1024 * 1024)? else {
+    let mut lines = Vec::new();
+    for part in header_footer_parts(package, document).iter().take(8) {
+        let Some(tree) = parts.get(part) else {
             continue;
         };
-        let text = extract_wordprocessing_text(context, &xml)?;
+        let text = wordprocessing_text(context, tree.root())?;
         if !text.trim().is_empty() {
-            out.push(format!(
-                "- {}: {}",
-                file_name(entry),
-                normalize_preview_lines(&text)
-            ));
+            lines.push(format!("- {}: {text}", file_name(part)));
         }
     }
-    Ok(out.join("\n"))
+    Ok(lines.join("\n"))
 }
 
-fn extract_wordprocessing_text(context: &OfficeContext, xml: &str) -> OfficeResult<String> {
+/// Plain text of a Word part with simple markers for headings, lists, tables and breaks.
+fn wordprocessing_text(context: &OfficeContext, root: XmlNode<'_>) -> OfficeResult<String> {
+    let mut out = String::new();
+    append_flow_text(context, root, 0, &mut out)?;
+    Ok(normalize_preview_lines(&out))
+}
+
+fn append_flow_text(
+    context: &OfficeContext,
+    node: XmlNode<'_>,
+    depth: usize,
+    out: &mut String,
+) -> OfficeResult<()> {
+    if depth > 64 || out.len() > MAX_OFFICE_TEXT_CHARS * 4 {
+        return Ok(());
+    }
+    for child in node.children() {
+        match child.name() {
+            "p" => {
+                context.check_cancelled()?;
+                let mut text = String::new();
+                append_inline_text(child, depth, &mut text);
+                if !text.trim().is_empty() {
+                    out.push_str(&paragraph_prefix(child));
+                    out.push_str(&text);
+                }
+                out.push('\n');
+                if child.path(&["pPr", "sectPr"]).is_some() {
+                    out.push_str("[section break]\n");
+                }
+            }
+            "tr" => {
+                let mut cells = Vec::new();
+                append_cell_texts(context, child, depth + 1, &mut cells)?;
+                if cells.iter().any(|cell| !cell.is_empty()) {
+                    out.push_str(&format!("| {} |\n", cells.join(" | ")));
+                }
+            }
+            "sectPr" => out.push_str("[section break]\n"),
+            "del" | "moveFrom" => {}
+            _ => append_flow_text(context, child, depth + 1, out)?,
+        }
+    }
+    Ok(())
+}
+
+fn append_cell_texts(
+    context: &OfficeContext,
+    row: XmlNode<'_>,
+    depth: usize,
+    cells: &mut Vec<String>,
+) -> OfficeResult<()> {
+    for child in row.children() {
+        if child.is("tc") {
+            let mut text = String::new();
+            append_flow_text(context, child, depth + 1, &mut text)?;
+            cells.push(text.split_whitespace().collect::<Vec<_>>().join(" "));
+        } else if depth < 64 {
+            append_cell_texts(context, child, depth + 1, cells)?;
+        }
+    }
+    Ok(())
+}
+
+fn append_inline_text(node: XmlNode<'_>, depth: usize, out: &mut String) {
+    if depth > 64 {
+        return;
+    }
+    for child in node.children() {
+        match child.name() {
+            "t" => out.push_str(&child.text()),
+            "tab" => out.push('\t'),
+            "br" if child.attr("type").as_deref() == Some("page") => {
+                out.push_str("\n[page break]\n");
+            }
+            "br" | "cr" => out.push('\n'),
+            "pPr" | "rPr" | "del" | "moveFrom" => {}
+            // A text box is a block of its own inside the line.
+            "p" => {
+                append_inline_text(child, depth + 1, out);
+                out.push('\n');
+            }
+            "AlternateContent" => {
+                let branch = alternate_content(child, |requires| requires.starts_with("wp"));
+                if let Some(branch) = branch {
+                    append_inline_text(branch, depth + 1, out);
+                }
+            }
+            _ => append_inline_text(child, depth + 1, out),
+        }
+    }
+}
+
+fn paragraph_prefix(paragraph: XmlNode<'_>) -> String {
+    let Some(properties) = paragraph.child("pPr") else {
+        return String::new();
+    };
+    let style = properties
+        .child("pStyle")
+        .and_then(|node| node.attr("val"))
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    if style == "title" {
+        return "# ".to_string();
+    }
+    if let Some(rest) = style.strip_prefix("heading") {
+        let level = rest.parse::<usize>().unwrap_or(1).clamp(1, 6);
+        return format!("{} ", "#".repeat(level));
+    }
+    if properties.child("numPr").is_some() {
+        return "- ".to_string();
+    }
+    String::new()
+}
+
+/// Text of the paragraphs, headings and table cells in an OpenDocument `content.xml`.
+fn extract_open_document_text(context: &OfficeContext, xml: &str) -> OfficeResult<String> {
     let mut reader = Reader::from_str(xml);
     let mut out = String::new();
-    let mut in_text = false;
-    let mut paragraph_had_text = false;
-    let mut paragraph_prefix = String::new();
-    let mut in_table = false;
-    let mut in_row = false;
-    let mut in_cell = false;
-    let mut cell_text = String::new();
-    let mut row_cells: Vec<String> = Vec::new();
+    let mut paragraph_depth = 0usize;
     let mut event_count = 0;
-
     loop {
         let event = reader.read_event();
         event_count += 1;
         context.check_xml_event(event_count)?;
         match event {
             Ok(Event::Start(e)) => {
-                let local = local_xml_name(e.name().as_ref());
-                if local == "t" {
-                    if !paragraph_prefix.is_empty() && !paragraph_had_text {
-                        if in_cell {
-                            cell_text.push_str(&paragraph_prefix);
-                        } else {
-                            out.push_str(&paragraph_prefix);
-                        }
-                    }
-                    in_text = true;
-                } else if local == "tbl" {
-                    in_table = true;
-                } else if local == "tr" && in_table {
-                    in_row = true;
-                    row_cells.clear();
-                } else if local == "tc" && in_row {
-                    in_cell = true;
-                    cell_text.clear();
-                    paragraph_had_text = false;
-                } else if local == "pstyle" {
-                    paragraph_prefix = docx_paragraph_prefix(&e);
-                } else if local == "numpr" {
-                    paragraph_prefix = docx_numbered_paragraph_prefix(&paragraph_prefix);
-                } else if local == "sectpr" && !in_cell {
-                    append_docx_block_marker(&mut out, "[section break]");
+                if matches!(local_xml_name(e.name().as_ref()).as_str(), "p" | "h") {
+                    paragraph_depth += 1;
                 }
             }
             Ok(Event::End(e)) => {
-                let local = local_xml_name(e.name().as_ref());
-                if local == "t" {
-                    in_text = false;
-                } else if local == "p" {
-                    if paragraph_had_text {
-                        if in_cell {
-                            if !cell_text.ends_with(' ') {
-                                cell_text.push(' ');
-                            }
-                        } else if !out.ends_with('\n') {
-                            out.push('\n');
-                        }
-                    }
-                    paragraph_had_text = false;
-                    paragraph_prefix.clear();
-                } else if local == "tc" && in_cell {
-                    row_cells.push(normalize_preview_lines(&cell_text).replace('\n', " "));
-                    cell_text.clear();
-                    in_cell = false;
-                    paragraph_had_text = false;
-                    paragraph_prefix.clear();
-                } else if local == "tr" && in_row {
-                    if !row_cells.iter().all(|cell| cell.trim().is_empty()) {
-                        out.push_str("| ");
-                        out.push_str(&row_cells.join(" | "));
-                        out.push_str(" |\n");
-                    }
-                    row_cells.clear();
-                    in_row = false;
-                } else if local == "tbl" {
-                    in_table = false;
-                } else if local == "tab" {
-                    if in_cell {
-                        cell_text.push('\t');
-                    } else {
-                        out.push('\t');
-                    }
+                if matches!(local_xml_name(e.name().as_ref()).as_str(), "p" | "h") {
+                    paragraph_depth = paragraph_depth.saturating_sub(1);
+                    out.push('\n');
                 }
             }
-            Ok(Event::Empty(e)) => {
-                let local = local_xml_name(e.name().as_ref());
-                if local == "tab" {
-                    if in_cell {
-                        cell_text.push('\t');
-                    } else {
-                        out.push('\t');
-                    }
-                    paragraph_had_text = true;
-                } else if local == "br" {
-                    if in_cell {
-                        cell_text.push(' ');
-                    } else if attr_value(&e, "type").as_deref() == Some("page") {
-                        append_docx_block_marker(&mut out, "[page break]");
-                    } else {
-                        out.push('\n');
-                    }
-                    paragraph_had_text = false;
-                } else if local == "pstyle" {
-                    paragraph_prefix = docx_paragraph_prefix(&e);
-                } else if local == "numpr" {
-                    paragraph_prefix = docx_numbered_paragraph_prefix(&paragraph_prefix);
-                } else if local == "sectpr" && !in_cell {
-                    append_docx_block_marker(&mut out, "[section break]");
+            Ok(Event::Empty(e)) if paragraph_depth > 0 => {
+                match local_xml_name(e.name().as_ref()).as_str() {
+                    "tab" => out.push('\t'),
+                    "line-break" => out.push('\n'),
+                    "s" => out.push(' '),
+                    _ => {}
                 }
             }
-            Ok(Event::Text(e)) if in_text => {
-                let value = xml_unescape_str(e.as_ref());
-                if !value.is_empty() {
-                    if in_cell {
-                        cell_text.push_str(&value);
-                    } else {
-                        out.push_str(&value);
-                    }
-                    paragraph_had_text = true;
-                }
+            Ok(Event::Text(e)) if paragraph_depth > 0 => {
+                out.push_str(&xml_unescape_str(e.as_ref()));
             }
-            Ok(Event::GeneralRef(e)) if in_text => {
-                let value = xml_general_ref(e.as_ref());
-                if in_cell {
-                    cell_text.push_str(&value);
-                } else {
-                    out.push_str(&value);
-                }
-                paragraph_had_text = true;
+            Ok(Event::GeneralRef(e)) if paragraph_depth > 0 => {
+                out.push_str(&xml_general_ref(e.as_ref()));
             }
-            Ok(Event::CData(e)) if in_text => {
-                let value = e.as_ref();
-                if !value.is_empty() {
-                    if in_cell {
-                        cell_text.push_str(value);
-                    } else {
-                        out.push_str(value);
-                    }
-                    paragraph_had_text = true;
-                }
-            }
-            Ok(Event::Eof) => break,
-            Err(_) => break,
+            Ok(Event::CData(e)) if paragraph_depth > 0 => out.push_str(e.as_ref()),
+            Ok(Event::Eof) | Err(_) => break,
             _ => {}
         }
+        if out.len() > MAX_OFFICE_TEXT_CHARS * 4 {
+            break;
+        }
     }
-
     Ok(normalize_preview_lines(&out))
-}
-
-fn append_docx_block_marker(out: &mut String, marker: &str) {
-    if !out.ends_with('\n') && !out.is_empty() {
-        out.push('\n');
-    }
-    out.push_str(marker);
-    out.push('\n');
-}
-
-fn docx_paragraph_prefix(e: &BytesStart<'_>) -> String {
-    let Some(style) = attr_value(e, "val") else {
-        return String::new();
-    };
-    let lower = style.to_ascii_lowercase();
-    if let Some(rest) = lower.strip_prefix("heading") {
-        let level = rest
-            .chars()
-            .take_while(|ch| ch.is_ascii_digit())
-            .collect::<String>()
-            .parse::<usize>()
-            .unwrap_or(1)
-            .clamp(1, 6);
-        return format!("{} ", "#".repeat(level));
-    }
-    if lower == "title" {
-        return "# ".to_string();
-    }
-    String::new()
-}
-
-fn docx_numbered_paragraph_prefix(current: &str) -> String {
-    if current.trim().is_empty() {
-        "- ".to_string()
-    } else {
-        current.to_string()
-    }
 }

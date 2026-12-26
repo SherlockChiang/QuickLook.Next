@@ -36,7 +36,12 @@ internal static class PreviewMetadataFormatter
         if (ready.Kind == "pdf" && ready.PageCount > 0)
             return FormatPageCount(ready.PageCount);
         if (ready.OfficeLayout is { Pages.Length: > 0 } layout)
-            return FormatPageCount(Math.Max(layout.Pages.Length, layout.TotalPageCount));
+        {
+            int pageCount = Math.Max(layout.Pages.Length, layout.TotalPageCount);
+            return layout.TotalIsEstimate
+                ? UiStrings.Format(UiStrings.PageCountEstimateFormat, pageCount)
+                : FormatPageCount(pageCount);
+        }
         if (ready.Listing is { } listing)
             return ListingPreviewPresenter.BuildRootSummary(listing);
         if (ready.Table is { } table)

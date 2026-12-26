@@ -35,6 +35,21 @@ internal sealed class PreviewChildResourceLoader(
             static ex => DiagLog.Write("App", "Office layout image request failed: " + ex.Message),
             cancellationToken);
 
+    public Task<OfficeLayout?> LoadOfficePagesAsync(
+        string parentPreviewRequestId,
+        int firstPage,
+        int pageCount,
+        CancellationToken cancellationToken)
+        => PreviewChildResourceWorkflow.LoadOfficePagesAsync(
+            Session,
+            parentPreviewRequestId,
+            firstPage,
+            pageCount,
+            ensureParserHostStartedAsync,
+            (requestId, first, count, token) => getParserSupervisor()!.GetOfficePagesAsync(requestId, first, count, token),
+            static ex => DiagLog.Write("App", "Office page request failed: " + ex.Message),
+            cancellationToken);
+
     public Task PreviewListingItemAsync(PreviewListing? listing, ListingRow row)
         => PreviewChildResourceWorkflow.OpenListingItemAsync(
             Session,

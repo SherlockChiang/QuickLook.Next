@@ -11,6 +11,7 @@ internal enum RetainedPreviewFollowUps
     OfficeHero = 2,
     PackageHero = 4,
     OfficeLayoutImage = 8,
+    OfficePages = 16,
 }
 
 internal sealed class RetainedPreviewSource(
@@ -21,8 +22,10 @@ internal sealed class RetainedPreviewSource(
     RetainedPreviewFollowUps followUps,
     IReadOnlyDictionary<string, long>? officeLayoutImages = null) : IDisposable
 {
+    // No package this host reads has more entries, so the pages of one document cannot name more.
+    private const int MaxOfficeLayoutImages = 8_192;
     private readonly object _gate = new();
-    private readonly IReadOnlyDictionary<string, long> _officeLayoutImages =
+    private readonly Dictionary<string, long> _officeLayoutImages =
         officeLayoutImages is null
             ? new Dictionary<string, long>(StringComparer.Ordinal)
             : new Dictionary<string, long>(officeLayoutImages, StringComparer.Ordinal);
@@ -33,6 +36,29 @@ internal sealed class RetainedPreviewSource(
     public string LogicalName { get; } = logicalName;
     public string SourceKind { get; } = sourceKind;
     public RetainedPreviewFollowUps FollowUps { get; } = followUps;
+
+    /// <summary>Lets the App ask for the pictures of pages that followed the first ones.</summary>
+    public bool TryAddOfficeLayoutImages(IReadOnlyDictionary<string, long> images)
+    {
+        lock (_gate)
+        {
+            if (_disposed || (FollowUps & RetainedPreviewFollowUps.OfficePages) == 0)
+                return false;
+            int added = 0;
+            foreach ((string imageRef, long byteLength) in images)
+            {
+                if (!_officeLayoutImages.TryGetValue(imageRef, out long knownLength))
+                    added++;
+                else if (knownLength != byteLength)
+                    return false;
+            }
+            if (_officeLayoutImages.Count + added > MaxOfficeLayoutImages)
+                return false;
+            foreach ((string imageRef, long byteLength) in images)
+                _officeLayoutImages[imageRef] = byteLength;
+            return true;
+        }
+    }
 
     public bool TryAcquireOfficeLayoutImage(
         string imageRef,
@@ -103,6 +129,7 @@ internal sealed class RetainedPreviewSource(
             RetainedPreviewFollowUps.OfficeHero => SourceKind == "office",
             RetainedPreviewFollowUps.PackageHero => SourceKind == "package",
             RetainedPreviewFollowUps.OfficeLayoutImage => SourceKind == "office",
+            RetainedPreviewFollowUps.OfficePages => SourceKind == "office",
             _ => false,
         };
 

@@ -8,7 +8,7 @@ internal sealed class PreviewPanelController
     private readonly FrameworkElement _previewRoot;
     private readonly FrameworkElement _animatedImagePreviewRoot;
     private readonly FrameworkElement _pdfScrollViewer;
-    private readonly FrameworkElement _pdfPagerBar;
+    private readonly FrameworkElement _pagerBar;
     private readonly FrameworkElement _pdfSearchBar;
     private readonly FrameworkElement _pdfDocumentStatePanel;
     private readonly FrameworkElement _textPreviewContainer;
@@ -27,7 +27,7 @@ internal sealed class PreviewPanelController
         FrameworkElement previewRoot,
         FrameworkElement animatedImagePreviewRoot,
         FrameworkElement pdfScrollViewer,
-        FrameworkElement pdfPagerBar,
+        FrameworkElement pagerBar,
         FrameworkElement pdfSearchBar,
         FrameworkElement pdfDocumentStatePanel,
         FrameworkElement textPreviewContainer,
@@ -45,7 +45,7 @@ internal sealed class PreviewPanelController
         _previewRoot = previewRoot;
         _animatedImagePreviewRoot = animatedImagePreviewRoot;
         _pdfScrollViewer = pdfScrollViewer;
-        _pdfPagerBar = pdfPagerBar;
+        _pagerBar = pagerBar;
         _pdfSearchBar = pdfSearchBar;
         _pdfDocumentStatePanel = pdfDocumentStatePanel;
         _textPreviewContainer = textPreviewContainer;
@@ -66,7 +66,7 @@ internal sealed class PreviewPanelController
         _previewRoot.Visibility = Visibility.Collapsed;
         _animatedImagePreviewRoot.Visibility = Visibility.Collapsed;
         _pdfScrollViewer.Visibility = Visibility.Collapsed;
-        _pdfPagerBar.Visibility = Visibility.Collapsed;
+        _pagerBar.Visibility = Visibility.Collapsed;
         _pdfSearchBar.Visibility = Visibility.Collapsed;
         _pdfDocumentStatePanel.Visibility = Visibility.Collapsed;
         _textPreviewContainer.Visibility = Visibility.Collapsed;
@@ -104,7 +104,7 @@ internal sealed class PreviewPanelController
         };
         panel.Visibility = Visibility.Visible;
         if (renderer == PreviewRenderer.Pdf)
-            _pdfPagerBar.Visibility = Visibility.Visible;
+            _pagerBar.Visibility = Visibility.Visible;
     }
 
     public void ShowAnimatedImage()

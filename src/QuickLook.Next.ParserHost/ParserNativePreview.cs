@@ -17,6 +17,9 @@ internal static class ParserNativePreview
     // Native Office heroes cap their longest edge at 768px; package icons cap at 512px.
     // Cover the largest current Hero packet so archive/image decode normally remains single-pass.
     private const int InitialRasterSectionBytes = 8 + (768 * 768 * 4);
+    private const int InitialJsonBytes = 64 * 1024;
+    // Holds any Office layout, so that no document is laid out a second time for a larger buffer.
+    private const int InitialOfficeJsonBytes = 2 * 1024 * 1024;
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     [return: MarshalAs(UnmanagedType.I1)]
@@ -74,6 +77,18 @@ internal static class ParserNativePreview
             ulong expectedLength,
             [In] byte[] logicalNameUtf8,
             nuint logicalNameLen,
+            [In, Out] byte[] outBuf,
+            nuint outCap,
+            out nuint outRequired,
+            NativeCancelCallback? cancelCb);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    private static extern int ql_preview_office_pages_handle(
+            nint sourceHandle,
+            ulong expectedLength,
+            [In] byte[] logicalNameUtf8,
+            nuint logicalNameLen,
+            uint firstPage,
+            uint pageCount,
             [In, Out] byte[] outBuf,
             nuint outCap,
             out nuint outRequired,
@@ -377,6 +392,41 @@ internal static class ParserNativePreview
             sourceLength,
             logicalPath,
             maxSourceLength,
+            kind.Equals("office", StringComparison.OrdinalIgnoreCase) ? InitialOfficeJsonBytes : InitialJsonBytes,
+            cancellationToken);
+    }
+
+    /// <summary>Lays out more pages of an Office document. The first page is number one.</summary>
+    public static (int Status, string? Json) TryPreviewOfficePagesHandle(
+        SafeFileHandle sourceHandle,
+        long sourceLength,
+        string logicalPath,
+        int firstPage,
+        int pageCount,
+        CancellationToken cancellationToken)
+    {
+        if (!OfficePagesJson.IsValidRequest(firstPage, pageCount))
+            return (NativeAbi.StatusInvalidArgument, null);
+
+        return TryHandleJson(
+            (nint handle, ulong length, byte[] name, nuint nameLength, byte[] outBuf, nuint outCap,
+                    out nuint outRequired, NativeCancelCallback? cancelCb) =>
+                ql_preview_office_pages_handle(
+                    handle,
+                    length,
+                    name,
+                    nameLength,
+                    (uint)firstPage,
+                    (uint)pageCount,
+                    outBuf,
+                    outCap,
+                    out outRequired,
+                    cancelCb),
+            sourceHandle,
+            sourceLength,
+            logicalPath,
+            NativeAbi.MaxParserHandleInputBytes,
+            InitialOfficeJsonBytes,
             cancellationToken);
     }
 
@@ -391,6 +441,7 @@ internal static class ParserNativePreview
             sourceLength,
             logicalPath,
             NativeAbi.MaxPdfTextInputBytes,
+            InitialJsonBytes,
             cancellationToken);
 
     private static (int Status, string? Json) TryHandleJson(
@@ -399,6 +450,7 @@ internal static class ParserNativePreview
         long sourceLength,
         string logicalPath,
         long maxSourceLength,
+        int initialCapacity,
         CancellationToken cancellationToken)
     {
         if (sourceLength < 0 || sourceHandle.IsInvalid || sourceHandle.IsClosed)
@@ -417,7 +469,7 @@ internal static class ParserNativePreview
         try
         {
             sourceHandle.DangerousAddRef(ref addRef);
-            int capacity = 64 * 1024;
+            int capacity = initialCapacity;
             while (capacity <= MaxPreviewJsonBytes)
             {
                 cancellationToken.ThrowIfCancellationRequested();

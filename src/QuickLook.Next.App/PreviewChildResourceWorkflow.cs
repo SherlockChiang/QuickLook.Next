@@ -75,6 +75,46 @@ internal static class PreviewChildResourceWorkflow
         }
     }
 
+    /// <summary>Loads more pages of the current Office preview, or nothing once another file took over.</summary>
+    public static async Task<OfficeLayout?> LoadOfficePagesAsync(
+        PreviewSession session,
+        string parentPreviewRequestId,
+        int firstPage,
+        int pageCount,
+        Func<CancellationToken, Task> ensureParserHost,
+        Func<string, int, int, CancellationToken, Task<OfficeLayout?>> getOfficePages,
+        Action<Exception> onError,
+        CancellationToken cancellationToken)
+    {
+        if (!OfficePagesJson.IsValidRequest(firstPage, pageCount)
+            || !session.IsCurrentRequest(parentPreviewRequestId))
+        {
+            return null;
+        }
+
+        try
+        {
+            await ensureParserHost(cancellationToken);
+            if (cancellationToken.IsCancellationRequested
+                || !session.IsCurrentRequest(parentPreviewRequestId))
+            {
+                return null;
+            }
+
+            OfficeLayout? layout = await getOfficePages(parentPreviewRequestId, firstPage, pageCount, cancellationToken);
+            return session.IsCurrentRequest(parentPreviewRequestId) ? layout : null;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            return null;
+        }
+        catch (Exception ex)
+        {
+            onError(ex);
+            return null;
+        }
+    }
+
     public static async Task OpenListingItemAsync<THandoff>(
         PreviewSession session,
         string? probeKind,

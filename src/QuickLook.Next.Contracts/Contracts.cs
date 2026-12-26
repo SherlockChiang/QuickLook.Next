@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace QuickLook.Next.Contracts;
 
 /// <summary>
@@ -64,10 +66,26 @@ public sealed record OfficeLayout(string LayoutKind)
 {
     public double Width { get; init; }
     public double Height { get; init; }
+    /// <summary>Pages that can be shown. <see cref="Pages"/> may hold only some of them.</summary>
     public int RepresentedPageCount { get; init; }
     public int TotalPageCount { get; init; }
     public int PageLimit { get; init; }
+    /// <summary>The page counts were estimated because laying out the whole file takes longer.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool TotalIsEstimate { get; init; }
+    /// <summary>Sizes of all pages in order, when they differ from <see cref="Width"/> and <see cref="Height"/>.</summary>
+    public OfficePageSize[]? PageSizes { get; init; }
     public OfficePage[] Pages { get; init; } = [];
+    /// <summary>Artwork that several pages share, such as a slide master's.</summary>
+    public OfficeLayer[]? Layers { get; init; }
+}
+
+/// <summary>A run of equally large pages.</summary>
+public sealed record OfficePageSize(int Count, double Width, double Height);
+
+public sealed record OfficeLayer
+{
+    public OfficeLayoutItem[] Items { get; init; } = [];
 }
 
 public sealed record OfficePage(string Title)
@@ -76,10 +94,21 @@ public sealed record OfficePage(string Title)
     public double Width { get; init; }
     public double Height { get; init; }
     public string? BackgroundColor { get; init; }
+    public OfficeGradient? BackgroundGradient { get; init; }
     public int FreezeRows { get; init; }
     public int FreezeColumns { get; init; }
     public OfficeCell[] Cells { get; init; } = [];
     public OfficeLayoutItem[] Items { get; init; } = [];
+    /// <summary>The entry of <see cref="OfficeLayout.Layers"/> drawn below this page's items.</summary>
+    public int? Layer { get; init; }
+    /// <summary>Distances from the page edges to the flowing text: left, top, right, bottom.</summary>
+    public double[]? Margins { get; init; }
+    /// <summary>Text that flows from the top margin. The page grows when it needs more room.</summary>
+    public OfficeBlock[]? Blocks { get; init; }
+    public OfficeBlock[]? Header { get; init; }
+    public OfficeBlock[]? Footer { get; init; }
+    /// <summary>Distances from the top edge to the header and from the bottom edge to the footer.</summary>
+    public double[]? HeaderFooterDistance { get; init; }
 }
 
 public sealed record OfficeCell(int Row, int Column, string Text)
@@ -107,11 +136,14 @@ public sealed record OfficeLayoutItem(string Kind)
     public double Y { get; init; }
     public double Width { get; init; }
     public double Height { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public int ZIndex { get; init; }
     public string? Text { get; init; }
     public string? Shape { get; init; }
     public string? PlaceholderType { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool Bold { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool Italic { get; init; }
     public double? FontSize { get; init; }
     public string? FillColor { get; init; }
@@ -124,9 +156,159 @@ public sealed record OfficeLayoutItem(string Kind)
     /// </summary>
     public string? ImageRef { get; init; }
     /// <summary>Compressed byte length of the referenced package entry, or zero when unavailable.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public long ImageByteLength { get; init; }
     /// <summary>Legacy inline payload retained for compatibility with older native parsers.</summary>
     public string? ImageBase64 { get; init; }
+    /// <summary>Clockwise degrees around the item's centre.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public double Rotation { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool FlipHorizontal { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool FlipVertical { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public double CornerRadius { get; init; }
+    /// <summary>Outline inside the item's own box: F0 or F1, then M, L, C and Z commands.</summary>
+    public string? Path { get; init; }
+    public OfficeGradient? Gradient { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public double StrokeWidth { get; init; }
+    public string? StrokeDash { get; init; }
+    /// <summary>Fractions cut from the picture's left, top, right and bottom.</summary>
+    public double[]? Crop { get; init; }
+    public double? Opacity { get; init; }
+    public OfficeBlock[]? Blocks { get; init; }
+    /// <summary>Space between the item's edges and its text: left, top, right, bottom.</summary>
+    public double[]? Inset { get; init; }
+    public string? VerticalAlignment { get; init; }
+    public string? TextDirection { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool NoWrap { get; init; }
+    /// <summary>Drawn below the page's flowing text.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool BehindText { get; init; }
+}
+
+public sealed record OfficeGradient
+{
+    /// <summary>Clockwise degrees from left to right; absent for a radial gradient.</summary>
+    public double? Angle { get; init; }
+    public OfficeGradientStop[] Stops { get; init; } = [];
+}
+
+public sealed record OfficeGradientStop(double Offset, string Color);
+
+/// <summary>One piece of flowing Office content. Exactly one of the properties is set.</summary>
+public sealed record OfficeBlock
+{
+    public OfficeParagraph? Paragraph { get; init; }
+    public OfficeTable? Table { get; init; }
+    public OfficeColumns? Columns { get; init; }
+    public OfficeDrawing? Drawing { get; init; }
+}
+
+/// <summary>Positioned items that take exactly this much room in the flow.</summary>
+public sealed record OfficeDrawing
+{
+    public double Width { get; init; }
+    /// <summary>Zero when the items float over the text that follows.</summary>
+    public double Height { get; init; }
+    public string? Alignment { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public double Indent { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public double SpaceBefore { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public double SpaceAfter { get; init; }
+    public OfficeLayoutItem[] Items { get; init; } = [];
+}
+
+public sealed record OfficeColumns
+{
+    public double Gap { get; init; }
+    public OfficeBlock[][] Columns { get; init; } = [];
+}
+
+public sealed record OfficeRun(string Text)
+{
+    public double FontSize { get; init; }
+    /// <summary>Font families to try in order, separated by commas.</summary>
+    public string? Font { get; init; }
+    public string? Color { get; init; }
+    public string? Highlight { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool Bold { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool Italic { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool Underline { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool Strike { get; init; }
+}
+
+public sealed record OfficeParagraph
+{
+    public OfficeRun[] Runs { get; init; } = [];
+    /// <summary>Text a tab stop moves to the middle of the line.</summary>
+    public OfficeRun[]? CenterRuns { get; init; }
+    /// <summary>Text a tab stop moves to the end of the line.</summary>
+    public OfficeRun[]? EndRuns { get; init; }
+    /// <summary>Dots lead from the text to <see cref="EndRuns"/>.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool Leader { get; init; }
+    public OfficeRun? Bullet { get; init; }
+    public string? Alignment { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public double Left { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public double Right { get; init; }
+    /// <summary>Extra indent of the first line; negative hangs it out to the left.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public double FirstLine { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public double SpaceBefore { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public double SpaceAfter { get; init; }
+    /// <summary>Zero keeps the font's own line height.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public double LineHeight { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool LineHeightExact { get; init; }
+    public string? FillColor { get; init; }
+    /// <summary>Left, top, right and bottom lines.</summary>
+    public OfficeBorder?[]? Borders { get; init; }
+}
+
+public sealed record OfficeBorder(string Color, double Width);
+
+public sealed record OfficeTable
+{
+    public double[] ColumnWidths { get; init; } = [];
+    public OfficeTableRow[] Rows { get; init; } = [];
+    public string? Alignment { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public double Indent { get; init; }
+}
+
+public sealed record OfficeTableRow
+{
+    public double MinHeight { get; init; }
+    public OfficeTableCell[] Cells { get; init; } = [];
+}
+
+public sealed record OfficeTableCell
+{
+    public int Column { get; init; }
+    public int ColumnSpan { get; init; } = 1;
+    public int RowSpan { get; init; } = 1;
+    /// <summary>Left, top, right, bottom.</summary>
+    public double[]? Padding { get; init; }
+    public string? FillColor { get; init; }
+    /// <summary>Left, top, right and bottom lines.</summary>
+    public OfficeBorder?[]? Borders { get; init; }
+    public string? VerticalAlignment { get; init; }
+    public OfficeBlock[] Blocks { get; init; } = [];
 }
 
 public sealed record PreviewListing(string RootName, string RootPath, string ListingKind)

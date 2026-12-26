@@ -1,25 +1,36 @@
-using System.Runtime.InteropServices.WindowsRuntime;
 using Microsoft.UI;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Media;
-using Microsoft.UI.Xaml.Media.Imaging;
-using Microsoft.UI.Xaml.Shapes;
 using QuickLook.Next.Contracts;
 using QuickLook.Next.Core;
 
 namespace QuickLook.Next.App;
 
 // Office preview is intentionally an approximate native layout renderer. It draws the structured
-// PPT/XLSX model from Rust into WinUI controls; it is not expected to match the Office rendering engine.
-internal sealed class OfficePreviewPresenter
+// Office model from Rust into WinUI controls; it is not expected to match the Office rendering engine.
+internal sealed class OfficePreviewPresenter : IPagedPreview
 {
     private const int MaxCellsPerPage = 2048;
     private const int MaxLayoutItemsPerPage = 2048;
-    private const int MaxPresentedPages = 16;
-    private const int MaxOfficeImageReferences = 18;
-    private const int MaxLegacyImageBase64Chars = 1024 * 1024;
+    private const int MaxPresentedPages = NativeAbi.MaxOfficePages;
+    private const int MaxActivePageHosts = 64;
+    private const double PageSpacing = 18;
+    // What surrounds a page inside the preview: margins, padding, borders and its caption.
+    private const double HorizontalChrome = 72;
+    private const double VerticalChrome = 58;
+    // The room above the pages: free, under the coverage note, or under the page bar.
+    private const double PlainTop = 20;
+    private const double TopBelowCoverage = 58;
+    private const double TopBelowPager = 70;
+    private const double PageCaptionHeight = 24;
+    private const double CoverageLeft = 26;
+    private const double CoverageGap = 4;
+    private const double PageOutline = 1;
+    private const double WorkbookRowHeaderWidth = 42;
+    private const double WorkbookColumnHeaderHeight = 24;
     private static readonly SolidColorBrush OfficeWhiteBrush = new(Colors.White);
     private static readonly SolidColorBrush OfficeBlackBrush = new(Colors.Black);
     private static readonly SolidColorBrush UiGrayBrush = new(Colors.Gray);
@@ -34,103 +45,158 @@ internal sealed class OfficePreviewPresenter
     private readonly Border _coveragePanel;
     private readonly TextBlock _coverageText;
     private readonly Func<(bool Enabled, Windows.UI.Color Background, Windows.UI.Color Foreground)> _getHighContrast;
-    private readonly Func<string, string, int, int, CancellationToken, Task<NativeRasterImage?>>? _loadOfficeImage;
-    private readonly List<PageSlot> _pageSlots = [];
-    private OfficeImageLoadSession? _imageLoadSession;
+    private readonly PreviewPagerBar _pager;
+    private readonly OfficeImageLoader _images;
+    private readonly OfficePageSource _pages;
+    private readonly PageStack _stack = new(PageSpacing);
+    // Only pages near the viewport have a host. The spacers stand for all the others.
+    private readonly SortedDictionary<int, PageSlot> _pageSlots = [];
+    private readonly Border _topSpacer = new();
+    private readonly Border _bottomSpacer = new();
+    // Pages keep the height that their drawn text needed while they are not built.
+    private readonly Dictionary<int, double> _drawnHeights = [];
+    private readonly PageTurnTarget _turn = new();
     private OfficeLayout? _layout;
-    private double _maxPageWidth;
-    private PreviewReady? _lastReady;
-    private (double Width, double Height) _lastMaxContent;
+    private OfficeCoverage _coverage;
+    private (double Width, double Height) _available;
+    private double _documentScale = 1;
+    private int _currentPage;
+    private bool _pagesChanged;
     private bool _virtualUpdateQueued;
+    private bool _startAtTop;
 
     public OfficePreviewPresenter(
         ScrollViewer scrollViewer,
         StackPanel pagesPanel,
         Border coveragePanel,
         TextBlock coverageText,
+        PreviewPagerBar pager,
         Func<(bool Enabled, Windows.UI.Color Background, Windows.UI.Color Foreground)> getHighContrast,
-        Func<string, string, int, int, CancellationToken, Task<NativeRasterImage?>>? loadOfficeImage = null)
+        Func<string, string, int, int, CancellationToken, Task<NativeRasterImage?>>? loadOfficeImage = null,
+        Func<string, int, int, CancellationToken, Task<OfficeLayout?>>? loadOfficePages = null)
     {
         _scrollViewer = scrollViewer;
         _pagesPanel = pagesPanel;
         _coveragePanel = coveragePanel;
         _coverageText = coverageText;
+        _pager = pager;
         _getHighContrast = getHighContrast;
-        _loadOfficeImage = loadOfficeImage;
-        _scrollViewer.ViewChanged += (_, _) => QueueVirtualPageUpdate();
+        _images = new OfficeImageLoader(pagesPanel.DispatcherQueue, loadOfficeImage);
+        _pages = new OfficePageSource(loadOfficePages, OnPagesChanged);
+        _pagesPanel.Spacing = 0;
+        _scrollViewer.ViewChanged += (_, args) => OnViewChanged(args.IsIntermediate);
         _scrollViewer.SizeChanged += (_, _) => QueueVirtualPageUpdate();
     }
 
+    public bool CanTurnPages
+        => _scrollViewer.Visibility == Visibility.Visible && _layout is { } layout && HasPageBar(layout);
+
+    public bool GoToPreviousPage() => GoToPage(_currentPage - 1);
+
+    public bool GoToNextPage() => GoToPage(_currentPage + 1);
+
     public PreviewRenderResult Render(PreviewReady ready, (double Width, double Height) maxContent)
     {
-        CancelImageLoads();
-        _lastReady = ready;
-        _lastMaxContent = maxContent;
         OfficeLayout layout = ready.OfficeLayout!;
+        _images.Start(ready.RequestId);
+        _pages.Start(ready.RequestId, layout);
         _layout = layout;
-        OfficeCoverage coverage = OfficeCoveragePolicy.Evaluate(
-            layout.Pages.Length,
-            layout.RepresentedPageCount,
-            layout.TotalPageCount,
-            layout.PageLimit,
-            MaxPresentedPages);
-        ShowCoverage(layout.LayoutKind, coverage);
-
-        _pagesPanel.Children.Clear();
-        _pageSlots.Clear();
+        ResetPages();
+        // The viewer still reports the previous file's offset until its next layout.
+        _startAtTop = true;
         _scrollViewer.ChangeView(0, 0, null, true);
 
-        double maxPageWidth = Math.Max(360, maxContent.Width - 72);
-        _maxPageWidth = maxPageWidth;
-        if (_loadOfficeImage is not null && !string.IsNullOrWhiteSpace(ready.RequestId))
-        {
-            _imageLoadSession = new OfficeImageLoadSession(
-                ready.RequestId,
-                BuildImageDecodeTargets(layout, maxPageWidth));
-        }
-        int renderedPageCount = coverage.RepresentedPages;
-        foreach ((OfficePage page, int index) in layout.Pages
-                     .Take(renderedPageCount)
-                     .Select((page, index) => (page, index)))
-        {
-            Border host = CreatePageHost(layout, page, maxPageWidth, index, coverage.TotalPages);
-            var slot = new PageSlot(page, host);
-            _pageSlots.Add(slot);
-            _pagesPanel.Children.Add(host);
-            if (index < 2)
-                Materialize(slot);
-        }
+        UpdatePageCount(layout);
+        double verticalChrome = VerticalChrome + _scrollViewer.Padding.Top;
+        var firstSize = _pages.SizeOf(0);
+        // The window opens with documents at their real size; making it wider makes them larger.
+        double availableWidth = Math.Max(360, maxContent.Width - HorizontalChrome);
+        SetAvailable(
+            IsDocument(layout) ? Math.Min(availableWidth, firstSize.Width) : availableWidth,
+            Math.Max(200, maxContent.Height - verticalChrome));
+        MeasurePages(layout);
+        HostPages(layout, 0, Math.Min(1, _pages.PageCount - 1));
+        foreach (PageSlot slot in _pageSlots.Values)
+            Materialize(slot);
         QueueVirtualPageUpdate();
 
-        var first = layout.Pages.FirstOrDefault();
-        double firstWidth = first?.Width > 0 ? first.Width : layout.Width;
-        double firstHeight = first?.Height > 0 ? first.Height : layout.Height;
-        double scale = LayoutScale(layout, firstWidth, maxPageWidth);
-        bool isWorkbook = layout.LayoutKind.Equals("workbook", StringComparison.OrdinalIgnoreCase);
-        double headerWidth = isWorkbook ? 42 : 0;
-        double headerHeight = isWorkbook ? 24 : 0;
-        double contentWidth = Math.Min(maxContent.Width, firstWidth * scale + headerWidth + 64);
-        double contentHeight = Math.Min(maxContent.Height, firstHeight * scale + headerHeight + 112);
+        double scale = LayoutScale(layout, firstSize.Width, firstSize.Height);
+        bool isWorkbook = IsWorkbook(layout);
+        double headerWidth = isWorkbook ? WorkbookRowHeaderWidth : 0;
+        double headerHeight = isWorkbook ? WorkbookColumnHeaderHeight : 0;
+        double contentWidth = Math.Min(maxContent.Width, firstSize.Width * scale + headerWidth + HorizontalChrome);
+        double contentHeight = Math.Min(maxContent.Height, firstSize.Height * scale + headerHeight + verticalChrome);
         return new PreviewRenderResult(UiStrings.BuildPreviewStatus(ready.Kind, ready.Title), contentWidth, contentHeight);
     }
 
     public void RefreshPalette()
     {
-        if (_lastReady is not null)
-            Render(_lastReady, _lastMaxContent);
+        foreach (PageSlot slot in _pageSlots.Values)
+        {
+            Unload(slot);
+            Materialize(slot);
+        }
     }
 
     public void Clear()
     {
-        CancelImageLoads();
+        _images.Cancel();
+        _pages.Clear();
+        if (_layout is not null)
+            _pager.IsVisible = false;
         _layout = null;
-        _lastReady = null;
-        _lastMaxContent = default;
-        _maxPageWidth = 0;
+        _available = default;
         _virtualUpdateQueued = false;
-        _pageSlots.Clear();
-        _pagesPanel.Children.Clear();
+        _startAtTop = false;
+        ResetPages();
         HideCoverage();
+    }
+
+    private void ResetPages()
+    {
+        _currentPage = 0;
+        _turn.Clear();
+        _pagesChanged = false;
+        _drawnHeights.Clear();
+        _pageSlots.Clear();
+        _topSpacer.Height = 0;
+        _bottomSpacer.Height = 0;
+        _pagesPanel.Children.Clear();
+        _pagesPanel.Children.Add(_topSpacer);
+        _pagesPanel.Children.Add(_bottomSpacer);
+    }
+
+    // The page bar and the coverage note follow the page count, which is an estimate at first for
+    // long documents.
+    private void UpdatePageCount(OfficeLayout layout)
+    {
+        _coverage = OfficeCoveragePolicy.Evaluate(
+            _pages.PageCount,
+            _pages.PageCount,
+            _pages.TotalPageCount,
+            layout.PageLimit,
+            MaxPresentedPages);
+        _pager.IsVisible = HasPageBar(layout);
+        SetCurrentPage(Math.Clamp(_currentPage, 0, Math.Max(0, _pages.PageCount - 1)));
+        bool showsCoverage = IsWorkbook(layout) || _coverage.IsPartial;
+        if (showsCoverage)
+            ShowCoverage(layout.LayoutKind, _coverage);
+        else
+            HideCoverage();
+        Thickness padding = _scrollViewer.Padding;
+        padding.Top = _pager.IsVisible ? TopBelowPager : showsCoverage ? TopBelowCoverage : PlainTop;
+        _scrollViewer.Padding = padding;
+        foreach (PageSlot slot in _pageSlots.Values)
+            NamePage(layout, slot);
+    }
+
+    private bool HasPageBar(OfficeLayout layout) => !IsWorkbook(layout) && _pages.PageCount > 1;
+
+    private void SetCurrentPage(int index)
+    {
+        _currentPage = index;
+        if (_pager.IsVisible)
+            _pager.Update(index, _pages.PageCount);
     }
 
     private void ShowCoverage(string layoutKind, OfficeCoverage coverage)
@@ -149,6 +215,7 @@ internal sealed class OfficePreviewPresenter
         _coverageText.Text = message;
         AutomationProperties.SetName(_coverageText, message);
         AutomationProperties.SetHelpText(_coveragePanel, message);
+        _coveragePanel.Margin = new Thickness(_pager.IsVisible ? _pager.Right + CoverageGap : CoverageLeft, 12, 26, 0);
         _coveragePanel.Visibility = Visibility.Visible;
     }
 
@@ -160,30 +227,208 @@ internal sealed class OfficePreviewPresenter
         _coveragePanel.Visibility = Visibility.Collapsed;
     }
 
-    private static Border CreatePageHost(OfficeLayout layout, OfficePage page, double maxPageWidth, int index, int count)
+    private static bool IsWorkbook(OfficeLayout layout)
+        => layout.LayoutKind.Equals("workbook", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsPresentation(OfficeLayout layout)
+        => layout.LayoutKind.Equals("presentation", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsDocument(OfficeLayout layout) => !IsWorkbook(layout) && !IsPresentation(layout);
+
+    private void MeasurePages(OfficeLayout layout)
+        => _stack.Reset(_pages.PageCount, index => HostHeight(layout, index));
+
+    private double HostHeight(OfficeLayout layout, int index)
+        => PageHeight(index) * ScaleOf(layout, index)
+            + (IsWorkbook(layout) ? WorkbookColumnHeaderHeight : 0)
+            + PageCaptionHeight;
+
+    private double PageHeight(int index)
+        => _drawnHeights.TryGetValue(index, out double drawn) ? drawn : _pages.SizeOf(index).Height;
+
+    private double ScaleOf(OfficeLayout layout, int index)
     {
-        double pageWidth = Math.Max(320, page.Width > 0 ? page.Width : layout.Width);
-        double pageHeight = Math.Max(180, page.Height > 0 ? page.Height : layout.Height);
-        double scale = LayoutScale(layout, pageWidth, maxPageWidth);
-        bool isWorkbook = layout.LayoutKind.Equals("workbook", StringComparison.OrdinalIgnoreCase);
-        double viewWidth = pageWidth * scale + (isWorkbook ? 42 : 0);
-        double viewHeight = pageHeight * scale + (isWorkbook ? 24 : 0);
-        var host = new Border
+        var size = _pages.SizeOf(index);
+        return LayoutScale(layout, size.Width, size.Height);
+    }
+
+    // Makes exactly these pages exist as controls.
+    private void HostPages(OfficeLayout layout, int first, int last)
+    {
+        foreach (PageSlot slot in _pageSlots.Values.Where(slot => slot.Index < first || slot.Index > last).ToArray())
         {
-            Width = viewWidth,
-            Height = viewHeight + 24,
-            HorizontalAlignment = HorizontalAlignment.Center,
-        };
+            Unload(slot);
+            _pagesPanel.Children.Remove(slot.Host);
+            _pageSlots.Remove(slot.Index);
+        }
+        for (int index = first; index <= last; index++)
+        {
+            if (_pageSlots.ContainsKey(index))
+                continue;
+            PageSlot slot = CreatePageHost(layout, index);
+            _pageSlots.Add(index, slot);
+            _pagesPanel.Children.Insert(1 + index - first, slot.Host);
+            if (_pages.PageOrNull(index) is null)
+                ShowMissingPage(slot);
+        }
+        SizeSpacers();
+    }
+
+    private void SizeSpacers()
+    {
+        if (_pageSlots.Count == 0)
+        {
+            _topSpacer.Height = 0;
+            _bottomSpacer.Height = _stack.TotalHeight;
+            return;
+        }
+        int last = _pageSlots.Keys.Last();
+        double hostedEnd = _stack.Top(last) + _stack.Height(last) + (last < _stack.Count - 1 ? PageSpacing : 0);
+        _topSpacer.Height = _stack.Top(_pageSlots.Keys.First());
+        _bottomSpacer.Height = Math.Max(0, _stack.TotalHeight - hostedEnd);
+    }
+
+    private PageSlot CreatePageHost(OfficeLayout layout, int index)
+    {
+        var slot = new PageSlot(index, new Border { HorizontalAlignment = HorizontalAlignment.Center });
+        NamePage(layout, slot);
+        ResizeHost(layout, slot);
+        return slot;
+    }
+
+    private void NamePage(OfficeLayout layout, PageSlot slot)
+    {
         string format = layout.LayoutKind.ToLowerInvariant() switch
         {
             "presentation" => UiStrings.OfficeSlideAccessibleNameFormat,
             "workbook" => UiStrings.OfficeSheetAccessibleNameFormat,
             _ => UiStrings.OfficePageAccessibleNameFormat,
         };
-        AutomationProperties.SetName(host, UiStrings.Format(format, index + 1, count, page.Title));
-        AutomationProperties.SetPositionInSet(host, index + 1);
-        AutomationProperties.SetSizeOfSet(host, count);
-        return host;
+        int number = slot.Index + 1;
+        AutomationProperties.SetName(slot.Host, _pages.PageOrNull(slot.Index) is { } loaded
+            ? UiStrings.Format(format, number, _coverage.TotalPages, loaded.Page.Title)
+            : UiStrings.Format(UiStrings.PdfPageAccessibleNameFormat, number, _coverage.TotalPages));
+        AutomationProperties.SetPositionInSet(slot.Host, number);
+        AutomationProperties.SetSizeOfSet(slot.Host, _coverage.TotalPages);
+    }
+
+    private void ResizeHost(OfficeLayout layout, PageSlot slot)
+    {
+        double scale = ScaleOf(layout, slot.Index);
+        double width = _pages.SizeOf(slot.Index).Width * scale;
+        double height = PageHeight(slot.Index) * scale;
+        bool rescaled = slot.Scale > 0 && Math.Abs(slot.Scale - scale) >= 0.001;
+        slot.Scale = scale;
+        slot.Host.Width = width + (IsWorkbook(layout) ? WorkbookRowHeaderWidth : 0) + 2 * PageOutline;
+        slot.Host.Height = HostHeight(layout, slot.Index);
+        slot.Host.Margin = new Thickness(0, 0, 0, slot.Index < _pages.PageCount - 1 ? PageSpacing : 0);
+        if (slot is { Frame: { } frame, Sheet: { } sheet })
+        {
+            frame.Width = width;
+            frame.Height = height;
+            sheet.Width = width + 2 * PageOutline;
+            sheet.Height = height + 2 * PageOutline;
+            frame.Clip = new RectangleGeometry { Rect = new Windows.Foundation.Rect(0, 0, width, height) };
+            if (slot.Content is { } content)
+                content.RenderTransform = new ScaleTransform { ScaleX = scale, ScaleY = scale };
+            if (rescaled)
+                ShowPictures(slot);
+        }
+        else if (rescaled)
+        {
+            // Workbook pages are drawn at their final size.
+            Unload(slot);
+        }
+    }
+
+    // Follows the size of the preview area, keeping the same place in the document in view.
+    private void UpdateAvailable(OfficeLayout layout)
+    {
+        if (_stack.Count == 0 || _scrollViewer.ActualWidth <= 0 || _scrollViewer.ActualHeight <= 0)
+            return;
+        double width = Math.Max(200, _scrollViewer.ActualWidth - HorizontalChrome + 2 * PreviewWindowBounds.ContentMargin);
+        double height = Math.Max(
+            160,
+            _scrollViewer.ActualHeight - VerticalChrome - _scrollViewer.Padding.Top + PreviewWindowBounds.ContentMargin);
+        if (Math.Abs(width - _available.Width) < 1 && Math.Abs(height - _available.Height) < 1)
+            return;
+
+        int page = _stack.PageAt(_scrollViewer.VerticalOffset);
+        double before = ScaleOf(layout, page);
+        SetAvailable(width, height);
+        ArrangePages(layout, ScaleOf(layout, page) / before);
+    }
+
+    // Gives every page its place again after sizes changed, while the text in view stays there.
+    private void ArrangePages(OfficeLayout layout, double zoom = 1, bool duringLayout = false)
+    {
+        double offset = _scrollViewer.VerticalOffset;
+        int page = _stack.PageAt(offset);
+        double within = _stack.Count == 0 ? 0 : (offset - _stack.Top(page)) * zoom;
+        MeasurePages(layout);
+        foreach (PageSlot slot in _pageSlots.Values.Where(slot => slot.Index >= _stack.Count).ToArray())
+        {
+            _pagesPanel.Children.Remove(slot.Host);
+            _pageSlots.Remove(slot.Index);
+        }
+        foreach (PageSlot slot in _pageSlots.Values)
+            ResizeHost(layout, slot);
+        SizeSpacers();
+        if (_startAtTop || _stack.Count == 0)
+            return;
+
+        if (_turn.Page >= _stack.Count)
+            _turn.Clear();
+        double place = _turn.Page is { } target
+            ? _stack.OffsetOf(target, _scrollViewer.ViewportHeight)
+            : Math.Max(0, _stack.Top(Math.Min(page, _stack.Count - 1)) + within);
+        if (Math.Abs(place - offset) < 0.5)
+            return;
+        if (!duringLayout)
+            _pagesPanel.UpdateLayout();
+        _scrollViewer.ChangeView(null, place, null, disableAnimation: !_turn.IsTurning);
+    }
+
+    // A new file starts at its first page, wherever the previous one was scrolled to.
+    private void FinishStartAtTop()
+    {
+        if (!_startAtTop)
+            return;
+        _pagesPanel.UpdateLayout();
+        if (_scrollViewer.VerticalOffset > 0)
+            _scrollViewer.ChangeView(0, 0, null, true);
+        else
+            _startAtTop = false;
+    }
+
+    private void SetAvailable(double width, double height)
+    {
+        _available = (width, height);
+        _documentScale = Math.Clamp(width / _pages.SizeOf(0).Width, 0.35, 1.5);
+    }
+
+    private bool GoToPage(int index)
+    {
+        if (!CanTurnPages || index < 0 || index >= _stack.Count)
+            return false;
+        _startAtTop = false;
+        _turn.TurnTo(index);
+        SetCurrentPage(index);
+        _scrollViewer.ChangeView(null, _stack.OffsetOf(index, _scrollViewer.ViewportHeight), null, disableAnimation: false);
+        QueueVirtualPageUpdate();
+        return true;
+    }
+
+    private void OnViewChanged(bool isIntermediate)
+    {
+        _turn.OnViewChanged(isIntermediate);
+        QueueVirtualPageUpdate();
+    }
+
+    private void OnPagesChanged()
+    {
+        _pagesChanged = true;
+        QueueVirtualPageUpdate();
     }
 
     private void QueueVirtualPageUpdate()
@@ -194,80 +439,199 @@ internal sealed class OfficePreviewPresenter
         if (!_pagesPanel.DispatcherQueue.TryEnqueue(() =>
         {
             _virtualUpdateQueued = false;
-            UpdateVirtualPages();
+            if (_layout is not { } layout)
+                return;
+            UpdateAvailable(layout);
+            if (_pagesChanged)
+            {
+                _pagesChanged = false;
+                UpdatePageCount(layout);
+                ArrangePages(layout);
+            }
+            FinishStartAtTop();
+            UpdateVirtualPages(layout);
         }))
         {
             _virtualUpdateQueued = false;
         }
     }
 
-    private void UpdateVirtualPages()
+    private void UpdateVirtualPages(OfficeLayout layout)
     {
-        if (_layout is null || _pageSlots.Count == 0)
+        double viewport = _scrollViewer.ViewportHeight;
+        if (_stack.Count == 0 || !double.IsFinite(viewport) || viewport <= 0)
             return;
 
-        double viewport = _scrollViewer.ViewportHeight;
-        if (!double.IsFinite(viewport) || viewport <= 0)
-            return;
+        double offset = _startAtTop ? 0 : _scrollViewer.VerticalOffset;
+        FollowCurrentPage(offset, viewport);
+        int firstVisible = _stack.PageAt(offset);
+        int lastVisible = _stack.PageAt(offset + viewport);
+        _pages.Want(firstVisible, lastVisible);
+
         double margin = viewport;
+        int first = Math.Max(_stack.PageAt(offset - margin), lastVisible - MaxActivePageHosts / 2);
+        int last = Math.Min(_stack.PageAt(offset + viewport + margin), first + MaxActivePageHosts - 1);
+        HostPages(layout, first, last);
+
         PageSlot? pageToMaterialize = null;
         bool morePagesPending = false;
-        foreach (PageSlot slot in _pageSlots)
+        foreach (PageSlot slot in _pageSlots.Values
+                     .Where(NeedsContent)
+                     .OrderBy(slot => Math.Max(firstVisible - slot.Index, slot.Index - lastVisible)))
         {
-            bool nearby;
-            try
-            {
-                double top = slot.Host.TransformToVisual(_scrollViewer).TransformPoint(new Windows.Foundation.Point()).Y;
-                nearby = top < viewport + margin && top + slot.Host.Height > -margin;
-            }
-            catch
-            {
-                nearby = true;
-            }
-
-            if (!nearby)
-                slot.Host.Child = null;
-            else if (slot.Host.Child is null)
-            {
-                if (pageToMaterialize is null)
-                    pageToMaterialize = slot;
-                else
-                    morePagesPending = true;
-            }
+            if (pageToMaterialize is null)
+                pageToMaterialize = slot;
+            else
+                morePagesPending = true;
         }
+        _images.Retain(_pageSlots.Values.SelectMany(static slot => slot.Pictures));
         if (pageToMaterialize is not null)
             Materialize(pageToMaterialize);
         if (morePagesPending)
             QueueVirtualPageUpdate();
     }
 
-    private void Materialize(PageSlot slot)
+    private void FollowCurrentPage(double offset, double viewport)
     {
-        if (slot.Host.Child is null && _layout is not null)
-            slot.Host.Child = CreatePageView(_layout, slot.Page, _maxPageWidth);
+        int current = _turn.Follow(offset, page => _stack.OffsetOf(page, viewport)) ?? _stack.CurrentPage(offset, viewport);
+        if (current != _currentPage)
+            SetCurrentPage(current);
     }
 
-    private FrameworkElement CreatePageView(OfficeLayout layout, OfficePage page, double maxPageWidth)
-    {
-        double pageWidth = Math.Max(320, page.Width > 0 ? page.Width : layout.Width);
-        double pageHeight = Math.Max(180, page.Height > 0 ? page.Height : layout.Height);
-        double scale = LayoutScale(layout, pageWidth, maxPageWidth);
-        bool isWorkbook = layout.LayoutKind.Equals("workbook", StringComparison.OrdinalIgnoreCase);
-        double rowHeaderWidth = isWorkbook ? 42 : 0;
-        double columnHeaderHeight = isWorkbook ? 24 : 0;
-        double contentWidth = pageWidth * scale;
-        double contentHeight = pageHeight * scale;
-        double viewWidth = contentWidth + rowHeaderWidth;
-        double viewHeight = contentHeight + columnHeaderHeight;
+    // A page that has not arrived shows an empty sheet, or why it cannot be shown.
+    private bool NeedsContent(PageSlot slot)
+        => slot.Host.Child is null
+            || (slot.IsMissing
+                && (_pages.PageOrNull(slot.Index) is not null || slot.ShowsFailure != _pages.HasFailed(slot.Index)));
 
+    private void Materialize(PageSlot slot)
+    {
+        if (!NeedsContent(slot) || _layout is not { } layout)
+            return;
+        if (_pages.PageOrNull(slot.Index) is not { } loaded)
+        {
+            ShowMissingPage(slot);
+            return;
+        }
+        Unload(slot);
+        NamePage(layout, slot);
+        if (IsWorkbook(layout))
+        {
+            slot.Host.Child = CreateWorkbookView(slot, loaded.Page);
+        }
+        else
+        {
+            var size = _pages.SizeOf(slot.Index);
+            var renderer = new OfficePageRenderer(_getHighContrast());
+            FrameworkElement content = renderer.CreatePage(loaded.Layout, loaded.Page, size.Width, size.Height);
+            slot.Pictures = renderer.Pictures;
+            slot.Content = content;
+            slot.Frame = new Canvas { Children = { content } };
+            slot.Sheet = CreateSheet(slot.Frame, null);
+            content.SizeChanged += (_, args) => FollowContentHeight(slot, content, args.NewSize.Height);
+            ResizeHost(layout, slot);
+            slot.Host.Child = CreatePageView(loaded.Page.Title, slot.Sheet);
+        }
+        ShowPictures(slot);
+    }
+
+    private void ShowMissingPage(PageSlot slot)
+    {
+        if (_layout is not { } layout)
+            return;
+        Unload(slot);
+        slot.IsMissing = true;
+        slot.ShowsFailure = _pages.HasFailed(slot.Index);
+        slot.Frame = new Canvas();
+        slot.Sheet = CreateSheet(slot.Frame, BackgroundBrush(OfficeWhiteBrush));
+        ResizeHost(layout, slot);
+        if (slot.ShowsFailure)
+        {
+            string message = UiStrings.Format(UiStrings.OfficePageFailedStatusFormat, slot.Index + 1);
+            var label = new TextBlock
+            {
+                Text = message,
+                Width = slot.Frame.Width,
+                Padding = new Thickness(32),
+                TextAlignment = TextAlignment.Center,
+                TextWrapping = TextWrapping.Wrap,
+                FontSize = 14,
+                Foreground = ForegroundBrush(OfficeBlackBrush),
+            };
+            AutomationProperties.SetLiveSetting(label, AutomationLiveSetting.Polite);
+            slot.Frame.Children.Add(label);
+        }
+        slot.Host.Child = CreatePageView("", slot.Sheet);
+    }
+
+    private static void Unload(PageSlot slot)
+    {
+        slot.Host.Child = null;
+        slot.IsMissing = false;
+        slot.ShowsFailure = false;
+        slot.Content = null;
+        slot.Frame = null;
+        slot.Sheet = null;
+        slot.Pictures = [];
+    }
+
+    private void ShowPictures(PageSlot slot)
+    {
+        double pixels = slot.Scale * (_scrollViewer.XamlRoot?.RasterizationScale ?? 1);
+        foreach (OfficePicture picture in slot.Pictures)
+            _images.Show(picture, pixels);
+    }
+
+    // Line breaks here can differ from the parser's estimate, so a page grows with its text.
+    private void FollowContentHeight(PageSlot slot, FrameworkElement content, double height)
+    {
+        if (_layout is not { } layout
+            || !ReferenceEquals(slot.Content, content)
+            || height <= 0
+            || Math.Abs(height - PageHeight(slot.Index)) < 0.5)
+        {
+            return;
+        }
+        _drawnHeights[slot.Index] = height;
+        ArrangePages(layout, duringLayout: true);
+        QueueVirtualPageUpdate();
+    }
+
+    private StackPanel CreatePageView(string title, Border sheet)
+    {
         var stack = new StackPanel { Spacing = 6 };
         stack.Children.Add(new TextBlock
         {
-            Text = page.Title,
+            Text = title,
             FontSize = 12,
             Foreground = ForegroundBrush(UiGrayBrush),
             Margin = new Thickness(2, 0, 0, 0),
+            TextTrimming = TextTrimming.CharacterEllipsis,
         });
+        stack.Children.Add(sheet);
+        return stack;
+    }
+
+    // The outline lies around the page instead of on it.
+    private Border CreateSheet(Canvas canvas, Brush? background) => new()
+    {
+        Width = canvas.Width + 2 * PageOutline,
+        Height = canvas.Height + 2 * PageOutline,
+        Background = background,
+        BorderBrush = ForegroundBrush(OfficeBorderBrush),
+        BorderThickness = new Thickness(PageOutline),
+        Child = canvas,
+    };
+
+    private FrameworkElement CreateWorkbookView(PageSlot slot, OfficePage page)
+    {
+        double scale = slot.Scale;
+        double rowHeaderWidth = WorkbookRowHeaderWidth;
+        double columnHeaderHeight = WorkbookColumnHeaderHeight;
+        double contentWidth = _pages.SizeOf(slot.Index).Width * scale;
+        double contentHeight = _pages.SizeOf(slot.Index).Height * scale;
+        double viewWidth = contentWidth + rowHeaderWidth;
+        double viewHeight = contentHeight + columnHeaderHeight;
 
         SolidColorBrush pageBrush = DocumentBrush(page.BackgroundColor) ?? BackgroundBrush(OfficeWhiteBrush);
         var canvas = new Canvas
@@ -277,36 +641,40 @@ internal sealed class OfficePreviewPresenter
             Background = pageBrush,
         };
 
-        if (isWorkbook)
+        OfficeCell[] visibleCells = page.Cells.Take(MaxCellsPerPage).ToArray();
+        AddWorkbookHeaders(canvas, page, visibleCells, scale, rowHeaderWidth, columnHeaderHeight, contentWidth, contentHeight);
+        foreach (OfficeCell cell in visibleCells)
+            AddCell(canvas, cell, scale, rowHeaderWidth, columnHeaderHeight);
+        AddFreezePaneIndicators(canvas, page, visibleCells, scale, rowHeaderWidth, columnHeaderHeight, contentWidth, contentHeight);
+
+        if (page.Items.Length > 0)
         {
-            OfficeCell[] visibleCells = page.Cells.Take(MaxCellsPerPage).ToArray();
-            AddWorkbookHeaders(canvas, page, visibleCells, scale, rowHeaderWidth, columnHeaderHeight, contentWidth, contentHeight);
-            foreach (OfficeCell cell in visibleCells)
-                AddCell(canvas, cell, scale, rowHeaderWidth, columnHeaderHeight);
-            AddFreezePaneIndicators(canvas, page, visibleCells, scale, rowHeaderWidth, columnHeaderHeight, contentWidth, contentHeight);
+            var renderer = new OfficePageRenderer(_getHighContrast());
+            Canvas drawings = renderer.CreateItems(page.Items.Take(MaxLayoutItemsPerPage).Select(WithDefaultOutline));
+            drawings.RenderTransform = new ScaleTransform { ScaleX = scale, ScaleY = scale };
+            Canvas.SetLeft(drawings, rowHeaderWidth);
+            Canvas.SetTop(drawings, columnHeaderHeight);
+            canvas.Children.Add(drawings);
+            slot.Pictures = renderer.Pictures;
         }
-
-        foreach (OfficeLayoutItem item in page.Items.OrderBy(item => item.ZIndex).Take(MaxLayoutItemsPerPage))
-            AddLayoutItem(canvas, item, scale, layout.LayoutKind, rowHeaderWidth, columnHeaderHeight);
-
-        stack.Children.Add(new Border
-        {
-            Width = viewWidth,
-            Height = viewHeight,
-            Background = pageBrush,
-            BorderBrush = ForegroundBrush(OfficeBorderBrush),
-            BorderThickness = new Thickness(1),
-            Child = canvas,
-        });
-        return stack;
+        return CreatePageView(page.Title, CreateSheet(canvas, pageBrush));
     }
 
-    private static double LayoutScale(OfficeLayout layout, double pageWidth, double maxPageWidth)
+    // Worksheet shapes arrive without the colours their style gives them.
+    private static OfficeLayoutItem WithDefaultOutline(OfficeLayoutItem item)
+        => item is { Text: null, Blocks: null, FillColor: null, StrokeColor: null }
+           && item.Kind.Equals("shape", StringComparison.OrdinalIgnoreCase)
+            ? item with { FillColor = "#1C000000", StrokeColor = "#D2D2D2" }
+            : item;
+
+    private double LayoutScale(OfficeLayout layout, double pageWidth, double pageHeight)
     {
-        double target = layout.LayoutKind.Equals("presentation", StringComparison.OrdinalIgnoreCase)
-            ? Math.Min(1.0, maxPageWidth / Math.Max(1, pageWidth))
-            : Math.Min(1.0, maxPageWidth / Math.Max(1, pageWidth));
-        return Math.Clamp(target, 0.35, 1.0);
+        double fit = _available.Width / pageWidth;
+        if (IsWorkbook(layout))
+            return Math.Clamp(fit, 0.35, 1.0);
+        if (IsPresentation(layout))
+            return Math.Clamp(Math.Min(fit, _available.Height / pageHeight), 0.1, 3.0);
+        return Math.Clamp(Math.Min(fit, _documentScale), 0.1, 1.5);
     }
 
     private void AddWorkbookHeaders(
@@ -518,394 +886,8 @@ internal sealed class OfficePreviewPresenter
         }
     }
 
-    private void AddLayoutItem(Canvas canvas, OfficeLayoutItem item, double scale, string layoutKind, double offsetX, double offsetY)
-    {
-        double x = offsetX + item.X * scale;
-        double y = offsetY + item.Y * scale;
-        double width = Math.Max(12, item.Width * scale);
-        double height = Math.Max(12, item.Height * scale);
-
-        if (item.Kind.Equals("image", StringComparison.OrdinalIgnoreCase))
-        {
-            if (_imageLoadSession is { } session
-                && TryGetOfficeImageReference(item, out string imageRef)
-                && session.Targets.TryGetValue(imageRef, out ImageDecodeTarget target))
-            {
-                Image image = CreateLayoutImage(item, width, height);
-                Canvas.SetLeft(image, x);
-                Canvas.SetTop(image, y);
-                canvas.Children.Add(image);
-                _ = PopulateLayoutImageAsync(image, imageRef, target, session);
-                return;
-            }
-
-            // Compatibility only for PreviewReady JSON produced by the previous protocol version.
-            // New native Office layouts carry imageRef and are decoded out-of-process into BGRA.
-            if (!string.IsNullOrWhiteSpace(item.ImageBase64)
-                && CreateImageSourceFromBase64(item.ImageBase64) is { } legacySource)
-            {
-                Image image = CreateLayoutImage(item, width, height);
-                image.Source = legacySource;
-                Canvas.SetLeft(image, x);
-                Canvas.SetTop(image, y);
-                canvas.Children.Add(image);
-                return;
-            }
-        }
-
-        if (item.Kind.Equals("shape", StringComparison.OrdinalIgnoreCase) && string.IsNullOrWhiteSpace(item.Text))
-        {
-            AddShape(canvas, item, x, y, width, height);
-            return;
-        }
-
-        if (!string.IsNullOrWhiteSpace(item.Text))
-        {
-            Brush? fill = DocumentBrush(item.FillColor);
-            Brush? stroke = DocumentBrush(item.StrokeColor);
-            var textBox = new Border
-            {
-                Width = width,
-                Height = height,
-                Padding = layoutKind.Equals("presentation", StringComparison.OrdinalIgnoreCase)
-                    ? new Thickness(6 * scale, 3 * scale, 6 * scale, 3 * scale)
-                    : new Thickness(0),
-                Background = fill,
-                BorderBrush = stroke,
-                BorderThickness = stroke is null ? new Thickness(0) : new Thickness(1),
-                Child = new TextBlock
-                {
-                    Text = item.Text,
-                    FontSize = LayoutItemFontSize(layoutKind, item, scale),
-                    FontWeight = new Windows.UI.Text.FontWeight { Weight = item.Bold ? (ushort)600 : (ushort)400 },
-                    FontStyle = item.Italic ? Windows.UI.Text.FontStyle.Italic : Windows.UI.Text.FontStyle.Normal,
-                    TextWrapping = TextWrapping.Wrap,
-                    TextTrimming = TextTrimming.WordEllipsis,
-                    Foreground = ForegroundBrush(OfficeBlackBrush),
-                    MaxWidth = width,
-                    MaxHeight = height,
-                },
-            };
-            Canvas.SetLeft(textBox, x);
-            Canvas.SetTop(textBox, y);
-            canvas.Children.Add(textBox);
-        }
-    }
-
-    private static Image CreateLayoutImage(OfficeLayoutItem item, double width, double height)
-    {
-        var image = new Image
-        {
-            Width = width,
-            Height = height,
-            Stretch = Stretch.Uniform,
-        };
-        AutomationProperties.SetName(
-            image,
-            string.IsNullOrWhiteSpace(item.ImageName)
-                ? UiStrings.OfficeEmbeddedImageAccessibleName
-                : item.ImageName);
-        return image;
-    }
-
-    private void AddShape(Canvas canvas, OfficeLayoutItem item, double x, double y, double width, double height)
-    {
-        Brush fill = DocumentBrush(item.FillColor) ?? BackgroundBrush(new SolidColorBrush(ColorHelper.FromArgb(28, 0, 0, 0)));
-        Brush stroke = DocumentBrush(item.StrokeColor) ?? ForegroundBrush(OfficeBorderBrush);
-        string shape = item.Shape?.ToLowerInvariant() ?? "rect";
-
-        FrameworkElement element = shape switch
-        {
-            "ellipse" or "oval" => new Ellipse
-            {
-                Width = width,
-                Height = height,
-                Fill = fill,
-                Stroke = stroke,
-                StrokeThickness = 1,
-            },
-            "line" => new Line
-            {
-                X1 = 0,
-                Y1 = 0,
-                X2 = width,
-                Y2 = height,
-                Stroke = stroke,
-                StrokeThickness = 1.5,
-            },
-            _ => new Border
-            {
-                Width = width,
-                Height = height,
-                Background = fill,
-                BorderBrush = stroke,
-                BorderThickness = new Thickness(1),
-            },
-        };
-
-        Canvas.SetLeft(element, x);
-        Canvas.SetTop(element, y);
-        canvas.Children.Add(element);
-    }
-
-    private static double LayoutItemFontSize(string layoutKind, OfficeLayoutItem item, double scale)
-    {
-        if (!layoutKind.Equals("presentation", StringComparison.OrdinalIgnoreCase))
-            return 12;
-
-        return item.PlaceholderType switch
-        {
-            _ when item.FontSize is > 0 => Math.Clamp(item.FontSize.Value * scale, 8, 36),
-            "title" or "ctrTitle" or "vertTitle" => Math.Clamp(28 * scale, 16, 30),
-            "subTitle" => Math.Clamp(22 * scale, 13, 24),
-            "body" or "obj" => Math.Clamp(16 * scale, 10, 18),
-            _ => Math.Clamp(16 * scale, 10, 18),
-        };
-    }
-
-    private static IReadOnlyDictionary<string, ImageDecodeTarget> BuildImageDecodeTargets(
-        OfficeLayout layout,
-        double maxPageWidth)
-    {
-        var targets = new Dictionary<string, ImageDecodeTarget>(StringComparer.Ordinal);
-        foreach (OfficePage page in layout.Pages.Take(MaxPresentedPages))
-        {
-            double pageWidth = Math.Max(320, page.Width > 0 ? page.Width : layout.Width);
-            double scale = LayoutScale(layout, pageWidth, maxPageWidth);
-            foreach (OfficeLayoutItem item in page.Items
-                         .OrderBy(candidate => candidate.ZIndex)
-                         .Take(MaxLayoutItemsPerPage))
-            {
-                if (!item.Kind.Equals("image", StringComparison.OrdinalIgnoreCase)
-                    || !TryGetOfficeImageReference(item, out string imageRef))
-                {
-                    continue;
-                }
-
-                int targetWidth = Math.Clamp(
-                    (int)Math.Ceiling(Math.Max(12, item.Width * scale)),
-                    1,
-                    NativeAbi.MaxOfficeImageDimension);
-                int targetHeight = Math.Clamp(
-                    (int)Math.Ceiling(Math.Max(12, item.Height * scale)),
-                    1,
-                    NativeAbi.MaxOfficeImageDimension);
-                if (targets.TryGetValue(imageRef, out ImageDecodeTarget existing))
-                {
-                    targets[imageRef] = new ImageDecodeTarget(
-                        Math.Max(existing.Width, targetWidth),
-                        Math.Max(existing.Height, targetHeight));
-                }
-                else if (targets.Count < MaxOfficeImageReferences)
-                {
-                    targets.Add(imageRef, new ImageDecodeTarget(targetWidth, targetHeight));
-                }
-            }
-        }
-        return targets;
-    }
-
-    private static bool TryGetOfficeImageReference(OfficeLayoutItem item, out string imageRef)
-    {
-        imageRef = item.ImageRef ?? "";
-        if (imageRef.Length == 0
-            || item.ImageByteLength <= 0
-            || item.ImageByteLength > NativeAbi.MaxOfficeImageSourceBytes
-            || imageRef.IndexOf('\0') >= 0
-            || imageRef.IndexOf('\\') >= 0
-            || imageRef.IndexOf(':') >= 0
-            || imageRef.StartsWith("/", StringComparison.Ordinal)
-            || System.Text.Encoding.UTF8.GetByteCount(imageRef) > NativeAbi.MaxOfficeImageRefUtf8Bytes)
-        {
-            imageRef = "";
-            return false;
-        }
-
-        string[] segments = imageRef.Split('/');
-        if (segments.Length < 3
-            || segments[1] != "media"
-            || segments.Any(segment => segment.Length == 0 || segment is "." or "..")
-            || segments[0] is not ("word" or "ppt" or "xl"))
-        {
-            imageRef = "";
-            return false;
-        }
-
-        return true;
-    }
-
-    private async Task PopulateLayoutImageAsync(
-        Image image,
-        string imageRef,
-        ImageDecodeTarget target,
-        OfficeImageLoadSession session)
-    {
-        if (_loadOfficeImage is null || session.Token.IsCancellationRequested)
-            return;
-
-        try
-        {
-            ImageSource? source = await session.GetOrAdd(
-                imageRef,
-                () => LoadOfficeImageSourceAsync(session, imageRef, target));
-            if (source is null || !IsCurrentImageSession(session))
-                return;
-            AssignImageSource(image, source, session);
-        }
-        catch (OperationCanceledException)
-        {
-        }
-        catch (Exception ex)
-        {
-            DiagLog.Write("App", "Office layout image load failed: " + ex.Message);
-        }
-    }
-
-    private async Task<ImageSource?> LoadOfficeImageSourceAsync(
-        OfficeImageLoadSession session,
-        string imageRef,
-        ImageDecodeTarget target)
-    {
-        if (_loadOfficeImage is null)
-            return null;
-
-        CancellationToken token = session.Token;
-        await session.DecodeGate.WaitAsync(token).ConfigureAwait(false);
-        try
-        {
-            token.ThrowIfCancellationRequested();
-            NativeRasterImage? raster = await _loadOfficeImage(
-                session.ParentPreviewRequestId,
-                imageRef,
-                target.Width,
-                target.Height,
-                token).ConfigureAwait(false);
-            token.ThrowIfCancellationRequested();
-            if (raster is null || !IsCurrentImageSession(session))
-                return null;
-            return await CreateBgraImageSourceAsync(raster, token).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException) when (token.IsCancellationRequested)
-        {
-            return null;
-        }
-        catch (Exception ex)
-        {
-            DiagLog.Write("App", "Office imageRef decode failed: " + ex.Message);
-            return null;
-        }
-        finally
-        {
-            session.DecodeGate.Release();
-        }
-    }
-
-    private async Task<ImageSource?> CreateBgraImageSourceAsync(
-        NativeRasterImage raster,
-        CancellationToken token)
-    {
-        if (_pagesPanel.DispatcherQueue.HasThreadAccess)
-            return CreateImageSourceFromBgra(raster);
-
-        var completion = new TaskCompletionSource<ImageSource?>(
-            TaskCreationOptions.RunContinuationsAsynchronously);
-        if (!_pagesPanel.DispatcherQueue.TryEnqueue(() =>
-        {
-            completion.TrySetResult(token.IsCancellationRequested
-                ? null
-                : CreateImageSourceFromBgra(raster));
-        }))
-        {
-            return null;
-        }
-
-        using CancellationTokenRegistration registration =
-            token.Register(() => completion.TrySetCanceled(token));
-        return await completion.Task.ConfigureAwait(false);
-    }
-
-    private void AssignImageSource(
-        Image image,
-        ImageSource source,
-        OfficeImageLoadSession session)
-    {
-        void Assign()
-        {
-            if (IsCurrentImageSession(session))
-                image.Source = source;
-        }
-
-        if (_pagesPanel.DispatcherQueue.HasThreadAccess)
-            Assign();
-        else
-            _pagesPanel.DispatcherQueue.TryEnqueue(Assign);
-    }
-
-    private bool IsCurrentImageSession(OfficeImageLoadSession session)
-        => ReferenceEquals(Volatile.Read(ref _imageLoadSession), session)
-           && !session.Token.IsCancellationRequested;
-
-    private void CancelImageLoads()
-        => Interlocked.Exchange(ref _imageLoadSession, null)?.Cancel();
-
-    private static ImageSource? CreateImageSourceFromBgra(NativeRasterImage raster)
-    {
-        if (raster.Width is <= 0 or > NativeAbi.MaxOfficeImageDimension
-            || raster.Height is <= 0 or > NativeAbi.MaxOfficeImageDimension)
-        {
-            return null;
-        }
-
-        int expectedLength;
-        try
-        {
-            expectedLength = checked(raster.Width * raster.Height * 4);
-        }
-        catch (OverflowException)
-        {
-            return null;
-        }
-        if (raster.Bgra.Length != expectedLength)
-            return null;
-
-        try
-        {
-            var bitmap = new WriteableBitmap(raster.Width, raster.Height);
-            using (Stream stream = bitmap.PixelBuffer.AsStream())
-                stream.Write(raster.Bgra, 0, expectedLength);
-            bitmap.Invalidate();
-            return bitmap;
-        }
-        catch (Exception ex)
-        {
-            DiagLog.Write("App", "Office BGRA bitmap creation failed: " + ex.Message);
-            return null;
-        }
-    }
-
-    private static ImageSource? CreateImageSourceFromBase64(string base64)
-    {
-        if (base64.Length > MaxLegacyImageBase64Chars)
-            return null;
-
-        try
-        {
-            byte[] bytes = Convert.FromBase64String(base64);
-            if (bytes.LongLength > NativeAbi.MaxOfficeImageSourceBytes)
-                return null;
-            var bitmap = new BitmapImage();
-            using var memory = new MemoryStream(bytes);
-            bitmap.SetSource(memory.AsRandomAccessStream());
-            return bitmap;
-        }
-        catch
-        {
-            return null;
-        }
-    }
-
     private static SolidColorBrush? BrushFromHex(string? value)
-        => TryColorFromHex(value, out Windows.UI.Color color) ? new SolidColorBrush(color) : null;
+        => OfficeColor.TryParse(value, out Windows.UI.Color color) ? new SolidColorBrush(color) : null;
 
     private SolidColorBrush? DocumentBrush(string? value)
         => _getHighContrast().Enabled ? null : BrushFromHex(value);
@@ -922,101 +904,18 @@ internal sealed class OfficePreviewPresenter
         return highContrast.Enabled ? new SolidColorBrush(highContrast.Foreground) : fallback;
     }
 
-    private readonly record struct ImageDecodeTarget(int Width, int Height);
-
-    private sealed class OfficeImageLoadSession
+    private sealed class PageSlot(int index, Border host)
     {
-        private readonly object _sync = new();
-        private readonly Dictionary<string, Task<ImageSource?>> _loads = new(StringComparer.Ordinal);
-        private readonly CancellationTokenSource _cancellation = new();
-        private readonly CancellationToken _token;
-        private bool _canceled;
-
-        public OfficeImageLoadSession(
-            string parentPreviewRequestId,
-            IReadOnlyDictionary<string, ImageDecodeTarget> targets)
-        {
-            ParentPreviewRequestId = parentPreviewRequestId;
-            Targets = targets;
-            _token = _cancellation.Token;
-        }
-
-        public string ParentPreviewRequestId { get; }
-        public IReadOnlyDictionary<string, ImageDecodeTarget> Targets { get; }
-        public SemaphoreSlim DecodeGate { get; } = new(2, 2);
-        public CancellationToken Token => _token;
-
-        public Task<ImageSource?> GetOrAdd(
-            string imageRef,
-            Func<Task<ImageSource?>> factory)
-        {
-            lock (_sync)
-            {
-                if (_canceled)
-                    return Task.FromResult<ImageSource?>(null);
-                if (_loads.TryGetValue(imageRef, out Task<ImageSource?>? existing))
-                    return existing;
-
-                Task<ImageSource?> created = factory();
-                _loads.Add(imageRef, created);
-                return created;
-            }
-        }
-
-        public void Cancel()
-        {
-            Task<ImageSource?>[] loads;
-            lock (_sync)
-            {
-                if (_canceled)
-                    return;
-                _canceled = true;
-                try
-                {
-                    _cancellation.Cancel();
-                }
-                catch
-                {
-                }
-                loads = _loads.Values.ToArray();
-            }
-
-            if (loads.Length == 0)
-            {
-                DisposeResources();
-                return;
-            }
-
-            _ = Task.WhenAll(loads).ContinueWith(
-                _ => DisposeResources(),
-                CancellationToken.None,
-                TaskContinuationOptions.ExecuteSynchronously,
-                TaskScheduler.Default);
-        }
-
-        private void DisposeResources()
-        {
-            DecodeGate.Dispose();
-            _cancellation.Dispose();
-        }
-    }
-
-    private sealed record PageSlot(OfficePage Page, Border Host);
-
-    private static bool TryColorFromHex(string? value, out Windows.UI.Color color)
-    {
-        color = Colors.Transparent;
-        if (string.IsNullOrWhiteSpace(value))
-            return false;
-
-        string hex = value.Trim().TrimStart('#');
-        if (hex.Length != 6 || hex.Any(ch => !Uri.IsHexDigit(ch)))
-            return false;
-
-        byte r = Convert.ToByte(hex[..2], 16);
-        byte g = Convert.ToByte(hex.Substring(2, 2), 16);
-        byte b = Convert.ToByte(hex.Substring(4, 2), 16);
-        color = ColorHelper.FromArgb(255, r, g, b);
-        return true;
+        public int Index { get; } = index;
+        public Border Host { get; } = host;
+        /// <summary>Zero until the host has its first size.</summary>
+        public double Scale { get; set; }
+        /// <summary>Whether an empty sheet stands here instead of the page.</summary>
+        public bool IsMissing { get; set; }
+        public bool ShowsFailure { get; set; }
+        public FrameworkElement? Content { get; set; }
+        public Canvas? Frame { get; set; }
+        public Border? Sheet { get; set; }
+        public IReadOnlyList<OfficePicture> Pictures { get; set; } = [];
     }
 }

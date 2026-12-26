@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text.Json;
 using QuickLook.Next.App;
 using QuickLook.Next.Contracts;
 using QuickLook.Next.Core;
@@ -252,6 +253,7 @@ public sealed class CoreBoundaryTests : IDisposable
         Assert.Equal(1UL << 20, NativeAbi.DirectGifAnimationOutput);
         Assert.Equal(1UL << 21, NativeAbi.HandleMail);
         Assert.Equal(1UL << 22, NativeAbi.HandlePdfText);
+        Assert.Equal(1UL << 23, NativeAbi.HandleOfficePages);
         Assert.Equal(
             NativeAbi.HandleText
                 | NativeAbi.HandleExecutable
@@ -265,6 +267,7 @@ public sealed class CoreBoundaryTests : IDisposable
                 | NativeAbi.HandlePackage
                 | NativeAbi.HandlePackageIcon
                 | NativeAbi.HandleOfficeLayoutImage
+                | NativeAbi.HandleOfficePages
                 | NativeAbi.HandleMail
                 | NativeAbi.HandlePdfText,
             NativeAbi.ParserHandleInputs);
@@ -493,10 +496,11 @@ public sealed class CoreBoundaryTests : IDisposable
     public void Office_image_abi_bounds_control_and_pixel_payloads()
     {
         Assert.Equal(2048, NativeAbi.MaxOfficeImageRefUtf8Bytes);
-        Assert.Equal(768L * 1024, NativeAbi.MaxOfficeImageSourceBytes);
-        Assert.Equal(1024, NativeAbi.MaxOfficeImageDimension);
+        Assert.Equal(16L * 1024 * 1024, NativeAbi.MaxOfficeImageSourceBytes);
+        Assert.Equal(2048, NativeAbi.MaxOfficeImageDimension);
+        Assert.Equal(96, NativeAbi.MaxOfficeImageReferences);
         Assert.Equal(
-            8L + 1024L * 1024 * 4,
+            8L + 2048L * 2048 * 4,
             NativeAbi.MaxOfficeImagePacketBytes);
     }
 
@@ -589,6 +593,43 @@ public sealed class CoreBoundaryTests : IDisposable
         Assert.Equal("ppt/media/photo.png", image.ImageRef);
         Assert.Equal(123456, image.ImageByteLength);
         Assert.Null(image.ImageBase64);
+    }
+
+    [Fact]
+    public void Preview_office_layout_json_keeps_flowing_content_and_finds_every_nested_item()
+    {
+        const string json = """
+            {"kind":"office","title":"report.docx","officeLayout":{"layoutKind":"document","width":816,"height":1056,"layers":[{"items":[{"kind":"shape","placeholderType":"layer"}]}],"pages":[{"title":"Page 1","index":1,"width":816,"height":1056,"margins":[96,96,96,96],"layer":0,
+            "items":[{"kind":"shape","placeholderType":"box","rotation":15,"blocks":[{"drawing":{"width":10,"height":10,"items":[{"kind":"shape","placeholderType":"in-box"}]}}]}],
+            "header":[{"drawing":{"width":10,"height":0,"items":[{"kind":"shape","placeholderType":"header"}]}}],
+            "blocks":[{"paragraph":{"runs":[{"text":"中文 & text","fontSize":16,"font":"Calibri, 微软雅黑","bold":true}],"firstLine":-24,"borders":[null,{"color":"#FF0000","width":1},null,null]}},
+            {"table":{"columnWidths":[100,50],"rows":[{"minHeight":20,"cells":[{"column":0,"columnSpan":2,"padding":[7,0,7,0],"blocks":[{"columns":{"gap":12,"columns":[[],[{"drawing":{"width":10,"height":10,"items":[{"kind":"shape","placeholderType":"cell"}]}}]]}}]}]}]}}]}]}}
+            """;
+
+        Assert.True(PreviewReadyJson.TryParse("request", json, out PreviewReady? ready, out string? error), error);
+        // ParserHost sends the parsed layout on to the App.
+        string wire = JsonSerializer.Serialize(ready!.OfficeLayout, ProtocolJson.Options);
+        OfficeLayout layout = JsonSerializer.Deserialize<OfficeLayout>(wire, ProtocolJson.Options)!;
+
+        Assert.Equal(
+            ["layer", "box", "in-box", "header", "cell"],
+            OfficeLayoutItems.Enumerate(layout).Select(item => item.PlaceholderType));
+        OfficePage page = Assert.Single(layout.Pages);
+        OfficeParagraph paragraph = page.Blocks![0].Paragraph!;
+        Assert.Equal(new OfficeRun("中文 & text") { FontSize = 16, Font = "Calibri, 微软雅黑", Bold = true }, Assert.Single(paragraph.Runs));
+        Assert.Equal(-24, paragraph.FirstLine);
+        Assert.Collection(
+            paragraph.Borders!,
+            Assert.Null,
+            border => Assert.Equal(new OfficeBorder("#FF0000", 1), border),
+            Assert.Null,
+            Assert.Null);
+        OfficeTableCell cell = Assert.Single(page.Blocks[1].Table!.Rows[0].Cells);
+        Assert.Equal((2, 1), (cell.ColumnSpan, cell.RowSpan));
+        // Values a run or item does not have must not cost space in the bounded control message.
+        Assert.DoesNotContain("italic", wire);
+        Assert.DoesNotContain("spaceBefore", wire);
+        Assert.DoesNotContain("flipHorizontal", wire);
     }
 
     [Fact]
@@ -958,6 +999,78 @@ public sealed class CoreBoundaryTests : IDisposable
         Assert.Equal(ready, Assert.IsType<OfficeImageReady>(ProtocolJson.Deserialize(readyJson)));
         Assert.Contains("\"type\":\"office.image.close\"", closeJson);
         Assert.Equal(close, Assert.IsType<OfficeImageClose>(ProtocolJson.Deserialize(closeJson)));
+    }
+
+    [Fact]
+    public void ProtocolJson_round_trips_office_page_messages()
+    {
+        string requestId = "0".PadLeft(32, '0');
+        var open = new OfficePagesOpen(requestId, "1".PadLeft(32, '1'), 17, 16);
+        var close = new OfficePagesClose(requestId);
+        var ready = new OfficePagesReady(requestId, new OfficeLayout("document")
+        {
+            RepresentedPageCount = 17,
+            TotalPageCount = 17,
+            PageSizes = [new OfficePageSize(17, 816, 1056)],
+            Pages = [new OfficePage("Page 17") { Index = 17 }],
+        });
+
+        string openJson = ProtocolJson.Serialize(open);
+        string readyJson = ProtocolJson.Serialize(ready);
+        string closeJson = ProtocolJson.Serialize(close);
+
+        Assert.Contains("\"type\":\"office.pages.open\"", openJson);
+        Assert.Equal(open, Assert.IsType<OfficePagesOpen>(ProtocolJson.Deserialize(openJson)));
+        Assert.Contains("\"type\":\"office.pages.ready\"", readyJson);
+        OfficePagesReady received = Assert.IsType<OfficePagesReady>(ProtocolJson.Deserialize(readyJson));
+        Assert.Equal(17, Assert.Single(received.Layout.Pages).Index);
+        Assert.Equal(ready.Layout.PageSizes, received.Layout.PageSizes);
+        Assert.False(received.Layout.TotalIsEstimate);
+        Assert.Contains("\"type\":\"office.pages.close\"", closeJson);
+        Assert.Equal(close, Assert.IsType<OfficePagesClose>(ProtocolJson.Deserialize(closeJson)));
+    }
+
+    [Theory]
+    // The pages asked for, fewer of them, and none after the end of the document.
+    [InlineData("3,4", 3, 2, 9, 9, true)]
+    [InlineData("3", 3, 2, 9, 9, true)]
+    [InlineData("", 12, 2, 9, 9, true)]
+    // Other pages, too many, a gap, pages past the end, an empty answer, and impossible counts.
+    [InlineData("4,5", 3, 2, 9, 9, false)]
+    [InlineData("3,4,5", 3, 2, 9, 9, false)]
+    [InlineData("3,5", 3, 2, 9, 9, false)]
+    [InlineData("3,4", 3, 2, 3, 9, false)]
+    [InlineData("", 3, 2, 9, 9, false)]
+    [InlineData("3", 3, 2, 9, 8, false)]
+    [InlineData("3", 3, 2, 10_001, 10_001, false)]
+    public void Office_pages_json_accepts_only_the_pages_that_were_asked_for(
+        string indices, int firstPage, int pageCount, int represented, int total, bool valid)
+    {
+        string pages = string.Join(',', indices.Split(',', StringSplitOptions.RemoveEmptyEntries)
+            .Select(static index => $$"""{"title":"Page","index":{{index}}}"""));
+        string json = $$"""
+            {"layoutKind":"document","width":816,"height":1056,"representedPageCount":{{represented}},"totalPageCount":{{total}},"pages":[{{pages}}]}
+            """;
+
+        Assert.Equal(valid, OfficePagesJson.TryParse(json, firstPage, pageCount, out OfficeLayout? layout, out string? error));
+        Assert.Equal(valid, layout is not null);
+        Assert.Equal(valid, error is null);
+    }
+
+    [Fact]
+    public void Office_pages_json_rejects_malformed_input_missing_layers_and_requests_outside_the_limits()
+    {
+        Assert.False(OfficePagesJson.TryParse("{", 1, 1, out _, out _));
+        Assert.False(OfficePagesJson.TryParse("null", 1, 1, out _, out _));
+        const string missingLayer = """
+            {"layoutKind":"presentation","representedPageCount":2,"totalPageCount":2,"pages":[{"title":"Slide","index":1,"layer":0}]}
+            """;
+        Assert.False(OfficePagesJson.TryParse(missingLayer, 1, 1, out _, out _));
+        Assert.True(OfficePagesJson.IsValidRequest(NativeAbi.MaxOfficePages, NativeAbi.MaxOfficePagesPerRequest));
+        Assert.False(OfficePagesJson.IsValidRequest(0, 1));
+        Assert.False(OfficePagesJson.IsValidRequest(1, 0));
+        Assert.False(OfficePagesJson.IsValidRequest(NativeAbi.MaxOfficePages + 1, 1));
+        Assert.False(OfficePagesJson.IsValidRequest(1, NativeAbi.MaxOfficePagesPerRequest + 1));
     }
 
     [Fact]

@@ -4,12 +4,11 @@ use image::{DynamicImage, ImageFormat, Rgba, RgbaImage};
 use zip::ZipArchive;
 
 use super::super::super::{
-    OfficeContext, OfficeReadError, ReaderPreviewError, MAX_OFFICE_INLINE_IMAGE_BYTES,
-    MAX_OFFICE_INPUT_BYTES, MAX_OFFICE_LAYOUT_IMAGE_DIMENSION,
+    OfficeContext, OfficeReadError, ReaderPreviewError, MAX_OFFICE_INPUT_BYTES,
+    MAX_OFFICE_LAYOUT_IMAGE_BYTES, MAX_OFFICE_LAYOUT_IMAGE_DIMENSION,
 };
 use super::{
-    extract_office_layout_image_bgra_reader, office_layout_image_ref_is_valid,
-    office_media_entries, read_office_layout_image_reference,
+    extract_office_layout_image_bgra_reader, office_layout_image_ref_is_valid, MediaIndex,
 };
 
 extern "C" fn always_cancel() -> bool {
@@ -47,8 +46,9 @@ fn office_media_entries_are_unique_canonical_and_root_scoped() {
         ("ppt/media/slide.png", b"slide"),
     ]);
     let mut zip = ZipArchive::new(Cursor::new(bytes)).expect("Office ZIP");
-    let entries = office_media_entries(&mut OfficeContext::new(None), &mut zip, &["word/media/"])
-        .expect("media entries");
+    let entries = MediaIndex::build(&OfficeContext::new(None), &mut zip, "word/media/")
+        .expect("media index")
+        .names();
 
     assert_eq!(entries, vec!["word/media/cover.png".to_string()]);
 }
@@ -88,28 +88,23 @@ fn office_layout_image_reference_rejects_ambiguous_entries() {
         ("WORD/MEDIA/DUPLICATE-A.PNG", b"second"),
     ]);
     let mut zip = ZipArchive::new(Cursor::new(bytes)).expect("Office ZIP");
-    let mut context = OfficeContext::new(None);
+    let index =
+        MediaIndex::build(&OfficeContext::new(None), &mut zip, "word/media/").expect("media index");
 
     assert_eq!(
-        read_office_layout_image_reference(
-            &mut context,
-            &mut zip,
-            "word/media/unique.png",
-            "word/media/",
-        )
-        .expect("unique reference"),
-        Some(("word/media/unique.png".to_string(), 6))
+        index.find("word/media/unique.png"),
+        Some(("word/media/unique.png", 6))
     );
     assert_eq!(
-        read_office_layout_image_reference(
-            &mut context,
-            &mut zip,
-            "Word/Media/Duplicate-A.Png",
-            "word/media/",
-        )
-        .expect("ambiguous reference"),
-        None
+        index.find("Word/Media/UNIQUE.png"),
+        Some(("word/media/unique.png", 6))
     );
+    assert_eq!(
+        index.find("word/media/duplicate-a.png"),
+        Some(("word/media/duplicate-a.png", 5))
+    );
+    assert_eq!(index.find("Word/Media/Duplicate-A.Png"), None);
+    assert_eq!(index.find("ppt/media/unique.png"), None);
 }
 
 #[test]
@@ -127,7 +122,7 @@ fn office_layout_image_decode_enforces_source_and_dimension_bounds() {
         Err(ReaderPreviewError::LimitExceeded)
     ));
 
-    let oversized_bytes = vec![0u8; MAX_OFFICE_INLINE_IMAGE_BYTES as usize + 1];
+    let oversized_bytes = vec![0u8; MAX_OFFICE_LAYOUT_IMAGE_BYTES as usize + 1];
     let archive = test_zip_bytes(&[("word/media/image.png", &oversized_bytes)]);
     assert!(matches!(
         extract_office_layout_image_bgra_reader(
@@ -178,10 +173,10 @@ fn office_image_scans_and_decode_honor_cancellation() {
     let mut zip = ZipArchive::new(Cursor::new(bytes.clone())).expect("Office ZIP");
 
     assert!(matches!(
-        office_media_entries(
-            &mut OfficeContext::new(Some(always_cancel)),
+        MediaIndex::build(
+            &OfficeContext::new(Some(always_cancel)),
             &mut zip,
-            &["word/media/"],
+            "word/media/"
         ),
         Err(OfficeReadError::Cancelled)
     ));

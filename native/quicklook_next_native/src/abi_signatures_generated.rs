@@ -112,6 +112,8 @@ const _: unsafe extern "C" fn(*const u8, usize, *mut u8, usize, Option<extern "C
 #[rustfmt::skip]
 const _: unsafe extern "C" fn(isize, u64, *const u8, usize, *mut u8, usize, *mut usize, Option<extern "C" fn() -> bool>) -> i32 = crate::ffi::handle_container::ql_preview_office_handle;
 #[rustfmt::skip]
+const _: unsafe extern "C" fn(isize, u64, *const u8, usize, u32, u32, *mut u8, usize, *mut usize, Option<extern "C" fn() -> bool>) -> i32 = crate::ffi::handle_container::ql_preview_office_pages_handle;
+#[rustfmt::skip]
 const _: unsafe extern "C" fn(isize, u64, *const u8, usize, *mut u8, usize, *mut usize, Option<extern "C" fn() -> bool>) -> i32 = crate::ffi::handle_container::ql_preview_package_handle;
 #[rustfmt::skip]
 const _: unsafe extern "C" fn(isize, u64, isize, u64, isize, u64, *const u8, usize, *mut u8, usize, *mut usize, Option<extern "C" fn() -> bool>) -> i32 = crate::ffi::database::ql_preview_sqlite_handles;
@@ -152,14 +154,14 @@ const _: unsafe extern "C" fn(*const u8, usize) -> i32 = crate::ql_test_is_text_
 
 // Constant evaluation checks discovery without relying on source-body formatting.
 const _: () = assert!(crate::ffi::contract::ql_abi_version() == 3u32);
-const _: () = assert!(crate::ffi::contract::ql_capabilities() == 8388607u64);
+const _: () = assert!(crate::ffi::contract::ql_capabilities() == 16777215u64);
 
 #[cfg(test)]
 mod tests {
     #[test]
     fn discovery_matches_schema_exactly() {
         assert_eq!(crate::ffi::contract::ql_abi_version(), 3u32);
-        assert_eq!(crate::ffi::contract::ql_capabilities(), 8388607u64);
+        assert_eq!(crate::ffi::contract::ql_capabilities(), 16777215u64);
         assert_eq!(crate::ffi::contract::ql_probe(17, 25), 42);
         assert_eq!(crate::ffi::contract::ql_probe(2, -3), -1);
         assert_eq!(crate::ffi::contract::ql_probe(0, 0), 0);

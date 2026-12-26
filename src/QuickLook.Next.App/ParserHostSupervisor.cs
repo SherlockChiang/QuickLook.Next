@@ -655,6 +655,40 @@ internal sealed class ParserHostSupervisor
         }
     }
 
+    /// <summary>Asks for more pages of the open Office preview. The first page is number one.</summary>
+    public async Task<OfficeLayout?> GetOfficePagesAsync(
+        string parentPreviewRequestId,
+        int firstPage,
+        int pageCount,
+        CancellationToken cancellationToken)
+    {
+        if (!IsValidRequestId(parentPreviewRequestId))
+            throw new ArgumentException("A valid parent preview request ID is required.", nameof(parentPreviewRequestId));
+        if (!OfficePagesJson.IsValidRequest(firstPage, pageCount))
+            throw new ArgumentOutOfRangeException(nameof(firstPage));
+
+        PipeChannel channel = _channel ?? throw new InvalidOperationException("ParserHost not connected");
+        int sourceGeneration = _generation;
+        var (requestId, completion) = _pending.Begin(PreviewTimeout);
+        _ = StopOnTimeoutAsync(completion, requestId);
+        try
+        {
+            await channel.SendAsync(
+                new OfficePagesOpen(requestId, parentPreviewRequestId, firstPage, pageCount), cancellationToken);
+            ControlMessage response = await completion.WaitAsync(cancellationToken);
+            return response is OfficePagesReady ready && sourceGeneration == _generation ? ready.Layout : null;
+        }
+        finally
+        {
+            // An answered request has nothing left to stop.
+            if (_pending.Cancel(requestId))
+            {
+                try { await channel.SendAsync(new OfficePagesClose(requestId)); }
+                catch (Exception ex) when (ex is IOException or ObjectDisposedException or InvalidOperationException) { }
+            }
+        }
+    }
+
     private async Task StopOnTimeoutAsync(Task<ControlMessage> completion, string requestId)
     {
         try
@@ -709,6 +743,9 @@ internal sealed class ParserHostSupervisor
                         _pending.TryComplete(extracted.RequestId, extracted);
                         break;
                     case OfficeImageReady ready:
+                        _pending.TryComplete(ready.RequestId, ready);
+                        break;
+                    case OfficePagesReady ready:
                         _pending.TryComplete(ready.RequestId, ready);
                         break;
                     case PdfTextReady ready:

@@ -52,9 +52,15 @@ request that is already in progress.
   the exact claimed packet length, and always sends `OfficeImageClose`. ParserHost releases child
   sections and leases on close, parent replacement/close, failed publication, or disconnect; no
   Office-image temporary directory exists. The Presenter starts these requests only when a page is
-  materialized, deduplicates them by ref, allows at most two decodes concurrently, cancels stale
-  sessions, and uploads validated BGRA to `WriteableBitmap`. The C# contract keeps
+  materialized, deduplicates them by ref, allows at most two decodes concurrently, releases the
+  pictures of pages that scrolled away, cancels stale sessions, and uploads validated BGRA to `WriteableBitmap`. The C# contract keeps
   `ImageBase64` only as a one-version compatibility fallback for older native JSON.
+- Word and PowerPoint previews send their first pages with `PreviewReady` and the others on request.
+  `OfficePagesOpen` names the retained Office parent and a page range, never a path. ParserHost
+  acquires an independent read-only lease and calls `ql_preview_office_pages_handle`; the pictures of
+  those pages join the parent's whitelist before `OfficePagesReady` is sent. A stale parent, a parent
+  that already sent every page, or a range outside the limits fails closed. `OfficePagesClose` and the
+  end of the parent cancel the layout and release its lease.
 - Local certificate previews read at most 1 MiB from offset zero of the transferred HANDLE with
   `RandomAccess.ReadAsync`, then parse one DER/PEM certificate with the .NET span loader. They are
   stateless and release the input after publication without creating a `parser-input` anchor.
@@ -296,6 +302,7 @@ bit 19 HANDLE_IMAGE_METADATA (optional parent-bound Rust metadata sidecar)
 bit 20 DIRECT_GIF_ANIMATION_OUTPUT (optional exact-size callback output; stable GIF exports remain fallback)
 bit 21 HANDLE_MAIL (bounded RFC 5322/EML and seek-based Outlook MSG metadata)
 bit 22 HANDLE_PDF_TEXT (lazy bounded page-mapped text for PDF search and copy)
+bit 23 HANDLE_OFFICE_PAGES (parent-bound further pages of a Word or PowerPoint preview)
 ```
 
 The cross-language ABI inventory has one reviewed source of truth:
@@ -305,7 +312,7 @@ export signature or callback types. It regenerates
 `native/quicklook_next_native/src/abi_generated.rs` and
 `src/QuickLook.Next.Core/NativeAbi.Generated.cs`, plus production-compiled Rust
 function-pointer checks in `abi_signatures_generated.rs`. Do not edit these files by hand.
-The checks cover all 68 project exports, three nullable callback types and exact
+The checks cover all 71 project exports, three nullable callback types and exact
 constant-evaluated version/capability values. Discovery also has a runtime test.
 `tools/generate-native-abi.ps1 -Check` performs an exact-content comparison, and the architecture
 guard runs malformed-schema/compiler fixtures and inspects the already built win-x64 DLL's
@@ -315,7 +322,7 @@ QuickLook ABI calls. Missing/extra names, forwarders, unnamed exports, ordinal
 aliases and non-executable export RVAs fail this check.
 Managed aggregate capability groups, resource limits, validation methods, and native P/Invoke
 declarations remain handwritten. PE names cannot validate signature or marshalling.
-The schema's seven managed owners list the exact 67 imports and eight callback
+The schema's seven managed owners list the exact 70 imports and eight callback
 definitions in four Release assemblies. `tools/test-managed-native-abi.ps1`
 decodes compiled metadata without loading the assemblies/dependencies, checking
 fixed-arity exact-name Cdecl binding, PreserveSig, native-sized integer types, scalar Out
@@ -333,7 +340,8 @@ removed. Wider guard replacement remains `O26-06c`.
 
 The corresponding implemented entry points share the validated/reopened HANDLE adapter: `ql_preview_text_handle`,
 `ql_preview_executable_handle`, `ql_preview_torrent_handle`, `ql_preview_mail_handle`, `ql_preview_sqlite_handles`,
-`ql_preview_archive_handle`, `ql_preview_office_handle`, `ql_extract_office_image_handle`,
+`ql_preview_archive_handle`, `ql_preview_office_handle`, `ql_preview_office_pages_handle`,
+`ql_extract_office_image_handle`,
 `ql_extract_office_layout_image_handle`, `ql_preview_ebook_handle`,
 `ql_extract_archive_entry_to_output_handle`, `ql_decode_image_handle` for capability-gated raster
 packets, `ql_decode_image_with_waveform_handle` for single-pass RGB density, and
@@ -528,8 +536,10 @@ extraction remains only for explicit legacy/cloud compatibility; a supplied pare
 back to that path.
 
 The Rust layout JSON contains only canonical `imageRef` and bounded `imageByteLength` metadata for
-new embedded images. ParserHost validates at most 18 refs and snapshots that exact whitelist into
-the retained parent. Child raster requests use three control messages:
+new embedded images. ParserHost validates at most 96 different refs per response, wherever they are
+nested in pages, shared layers, tables, columns, headers, and drawings, and adds exactly those to the
+retained parent's whitelist. Later pages can only add entries, at most 8,192 in total, and a ref whose
+length changed rejects the whole response. Child raster requests use three control messages:
 
 ```text
 OfficeImageOpen
@@ -552,11 +562,51 @@ OfficeImageClose
 
 `OfficeImageOpen` never accepts path authority. ParserHost requires a live Office parent, an exact
 whitelisted ref/length pair, a canonical package-relative ref under the format's media root, and
-dimensions no greater than 1,024. It reopens an independent lease on the retained source and calls
+dimensions no greater than 2,048. It reopens an independent lease on the retained source and calls
 `ql_extract_office_layout_image_handle`, which revalidates the disk HANDLE and exact source length,
-ZIP structure, media root/ref, declared entry size, detected image format, 768 KiB uncompressed-entry
-limit, 8,192-pixel/16-million-source-pixel limits, and the requested 1,024-pixel output boundary.
+ZIP structure, media root/ref, declared entry size, detected image format, 16 MiB uncompressed-entry
+limit, 8,192-pixel/16-million-source-pixel limits, and the requested 2,048-pixel output boundary.
 The caller's file position is unchanged.
+
+These image limits were 18 refs, 768 KiB, and 1,024 pixels while layout pictures still travelled as
+Base64 inside the 4 MiB control message. They no longer do, so the source limit follows the media
+limit of the other Office paths and the output limit a picture that fills a sharp page. The layout
+JSON has budgets of its own instead: 4,000 elements per page, 1,000,000 XML elements per file, and
+1,536 KiB of JSON per response, which ends before the page that would exceed it.
+
+### Pages on request
+
+A document used to end at 40 pages and a presentation at 100 slides. Now `PreviewReady` brings the
+first 16, and further ones follow as they come near the viewport:
+
+```text
+OfficePagesOpen
+  RequestId
+  ParentPreviewRequestId
+  FirstPage   (from 1)
+  PageCount   (at most 32)
+
+OfficePagesReady
+  RequestId
+  Layout      (the pages, their shared artwork, and the page count and sizes of the document)
+
+OfficePagesClose
+  RequestId
+```
+
+- Nothing is kept between requests. `ql_preview_office_pages_handle` paginates the document again from
+  the retained HANDLE and keeps the pages of its window, which are the same ones because the source is.
+  Presentations read only the slides of the window. A document of 2,000 pages takes about 0.15 s.
+- The first response lays out at most 256 pages. For longer documents it reports an estimated total
+  (`totalIsEstimate`), and the App at once asks for the next pages, which bring the exact count.
+- At most 10,000 pages can be reached. An answer may hold fewer pages than asked for, but never none
+  while the first of them exists; the App asks again from where it ended. `OfficePagesJson` checks the
+  range, the page numbers, and the counts on both sides of the pipe.
+- ParserHost lays out one request at a time and accepts at most four per parent. The App keeps one in
+  flight, cancels it when the viewport moved elsewhere, discards late answers, and keeps at most 96
+  pages near the viewport.
+- Previews from a path have no parent to ask. They bring up to 100 pages, and the App says so when the
+  document has more.
 
 ParserHost allocates an unnamed page-file section sized for the requested checked raster packet and
 Rust writes `[u32 width][u32 height][premultiplied BGRA]` into its writable mapping. Only the
@@ -567,12 +617,14 @@ and closes the remote request in `finally`. Explicit child close, parent close/r
 publication failure, and pipe teardown release the Host section and retained lease. No
 `parser-office-image`, `office-image`, or other image-packet temp directory participates.
 
-Office page virtualization remains the demand boundary: the Presenter requests a ref only while
-materializing a page, caches one task per ref for duplicate placements, gates native decode at two
-concurrent requests, and cancels the session when the preview is cleared or replaced. The result is
-uploaded directly into a `WriteableBitmap`. `OfficeLayoutItem.ImageBase64` remains deserializable
+Office page virtualization remains the demand boundary: `OfficePageSource` asks for pages around the
+viewport, `OfficePreviewPresenter` hosts at most 64 of them and requests a ref only while materializing
+a page, and `OfficeImageLoader` caches one load per ref for duplicate placements,
+asks for a sharper copy when a page is shown larger, gates native decode at two concurrent requests,
+keeps at most 256 MiB of pixels, drops pictures whose pages left the viewport, and cancels the session
+when the preview is cleared or replaced. The result is uploaded directly into a `WriteableBitmap`. `OfficeLayoutItem.ImageBase64` remains deserializable
 only so an App paired with the immediately previous native JSON can render it; current Rust output
-does not serialize that field, including the maximum 18-image layout case.
+does not serialize that field, including the maximum 96-image layout case.
 
 Remaining migration order:
 

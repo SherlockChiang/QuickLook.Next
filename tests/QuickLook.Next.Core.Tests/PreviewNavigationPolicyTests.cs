@@ -8,11 +8,11 @@ public sealed class PreviewNavigationPolicyTests
     [InlineData((int)PreviewNavigationKey.Left)]
     [InlineData((int)PreviewNavigationKey.Up)]
     [InlineData((int)PreviewNavigationKey.PageUp)]
-    public void Pdf_previous_keys_move_by_one_page(int keyValue)
+    public void Previous_keys_turn_one_page_back(int keyValue)
         => Assert.Equal(
-            PreviewNavigationAction.PreviousPdfPage,
+            PreviewNavigationAction.PreviousPage,
             PreviewNavigationPolicy.Resolve(
-                pdfVisible: true,
+                pagesVisible: true,
                 imageVisible: false,
                 modifierDown: false,
                 (PreviewNavigationKey)keyValue));
@@ -21,11 +21,11 @@ public sealed class PreviewNavigationPolicyTests
     [InlineData((int)PreviewNavigationKey.Right)]
     [InlineData((int)PreviewNavigationKey.Down)]
     [InlineData((int)PreviewNavigationKey.PageDown)]
-    public void Pdf_next_keys_move_by_one_page(int keyValue)
+    public void Next_keys_turn_one_page_forward(int keyValue)
         => Assert.Equal(
-            PreviewNavigationAction.NextPdfPage,
+            PreviewNavigationAction.NextPage,
             PreviewNavigationPolicy.Resolve(
-                pdfVisible: true,
+                pagesVisible: true,
                 imageVisible: false,
                 modifierDown: false,
                 (PreviewNavigationKey)keyValue));
@@ -41,7 +41,7 @@ public sealed class PreviewNavigationPolicyTests
         => Assert.Equal(
             (PreviewNavigationAction)expectedValue,
             PreviewNavigationPolicy.Resolve(
-                pdfVisible: false,
+                pagesVisible: false,
                 imageVisible: true,
                 modifierDown: false,
                 (PreviewNavigationKey)keyValue));
@@ -55,18 +55,29 @@ public sealed class PreviewNavigationPolicyTests
         => Assert.Equal(
             (PreviewNavigationAction)expectedValue,
             PreviewNavigationPolicy.Resolve(
-                pdfVisible: false,
+                pagesVisible: false,
                 imageVisible: false,
                 modifierDown: false,
                 (PreviewNavigationKey)keyValue,
                 fileNavigationAvailable: true));
 
     [Fact]
-    public void Pdf_navigation_has_priority_when_transient_image_state_is_still_present()
+    public void Turning_pages_keeps_the_arrow_keys_from_switching_files()
         => Assert.Equal(
-            PreviewNavigationAction.NextPdfPage,
+            PreviewNavigationAction.NextPage,
             PreviewNavigationPolicy.Resolve(
-                pdfVisible: true,
+                pagesVisible: true,
+                imageVisible: false,
+                modifierDown: false,
+                PreviewNavigationKey.Down,
+                fileNavigationAvailable: true));
+
+    [Fact]
+    public void Page_navigation_has_priority_when_transient_image_state_is_still_present()
+        => Assert.Equal(
+            PreviewNavigationAction.NextPage,
+            PreviewNavigationPolicy.Resolve(
+                pagesVisible: true,
                 imageVisible: true,
                 modifierDown: false,
                 PreviewNavigationKey.Right));
@@ -75,13 +86,13 @@ public sealed class PreviewNavigationPolicyTests
     [InlineData(true, false, (int)PreviewNavigationKey.Right)]
     [InlineData(false, true, (int)PreviewNavigationKey.Left)]
     public void Modifier_chords_remain_owned_by_zoom_pan_and_controls(
-        bool pdfVisible,
+        bool pagesVisible,
         bool imageVisible,
         int keyValue)
         => Assert.Equal(
             PreviewNavigationAction.None,
             PreviewNavigationPolicy.Resolve(
-                pdfVisible,
+                pagesVisible,
                 imageVisible,
                 modifierDown: true,
                 (PreviewNavigationKey)keyValue));
@@ -91,7 +102,7 @@ public sealed class PreviewNavigationPolicyTests
         => Assert.Equal(
             PreviewNavigationAction.None,
             PreviewNavigationPolicy.Resolve(
-                pdfVisible: false,
+                pagesVisible: false,
                 imageVisible: false,
                 modifierDown: false,
                 PreviewNavigationKey.Right));

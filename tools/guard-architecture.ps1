@@ -432,6 +432,15 @@ if (Test-Path $protocolPath) {
         $protocolText -match 'record\s+OfficeImage(?:Open|Ready)\([^;]*(?:Path|FileHandle)') {
         Add-Failure "Office layout images must use parent-bound refs and anonymous section handles without path or file-HANDLE authority"
     }
+    if ($protocolText -notmatch 'JsonDerivedType\(typeof\(OfficePagesOpen\),\s*"office\.pages\.open"\)' -or
+        $protocolText -notmatch 'JsonDerivedType\(typeof\(OfficePagesReady\),\s*"office\.pages\.ready"\)' -or
+        $protocolText -notmatch 'JsonDerivedType\(typeof\(OfficePagesClose\),\s*"office\.pages\.close"\)' -or
+        $protocolText -notmatch 'record\s+OfficePagesOpen\([^;]*ParentPreviewRequestId,[^;]*int\s+FirstPage,[^;]*int\s+PageCount\)\s*:\s*ControlMessage;' -or
+        $protocolText -notmatch 'record\s+OfficePagesReady\([^;]*OfficeLayout\s+Layout\)\s*:\s*ControlMessage;' -or
+        $protocolText -notmatch 'record\s+OfficePagesClose\(string RequestId\)\s*:\s*ControlMessage;' -or
+        $protocolText -match 'record\s+OfficePages(?:Open|Ready)\([^;]*(?:Path|Handle)') {
+        Add-Failure "Office page requests must be bound to their parent preview without path or HANDLE authority"
+    }
     $imageMetadataOpenContract = [regex]::Match(
         $protocolText,
         'record\s+PreviewImageMetadataOpen\([^;]*\)\s*:\s*ControlMessage;').Value
@@ -581,6 +590,16 @@ if (Test-Path $parserSupervisor) {
         $sharedRasterReadMethod -notmatch 'SharedSectionView\.DuplicateAndMapReadOnly\(' -or
         $sharedRasterReadMethod -match 'DuplicateFileFromProcess\(|FileStream\(') {
         Add-Failure "Office image responses must bind to the captured ParserHost generation, map an exact read-only section, and always close the remote owner"
+    }
+    $officePagesMethod = [regex]::Match(
+        $parserSupervisorText,
+        'GetOfficePagesAsync\([\s\S]*?(?=\r?\n\s*private\s+async\s+Task\s+StopOnTimeoutAsync)').Value
+    if ($officePagesMethod -notmatch 'OfficePagesJson\.IsValidRequest\(firstPage,\s*pageCount\)' -or
+        $officePagesMethod -notmatch 'int\s+sourceGeneration\s*=\s*_generation' -or
+        $officePagesMethod -notmatch '_pending\.Begin\(PreviewTimeout\)[\s\S]*StopOnTimeoutAsync\(completion,\s*requestId\)' -or
+        $officePagesMethod -notmatch 'sourceGeneration\s*==\s*_generation' -or
+        $officePagesMethod -notmatch 'finally[\s\S]*_pending\.Cancel\(requestId\)[\s\S]*OfficePagesClose\(requestId\)') {
+        Add-Failure "Office page requests must be bounded, time out, bind to their ParserHost generation, and stop abandoned layouts"
     }
     $singleHandleBegin = [regex]::Match(
         $parserSupervisorText,
@@ -1054,6 +1073,19 @@ if (Test-Path $parserHostProgram) {
         $parserHostProgramText -match 'parser-office-image|office-image(?:s)?[\\/]' ) {
         Add-Failure "ParserHost Office image refs must be exact parent whitelists with independent leases, shared-section ownership, and close/parent cleanup"
     }
+    $officePageRequestsPath = Join-Path $Root "src/QuickLook.Next.ParserHost/OfficePageRequests.cs"
+    $officePageRequestsText = Get-Content -LiteralPath $officePageRequestsPath -Raw
+    if ($handleCaseText -notmatch 'OfficePageRequests\.HasMorePages\(handleReady!?\.OfficeLayout\)[\s\S]*RetainedPreviewFollowUps\.OfficePages' -or
+        $parserHostProgramText -notmatch 'case\s+OfficePagesOpen\s+open\s+when\s+IsValidRequestId\(open\.RequestId\)\s*&&\s*IsValidRequestId\(open\.ParentPreviewRequestId\):\s*await\s+officePages\.OpenAsync\(open\);' -or
+        $parserHostProgramText -notmatch 'case\s+OfficePagesClose\s+close\s+when\s+IsValidRequestId\(close\.RequestId\):\s*Cancel\(close\.RequestId\);' -or
+        $parserHostProgramText -notmatch 'officePages\.CancelForParent\(' -or
+        $officePageRequestsText -notmatch 'OfficePagesJson\.IsValidRequest\(open\.FirstPage,\s*open\.PageCount\)[\s\S]*TryAcquire\(RetainedPreviewFollowUps\.OfficePages' -or
+        $officePageRequestsText -notmatch 'OfficePagesJson\.TryParse\([\s\S]*TryCollectOfficeLayoutImages\(layout,[\s\S]*parent\.TryAddOfficeLayoutImages\(images\)[\s\S]*SendAsync\(new\s+OfficePagesReady\(' -or
+        $officePageRequestsText -notmatch 'finally[\s\S]*_layoutGate\.Release\(\)[\s\S]*lease\.Dispose\(\)[\s\S]*current\.Dispose\(\)' -or
+        $officePageRequestsText -match '\bFile\.|FileStream\(|OpenPinned' -or
+        $retainedSourceText -notmatch 'TryAddOfficeLayoutImages\([\s\S]*lock\s*\(_gate\)[\s\S]*_disposed\s*\|\|\s*\(FollowUps\s*&\s*RetainedPreviewFollowUps\.OfficePages\)\s*==\s*0[\s\S]*>\s*MaxOfficeLayoutImages') {
+        Add-Failure "ParserHost Office pages must come from a leased parent HANDLE, publish their image refs before the answer, and end with their parent"
+    }
 
     $nativeAbiPath = Join-Path $Root "src/QuickLook.Next.Core/NativeAbi.cs"
     $nativeAbiGeneratedPath = Join-Path $Root "src/QuickLook.Next.Core/NativeAbi.Generated.cs"
@@ -1094,6 +1126,7 @@ if (Test-Path $parserHostProgram) {
         $nativeAbiText -notmatch 'DirectGifAnimationOutput\s*=\s*1UL\s*<<\s*20' -or
         $nativeAbiText -notmatch 'HandleMail\s*=\s*1UL\s*<<\s*21' -or
         $nativeAbiText -notmatch 'HandlePdfText\s*=\s*1UL\s*<<\s*22' -or
+        $nativeAbiText -notmatch 'HandleOfficePages\s*=\s*1UL\s*<<\s*23' -or
         $parserHandleInputs -notmatch '\bHandleText\b' -or
         $parserHandleInputs -notmatch '\bHandleExecutable\b' -or
         $parserHandleInputs -notmatch '\bHandleTorrent\b' -or
@@ -1108,6 +1141,7 @@ if (Test-Path $parserHostProgram) {
         $parserHandleInputs -notmatch '\bHandleOfficeLayoutImage\b' -or
         $parserHandleInputs -notmatch '\bHandleMail\b' -or
         $parserHandleInputs -notmatch '\bHandlePdfText\b' -or
+        $parserHandleInputs -notmatch '\bHandleOfficePages\b' -or
         $rasterHandleInputs -notmatch '\bHandleStaticImage\b' -or
         $rasterHandleInputs -notmatch '\bHandleSvg\b' -or
         $rasterHandleInputs -notmatch '\bHandleGif\b' -or
@@ -1116,8 +1150,9 @@ if (Test-Path $parserHostProgram) {
         $rasterHandleInputs -match '\bHandleImageMetadata\b' -or
         $rasterHandleInputs -match '\bHandleMail\b' -or
         $rasterHandleInputs -match '\bHandlePdfText\b' -or
+        $rasterHandleInputs -match '\bHandleOfficePages\b' -or
         $nativeAbiText -notmatch 'StatusLimitExceeded\s*=\s*-9') {
-        Add-Failure "Native ABI HANDLE capability bits 0-22 and LIMIT_EXCEEDED status must remain stable; mail and PDF text belong to ParserHost while animation, metadata, and direct GIF output remain optional"
+        Add-Failure "Native ABI HANDLE capability bits 0-23 and LIMIT_EXCEEDED status must remain stable; mail, PDF text, and Office pages belong to ParserHost while animation, metadata, and direct GIF output remain optional"
     }
 
     $previewFormatPolicyPath = Join-Path $Root "src/QuickLook.Next.Core/PreviewFormatPolicy.cs"
@@ -1959,6 +1994,7 @@ if (Test-Path $parserHostProgram) {
         "ql_preview_archive_handle",
         "ql_preview_package_handle",
         "ql_preview_office_handle",
+        "ql_preview_office_pages_handle",
         "ql_preview_ebook_handle")
     $handleContainerExports = [regex]::Matches(
         $nativeHandleContainerText,
@@ -1967,7 +2003,7 @@ if (Test-Path $parserHostProgram) {
         $nativeHandleContainerText -match '(?m)^\s*(?:pub(?:\([^)]+\))?\s+)?use\s+[^;\r\n]*::\*[^;\r\n]*;' -or
         $nativeHandleContainerText -match '(?m)^\s*pub\s+(?!unsafe\s+extern\s+"C")' -or
         $nativeHandleContainerText -match '(?m)^\s*pub\s+(?:unsafe\s+)?extern\s+"(?!C")') {
-        Add-Failure "ffi::handle_container must expose exactly four unsafe C ABI entry points"
+        Add-Failure "ffi::handle_container must expose exactly five unsafe C ABI entry points"
     }
     foreach ($handleContainerName in $expectedHandleContainerExports) {
         $handleContainerSignature = "pub unsafe extern `"C`" fn $handleContainerName("
@@ -2504,8 +2540,9 @@ if (Test-Path $parserHostProgram) {
         $nativeAbiGeneratedText -notmatch 'QL_FEATURE_DIRECT_GIF_ANIMATION_OUTPUT:\s*u64\s*=\s*1\s*<<\s*20' -or
         $nativeAbiGeneratedText -notmatch 'QL_FEATURE_HANDLE_MAIL:\s*u64\s*=\s*1\s*<<\s*21' -or
         $nativeAbiGeneratedText -notmatch 'QL_FEATURE_HANDLE_PDF_TEXT:\s*u64\s*=\s*1\s*<<\s*22' -or
+        $nativeAbiGeneratedText -notmatch 'QL_FEATURE_HANDLE_OFFICE_PAGES:\s*u64\s*=\s*1\s*<<\s*23' -or
         $nativeAbiGeneratedText -notmatch 'QL_ERROR_LIMIT_EXCEEDED:\s*i32\s*=\s*-9') {
-        Add-Failure "Rust must advertise HANDLE capability bits 3-22 and retain LIMIT_EXCEEDED"
+        Add-Failure "Rust must advertise HANDLE capability bits 3-23 and retain LIMIT_EXCEEDED"
     }
     $nativePdfTextPath = Join-Path $Root "native/quicklook_next_native/src/preview/pdf_text.rs"
     if (-not (Test-Path -LiteralPath $nativePdfTextPath -PathType Leaf)) {
@@ -2641,10 +2678,14 @@ if (Test-Path $mainWindowPath) {
         $childLoaderText -notmatch 'ReleaseArchiveEntryAsync\(handoff\)') {
         Add-Failure "Archive listing clicks must retain their generation/token and release stale handoffs"
     }
-    if ($mainWindowText -notmatch 'new\s+OfficePreviewPresenter\([\s\S]{0,500}childResources\.LoadOfficeLayoutImageAsync\)' -or
+    if ($mainWindowText -notmatch 'new\s+OfficePreviewPresenter\([\s\S]{0,500}childResources\.LoadOfficeLayoutImageAsync,\s*childResources\.LoadOfficePagesAsync\)' -or
         $childWorkflowText -notmatch 'LoadOfficeImageAsync<TResult>\([\s\S]*session\.IsCurrentRequest\(parentPreviewRequestId\)' -or
-        $childLoaderText -notmatch 'LoadOfficeLayoutImageAsync\([\s\S]*PreviewChildResourceWorkflow\.LoadOfficeImageAsync\([\s\S]*ExtractOfficeImageAsync\(') {
-        Add-Failure "MainWindow must bind lazy Office layout images to the current retained ParserHost preview"
+        $childLoaderText -notmatch 'LoadOfficeLayoutImageAsync\([\s\S]*PreviewChildResourceWorkflow\.LoadOfficeImageAsync\([\s\S]*ExtractOfficeImageAsync\(' -or
+        ([regex]::Matches(
+            [regex]::Match($childWorkflowText, 'LoadOfficePagesAsync\([\s\S]*?(?=\r?\n\s*(?:public|private|internal)\s+static)').Value,
+            'session\.IsCurrentRequest\(parentPreviewRequestId\)')).Count -lt 3 -or
+        $childLoaderText -notmatch 'LoadOfficePagesAsync\([\s\S]*PreviewChildResourceWorkflow\.LoadOfficePagesAsync\([\s\S]*GetOfficePagesAsync\(') {
+        Add-Failure "MainWindow must bind lazy Office layout images and pages to the current retained ParserHost preview"
     }
     $sidecarSchedulerPath = Join-Path $Root "src/QuickLook.Next.App/ImageSidecarScheduler.cs"
     $sidecarSchedulerText = if (Test-Path $sidecarSchedulerPath) { Get-Content -LiteralPath $sidecarSchedulerPath -Raw } else { "" }
@@ -2679,19 +2720,28 @@ if (Test-Path -LiteralPath $appSourceRoot) {
     }
 }
 
-$officePresenterPath = Join-Path $Root "src/QuickLook.Next.App/OfficePreviewPresenter.cs"
-if (Test-Path $officePresenterPath) {
-    $officePresenterText = Get-Content -LiteralPath $officePresenterPath -Raw
-    if ($officePresenterText -notmatch 'BuildImageDecodeTargets\(' -or
-        $officePresenterText -notmatch 'PopulateLayoutImageAsync\(' -or
-        $officePresenterText -notmatch 'Dictionary<string,\s*Task<ImageSource\?>>\s+_loads' -or
-        $officePresenterText -notmatch 'SemaphoreSlim\s+DecodeGate\s*\{\s*get;\s*\}\s*=\s*new\(2,\s*2\)' -or
-        ([regex]::Matches($officePresenterText, 'CancelImageLoads\(\);')).Count -lt 2 -or
-        $officePresenterText -notmatch 'ReferenceEquals\(Volatile\.Read\(ref _imageLoadSession\),\s*session\)' -or
-        $officePresenterText -notmatch 'CreateImageSourceFromBgra\([\s\S]*new\s+WriteableBitmap\([\s\S]*PixelBuffer\.AsStream\(\)' -or
-        $officePresenterText -notmatch 'CreateImageSourceFromBase64\(' -or
-        $officePresenterText -notmatch 'ImageBase64') {
+$officeImageLoaderPath = Join-Path $Root "src/QuickLook.Next.App/OfficeImageLoader.cs"
+if (Test-Path $officeImageLoaderPath) {
+    $officeImageLoaderText = Get-Content -LiteralPath $officeImageLoaderPath -Raw
+    $officePresenterText = Get-Content -LiteralPath (Join-Path $Root "src/QuickLook.Next.App/OfficePreviewPresenter.cs") -Raw
+    if ($officePresenterText -notmatch '_images\.Start\(ready\.RequestId\)' -or
+        $officePresenterText -notmatch 'public\s+void\s+Clear\(\)\s*\{\s*_images\.Cancel\(\);' -or
+        $officePresenterText -notmatch '_images\.Retain\(_pageSlots\.Values\.SelectMany\(static slot => slot\.Pictures\)\)' -or
+        $officeImageLoaderText -notmatch 'public\s+void\s+Start\([^)]*\)\s*\{\s*Cancel\(\);' -or
+        $officeImageLoaderText -notmatch 'Dictionary<string,\s*OfficeImageLoad>\s+_loads' -or
+        $officeImageLoaderText -notmatch 'SemaphoreSlim\s+DecodeGate\s*\{\s*get;\s*\}\s*=\s*new\(2,\s*2\)' -or
+        $officeImageLoaderText -notmatch 'ReferenceEquals\(_session,\s*session\)' -or
+        $officeImageLoaderText -notmatch 'TryGetOfficeImageReference\(picture\.Item,' -or
+        $officeImageLoaderText -notmatch 'CreateImageSourceFromBgra\([\s\S]*new\s+WriteableBitmap\([\s\S]*PixelBuffer\.AsStream\(\)' -or
+        $officeImageLoaderText -notmatch 'CreateImageSourceFromBase64\(' -or
+        $officeImageLoaderText -notmatch 'ImageBase64') {
         Add-Failure "Office pages must lazily deduplicate imageRef loads, cap concurrency at two, cancel stale sessions, and upload Rust BGRA directly"
+    }
+
+    $officePageRendererText = Get-Content -LiteralPath (Join-Path $Root "src/QuickLook.Next.App/OfficePageRenderer.cs") -Raw
+    if ($officePageRendererText -match 'BitmapImage|UriSource|new\s+Uri\(|XamlReader' -or
+        $officePageRendererText -notmatch 'FontFamily\?\s+Font\([\s\S]*char\.IsLetterOrDigit\(ch\)[\s\S]*new\s+FontFamily\(names\)') {
+        Add-Failure "Office page rendering must not load anything by document-supplied path, URI, font file, or markup"
     }
 }
 

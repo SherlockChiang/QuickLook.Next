@@ -444,13 +444,13 @@
   <data name="ListingOpenBreadcrumbFormat" xml:space="preserve">
     <value>在清單中開啟 {0}</value>
   </data>
-  <data name="PdfPageIndicatorFormat" xml:space="preserve">
+  <data name="PageIndicatorFormat" xml:space="preserve">
     <value>{0:N0} / {1:N0}</value>
   </data>
   <data name="PdfPageIndicatorPagedFormat" xml:space="preserve">
     <value>{0:N0} / {1:N0}（分頁）</value>
   </data>
-  <data name="PdfPageIndicatorEmpty" xml:space="preserve">
+  <data name="PageIndicatorEmpty" xml:space="preserve">
     <value>0 / 0</value>
   </data>
   <data name="CertificateHeroSubtitle" xml:space="preserve">
@@ -573,8 +573,8 @@
   <data name="PdfScrollViewer.AutomationProperties.Name" xml:space="preserve">
     <value>PDF 預覽頁面</value>
   </data>
-  <data name="PdfPagerBar.AutomationProperties.Name" xml:space="preserve">
-    <value>PDF 頁面導覽</value>
+  <data name="PagerBar.AutomationProperties.Name" xml:space="preserve">
+    <value>頁面導覽</value>
   </data>
   <data name="MarkdownOutlinePanel.AutomationProperties.Name" xml:space="preserve">
     <value>Markdown 標題</value>
@@ -663,6 +663,9 @@
   </data>
   <data name="PageCountFormat" xml:space="preserve">
     <value>{0:N0} 頁</value>
+  </data>
+  <data name="PageCountEstimateFormat" xml:space="preserve">
+    <value>約 {0:N0} 頁</value>
   </data>
   <data name="PdfPageTimedOutStatusFormat" xml:space="preserve">
     <value>PDF 第 {0:N0} 頁轉譯逾時。請重新開啟檔案後再試一次。</value>
@@ -769,8 +772,8 @@
   <data name="AnimatedImagePreviewImage.AutomationProperties.Name" xml:space="preserve">
     <value>動畫影像內容</value>
   </data>
-  <data name="PdfPageIndicatorText.AutomationProperties.Name" xml:space="preserve">
-    <value>目前 PDF 頁面</value>
+  <data name="PageIndicatorText.AutomationProperties.Name" xml:space="preserve">
+    <value>目前頁面</value>
   </data>
   <data name="MarkdownOutlineList.AutomationProperties.Name" xml:space="preserve">
     <value>Markdown 標題導覽</value>
@@ -805,11 +808,11 @@
   <data name="ListingListView.AutomationProperties.Name" xml:space="preserve">
     <value>預覽清單</value>
   </data>
-  <data name="PreviousPdfPageButton.AutomationProperties.Name" xml:space="preserve">
-    <value>上一個 PDF 頁面</value>
+  <data name="PreviousPageButton.AutomationProperties.Name" xml:space="preserve">
+    <value>上一頁</value>
   </data>
-  <data name="NextPdfPageButton.AutomationProperties.Name" xml:space="preserve">
-    <value>下一個 PDF 頁面</value>
+  <data name="NextPageButton.AutomationProperties.Name" xml:space="preserve">
+    <value>下一頁</value>
   </data>
   <data name="InfoTabButton.AutomationProperties.Name" xml:space="preserve">
     <value>顯示檔案資訊</value>
@@ -1075,6 +1078,7 @@
   <data name="OfficeSlideCoverageFormat" xml:space="preserve"><value>正在顯示 {1:N0} 張投影片中的 {0:N0} 張（預覽上限 {2:N0} 張）。</value></data>
   <data name="OfficeSheetCoverageFormat" xml:space="preserve"><value>正在顯示 {1:N0} 個工作表中的 {0:N0} 個（預覽上限 {2:N0} 個）。</value></data>
   <data name="OfficePageCoverageFormat" xml:space="preserve"><value>正在顯示 {1:N0} 個近似頁面中的 {0:N0} 個（預覽上限 {2:N0} 個）。</value></data>
+  <data name="OfficePageFailedStatusFormat" xml:space="preserve"><value>無法載入第 {0:N0} 頁。</value></data>
   <data name="CopyDiagnostics" xml:space="preserve"><value>複製診斷資訊</value></data>
   <data name="DiagnosticsCopied" xml:space="preserve"><value>診斷資訊已複製。</value></data>
   <data name="ImageCopied" xml:space="preserve"><value>已複製影像</value></data>

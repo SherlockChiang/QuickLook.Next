@@ -75,6 +75,7 @@ $nativeOfficeLayout = Join-Path $Root "native/quicklook_next_native/src/preview/
 $nativeOfficeLayoutTests = Join-Path $Root "native/quicklook_next_native/src/preview/office/layout/tests.rs"
 $nativeOfficePresentation = Join-Path $Root "native/quicklook_next_native/src/preview/office/presentation.rs"
 $nativeOfficePresentationTests = Join-Path $Root "native/quicklook_next_native/src/preview/office/presentation/tests.rs"
+$nativeOfficePresentationContentTests = Join-Path $Root "native/quicklook_next_native/src/preview/office/presentation/tests/content.rs"
 $nativeOfficeWorkbook = Join-Path $Root "native/quicklook_next_native/src/preview/office/workbook.rs"
 $nativeOfficeWorkbookTests = Join-Path $Root "native/quicklook_next_native/src/preview/office/workbook/tests.rs"
 $nativeTextPreview = Join-Path $Root "native/quicklook_next_native/src/preview/text.rs"
@@ -82,12 +83,19 @@ $nativeTorrentPreview = Join-Path $Root "native/quicklook_next_native/src/previe
 $nativeDatabaseText = ((Get-Content -LiteralPath $nativeDatabase -Raw) + "`n" +
     (Get-Content -LiteralPath $nativeDatabaseWal -Raw) + "`n" +
     (Get-Content -LiteralPath $nativeDatabaseSqlite -Raw))
-$nativeOfficeText = ((Get-Content -LiteralPath $nativePreview -Raw) + "`n" +
-    (Get-Content -LiteralPath $nativeOfficeDocument -Raw) + "`n" +
-    (Get-Content -LiteralPath $nativeOfficeImage -Raw) + "`n" +
-    (Get-Content -LiteralPath $nativeOfficeLayout -Raw) + "`n" +
-    (Get-Content -LiteralPath $nativeOfficePresentation -Raw) + "`n" +
-    (Get-Content -LiteralPath $nativeOfficeWorkbook -Raw))
+$nativeOfficeFolder = Join-Path $Root "native/quicklook_next_native/src/preview/office"
+$nativeOfficePackage = Join-Path $nativeOfficeFolder "package.rs"
+$nativeOfficeWindow = Join-Path $nativeOfficeFolder "window.rs"
+$nativeOfficeWindowTests = Join-Path $nativeOfficeFolder "window/tests.rs"
+$nativeOfficeDocumentPages = Join-Path $nativeOfficeFolder "document/pages.rs"
+$nativeOfficeDocumentWindowTests = Join-Path $nativeOfficeFolder "document/tests/windows.rs"
+$nativeOfficeXml = Join-Path $nativeOfficeFolder "xml.rs"
+$nativeOfficeXmlTests = Join-Path $nativeOfficeFolder "xml/tests.rs"
+$nativeOfficeGeometry = Join-Path $nativeOfficeFolder "geometry.rs"
+$nativeOfficeTheme = Join-Path $nativeOfficeFolder "theme.rs"
+$nativeOfficeText = (@($nativePreview, $nativeOfficeDocument, $nativeOfficeImage, $nativeOfficeLayout,
+        $nativeOfficePackage, $nativeOfficePresentation, $nativeOfficeWorkbook) |
+    ForEach-Object { Get-Content -LiteralPath $_ -Raw }) -join "`n"
 $nativeArchiveText = Get-Content -LiteralPath $nativeArchive -Raw
 $nativeArchiveListingText = Get-Content -LiteralPath $nativeArchiveListing -Raw
 $nativeArchiveListingTestsText = Get-Content -LiteralPath $nativeArchiveListingTests -Raw
@@ -206,10 +214,12 @@ Require-Pattern $nativeLibrary 'image_href_resolver\.resolve_data\s*=\s*Box::new
     "SVG HANDLE rendering must not resolve external image resources."
 Require-Pattern $nativeLibrary 'MAX_OFFICE_IMAGE_REF_BYTES:\s*usize\s*=\s*2048' `
     "Office layout image refs must remain capped at 2048 UTF-8 bytes."
-Require-Pattern $nativePreview 'MAX_OFFICE_INLINE_IMAGE_BYTES:\s*u64\s*=\s*768\s*\*\s*1024' `
-    "Each Office layout image source must remain capped at 768 KiB."
-Require-Pattern $nativePreview 'MAX_OFFICE_LAYOUT_IMAGE_DIMENSION:\s*u32\s*=\s*1024' `
-    "Office layout image output dimensions must remain capped at 1024 pixels."
+# Pictures never travel in the layout JSON: each one is decoded on its own when its page is near the
+# viewport, so the source cap follows the 16 MiB media cap and the output cap a sharp full-page picture.
+Require-Pattern $nativePreview 'MAX_OFFICE_LAYOUT_IMAGE_BYTES:\s*u64\s*=\s*16\s*\*\s*1024\s*\*\s*1024' `
+    "Each Office layout image source must remain capped at 16 MiB."
+Require-Pattern $nativePreview 'MAX_OFFICE_LAYOUT_IMAGE_DIMENSION:\s*u32\s*=\s*2048' `
+    "Office layout image output dimensions must remain capped at 2048 pixels."
 Require-Pattern $nativeHeroImageFfi 'ql_extract_office_layout_image_handle\([\s\S]*target_width\s*==\s*0[\s\S]*target_width\s*>\s*preview::MAX_OFFICE_LAYOUT_IMAGE_DIMENSION[\s\S]*target_height\s*>\s*preview::MAX_OFFICE_LAYOUT_IMAGE_DIMENSION' `
     "The Office layout image HANDLE ABI must reject zero and oversized output targets."
 
@@ -326,8 +336,8 @@ Require-Pattern $officeImageIntegration 'Repeated_office_image_sections_release_
     "Office imageRef sections must retain a 32-cycle lease, HANDLE-growth, close, and no-temp regression."
 Require-Pattern $officeImageIntegration 'Pipe_disconnect_releases_unclosed_office_image_section_and_parent_source[\s\S]*OfficeImageReady[\s\S]*DisconnectAndWaitForExitAsync\([\s\S]*TryOverwriteFile\(sourcePath,\s*"released after disconnect"\)[\s\S]*AssertNoOfficeImageTempArtifacts' `
     "ParserHost disconnects must release unclosed Office image sections and their retained parent."
-Require-Pattern $nativeLibrary 'office_layout_with_eighteen_large_images_stays_below_pipe_limit[\s\S]*assert!\(required\s*<\s*4\s*\*\s*1024\s*\*\s*1024\)[\s\S]*item\.get\("imageBase64"\)\.is_none' `
-    "Rust must retain the 18-large-image control-pipe regression without inline Base64."
+Require-Pattern $nativeLibrary 'office_layout_with_the_most_large_images_stays_below_pipe_limit[\s\S]*image_count\s*=\s*preview::MAX_OFFICE_LAYOUT_IMAGES[\s\S]*assert!\(required\s*<\s*4\s*\*\s*1024\s*\*\s*1024\)[\s\S]*item\.get\("imageBase64"\)\.is_none' `
+    "Rust must retain the control-pipe regression at the image-count limit without inline Base64."
 $rasterHostIntegration = Join-Path $Root "tests/QuickLook.Next.RasterHost.IntegrationTests/RasterHostStaticImageHandleTests.cs"
 $rasterHostAnimationIntegration = Join-Path $Root "tests/QuickLook.Next.RasterHost.IntegrationTests/RasterHostAnimationTests.cs"
 Require-Pattern $rasterHostIntegration 'Repeated_image_handle_previews_release_sources_without_linear_handle_growth[\s\S]*warmupCycleCount\s*=\s*64[\s\S]*baselineWindowCycleCount\s*=\s*8[\s\S]*measuredCycleCount\s*=\s*32[\s\S]*handleGrowthBudget\s*=\s*12[\s\S]*PreviewSurfaceRelease[\s\S]*host\.HandleCount[\s\S]*baselinePeakHandles\s*=\s*Math\.Max\([\s\S]*peakHandles\s*=\s*Math\.Max\([\s\S]*peakHandles\s*<=\s*baselinePeakHandles\s*\+\s*handleGrowthBudget' `
@@ -462,12 +472,29 @@ if ([string]::IsNullOrWhiteSpace($animationReadMethod) -or
 }
 
 $officePresenter = Join-Path $Root "src/QuickLook.Next.App/OfficePreviewPresenter.cs"
-Require-Pattern $officePresenter 'MaxPresentedPages\s*=\s*16[\s\S]*layout\.Pages\.Take\(MaxPresentedPages\)' `
-    "Office preview must retain its bounded 16-page model."
-Require-Pattern $officePresenter 'if\s*\(index\s*<\s*2\)\s*\r?\n\s*Materialize\(slot\)' `
+$nativeAbi = Join-Path $Root "src/QuickLook.Next.Core/NativeAbi.cs"
+$officePageSource = Join-Path $Root "src/QuickLook.Next.App/OfficePageSource.cs"
+$officePagesJson = Join-Path $Root "src/QuickLook.Next.Core/OfficePagesJson.cs"
+$officePageRequests = Join-Path $Root "src/QuickLook.Next.ParserHost/OfficePageRequests.cs"
+$officeRenderer = Join-Path $Root "src/QuickLook.Next.App/OfficePageRenderer.cs"
+$officeImageLoader = Join-Path $Root "src/QuickLook.Next.App/OfficeImageLoader.cs"
+# Only pages near the viewport exist as controls, and only pages near it are kept as data.
+Require-Pattern $officePresenter 'MaxPresentedPages\s*=\s*NativeAbi\.MaxOfficePages;\s*private\s+const\s+int\s+MaxActivePageHosts\s*=\s*64;[\s\S]*OfficeCoveragePolicy\.Evaluate\([\s\S]*MaxPresentedPages\)[\s\S]*Math\.Min\([\s\S]{0,80}first\s*\+\s*MaxActivePageHosts\s*-\s*1\);\s*HostPages\(layout,\s*first,\s*last\);' `
+    "Office preview must retain its bounded page model and at most 64 page hosts."
+Require-Pattern $officePresenter 'HostPages\(layout,\s*0,\s*Math\.Min\(1,\s*_pages\.PageCount\s*-\s*1\)\);\s*foreach\s*\(PageSlot\s+slot\s+in\s+_pageSlots\.Values\)\s*Materialize\(slot\);' `
     "Office preview must not eagerly materialize more than the first two pages."
-Require-Pattern $officePresenter 'slot\.Host\.Child\s*=\s*null' `
-    "Office preview must release pages outside the viewport keep-alive window."
+Require-Pattern $nativeAbi 'MaxOfficePages\s*=\s*10_000;[\s\S]*MaxOfficePagesPerRequest\s*=\s*32;' `
+    "Office previews must remain capped at 10000 pages and 32 pages per request."
+Require-Pattern $officePageSource 'PagesPerRequest\s*=\s*16;[\s\S]*PagesAhead\s*=\s*8;[\s\S]*PagesBehind\s*=\s*4;[\s\S]*MaxLoadedPages\s*=\s*96;[\s\S]*if\s*\(_request\s+is\s*\{\s*\}\s*running\)[\s\S]*running\.Contains\(index\)\)\s*return;\s*CancelRequest\(\);[\s\S]*\.Take\(_pages\.Count\s*-\s*MaxLoadedPages\)' `
+    "Office page loading must keep one request in flight, cancel superseded ones, and retain at most 96 pages."
+Require-Pattern $officePageSource 'if\s*\(!ReferenceEquals\(_request,\s*request\)\)\s*return;[\s\S]*OfficePagesJson\.IsValid\(layout,\s*request\.First\s*\+\s*1,\s*request\.Count\)' `
+    "Late Office pages must be discarded and accepted pages must match their request."
+Require-Pattern $officePagesJson 'MaxOfficePages[\s\S]*MaxOfficePagesPerRequest' `
+    "Office page requests and answers must be validated against the shared page limits."
+Require-Pattern $officePageRequests 'MaxRequestsPerParent\s*=\s*4;[\s\S]*_layoutGate\s*=\s*new\(1,\s*1\);[\s\S]*>=\s*MaxRequestsPerParent[\s\S]*await\s+_layoutGate\.WaitAsync\(cancellationToken\);' `
+    "ParserHost must lay out one Office page request at a time and bound the waiting ones per preview."
+Require-Pattern $officePresenter 'void\s+HostPages\(OfficeLayout\s+layout,\s*int\s+first,\s*int\s+last\)\s*\{\s*foreach\s*\(PageSlot\s+slot\s+in\s+_pageSlots\.Values\.Where\(slot\s*=>\s*slot\.Index\s*<\s*first\s*\|\|\s*slot\.Index\s*>\s*last\)\.ToArray\(\)\)\s*\{\s*Unload\(slot\);\s*_pagesPanel\.Children\.Remove\(slot\.Host\);\s*_pageSlots\.Remove\(slot\.Index\);[\s\S]*_images\.Retain\([\s\S]*static\s+void\s+Unload\(PageSlot\s+slot\)\s*\{\s*slot\.Host\.Child\s*=\s*null;[\s\S]*slot\.Pictures\s*=\s*\[\];' `
+    "Office preview must release pages outside the viewport keep-alive window together with their pictures."
 Require-Pattern $officePresenter 'MaxCellsPerPage\s*=\s*2048' `
     "Office pages must retain their 2048-cell render budget."
 Require-Pattern $officePresenter 'MaxLayoutItemsPerPage\s*=\s*2048' `
@@ -476,11 +503,17 @@ Require-Pattern $officePresenter 'PageSlot\?\s+pageToMaterialize\s*=\s*null' `
     "Office scrolling must materialize at most one missing page per dispatcher callback."
 Require-Pattern $officePresenter 'QueueVirtualPageUpdate\(\)' `
     "Office virtual-page updates must remain dispatcher-queued."
-Require-Pattern $officePresenter 'MaxOfficeImageReferences\s*=\s*18' `
-    "Office layout image lazy loading must remain capped at 18 unique refs."
-Require-Pattern $officePresenter 'SemaphoreSlim\s+DecodeGate\s*\{\s*get;\s*\}\s*=\s*new\(2,\s*2\)' `
+Require-Pattern $officeRenderer 'MaxElementsPerPage\s*=\s*6_000[\s\S]*MaxNesting\s*=\s*12[\s\S]*MaxTableColumns\s*=\s*64[\s\S]*bool\s+Take\(\)\s*=>\s*_elements\+\+\s*<\s*MaxElementsPerPage' `
+    "Office page rendering must retain its element, nesting, and table-column budgets."
+Require-Pattern $officeRenderer 'MaxPathChars\s*=\s*256\s*\*\s*1024[\s\S]*data\.Length\s*>\s*MaxPathChars\s*\|\|\s*data\.AsSpan\(\)\.ContainsAnyExcept\("FMLCZ0123456789\.,- "\)[\s\S]*XamlBindingHelper\.ConvertValue' `
+    "Office outlines must be length-bounded and limited to plain path commands before XAML parses them."
+Require-Pattern $officeImageLoader 'MaxOfficeImageReferences\s*=\s*NativeAbi\.MaxOfficeImageReferences[\s\S]*MaxRetainedPixelBytes\s*=\s*256L\s*\*\s*1024\s*\*\s*1024[\s\S]*session\.TryReserve\([\s\S]*_loads\.Count\s*>=\s*MaxOfficeImageReferences' `
+    "Office layout image loading must retain its unique-reference and 256 MiB retained-pixel budgets."
+Require-Pattern $nativeAbi 'MaxOfficeImageReferences\s*=\s*96' `
+    "Office layouts must remain capped at 96 unique image refs."
+Require-Pattern $officeImageLoader 'SemaphoreSlim\s+DecodeGate\s*\{\s*get;\s*\}\s*=\s*new\(2,\s*2\)' `
     "Office layout image decoding must remain capped at two concurrent requests."
-Require-Pattern $officePresenter 'NativeAbi\.MaxOfficeImageSourceBytes[\s\S]*NativeAbi\.MaxOfficeImageDimension' `
+Require-Pattern $officeImageLoader 'NativeAbi\.MaxOfficeImageDimension[\s\S]*NativeAbi\.MaxOfficeImageSourceBytes' `
     "Office layout image source and raster bounds must be validated before UI upload."
 $mainWindow = Join-Path $Root "src/QuickLook.Next.App/MainWindow.xaml.cs"
 $mainWindowXaml = Join-Path $Root "src/QuickLook.Next.App/MainWindow.xaml"
@@ -634,7 +667,6 @@ Require-Pattern $coreBoundaryTests '"text",\s*true,\s*false,\s*PreviewRoute\.Par
 $parserNativePreview = Join-Path $Root "src/QuickLook.Next.ParserHost/ParserNativePreview.cs"
 Require-Pattern $parserNativePreview 'TryPreviewSqliteHandles\([\s\S]*mainLength\s*>\s*NativeAbi\.MaxParserHandleInputBytes[\s\S]*walLength\s*>\s*NativeAbi\.MaxSqliteWalBytes[\s\S]*shmLength\s*>\s*NativeAbi\.MaxSqliteShmBytes[\s\S]*ql_preview_sqlite_handles\([\s\S]*checked\(\(ulong\)mainLength\)[\s\S]*checked\(\(ulong\)walLength\)[\s\S]*checked\(\(ulong\)shmLength\)[\s\S]*cancel' `
     "ParserHost database previews must preserve bounded main/WAL/SHM HANDLE metadata."
-$nativeAbi = Join-Path $Root "src/QuickLook.Next.Core/NativeAbi.cs"
 Require-Pattern $nativeAbi 'MaxParserHandleInputBytes\s*=\s*256L\s*\*\s*1024\s*\*\s*1024' `
     "Database main HANDLE envelopes must retain their 256 MiB transfer limit."
 Require-Pattern $nativeAbi 'MaxArchiveHandleInputBytes\s*=\s*16L\s*\*\s*1024\s*\*\s*1024\s*\*\s*1024\s*\*\s*1024' `
@@ -733,35 +765,51 @@ Require-Pattern $nativePreview 'MAX_OFFICE_INPUT_BYTES:\s*u64\s*=\s*128\s*\*\s*1
     "Office HANDLE inputs must remain capped at 128 MiB."
 Require-TextPattern $nativeOfficeText 'MAX_OFFICE_DECOMPRESSED_BYTES:\s*u64\s*=\s*64\s*\*\s*1024\s*\*\s*1024[\s\S]*MAX_OFFICE_ZIP_ENTRIES:\s*usize\s*=\s*8_192' `
     "Office parts must retain their shared 64 MiB decompression and 8192-entry ZIP budgets."
-Require-TextPattern $nativeOfficeText 'MAX_OFFICE_TEXT_CHARS:\s*usize\s*=\s*96\s*\*\s*1024[\s\S]*MAX_OFFICE_MEDIA_BYTES:\s*u64\s*=\s*16\s*\*\s*1024\s*\*\s*1024[\s\S]*MAX_OFFICE_LAYOUT_IMAGES:\s*usize\s*=\s*18' `
-    "Office output must retain its 96 KiB text, 16 MiB media, and 18-image budgets."
-Require-TextPattern $nativeOfficeText 'const MAX_OFFICE_SLIDES:\s*usize\s*=\s*30[\s\S]*const MAX_PPT_SLIDE_TITLE_CHARS:\s*usize\s*=\s*160' `
-    "Office presentation parsing must retain a 30-slide and 160-character title budget."
-Require-Pattern $nativeOffice 'fn\s+count_numbered_parts<R:\s*Read\s*\+\s*Seek>[\s\S]*BTreeSet[\s\S]*zip\.len\(\)\.min\(MAX_OFFICE_ZIP_ENTRIES\)[\s\S]*context\.check_cancelled\(\)' `
+Require-TextPattern $nativeOfficeText 'MAX_OFFICE_TEXT_CHARS:\s*usize\s*=\s*96\s*\*\s*1024[\s\S]*MAX_OFFICE_MEDIA_BYTES:\s*u64\s*=\s*16\s*\*\s*1024\s*\*\s*1024[\s\S]*MAX_OFFICE_LAYOUT_IMAGES:\s*usize\s*=\s*96' `
+    "Office output must retain its 96 KiB text, 16 MiB media, and 96-image budgets."
+Require-TextPattern $nativeOfficeText 'MAX_OFFICE_XML_NODES:\s*usize\s*=\s*1_000_000' `
+    "Office XML trees must retain their shared one-million-node budget."
+Require-Pattern $nativeOfficeXml 'context\.check_xml_event\(event_count\)\?[\s\S]*tree\.nodes\.len\(\)\s*>\s*context\.remaining_xml_nodes[\s\S]*open\.len\(\)\s*>\s*MAX_OFFICE_XML_DEPTH[\s\S]*context\.remaining_xml_nodes\s*=' `
+    "Office XML trees must stay cancellation-aware and bounded in events, nodes, and depth."
+Require-Pattern $nativeOfficeXmlTests 'tree_shares_one_node_budget_and_honors_cancellation[\s\S]*OfficeContext::new\(Some\(always_cancel\)\)[\s\S]*OfficeReadError::Cancelled[\s\S]*tree_survives_malformed_and_very_deep_markup' `
+    "Office XML tests must retain node-budget, cancellation, malformed, and depth coverage."
+Require-Pattern $nativeOfficePackage 'MAX_OFFICE_PAGE_ELEMENTS:\s*usize\s*=\s*4_000[\s\S]*MAX_OFFICE_LAYOUT_JSON_BYTES:\s*usize\s*=\s*1536\s*\*\s*1024' `
+    "Office layouts must retain their page-element and JSON-size budgets."
+Require-Pattern $nativeOfficeWindow 'MAX_OFFICE_PAGES:\s*usize\s*=\s*10_000[\s\S]*MAX_WINDOW_PAGES:\s*usize\s*=\s*32[\s\S]*FIRST_WINDOW_PAGES:\s*usize\s*=\s*16[\s\S]*ONLY_WINDOW_PAGES:\s*usize\s*=\s*100[\s\S]*FIRST_LAYOUT_PAGES:\s*usize\s*=\s*256[\s\S]*first\s*<\s*MAX_OFFICE_PAGES\s*&&\s*\(1\.\.=MAX_WINDOW_PAGES\)\.contains\(&count\)' `
+    "Office page windows must retain their page, request, and first-response limits."
+Require-Pattern $nativeOfficeWindow 'fn\s+admit\([\s\S]*json_length\([\s\S]*json_bytes\s*>\s*MAX_OFFICE_LAYOUT_JSON_BYTES\s*\|\|\s*pictures\.len\(\)\s*>\s*MAX_OFFICE_LAYOUT_IMAGES' `
+    "Every Office response must end before its JSON or its image references outgrow their budgets."
+Require-Pattern $nativeOfficeWindowTests 'page_windows_accept_only_reachable_pages[\s\S]*responses_end_before_the_page_with_too_many_pictures[\s\S]*a_first_page_keeps_the_pictures_one_response_can_carry[\s\S]*responses_end_before_their_json_outgrows_the_control_message' `
+    "Office page-window tests must retain range, image, and JSON-size coverage."
+Require-Pattern $nativeOfficeGeometry 'MAX_PATH_COMMANDS:\s*usize\s*=\s*6_000[\s\S]*MAX_PATH_CHARS:\s*usize\s*=\s*256\s*\*\s*1024[\s\S]*self\.data\.len\(\)\s*\+\s*80\s*>\s*MAX_PATH_CHARS[\s\S]*is_finite\(\)' `
+    "Office outlines must stay finite and bounded in commands and length."
+Require-Pattern $nativeOfficeTheme 'fn\s+safe_font_name\([\s\S]*MAX_FONT_NAME_CHARS[\s\S]*is_alphanumeric\(\)' `
+    "Document-supplied font names must stay plain family names, never a path or URI."
+Require-TextPattern $nativeOfficeText 'const MAX_PPT_SLIDE_TITLE_CHARS:\s*usize\s*=\s*160' `
+    "Office presentation parsing must retain a 160-character title budget."
+Require-Pattern $nativeOffice 'fn\s+numbered_parts<R:\s*Read\s*\+\s*Seek>[\s\S]*zip\.len\(\)\.min\(MAX_OFFICE_ZIP_ENTRIES\)[\s\S]*context\.check_cancelled\(\)' `
     "Office total slide/sheet discovery must remain metadata-only, cancellation-aware, deduplicated, and ZIP-entry bounded."
-Require-TextPattern $nativeOfficeText 'fn build_pptx_layout<R:\s*Read\s*\+\s*Seek>[\s\S]*let\s+mut\s+image_budget\s*=\s*MAX_OFFICE_LAYOUT_IMAGES' `
-    "PPT layout parsing must retain the shared 18-image budget."
-Require-TextPattern $nativeOfficeText 'fn parse_ppt_slide_items<R:\s*Read\s*\+\s*Seek>[\s\S]*event_count\s*\+=\s*1[\s\S]*context\.check_xml_event\(event_count\)' `
-    "PPT XML shape traversal must remain cancellation/event-budget aware."
-Require-TextPattern $nativeOfficeText 'fn cache_ppt_slide_layout_placeholders<R:\s*Read\s*\+\s*Seek>[\s\S]*cache\.layouts\.contains_key' `
-    "PPT layout placeholders must remain cached to avoid repeated decompression."
-Require-Pattern $nativeOfficePresentationTests 'ppt_layout_inherits_title_type_and_geometry_from_master_once[\s\S]*shared layout/master parts must only consume the decompression budget once' `
-    "PPT tests must retain the shared layout/master decompression-budget regression."
-Require-TextPattern $nativeOfficeText 'const MAX_OFFICE_DOCUMENT_PAGES:\s*usize\s*=\s*8[\s\S]*fn build_docx_layout<R:\s*Read\s*\+\s*Seek>[\s\S]*paragraph\.chars\(\)\.take\(420\)[\s\S]*page_index\s*<=\s*MAX_OFFICE_DOCUMENT_PAGES[\s\S]*MAX_OFFICE_LAYOUT_IMAGES\.min\(6\)[\s\S]*media_entries\.iter\(\)\.take\(6\)' `
-    "DOCX layout must retain bounded paragraph, page, and embedded-image retention."
-Require-TextPattern $nativeOfficeText 'fn docx_header_footer_entries<R:\s*Read\s*\+\s*Seek>[\s\S]*zip\.len\(\)\.min\(MAX_OFFICE_ZIP_ENTRIES\)[\s\S]*entry\.size\(\)\s*>\s*1024\s*\*\s*1024[\s\S]*entries\.truncate\(8\)' `
-    "DOCX header/footer discovery must retain ZIP, part-size, and entry-count bounds."
-Require-TextPattern $nativeOfficeText 'fn extract_wordprocessing_text\([\s\S]*event_count\s*\+=\s*1[\s\S]*context\.check_xml_event\(event_count\)' `
-    "Wordprocessing XML traversal must remain cancellation/event-budget aware."
-Require-Pattern $nativeOfficeDocumentTests 'office_xml_parser_honors_cancellation[\s\S]*OfficeContext::new\(Some\(always_cancel\)\)[\s\S]*OfficeReadError::Cancelled' `
-    "DOCX tests must retain cancellation coverage for fragmented XML."
+Require-Pattern $nativeOfficePresentation 'fn build_pptx_layout<R:\s*Read\s*\+\s*Seek>[\s\S]*order\.truncate\(MAX_OFFICE_PAGES\)[\s\S]*for \(position, parts\) in slides[\s\S]*context\.check_cancelled\(\)\?[\s\S]*!budget\.admit\([\s\S]*order\.iter\(\)\.skip\(window\.first\(\)\)\.take\(window\.count\(\)\)' `
+    "PPT layout parsing must check cancellation per slide, read only its window, and stop at the response budget."
+Require-Pattern $nativeOfficePresentationTests 'ppt_slides_inherit_place_style_and_artwork_from_their_master_once[\s\S]*shared layout/master parts must only consume the decompression budget once[\s\S]*ppt_layout_stops_before_its_json_outgrows_the_control_message[\s\S]*ppt_layout_honors_cancellation' `
+    "PPT tests must retain shared-part, JSON-size, and cancellation regressions."
+Require-Pattern $nativeOfficePresentationContentTests 'fn\s+ppt_pictures_become_references_and_stay_within_the_image_budget\(' `
+    "PPT tests must retain their image budget regression."
+Require-Pattern $nativeOfficeDocument 'const MAX_DOCUMENT_PART_BYTES:\s*u64\s*=\s*16\s*\*\s*1024\s*\*\s*1024[\s\S]*const MAX_HEADER_PARTS:\s*usize\s*=\s*24' `
+    "DOCX layout must retain bounded parts and headers."
+Require-Pattern $nativeOfficeDocumentPages 'self\.closed\s*>=\s*self\.window\.layout_limit\(\)[\s\S]*if\s+self\.window\.contains\(self\.closed\)\s*\{\s*self\.kept\.push\(page\);[\s\S]*!budget\.admit\(' `
+    "DOCX pagination must stop at its page limit, keep only the requested pages, and stay within the response budget."
+Require-Pattern $nativeOfficeDocumentWindowTests 'docx_windows_show_the_same_pages_as_one_layout[\s\S]*docx_first_response_estimates_the_length_of_long_documents[\s\S]*docx_layout_stops_at_the_page_limit_and_says_so' `
+    "DOCX tests must retain page-window and page-limit coverage."
+Require-Pattern $nativeOfficeDocumentTests 'docx_layout_honors_cancellation[\s\S]*OfficeContext::new\(Some\(always_cancel\)\)[\s\S]*OfficeReadError::Cancelled' `
+    "DOCX tests must retain cancellation coverage."
 Require-Pattern $nativeOfficeWorkbook 'const MAX_OFFICE_ROWS:\s*usize\s*=\s*48[\s\S]*const MAX_OFFICE_SHEETS:\s*usize\s*=\s*6[\s\S]*const MAX_OFFICE_TABLE_CELL_WIDTH:\s*usize\s*=\s*36[\s\S]*const XLSX_CELL_WIDTH:\s*f64\s*=\s*96\.0[\s\S]*const XLSX_ROW_HEIGHT:\s*f64\s*=\s*28\.0' `
     "XLSX rendering must retain bounded rows, sheets, cell text, and default geometry."
 Require-Pattern $nativeOfficeWorkbook 'fn build_xlsx_layout<R:\s*Read\s*\+\s*Seek>[\s\S]*let\s+mut\s+image_budget\s*=\s*MAX_OFFICE_LAYOUT_IMAGES[\s\S]*for\s+sheet_idx\s+in\s+1\.\.=MAX_OFFICE_SHEETS' `
-    "XLSX layout generation must share the 18-image budget and cap represented sheets."
+    "XLSX layout generation must share the layout image budget and cap represented sheets."
 Require-Pattern $nativeOfficeWorkbook 'fn parse_worksheet_rows\([\s\S]*event_count\s*\+=\s*1[\s\S]*context\.check_xml_event\(event_count\)[\s\S]*rows\.len\(\)\s*>=\s*MAX_OFFICE_ROWS' `
     "XLSX worksheet row traversal must remain cancellation-aware and capped at 48 rows."
-Require-Pattern $nativeOfficeWorkbook 'fn parse_xlsx_drawing_items<R:\s*Read\s*\+\s*Seek>[\s\S]*context\.check_xml_event\(event_count\)[\s\S]*image_item_from_relationship\([\s\S]*image_budget' `
+Require-Pattern $nativeOfficeWorkbook 'fn parse_xlsx_drawing_items\([\s\S]*context\.check_xml_event\(event_count\)[\s\S]*image_item_from_relationship\([\s\S]*image_budget' `
     "XLSX drawing traversal must remain cancellation-aware and consume the shared image budget."
 Require-Pattern $nativeOfficeWorkbookTests 'xlsx_shared_strings_and_worksheet_rows_resolve_cells[\s\S]*parse_shared_strings\([\s\S]*parse_worksheet_rows\(' `
     "XLSX tests must directly cover shared-string and sparse worksheet-row resolution."
@@ -769,17 +817,17 @@ Require-Pattern $nativeOfficeWorkbookTests 'xlsx_drawing_anchor_resolves_image_r
     "XLSX tests must directly cover bounded drawing anchors and image references."
 Require-Pattern $nativeOfficeLayout 'pub\(super\) fn parse_relationships\([\s\S]*context\.check_xml_event\(event_count\)[\s\S]*pub\(super\) fn rels_path_for_part' `
     "Office relationship parsing must remain event-budget aware and use a canonical part-relative .rels path."
-Require-Pattern $nativeOfficeLayout 'pub\(super\) fn image_item_from_relationship<R:\s*Read\s*\+\s*Seek>[\s\S]*normalize_zip_target\([\s\S]*read_office_layout_image_reference\([\s\S]*image_budget' `
+Require-Pattern $nativeOfficeLayout 'pub\(super\) fn image_item_from_relationship\([\s\S]*media:\s*&MediaIndex[\s\S]*image_budget[\s\S]*media\.find\(' `
     "Office layout image anchors must resolve normalized references through the bounded image-reference reader."
 Require-Pattern $nativeOfficeLayoutTests 'office_relationships_parse_ids_and_targets[\s\S]*parse_relationships\([\s\S]*office_part_paths_follow_ooxml_relationship_layout' `
     "Office layout tests must directly cover relationship IDs and part path derivation."
-Require-Pattern $nativeOfficeImage 'office_media_entries(?:<[^>]+>)?[\s\S]*MAX_OFFICE_ZIP_ENTRIES[\s\S]*MAX_OFFICE_MEDIA_BYTES[\s\S]*canonical_office_media_ref' `
+Require-Pattern $nativeOfficeImage 'impl MediaIndex[\s\S]*MAX_OFFICE_ZIP_ENTRIES[\s\S]*context\.check_cancelled\(\)\?[\s\S]*canonical_office_media_ref\(&name,\s*Some\(root\)\)[\s\S]*MAX_OFFICE_MEDIA_BYTES' `
     "Office media discovery must remain root-scoped, bounded, and canonicalized."
-Require-Pattern $nativeOfficeImage 'read_office_layout_image_reference(?:<[^>]+>)?[\s\S]*folded_ambiguous[\s\S]*MAX_OFFICE_INLINE_IMAGE_BYTES' `
+Require-Pattern $nativeOfficeImage 'fn find\(&self,\s*target:\s*&str\)[\s\S]*to_ascii_lowercase\(\)[\s\S]*entries\.len\(\)\s*==\s*1[\s\S]*_\s*=>\s*return None[\s\S]*MAX_OFFICE_LAYOUT_IMAGE_BYTES' `
     "Office layout image references must fail closed on case-fold ambiguity and source-size overflow."
 Require-Pattern $nativeOfficeImage 'office_layout_image_to_bgra[\s\S]*checked_mul[\s\S]*preview_cancelled\(cancel_cb\)' `
     "Office lazy BGRA extraction must retain checked output sizing and cancellation checks."
-Require-Pattern $nativeOfficeImageTests 'office_media_entries_are_unique_canonical_and_root_scoped[\s\S]*office_layout_image_refs_require_canonical_matching_roots[\s\S]*office_layout_image_decode_enforces_source_and_dimension_bounds[\s\S]*office_image_scans_and_decode_honor_cancellation' `
+Require-Pattern $nativeOfficeImageTests 'office_media_entries_are_unique_canonical_and_root_scoped[\s\S]*office_layout_image_refs_require_canonical_matching_roots[\s\S]*office_layout_image_reference_rejects_ambiguous_entries[\s\S]*office_layout_image_decode_enforces_source_and_dimension_bounds[\s\S]*office_image_scans_and_decode_honor_cancellation' `
     "Office image tests must retain root, reference, source/dimension, and cancellation coverage."
 Require-Pattern $nativeBounded 'MAX_ZIP_CENTRAL_DIRECTORY_BYTES:\s*u64\s*=\s*32\s*\*\s*1024\s*\*\s*1024' `
     "Archive and ebook ZIP central directories must remain capped at 32 MiB."

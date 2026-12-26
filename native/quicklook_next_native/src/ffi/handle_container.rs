@@ -2,7 +2,7 @@
 
 use super::common::ffi_boundary;
 use super::handle_preview::{preview_handle_v2, reader_preview_status};
-use crate::{preview, CancelCallback};
+use crate::{preview, CancelCallback, QL_ERROR_INVALID_ARGUMENT};
 
 /// Render an archive listing from a borrowed Windows file handle.
 ///
@@ -124,6 +124,55 @@ pub unsafe extern "C" fn ql_preview_office_handle(
     })
 }
 
+/// Render some pages of a Word document or slides of a PowerPoint presentation whose preview is
+/// already open, as an `officeLayout` object. `first_page` starts at one. The response may hold
+/// fewer pages than asked for, and always at least one while `first_page` exists.
+///
+/// # Safety
+/// The pointer, buffer, lifetime, and ownership requirements are identical to
+/// `ql_preview_text_handle`.
+#[no_mangle]
+pub unsafe extern "C" fn ql_preview_office_pages_handle(
+    source_handle: isize,
+    expected_length: u64,
+    logical_name_utf8: *const u8,
+    logical_name_len: usize,
+    first_page: u32,
+    page_count: u32,
+    out_buf: *mut u8,
+    out_cap: usize,
+    out_required: *mut usize,
+    cancel_cb: Option<CancelCallback>,
+) -> i32 {
+    // SAFETY: The export forwards its caller's live HANDLE/input and disjoint writable outputs.
+    ffi_boundary(|| unsafe {
+        preview_handle_v2(
+            source_handle,
+            expected_length,
+            logical_name_utf8,
+            logical_name_len,
+            out_buf,
+            out_cap,
+            out_required,
+            cancel_cb,
+            |file, logical_name, _, _| {
+                if first_page == 0 || page_count == 0 {
+                    return Err(QL_ERROR_INVALID_ARGUMENT);
+                }
+                preview::render_office_pages_reader(
+                    file,
+                    logical_name,
+                    expected_length,
+                    first_page,
+                    page_count,
+                    cancel_cb,
+                )
+                .map_err(reader_preview_status)
+            },
+        )
+    })
+}
+
 /// Render an ebook from a borrowed Windows file handle.
 ///
 /// # Safety
@@ -169,7 +218,7 @@ pub unsafe extern "C" fn ql_preview_ebook_handle(
 mod tests {
     use super::{
         ql_preview_archive_handle, ql_preview_ebook_handle, ql_preview_office_handle,
-        ql_preview_package_handle,
+        ql_preview_office_pages_handle, ql_preview_package_handle,
     };
     use crate::{CancelCallback, QL_ERROR_CANCELLED};
 
@@ -214,5 +263,22 @@ mod tests {
             assert_eq!(status, QL_ERROR_CANCELLED);
             assert_eq!(required, 0);
         }
+        let mut required = usize::MAX;
+        // SAFETY: Same as above.
+        let status = unsafe {
+            ql_preview_office_pages_handle(
+                0,
+                0,
+                std::ptr::null(),
+                0,
+                1,
+                1,
+                std::ptr::null_mut(),
+                0,
+                &mut required,
+                Some(cancelled),
+            )
+        };
+        assert_eq!((status, required), (QL_ERROR_CANCELLED, 0));
     }
 }

@@ -19,7 +19,7 @@ internal sealed class PreviewKeyboardRouter(
     ShellNavigationController shellNavigation,
     Func<bool> isPreviewActiveForClose,
     Func<bool> isImagePreviewActive,
-    PdfPreviewPresenter pdfPresenter,
+    Func<IPagedPreview?> activePages,
     ListingPreviewPresenter listingPresenter,
     MediaPreviewPresenter mediaPresenter,
     Action queueCloseIntent,
@@ -161,13 +161,14 @@ internal sealed class PreviewKeyboardRouter(
             e.Handled = true;
     }
 
-    public void OnPdfScrollViewerKeyDown(object sender, KeyRoutedEventArgs e)
+    // A scroll viewer takes these keys for itself before they reach the window.
+    public void OnPagesScrollViewerKeyDown(object sender, KeyRoutedEventArgs e)
     {
         bool modifierDown = IsVirtualKeyDown(VirtualKey.Shift)
             || IsVirtualKeyDown(VirtualKey.Control)
             || IsVirtualKeyDown(VirtualKey.Menu);
         PreviewNavigationAction action = PreviewNavigationPolicy.Resolve(
-            pdfVisible: search.PdfPreviewVisible,
+            pagesVisible: activePages() is not null,
             imageVisible: false,
             modifierDown,
             ToNavigationKey(e.Key));
@@ -190,7 +191,7 @@ internal sealed class PreviewKeyboardRouter(
             return false;
 
         return TryExecuteNavigation(PreviewNavigationPolicy.Resolve(
-            search.PdfPreviewVisible,
+            activePages() is not null,
             isImagePreviewActive(),
             modifierDown,
             navigationKey,
@@ -201,10 +202,10 @@ internal sealed class PreviewKeyboardRouter(
     {
         switch (action)
         {
-            case PreviewNavigationAction.PreviousPdfPage:
-                return pdfPresenter.GoToPreviousPage();
-            case PreviewNavigationAction.NextPdfPage:
-                return pdfPresenter.GoToNextPage();
+            case PreviewNavigationAction.PreviousPage:
+                return activePages()?.GoToPreviousPage() == true;
+            case PreviewNavigationAction.NextPage:
+                return activePages()?.GoToNextPage() == true;
             case PreviewNavigationAction.PreviousImage:
                 _ = shellNavigation.NavigateAsync(-1, imagesOnly: true);
                 return true;

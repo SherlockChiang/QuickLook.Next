@@ -30,6 +30,7 @@ public static partial class NativeAbi
     public const ulong DirectGifAnimationOutput = 1UL << 20;
     public const ulong HandleMail = 1UL << 21;
     public const ulong HandlePdfText = 1UL << 22;
+    public const ulong HandleOfficePages = 1UL << 23;
 
     // Stable status values for HANDLE entry points. Legacy path entry points retain their
     // existing per-function return conventions until they are migrated.

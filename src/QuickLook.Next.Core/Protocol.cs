@@ -61,6 +61,9 @@ namespace QuickLook.Next.Core;
 [JsonDerivedType(typeof(OfficeImageOpen), "office.image.open")]
 [JsonDerivedType(typeof(OfficeImageReady), "office.image.ready")]
 [JsonDerivedType(typeof(OfficeImageClose), "office.image.close")]
+[JsonDerivedType(typeof(OfficePagesOpen), "office.pages.open")]
+[JsonDerivedType(typeof(OfficePagesReady), "office.pages.ready")]
+[JsonDerivedType(typeof(OfficePagesClose), "office.pages.close")]
 [JsonDerivedType(typeof(PreviewImagePixelsOpen), "preview.image.pixels.open")]
 [JsonDerivedType(typeof(PreviewImagePixelsReady), "preview.image.pixels.ready")]
 [JsonDerivedType(typeof(PreviewImagePixelsClose), "preview.image.pixels.close")]
@@ -432,6 +435,25 @@ public sealed record OfficeImageReady(
 
 /// <summary>App → ParserHost: release or cancel an Office-image section request.</summary>
 public sealed record OfficeImageClose(string RequestId) : ControlMessage;
+
+/// <summary>
+/// App → ParserHost: lay out more pages of an already-open Office preview. The first page is number
+/// one. The parent request binds the pages to its retained package HANDLE and prevents path fallback.
+/// </summary>
+public sealed record OfficePagesOpen(
+    string RequestId,
+    string ParentPreviewRequestId,
+    int FirstPage,
+    int PageCount) : ControlMessage;
+
+/// <summary>
+/// ParserHost → App: the pages, from the first one asked for. There may be fewer than asked for when
+/// they would outgrow one message, and none when the document ends before them.
+/// </summary>
+public sealed record OfficePagesReady(string RequestId, OfficeLayout Layout) : ControlMessage;
+
+/// <summary>App → ParserHost: stop laying out Office pages.</summary>
+public sealed record OfficePagesClose(string RequestId) : ControlMessage;
 
 /// <summary>App → RasterHost: decode animation frames for the currently open parent preview.</summary>
 public sealed record PreviewAnimationFramesOpen(

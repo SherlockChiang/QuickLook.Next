@@ -127,6 +127,182 @@ public sealed class OfficeImageSharedSectionTests
     }
 
     [Fact]
+    public async Task Later_office_pages_and_their_pictures_come_from_the_retained_source()
+    {
+        string tempDirectory = CreateTempDirectory();
+        string sourcePath = Path.Combine(tempDirectory, "physical-pages.bin");
+        string logicalPath = Path.Combine(tempDirectory, "missing-pages.docx");
+        CreateDocxWithPages(sourcePath, pageCount: 40, picturePage: 30);
+
+        await using ParserHostTestSession session = await ParserHostTestSession.StartAsync(Timeout);
+        try
+        {
+            (string previewRequestId, PreviewReady preview) =
+                await OpenOfficeHandleAsync(session, sourcePath, logicalPath);
+            OfficeLayout first = Assert.IsType<OfficeLayout>(preview.OfficeLayout);
+            Assert.Equal(Enumerable.Range(1, 16), first.Pages.Select(static page => page.Index));
+            Assert.Equal(40, first.RepresentedPageCount);
+            Assert.Equal(40, first.TotalPageCount);
+            Assert.False(first.TotalIsEstimate);
+
+            // Nobody has been told about the picture on page 30 yet.
+            await AssertOfficeImageRejectedAsync(
+                session,
+                new OfficeImageOpen(NewRequestId(), previewRequestId, "word/media/image1.png", 64, 64));
+
+            OfficeLayout later = await OpenOfficePagesAsync(session, previewRequestId, 17, 16);
+            Assert.Equal(Enumerable.Range(17, 16), later.Pages.Select(static page => page.Index));
+            Assert.Equal(40, later.RepresentedPageCount);
+            OfficeLayoutItem image = Assert.Single(
+                OfficeLayoutItems.Enumerate(later),
+                static item => item.ImageRef is not null);
+            string imageRequestId = NewRequestId();
+            await session.Channel.SendAsync(
+                new OfficeImageOpen(imageRequestId, previewRequestId, image.ImageRef!, 64, 64),
+                session.Token);
+            Assert.Equal(
+                imageRequestId,
+                Assert.IsType<OfficeImageReady>(await session.Channel.ReceiveAsync(session.Token)).RequestId);
+            await session.Channel.SendAsync(new OfficeImageClose(imageRequestId), session.Token);
+
+            Assert.Equal(8, (await OpenOfficePagesAsync(session, previewRequestId, 33, 16)).Pages.Length);
+            OfficeLayout afterTheEnd = await OpenOfficePagesAsync(session, previewRequestId, 41, 16);
+            Assert.Empty(afterTheEnd.Pages);
+            Assert.Equal(40, afterTheEnd.RepresentedPageCount);
+
+            await AssertOfficePagesRejectedAsync(session, new OfficePagesOpen(NewRequestId(), NewRequestId(), 17, 16));
+            await AssertOfficePagesRejectedAsync(session, new OfficePagesOpen(NewRequestId(), previewRequestId, 0, 16));
+            await AssertOfficePagesRejectedAsync(session, new OfficePagesOpen(NewRequestId(), previewRequestId, 17, 0));
+            await AssertOfficePagesRejectedAsync(
+                session,
+                new OfficePagesOpen(NewRequestId(), previewRequestId, 17, NativeAbi.MaxOfficePagesPerRequest + 1));
+
+            Assert.False(TryOverwriteFile(sourcePath, "the retained source must stay pinned"));
+            await session.Channel.SendAsync(new PreviewClose(previewRequestId), session.Token);
+            await AssertOfficePagesRejectedAsync(session, new OfficePagesOpen(NewRequestId(), previewRequestId, 17, 16));
+            await WaitUntilAsync(() => TryOverwriteFile(sourcePath, "released"), session.Token);
+        }
+        finally
+        {
+            TryDeleteDirectory(tempDirectory);
+        }
+    }
+
+    [Fact]
+    public async Task Stopped_office_page_requests_release_the_source_and_leave_the_host_usable()
+    {
+        string tempDirectory = CreateTempDirectory();
+        string sourcePath = Path.Combine(tempDirectory, "physical-stop.bin");
+        CreateDocxWithPages(sourcePath, pageCount: 3_000, picturePage: 30);
+
+        await using ParserHostTestSession session = await ParserHostTestSession.StartAsync(Timeout);
+        try
+        {
+            (string previewRequestId, PreviewReady preview) =
+                await OpenOfficeHandleAsync(session, sourcePath, Path.Combine(tempDirectory, "missing-stop.docx"));
+            Assert.True(preview.OfficeLayout!.TotalIsEstimate);
+
+            // Dragging the scroll bar asks for pages and gives them up again.
+            for (int page = 100; page < 2_900; page += 200)
+            {
+                string stopped = NewRequestId();
+                await session.Channel.SendAsync(new OfficePagesOpen(stopped, previewRequestId, page, 16), session.Token);
+                await session.Channel.SendAsync(new OfficePagesClose(stopped), session.Token);
+                await Task.Delay(20, session.Token);
+            }
+            string wanted = NewRequestId();
+            await session.Channel.SendAsync(new OfficePagesOpen(wanted, previewRequestId, 2_900, 16), session.Token);
+            ControlMessage? response;
+            do
+                response = await session.Channel.ReceiveAsync(session.Token);
+            while (response is OfficePagesReady early && early.RequestId != wanted);
+            OfficePagesReady ready = Assert.IsType<OfficePagesReady>(response);
+            Assert.Equal(2_900, ready.Layout.Pages[0].Index);
+            Assert.Equal(3_000, ready.Layout.RepresentedPageCount);
+            Assert.False(ready.Layout.TotalIsEstimate);
+
+            // Closing the preview also stops the pages that are still being laid out.
+            await session.Channel.SendAsync(
+                new OfficePagesOpen(NewRequestId(), previewRequestId, 1_000, 16), session.Token);
+            await session.Channel.SendAsync(new PreviewClose(previewRequestId), session.Token);
+            await WaitUntilAsync(() => TryOverwriteFile(sourcePath, "released"), session.Token);
+        }
+        finally
+        {
+            TryDeleteDirectory(tempDirectory);
+        }
+    }
+
+    [Fact]
+    public async Task Office_preview_that_sent_all_pages_accepts_no_page_requests()
+    {
+        string tempDirectory = CreateTempDirectory();
+        string sourcePath = Path.Combine(tempDirectory, "physical-short.bin");
+        CreateDocxWithImage(sourcePath);
+
+        await using ParserHostTestSession session = await ParserHostTestSession.StartAsync(Timeout);
+        try
+        {
+            (string previewRequestId, PreviewReady preview) =
+                await OpenOfficeHandleAsync(session, sourcePath, Path.Combine(tempDirectory, "missing-short.docx"));
+            Assert.Equal(preview.OfficeLayout!.Pages.Length, preview.OfficeLayout.RepresentedPageCount);
+            await AssertOfficePagesRejectedAsync(session, new OfficePagesOpen(NewRequestId(), previewRequestId, 1, 1));
+        }
+        finally
+        {
+            TryDeleteDirectory(tempDirectory);
+        }
+    }
+
+    [Fact]
+    public void Retained_office_source_only_grows_its_picture_list_with_consistent_bounded_entries()
+    {
+        string tempDirectory = CreateTempDirectory();
+        string path = Path.Combine(tempDirectory, "retained.docx");
+        File.WriteAllText(path, "retained source bytes");
+        RetainedPreviewSource Open(RetainedPreviewFollowUps followUps)
+        {
+            var pinned = WindowsHandleTransfer.OpenPinnedReadOnlyFile(path);
+            return new RetainedPreviewSource(
+                pinned.Handle,
+                pinned.Length,
+                "retained.docx",
+                "office",
+                followUps,
+                new Dictionary<string, long> { ["word/media/a.png"] = 10 });
+        }
+        bool CanOpen(RetainedPreviewSource source, string imageRef)
+        {
+            bool acquired = source.TryAcquireOfficeLayoutImage(imageRef, out _, out RetainedPreviewSourceLease? lease);
+            lease?.Dispose();
+            return acquired;
+        }
+
+        var added = new Dictionary<string, long> { ["word/media/a.png"] = 10, ["word/media/b.png"] = 20 };
+        using (RetainedPreviewSource source = Open(
+            RetainedPreviewFollowUps.OfficeLayoutImage | RetainedPreviewFollowUps.OfficePages))
+        {
+            Assert.False(CanOpen(source, "word/media/b.png"));
+            Assert.True(source.TryAddOfficeLayoutImages(added));
+            Assert.True(CanOpen(source, "word/media/b.png"));
+
+            // A picture that changed its size and a list without end are both refused as a whole.
+            Assert.False(source.TryAddOfficeLayoutImages(
+                new Dictionary<string, long> { ["word/media/c.png"] = 30, ["word/media/b.png"] = 21 }));
+            Assert.False(CanOpen(source, "word/media/c.png"));
+            Assert.False(source.TryAddOfficeLayoutImages(
+                Enumerable.Range(0, 8_192).ToDictionary(static index => $"word/media/{index}.png", static _ => 1L)));
+            Assert.False(CanOpen(source, "word/media/0.png"));
+
+            source.Dispose();
+            Assert.False(source.TryAddOfficeLayoutImages(added));
+        }
+        using (RetainedPreviewSource complete = Open(RetainedPreviewFollowUps.OfficeLayoutImage))
+            Assert.False(complete.TryAddOfficeLayoutImages(added));
+        TryDeleteDirectory(tempDirectory);
+    }
+
+    [Fact]
     public async Task Repeated_office_image_sections_release_leases_handles_and_temp_artifacts()
     {
         const int cycleCount = 32;
@@ -306,7 +482,7 @@ public sealed class OfficeImageSharedSectionTests
     {
         OfficeLayout layout = Assert.IsType<OfficeLayout>(preview.OfficeLayout);
         return Assert.Single(
-            layout.Pages.SelectMany(static page => page.Items),
+            OfficeLayoutItems.Enumerate(layout),
             static item => item.Kind.Equals(
                     "image",
                     StringComparison.OrdinalIgnoreCase));
@@ -322,13 +498,67 @@ public sealed class OfficeImageSharedSectionTests
         Assert.Equal(request.RequestId, error.RequestId);
     }
 
+    private static async Task<OfficeLayout> OpenOfficePagesAsync(
+        ParserHostTestSession session,
+        string previewRequestId,
+        int firstPage,
+        int pageCount)
+    {
+        string requestId = NewRequestId();
+        await session.Channel.SendAsync(
+            new OfficePagesOpen(requestId, previewRequestId, firstPage, pageCount), session.Token);
+        OfficePagesReady ready = Assert.IsType<OfficePagesReady>(await session.Channel.ReceiveAsync(session.Token));
+        Assert.Equal(requestId, ready.RequestId);
+        Assert.True(OfficePagesJson.IsValid(ready.Layout, firstPage, pageCount));
+        return ready.Layout;
+    }
+
+    private static async Task AssertOfficePagesRejectedAsync(
+        ParserHostTestSession session,
+        OfficePagesOpen request)
+    {
+        await session.Channel.SendAsync(request, session.Token);
+        PreviewError error = Assert.IsType<PreviewError>(await session.Channel.ReceiveAsync(session.Token));
+        Assert.Equal(request.RequestId, error.RequestId);
+    }
+
+    private static void CreateDocxWithPages(string path, int pageCount, int picturePage)
+    {
+        const string picture =
+            """<w:p><w:r><w:drawing><wp:inline><wp:extent cx="952500" cy="952500"/><a:graphic><a:graphicData><pic:pic><pic:blipFill><a:blip r:embed="rId1"/></pic:blipFill><pic:spPr/></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>""";
+        string body = string.Join(
+            """<w:p><w:r><w:br w:type="page"/></w:r></w:p>""",
+            Enumerable.Range(1, pageCount).Select(page =>
+                $"<w:p><w:r><w:t>Marker of page {page}</w:t></w:r></w:p>" + (page == picturePage ? picture : "")));
+        using var archive = ZipFile.Open(path, ZipArchiveMode.Create);
+        WriteEntry(
+            archive,
+            "word/document.xml",
+            """<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><w:body>"""
+                + body + "</w:body></w:document>");
+        WriteImageParts(archive);
+    }
+
     private static void CreateDocxWithImage(string path)
     {
         using var archive = ZipFile.Open(path, ZipArchiveMode.Create);
         WriteEntry(
             archive,
             "word/document.xml",
-            "<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:body><w:p><w:r><w:t>Office shared image marker</w:t></w:r></w:p></w:body></w:document>");
+            // Inside a table cell, so the published references have to come from nested content too.
+            """
+            <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><w:body><w:p><w:r><w:t>Office shared image marker</w:t></w:r></w:p>
+            <w:tbl><w:tblGrid><w:gridCol w:w="4320"/></w:tblGrid><w:tr><w:tc><w:p><w:r><w:drawing><wp:inline><wp:extent cx="952500" cy="952500"/><a:graphic><a:graphicData><pic:pic><pic:blipFill><a:blip r:embed="rId1"/></pic:blipFill><pic:spPr/></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p></w:tc></w:tr></w:tbl></w:body></w:document>
+            """);
+        WriteImageParts(archive);
+    }
+
+    private static void WriteImageParts(ZipArchive archive)
+    {
+        WriteEntry(
+            archive,
+            "word/_rels/document.xml.rels",
+            """<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/image1.png"/></Relationships>""");
         using Stream image = archive.CreateEntry(
             "word/media/image1.png",
             CompressionLevel.NoCompression).Open();
