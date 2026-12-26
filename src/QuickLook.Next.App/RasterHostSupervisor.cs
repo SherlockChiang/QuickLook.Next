@@ -322,6 +322,8 @@ internal sealed class RasterHostSupervisor : IImageRefreshHost, IImagePrefetchHo
         catch (Exception ex)
         {
             DiagLog.Write("App", $"surface handle transfer failed: request={surface.RequestId}; {ex.Message}");
+            if (surface.RegionGeneration > 0)
+                _ui.TryEnqueue(() => ImageRegionFailed?.Invoke(new PreviewImageRegionError(surface.RequestId, surface.RegionGeneration)));
         }
         finally
         {
@@ -547,7 +549,7 @@ internal sealed class RasterHostSupervisor : IImageRefreshHost, IImagePrefetchHo
     public Task OpenImageRegionAsync(PreviewImageRegionOpen open, CancellationToken cancellationToken)
         => ImageRegionSupported && _channel is { } channel
             ? channel.SendAsync(open, cancellationToken)
-            : Task.CompletedTask;
+            : Task.FromException(new InvalidOperationException("Image region host is unavailable."));
 
     public async Task CloseImageRegionAsync(PreviewImageRegionClose close)
     {

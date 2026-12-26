@@ -143,6 +143,65 @@ public sealed class ImageDetailTests
     }
 
     [Fact]
+    public async Task Send_failure_releases_the_request_and_falls_back_once()
+    {
+        var f = new Fixture();
+        int fallbacks = 0;
+        f.Controller.Unavailable += () => fallbacks++;
+        f.Host.Send = _ => throw new IOException("Failed to send");
+        await f.Controller.ScheduleAsync();
+        await f.Controller.ScheduleAsync();
+        Assert.Single(f.Host.Opened);
+        Assert.Equal([1L], f.Host.Closed);
+        Assert.Equal(1, fallbacks);
+        Assert.False(f.Controller.Handles("image"));
+    }
+
+    [Fact]
+    public async Task Repeated_view_preserves_send_and_late_failure_cannot_cancel_replacement()
+    {
+        var f = new Fixture();
+        var sending = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var started = new TaskCompletionSource<CancellationToken>(TaskCreationOptions.RunContinuationsAsynchronously);
+        f.Host.Send = token =>
+        {
+            started.SetResult(token);
+            return sending.Task;
+        };
+        Task first = f.Controller.ScheduleAsync();
+        var token = await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await f.Controller.ScheduleAsync();
+        Assert.False(token.IsCancellationRequested);
+        f.Host.Send = null;
+        f.Target.DetailView = View(left: 0);
+        await f.Controller.ScheduleAsync();
+        sending.SetException(new IOException("Late failure"));
+        await first;
+        Assert.Equal([1L], f.Host.Closed);
+        f.Receive(f.Host.Opened[1]);
+        Assert.NotNull(f.Target.Region);
+        Assert.True(f.Controller.Handles("image"));
+    }
+
+    [Fact]
+    public async Task Cancellation_during_send_releases_without_fallback()
+    {
+        var f = new Fixture();
+        f.Session.Begin("file", PreviewNavigationSource.ExplorerOpen);
+        f.Session.SetRequestId("image");
+        int fallbacks = 0;
+        f.Controller.Unavailable += () => fallbacks++;
+        f.Host.Send = token =>
+        {
+            f.Session.CancelOperation();
+            return Task.FromCanceled(token);
+        };
+        await f.Controller.ScheduleAsync();
+        Assert.Equal([1L], f.Host.Closed);
+        Assert.Equal(0, fallbacks);
+    }
+
+    [Fact]
     public async Task Closing_replacing_or_losing_the_surface_releases_everything()
     {
         var f = new Fixture();
@@ -157,7 +216,9 @@ public sealed class ImageDetailTests
         f.Target.Reject = true;
         f.Receive(f.Host.Opened[1]);
         Assert.Contains(2, f.Host.Closed);
+        Assert.False(f.Controller.Handles("image"));
         f.Target.Reject = false;
+        f.Session.SetRequestId("replacement");
 
         Task pending = f.Controller.ScheduleAsync();
         f.Controller.Clear();
@@ -202,11 +263,12 @@ public sealed class ImageDetailTests
         public bool ImageRegionSupported { get; set; } = true;
         public List<PreviewImageRegionOpen> Opened { get; } = [];
         public List<long> Closed { get; } = [];
+        public Func<CancellationToken, Task>? Send { get; set; }
 
         public Task OpenImageRegionAsync(PreviewImageRegionOpen open, CancellationToken cancellationToken)
         {
             Opened.Add(open);
-            return Task.CompletedTask;
+            return Send?.Invoke(cancellationToken) ?? Task.CompletedTask;
         }
 
         public Task CloseImageRegionAsync(PreviewImageRegionClose close)

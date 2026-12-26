@@ -95,6 +95,7 @@ internal sealed class ImageDetailController(
 
         using var delay = CancellationTokenSource.CreateLinkedTokenSource(session.Token, lifetime);
         _pending = delay;
+        long generation = 0;
         try
         {
             await Task.Delay(_settleDelay, delay.Token);
@@ -105,18 +106,25 @@ internal sealed class ImageDetailController(
                 return;
 
             CancelRequested();
-            _requested = (++_generation, region);
-            DiagLog.Write("App", $"image region requested; request={requestId}; generation={_generation}; " +
+            // Only debounce the wait. A second view covered by this region needs the same send.
+            _pending = null;
+            generation = ++_generation;
+            _requested = (generation, region);
+            DiagLog.Write("App", $"image region requested; request={requestId}; generation={generation}; " +
                 $"scaled={region.ScaledWidth}x{region.ScaledHeight}; rect={region.X},{region.Y},{region.Width}x{region.Height}");
             await host.OpenImageRegionAsync(
-                new PreviewImageRegionOpen(requestId, _generation, host.HdrDisplayEnabled, region), delay.Token);
+                new PreviewImageRegionOpen(requestId, generation, host.HdrDisplayEnabled, region), delay.Token);
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (delay.IsCancellationRequested)
         {
+            if (_requested?.Generation == generation)
+                CancelRequested();
         }
         catch (Exception ex)
         {
             DiagLog.Write("App", "image region request failed: " + ex.Message);
+            if (_requested?.Generation == generation)
+                OnFailed(new PreviewImageRegionError(requestId, generation));
         }
         finally
         {
@@ -131,21 +139,25 @@ internal sealed class ImageDetailController(
         if (_requested is not { } requested
             || surface.RegionGeneration != requested.Generation
             || surface.RequestId != _requestId
-            || !session.IsCurrentRequest(surface.RequestId)
-            || surface.Width != requested.Region.Width
-            || surface.Height != requested.Region.Height)
+            || !session.IsCurrentRequest(surface.RequestId))
         {
             closeSharedHandle((nint)surface.SharedHandle);
             Release(surface.RequestId, surface.RegionGeneration);
             return;
         }
 
-        _requested = null;
-        if (!target.AttachDetail(surface, requested.Region))
+        if (surface.Width != requested.Region.Width || surface.Height != requested.Region.Height)
         {
-            Release(surface.RequestId, surface.RegionGeneration);
+            closeSharedHandle((nint)surface.SharedHandle);
+            OnFailed(new PreviewImageRegionError(surface.RequestId, surface.RegionGeneration));
             return;
         }
+        if (!target.AttachDetail(surface, requested.Region))
+        {
+            OnFailed(new PreviewImageRegionError(surface.RequestId, surface.RegionGeneration));
+            return;
+        }
+        _requested = null;
         if (_shown is { } previous)
             Release(surface.RequestId, previous.Generation);
         _shown = requested;
@@ -159,6 +171,8 @@ internal sealed class ImageDetailController(
             return;
         DiagLog.Write("App", $"image region unavailable; request={error.RequestId}; generation={error.RegionGeneration}");
         _requested = null;
+        if (!session.IsCurrentRequest(error.RequestId) || session.Token.IsCancellationRequested || lifetime.IsCancellationRequested)
+            return;
         _unavailableRequestId = error.RequestId;
         ReleaseAll();
         Unavailable?.Invoke();
