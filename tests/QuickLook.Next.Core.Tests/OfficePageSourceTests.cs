@@ -56,7 +56,37 @@ public sealed class OfficePageSourceTests
         host.Requests[0].Answer(Layout(301, 16, 500));
 
         source.Want(299, 300);
-        Assert.Equal((285, 16), (host.Requests[^1].FirstPage, host.Requests[^1].PageCount));
+        Assert.True(host.Requests[1].Token.IsCancellationRequested);
+        Assert.Equal((300, 1), (host.Requests[^1].FirstPage, host.Requests[^1].PageCount));
+        host.Requests[^1].Answer(Layout(300, 1, 500));
+        Assert.NotNull(source.PageOrNull(299));
+        Assert.Equal((296, 4), (host.Requests[^1].FirstPage, host.Requests[^1].PageCount));
+    }
+
+    [Fact]
+    public void Jump_to_last_page_reads_it_before_any_neighbours()
+    {
+        var host = new FakeHost();
+        OfficePageSource source = host.Open(Layout(1, 16, 500));
+        source.Want(499, 499);
+        FakeRequest request = Assert.Single(host.Requests);
+        Assert.Equal((500, 1), (request.FirstPage, request.PageCount));
+        request.Answer(Layout(500, 1, 500));
+        Assert.NotNull(source.PageOrNull(499));
+        Assert.Equal(496, host.Requests[^1].FirstPage);
+    }
+
+    [Fact]
+    public void Short_answer_on_reverse_jump_prefetches_in_the_new_direction()
+    {
+        var host = new FakeHost();
+        OfficePageSource source = host.Open(Layout(1, 16, 500));
+        source.Want(400, 400);
+        source.Want(200, 200);
+        host.Requests[^1].Answer(Layout(201, 1, 500));
+        Assert.Equal(197, host.Requests[^1].FirstPage);
+        host.Requests[^1].Answer(Layout(197, 4, 500));
+        Assert.Equal(202, host.Requests[^1].FirstPage);
     }
 
     [Fact]
@@ -96,12 +126,13 @@ public sealed class OfficePageSourceTests
         var host = new FakeHost();
         OfficePageSource source = host.Open(Layout(1, 16, 256, total: 900, isEstimate: true));
         source.Want(899, 899);
-        host.Requests[0].Answer(Layout(885, 0, 700));
+        Assert.Equal(900, host.Requests[0].FirstPage);
+        host.Requests[0].Answer(Layout(900, 0, 700));
 
         Assert.Equal(700, source.PageCount);
         Assert.False(source.HasFailed(699));
         // The end of the document is what is in view now.
-        Assert.Equal((685, 16), (host.Requests[^1].FirstPage, host.Requests[^1].PageCount));
+        Assert.Equal((700, 1), (host.Requests[^1].FirstPage, host.Requests[^1].PageCount));
     }
 
     [Fact]

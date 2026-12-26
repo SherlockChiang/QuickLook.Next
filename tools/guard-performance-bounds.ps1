@@ -485,7 +485,7 @@ Require-Pattern $officePresenter 'HostPages\(layout,\s*0,\s*Math\.Min\(1,\s*_pag
     "Office preview must not eagerly materialize more than the first two pages."
 Require-Pattern $nativeAbi 'MaxOfficePages\s*=\s*10_000;[\s\S]*MaxOfficePagesPerRequest\s*=\s*32;' `
     "Office previews must remain capped at 10000 pages and 32 pages per request."
-Require-Pattern $officePageSource 'PagesPerRequest\s*=\s*16;[\s\S]*PagesAhead\s*=\s*8;[\s\S]*PagesBehind\s*=\s*4;[\s\S]*MaxLoadedPages\s*=\s*96;[\s\S]*if\s*\(_request\s+is\s*\{\s*\}\s*running\)[\s\S]*running\.Contains\(index\)\)\s*return;\s*CancelRequest\(\);[\s\S]*\.Take\(_pages\.Count\s*-\s*MaxLoadedPages\)' `
+Require-Pattern $officePageSource 'PagesPerRequest\s*=\s*16;[\s\S]*PagesAhead\s*=\s*8;[\s\S]*PagesBehind\s*=\s*4;[\s\S]*MaxLoadedPages\s*=\s*96;[\s\S]*if\s*\(_request\s+is\s*\{\s*\}\s*running\)[\s\S]*running\.First\s*==\s*index\)\s*return;\s*CancelRequest\(\);[\s\S]*\.Take\(_pages\.Count\s*-\s*MaxLoadedPages\)' `
     "Office page loading must keep one request in flight, cancel superseded ones, and retain at most 96 pages."
 Require-Pattern $officePageSource 'if\s*\(!ReferenceEquals\(_request,\s*request\)\)\s*return;[\s\S]*OfficePagesJson\.IsValid\(layout,\s*request\.First\s*\+\s*1,\s*request\.Count\)' `
     "Late Office pages must be discarded and accepted pages must match their request."

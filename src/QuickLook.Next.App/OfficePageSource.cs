@@ -30,6 +30,7 @@ internal sealed class OfficePageSource(
     private (double Width, double Height)[] _sizes = [];
     private string? _parentPreviewRequestId;
     private (int First, int Last) _wanted;
+    private bool _scrollingBack;
     private PageRequest? _request;
     private bool _wantsExactCount;
 
@@ -72,6 +73,7 @@ internal sealed class OfficePageSource(
         _sizes = [];
         _parentPreviewRequestId = null;
         _wanted = default;
+        _scrollingBack = false;
         _wantsExactCount = false;
         PageCount = 0;
         TotalPageCount = 0;
@@ -100,7 +102,10 @@ internal sealed class OfficePageSource(
     {
         if (_parentPreviewRequestId is null || PageCount == 0)
             return;
-        _wanted = (Math.Clamp(first, 0, PageCount - 1), Math.Clamp(last, 0, PageCount - 1));
+        first = Math.Clamp(first, 0, PageCount - 1);
+        if (first != _wanted.First)
+            _scrollingBack = first < _wanted.First;
+        _wanted = (first, Math.Clamp(last, first, PageCount - 1));
         // Coming back to a page that could not be loaded tries it again.
         _failedPages.RemoveWhere(index =>
             index < _wanted.First - FailureMemoryPages || index > _wanted.Last + FailureMemoryPages);
@@ -113,7 +118,8 @@ internal sealed class OfficePageSource(
         if (_request is { } running)
         {
             int? missing = FirstMissing(_wanted.First, _wanted.Last);
-            if (missing is not { } index || running.Contains(index))
+            // Only the first page of a range is guaranteed to fit in the reply.
+            if (missing is not { } index || running.First == index)
                 return;
             CancelRequest();
         }
@@ -125,9 +131,11 @@ internal sealed class OfficePageSource(
 
     private (int First, int Count)? NextRange()
     {
+        int? Before() => FirstMissing(_wanted.First - PagesBehind, _wanted.First - 1);
+        int? After() => FirstMissing(_wanted.Last + 1, _wanted.Last + PagesAhead);
+
         int? start = FirstMissing(_wanted.First, _wanted.Last)
-            ?? FirstMissing(_wanted.Last + 1, _wanted.Last + PagesAhead)
-            ?? FirstMissing(_wanted.First - PagesBehind, _wanted.First - 1)
+            ?? (_scrollingBack ? Before() ?? After() : After() ?? Before())
             // Any later page brings the exact page count along.
             ?? (_wantsExactCount ? FirstMissing(0, PageCount - 1) : null);
         if (start is not { } first)
@@ -135,8 +143,6 @@ internal sealed class OfficePageSource(
         int last = first;
         while (last - first + 1 < PagesPerRequest && IsMissing(last + 1))
             last++;
-        while (last - first + 1 < PagesPerRequest && IsMissing(first - 1))
-            first--;
         return (first, last - first + 1);
     }
 
@@ -249,8 +255,6 @@ internal sealed class OfficePageSource(
         public int First { get; } = first;
         public int Count { get; } = count;
         public CancellationToken Token => _cancellation.Token;
-
-        public bool Contains(int index) => index >= First && index < First + Count;
 
         public void Cancel() => _cancellation.Cancel();
 
