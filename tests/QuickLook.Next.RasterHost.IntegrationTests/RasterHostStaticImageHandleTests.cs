@@ -64,6 +64,9 @@ public sealed class RasterHostStaticImageHandleTests(ITestOutputHelper output)
                         : null;
                     long? cancelSentTimestamp = null;
                     var openToComplete = Stopwatch.StartNew();
+                    // Keep reading while the opens and closes are sent, as RasterHostSupervisor does.
+                    // A close waits for the publish gate, which the host holds while it sends output.
+                    Task received = ReceiveStaticImagePreviewAsync(channel, host, requestId, timeout.Token, canceledRequestId);
                     var pinned = WindowsHandleTransfer.OpenPinnedReadOnlyFile(physicalPath);
                     try
                     {
@@ -103,7 +106,7 @@ public sealed class RasterHostStaticImageHandleTests(ITestOutputHelper output)
                     // Pipe ordering places this stale close after the new open.
                     if (previousRequestId is not null)
                         await channel.SendAsync(new PreviewClose(previousRequestId), timeout.Token);
-                    await ReceiveStaticImagePreviewAsync(channel, host, requestId, timeout.Token, canceledRequestId);
+                    await received;
                     openToComplete.Stop();
                     Assert.False(TryOverwriteFile(physicalPath));
                     double? cancelToReadyMs = cancelSentTimestamp is long cancelTimestamp
