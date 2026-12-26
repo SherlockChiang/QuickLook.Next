@@ -105,6 +105,7 @@ $resourceKeys = @(
     "PageCountPending",
     "PageIndicatorPendingFormat",
     "OfficePagePendingNameFormat",
+    "OfficeSimplifiedPageFormat",
     "OfficeSlideCoverageFormat",
     "OfficeSheetCoverageFormat",
     "OfficePageCoverageFormat"

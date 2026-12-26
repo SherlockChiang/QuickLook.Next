@@ -437,6 +437,47 @@ public sealed class OfficeImageSharedSectionTests
         }
     }
 
+    [Fact]
+    public async Task Oversized_slides_keep_a_bounded_excerpt_and_later_slides_remain_reachable()
+    {
+        string directory = CreateTempDirectory();
+        try
+        {
+            string path = Path.Combine(directory, "slides.bin");
+            static string Slide(string text) =>
+                $"""<p:sld><p:cSld><p:spTree><p:sp><p:spPr><a:xfrm><a:off x="914400" y="457200"/><a:ext cx="7315200" cy="914400"/></a:xfrm></p:spPr><p:txBody>{text}</p:txBody></p:sp></p:spTree></p:cSld></p:sld>""";
+            static string Paragraph(string text) => $"<a:p><a:r><a:t>{text}</a:t></a:r></a:p>";
+            using (var archive = ZipFile.Open(path, ZipArchiveMode.Create))
+            {
+                string large = string.Concat(Enumerable.Repeat(Paragraph("Opening " + new string('x', 19_000)), 230));
+                WriteEntry(archive, "ppt/slides/slide1.xml", Slide(large));
+                WriteEntry(archive, "ppt/slides/slide2.xml", Slide(Paragraph("Ordinary slide")));
+                // Small enough for native JSON, too large once the pipe escapes plus signs.
+                string escaped = string.Concat(Enumerable.Repeat(Paragraph("预算 " + new string('+', 18_000)), 42));
+                WriteEntry(archive, "ppt/slides/slide3.xml", Slide(escaped));
+            }
+
+            await using ParserHostTestSession session = await ParserHostTestSession.StartAsync(Timeout);
+            var (id, ready) = await OpenOfficeHandleAsync(session, path, Path.Combine(directory, "missing.pptx"));
+            OfficeLayout layout = Assert.IsType<OfficeLayout>(ready.OfficeLayout);
+            Assert.Equal(3, layout.TotalPageCount);
+            Assert.True(layout.Pages[0].Simplified);
+            Assert.StartsWith("Opening", layout.Pages[0].Blocks![0].Paragraph!.Runs[0].Text);
+            Assert.True(ProtocolJson.Serialize(ready).Length < PipeChannel.MaxControlLineChars);
+            OfficeLayout next = await OpenOfficePagesAsync(session, id, 2, 2);
+            Assert.False(Assert.Single(next.Pages).Simplified);
+            OfficePage last = Assert.Single((await OpenOfficePagesAsync(session, id, 3, 1)).Pages);
+            Assert.True(last.Simplified);
+            Assert.StartsWith("预算", last.Blocks![0].Paragraph!.Runs[0].Text);
+            await session.Channel.SendAsync(new PreviewClose(id), session.Token);
+            await WaitUntilAsync(() => TryOverwriteFile(path, "released"), session.Token);
+        }
+        finally
+        {
+            TryDeleteDirectory(directory);
+        }
+    }
+
     private static async Task<(string RequestId, PreviewReady Ready)> OpenOfficeHandleAsync(
         ParserHostTestSession session,
         string sourcePath,
@@ -449,7 +490,7 @@ public sealed class OfficeImageSharedSectionTests
             long hostHandle = WindowsHandleTransfer.DuplicateFileToProcess(
                 pinned.Handle,
                 session.Host.SafeHandle);
-            var probe = new FileProbe(logicalPath, ".docx", [0x50, 0x4B, 0x03, 0x04])
+            var probe = new FileProbe(logicalPath, Path.GetExtension(logicalPath), [0x50, 0x4B, 0x03, 0x04])
             {
                 Kind = "office",
                 Size = pinned.Length,

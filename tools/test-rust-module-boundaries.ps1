@@ -100,6 +100,7 @@ $officePartLineLimits = [ordered]@{
     "theme.rs" = 750
     "theme\tests.rs" = 160
     "window.rs" = 220
+    "window\simplify.rs" = 160
     "window\tests.rs" = 160
     "xml.rs" = 350
     "xml\tests.rs" = 120

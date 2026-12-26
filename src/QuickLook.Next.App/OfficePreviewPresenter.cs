@@ -302,6 +302,10 @@ internal sealed class OfficePreviewPresenter : IPagedPreview
         return slot;
     }
 
+    private static string PageTitle(OfficePage page) => page.Simplified
+        ? UiStrings.Format(UiStrings.OfficeSimplifiedPageFormat, page.Title)
+        : page.Title;
+
     private void NamePage(OfficeLayout layout, PageSlot slot)
     {
         string format = layout.LayoutKind.ToLowerInvariant() switch
@@ -314,13 +318,13 @@ internal sealed class OfficePreviewPresenter : IPagedPreview
         if (_pages.TotalIsEstimate)
         {
             AutomationProperties.SetName(slot.Host, UiStrings.Format(
-                UiStrings.OfficePagePendingNameFormat, number, _pages.PageOrNull(slot.Index)?.Page.Title ?? ""));
+                UiStrings.OfficePagePendingNameFormat, number, _pages.PageOrNull(slot.Index) is { } pending ? PageTitle(pending.Page) : ""));
             AutomationProperties.SetPositionInSet(slot.Host, number);
             AutomationProperties.SetSizeOfSet(slot.Host, -1);
             return;
         }
         AutomationProperties.SetName(slot.Host, _pages.PageOrNull(slot.Index) is { } loaded
-            ? UiStrings.Format(format, number, _coverage.TotalPages, loaded.Page.Title)
+            ? UiStrings.Format(format, number, _coverage.TotalPages, PageTitle(loaded.Page))
             : UiStrings.Format(UiStrings.PdfPageAccessibleNameFormat, number, _coverage.TotalPages));
         AutomationProperties.SetPositionInSet(slot.Host, number);
         AutomationProperties.SetSizeOfSet(slot.Host, _coverage.TotalPages);
@@ -544,7 +548,7 @@ internal sealed class OfficePreviewPresenter : IPagedPreview
             slot.Sheet = CreateSheet(slot.Frame, null);
             content.SizeChanged += (_, args) => FollowContentHeight(slot, content, args.NewSize.Height);
             ResizeHost(layout, slot);
-            slot.Host.Child = CreatePageView(loaded.Page.Title, slot.Sheet);
+            slot.Host.Child = CreatePageView(PageTitle(loaded.Page), slot.Sheet);
         }
         ShowPictures(slot);
     }

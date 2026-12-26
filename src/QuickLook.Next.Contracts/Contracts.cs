@@ -90,6 +90,8 @@ public sealed record OfficeLayer
 
 public sealed record OfficePage(string Title)
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool Simplified { get; init; }
     public int Index { get; init; }
     public double Width { get; init; }
     public double Height { get; init; }

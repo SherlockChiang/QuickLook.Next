@@ -4,7 +4,9 @@ use std::collections::BTreeSet;
 
 use super::super::types::{OfficeBlockDto, OfficeLayerDto, OfficeLayoutItemDto, OfficePageDto};
 use super::super::MAX_OFFICE_LAYOUT_IMAGES;
-use super::package::{json_length, MAX_OFFICE_LAYOUT_JSON_BYTES};
+use super::package::{budgeted_json_length, MAX_OFFICE_LAYOUT_JSON_BYTES};
+
+mod simplify;
 
 #[cfg(test)]
 mod tests;
@@ -100,8 +102,7 @@ pub(super) struct ResponseBudget {
 
 impl ResponseBudget {
     /// Adds a finished page and the layers it brought along. False ends the response before the
-    /// page, and the App asks for it again. The first page always fits: it only loses pictures
-    /// that no response could carry.
+    /// page, and the App asks for it again. Only simplify a page if it cannot fit on its own.
     pub(super) fn admit(
         &mut self,
         page: &mut OfficePageDto,
@@ -112,22 +113,46 @@ impl ResponseBudget {
             pictures.insert(reference.to_string());
             true
         });
-        let json_bytes =
-            self.json_bytes + json_length(page) + layers.iter().map(json_length).sum::<usize>();
+        // Reserve the envelope, separators and at most 1,000 runs of page sizes.
+        let used = if self.has_pages {
+            self.json_bytes
+        } else {
+            96 * 1024
+        };
+        let cost = |page: &OfficePageDto, layers: &[OfficeLayerDto]| {
+            used + budgeted_json_length(page)
+                + layers.iter().map(budgeted_json_length).sum::<usize>()
+        };
+        let mut json_bytes = cost(page, layers);
         let is_over =
             json_bytes > MAX_OFFICE_LAYOUT_JSON_BYTES || pictures.len() > MAX_OFFICE_LAYOUT_IMAGES;
         if is_over && self.has_pages {
             return false;
         }
         if pictures.len() > MAX_OFFICE_LAYOUT_IMAGES {
+            page.simplified = true;
             pictures.clear();
             retain_page_pictures(page, layers, &mut |reference| {
                 pictures.contains(reference)
                     || (pictures.len() < MAX_OFFICE_LAYOUT_IMAGES
                         && pictures.insert(reference.to_string()))
             });
+            json_bytes = cost(page, layers);
         }
-        self.json_bytes = json_bytes;
+        if json_bytes > MAX_OFFICE_LAYOUT_JSON_BYTES {
+            simplify::remove_decoration(page, layers);
+            json_bytes = cost(page, layers);
+            if json_bytes > MAX_OFFICE_LAYOUT_JSON_BYTES {
+                simplify::summarize(page);
+                json_bytes = cost(page, layers);
+            }
+        }
+        // A later slide may share the original master. Start a fresh response for it.
+        self.json_bytes = if page.simplified && !layers.is_empty() {
+            MAX_OFFICE_LAYOUT_JSON_BYTES
+        } else {
+            json_bytes
+        };
         self.pictures = pictures;
         self.has_pages = true;
         true

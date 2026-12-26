@@ -664,6 +664,7 @@
   <data name="PageCountFormat" xml:space="preserve">
     <value>{0:N0} 頁</value>
   </data>
+  <data name="OfficeSimplifiedPageFormat" xml:space="preserve"><value>已簡化預覽 · {0}</value></data>
   <data name="PageCountPending" xml:space="preserve">
     <value>總頁數待確認</value>
   </data>

@@ -555,8 +555,10 @@ The shared bounded-reader helpers now live in `preview/bounded.rs`. Its
 - Keep Office layout approximate and bounded. Word and PowerPoint previews show
   themes, master artwork, shapes, tables, charts, headers, and page breaks from
   the Rust parser (`preview/office/`), drawn page by page near the viewport by
-  `OfficePageRenderer`. The first 16 pages come with the preview and the others,
-  up to 10,000, on request (`OfficePageSource`, `ql_preview_office_pages_handle`);
+  `OfficePageRenderer`. Up to 16 pages come with the initial HANDLE preview and the others,
+  up to 10,000, on request (`OfficePageSource`, `ql_preview_office_pages_handle`).
+  A page too large for one response keeps its place and a labeled simplified preview.
+  The caption and accessible name both disclose the reduction.
   PDF, Word, and PowerPoint share one page bar and the same page keys, and
   `PageTurnTarget` keeps the page turned to as the current one while the view
   still scrolls there, so quick turns are all counted. This is intentionally

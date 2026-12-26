@@ -379,9 +379,8 @@ fn ppt_layout_stops_before_its_json_outgrows_the_control_message() {
 
     assert!(layout.pages.len() < 4);
     assert_eq!(layout.total_page_count, 4);
-    if layout.pages.len() > 1 {
-        assert!(json_length(&layout) < MAX_OFFICE_LAYOUT_JSON_BYTES + 4_096);
-    }
+    assert!(!layout.pages.is_empty());
+    assert!(json_length(&layout) <= MAX_OFFICE_LAYOUT_JSON_BYTES);
 }
 
 #[test]

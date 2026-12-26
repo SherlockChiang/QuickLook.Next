@@ -75,6 +75,7 @@ internal static class UiStrings
     public static string PageCountPending => Get(nameof(PageCountPending));
     public static string PageIndicatorPendingFormat => Get(nameof(PageIndicatorPendingFormat));
     public static string OfficePagePendingNameFormat => Get(nameof(OfficePagePendingNameFormat));
+    public static string OfficeSimplifiedPageFormat => Get(nameof(OfficeSimplifiedPageFormat));
     public static string PdfPageTimedOutStatusFormat => Get(nameof(PdfPageTimedOutStatusFormat));
     public static string PdfPageFailedStatusFormat => Get(nameof(PdfPageFailedStatusFormat));
     public static string PdfDocumentEmptyStatus => Get(nameof(PdfDocumentEmptyStatus));

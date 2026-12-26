@@ -597,8 +597,14 @@ OfficePagesClose
 - Nothing is kept between requests. `ql_preview_office_pages_handle` paginates the document again from
   the retained HANDLE and keeps the pages of its window, which are the same ones because the source is.
   Presentations read only the slides of the window. A document of 2,000 pages takes about 0.15 s.
-- The first response lays out at most 256 pages. For longer documents it reports an estimated total
-  (`totalIsEstimate`), and the App at once asks for the next pages, which bring the exact count.
+- The first response lays out at most 256 Word pages. For longer documents `totalIsEstimate` gives
+  the App a provisional scroll extent only. The first successful follow-up supplies the preview count
+  for the header, details, page bar and accessibility information. Late answers from old files are ignored.
+- A new window starts at the first missing visible page. Prefetch follows the scrolling direction.
+  Word and PowerPoint windows budget 1.5 MiB of native layout JSON and account for escaping on the
+  managed pipe. If the first page alone is too large, Rust drops decorative artwork, then falls back
+  to a 4 KiB plain-text excerpt if needed. `simplified` marks a reduced page in its caption and
+  accessible name. A later oversized page starts its own window. The pipe limit stays at 4 Mi characters.
 - At most 10,000 pages can be reached. An answer may hold fewer pages than asked for, but never none
   while the first of them exists; the App asks again from where it ended. `OfficePagesJson` checks the
   range, the page numbers, and the counts on both sides of the pipe.

@@ -221,6 +221,7 @@
   <data name="PageCountSingularFormat" xml:space="preserve"><value>{0:N0} 页</value></data>
   <data name="PageCountFormat" xml:space="preserve"><value>{0:N0} 页</value></data>
   <data name="PageCountPending" xml:space="preserve"><value>总页数待确认</value></data>
+  <data name="OfficeSimplifiedPageFormat" xml:space="preserve"><value>已简化预览 · {0}</value></data>
   <data name="PageIndicatorPendingFormat" xml:space="preserve"><value>{0:N0} / …</value></data>
   <data name="OfficePagePendingNameFormat" xml:space="preserve"><value>第 {0:N0} 页，总页数待确认。{1}</value></data>
   <data name="PdfPageTimedOutStatusFormat" xml:space="preserve"><value>PDF 第 {0:N0} 页渲染超时。请重新打开文件后重试。</value></data>

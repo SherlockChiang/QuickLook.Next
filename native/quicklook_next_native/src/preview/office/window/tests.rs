@@ -96,6 +96,7 @@ fn a_first_page_keeps_the_pictures_one_response_can_carry() {
 
     let items = |block: &OfficeBlockDto| block.drawing.as_ref().expect("drawing").items.len();
     assert_eq!(page.items.len(), MAX_OFFICE_LAYOUT_IMAGES);
+    assert!(page.simplified);
     let cell = &page.blocks[0].table.as_ref().expect("table").rows[0].cells[0];
     assert_eq!(cell.blocks.iter().map(items).collect::<Vec<_>>(), [1, 0]);
     let columns = &page.blocks[1].columns.as_ref().expect("columns").columns;
@@ -114,4 +115,39 @@ fn responses_end_before_their_json_outgrows_the_control_message() {
     assert!(budget.admit(&mut heavy(), &mut []));
     assert!(!budget.admit(&mut heavy(), &mut []));
     assert!(budget.admit(&mut OfficePageDto::default(), &mut []));
+}
+
+#[test]
+fn excessive_master_artwork_keeps_the_slide_content_and_ends_the_window() {
+    let mut budget = ResponseBudget::default();
+    let mut page = page([1]);
+    page.layer = Some(0);
+    let mut layers = [OfficeLayerDto {
+        items: vec![OfficeLayoutItemDto {
+            path: Some("M".repeat(MAX_OFFICE_LAYOUT_JSON_BYTES)),
+            ..Default::default()
+        }],
+    }];
+    assert!(budget.admit(&mut page, &mut layers));
+    assert!(page.simplified && page.layer.is_none());
+    assert_eq!(page.items.len(), 1);
+    assert!(layers[0].items.is_empty());
+    assert!(!budget.admit(&mut OfficePageDto::default(), &mut []));
+}
+
+#[test]
+fn first_page_also_fits_when_the_control_channel_escapes_text() {
+    for text in ["汉字".repeat(320_000), "+".repeat(800_000)] {
+        let mut page = OfficePageDto {
+            index: 42,
+            title: text,
+            ..Default::default()
+        };
+        let mut budget = ResponseBudget::default();
+        assert!(budget.admit(&mut page, &mut []));
+        assert_eq!(page.index, 42);
+        assert!(page.simplified);
+        assert!(budget.json_bytes <= MAX_OFFICE_LAYOUT_JSON_BYTES);
+        assert!(page.title.chars().count() <= 160);
+    }
 }

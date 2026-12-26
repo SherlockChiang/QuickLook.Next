@@ -335,6 +335,7 @@
   <data name="PageCountSingularFormat" xml:space="preserve"><value>{0:N0} page</value></data>
   <data name="PageCountFormat" xml:space="preserve"><value>{0:N0} pages</value></data>
   <data name="PageCountPending" xml:space="preserve"><value>Page count pending</value></data>
+  <data name="OfficeSimplifiedPageFormat" xml:space="preserve"><value>Simplified preview · {0}</value></data>
   <data name="PageIndicatorPendingFormat" xml:space="preserve"><value>{0:N0} / …</value></data>
   <data name="OfficePagePendingNameFormat" xml:space="preserve"><value>Page {0:N0}, total pending. {1}</value></data>
   <data name="PdfPageTimedOutStatusFormat" xml:space="preserve"><value>PDF page {0:N0} timed out. Reopen the file to try again.</value></data>

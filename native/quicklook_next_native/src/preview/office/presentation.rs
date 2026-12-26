@@ -38,7 +38,8 @@ pub(in crate::preview) fn render_pptx<R: Read + Seek>(
         .iter()
         .flat_map(|layout| &layout.pages)
         .filter_map(|page| {
-            let text = slide_text(&page.items);
+            let mut text = slide_text(&page.items);
+            blocks_text(&page.blocks, &mut text);
             (!text.is_empty()).then(|| ppt_slide_summary(&page.title, &text))
         })
         .collect::<Vec<_>>();

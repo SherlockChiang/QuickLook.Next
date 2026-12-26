@@ -62,6 +62,9 @@ pub(super) struct OfficeLayerDto {
 #[serde(rename_all = "camelCase")]
 pub(super) struct OfficePageDto {
     pub(super) title: String,
+    /// Some artwork or text was omitted to stay within one response.
+    #[serde(skip_serializing_if = "is_false")]
+    pub(super) simplified: bool,
     pub(super) index: usize,
     pub(super) width: f64,
     pub(super) height: f64,

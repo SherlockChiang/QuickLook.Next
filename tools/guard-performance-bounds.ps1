@@ -779,6 +779,8 @@ Require-Pattern $nativeOfficeWindow 'MAX_OFFICE_PAGES:\s*usize\s*=\s*10_000[\s\S
     "Office page windows must retain their page, request, and first-response limits."
 Require-Pattern $nativeOfficeWindow 'fn\s+admit\([\s\S]*json_length\([\s\S]*json_bytes\s*>\s*MAX_OFFICE_LAYOUT_JSON_BYTES\s*\|\|\s*pictures\.len\(\)\s*>\s*MAX_OFFICE_LAYOUT_IMAGES' `
     "Every Office response must end before its JSON or its image references outgrow their budgets."
+Require-Pattern $nativeOfficeWindow 'budgeted_json_length\(page\)[\s\S]*simplify::remove_decoration\(page, layers\);[\s\S]*simplify::summarize\(page\);\s*json_bytes = cost\(page, layers\);' `
+    "An oversized first Office page must reduce artwork and fall back to bounded text with a fresh size check."
 Require-Pattern $nativeOfficeWindowTests 'page_windows_accept_only_reachable_pages[\s\S]*responses_end_before_the_page_with_too_many_pictures[\s\S]*a_first_page_keeps_the_pictures_one_response_can_carry[\s\S]*responses_end_before_their_json_outgrows_the_control_message' `
     "Office page-window tests must retain range, image, and JSON-size coverage."
 Require-Pattern $nativeOfficeGeometry 'MAX_PATH_COMMANDS:\s*usize\s*=\s*6_000[\s\S]*MAX_PATH_CHARS:\s*usize\s*=\s*256\s*\*\s*1024[\s\S]*self\.data\.len\(\)\s*\+\s*80\s*>\s*MAX_PATH_CHARS[\s\S]*is_finite\(\)' `

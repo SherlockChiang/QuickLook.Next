@@ -16,8 +16,7 @@ use super::xml::{XmlNode, XmlTree};
 const MAX_RELATIONSHIP_BYTES: u64 = 2 * 1024 * 1024;
 /// Runs, cells and shapes one page may hold.
 pub(super) const MAX_OFFICE_PAGE_ELEMENTS: usize = 4_000;
-/// The managed host escapes non-ASCII text on its way to the App, which can double its size
-/// against the 4 MiB control message.
+/// Bound both the native layout and its escaped form in the 4 MiB control message.
 pub(super) const MAX_OFFICE_LAYOUT_JSON_BYTES: usize = 1536 * 1024;
 
 #[derive(Clone, Debug)]
@@ -205,19 +204,44 @@ pub(super) fn alternate_content<'t>(
         .or_else(|| node.child("Choice"))
 }
 
-/// The size of `value` as JSON, without building the text.
-pub(super) fn json_length<T: serde::Serialize>(value: &T) -> usize {
-    struct Counter(usize);
+/// Count without allocating another copy. System.Text.Json escapes non-ASCII scalars,
+/// HTML-sensitive ASCII and embedded quotes on the way to the App. Reserve room for
+/// the 96 Ki character text preview and the rest of the control message.
+pub(super) fn budgeted_json_length<T: serde::Serialize>(value: &T) -> usize {
+    struct Counter {
+        native: usize,
+        escaped: usize,
+    }
     impl std::io::Write for Counter {
         fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-            self.0 += bytes.len();
+            self.native += bytes.len();
+            for &byte in bytes {
+                self.escaped += match byte {
+                    b'&' | b'<' | b'>' | b'\'' | b'+' | b'`' | b'\\' => 6,
+                    0..=0x7f => 1,
+                    0x80..=0xbf => 0, // continuation byte
+                    0xc0..=0xef => 6,
+                    _ => 12, // surrogate pair
+                };
+            }
             Ok(bytes.len())
         }
         fn flush(&mut self) -> std::io::Result<()> {
             Ok(())
         }
     }
-    let mut counter = Counter(0);
-    let _ = serde_json::to_writer(&mut counter, value);
-    counter.0
+    let mut counter = Counter {
+        native: 0,
+        escaped: 0,
+    };
+    if serde_json::to_writer(&mut counter, value).is_err() {
+        return MAX_OFFICE_LAYOUT_JSON_BYTES + 1;
+    }
+    // 1.5 MiB native or 2.5 MiB escaped, whichever fills first.
+    counter.native.max((counter.escaped * 3).div_ceil(5))
+}
+
+#[cfg(test)]
+pub(super) fn json_length<T: serde::Serialize>(value: &T) -> usize {
+    serde_json::to_vec(value).expect("layout JSON").len()
 }
