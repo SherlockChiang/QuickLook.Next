@@ -692,4 +692,7 @@
   <data name="CopyPreviewPathButton.AutomationProperties.Name" xml:space="preserve"><value>Copy path of previewed file</value></data>
   <data name="RotateImageRightText.Text" xml:space="preserve"><value>Rotate right</value></data>
   <data name="RotateImageLeftText.Text" xml:space="preserve"><value>Rotate left</value></data>
+  <data name="CopyVideoFrame" xml:space="preserve"><value>Copy current frame</value></data>
+  <data name="VideoFrameCopied" xml:space="preserve"><value>Video frame copied</value></data>
+  <data name="CopyVideoFrameFailed" xml:space="preserve"><value>Could not copy this video frame</value></data>
 </root>

@@ -62,6 +62,7 @@ The installer contains a signed MSIX and its project development certificate. Wi
 | Seek in audio or video | `Left` / `Right` (5 s), `Shift+Left` / `Shift+Right` (30 s) |
 | Play or pause, mute | `Space`, `P` or a click on the picture; `M` |
 | Change playback speed | `[` / `]` |
+| Copy the current video frame (up to 4096 px per side) | `Ctrl+C` or the More menu |
 | Step through a video by one frame | `,` / `.` |
 | Show a video in full screen | Double-click the picture or `F11`; `Esc` returns to the window |
 | Move between PDF pages | `Left` / `Up` / `Page Up` and `Right` / `Down` / `Page Down` |

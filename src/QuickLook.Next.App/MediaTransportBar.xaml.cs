@@ -75,6 +75,17 @@ internal sealed partial class MediaTransportBar : UserControl
     }
 
     public event Action? FullscreenRequested;
+    public event Action<VideoFrameReader, TimeSpan, MediaFacts>? CopyRequested;
+
+    public bool CopyFrame()
+    {
+        if (_slot is not { ShowsPicture: true, Path: { } path, Facts: { } facts } slot)
+            return false;
+        var position = slot.Position;
+        _hover.Hide();
+        CopyRequested?.Invoke(_frames ??= new(path), position, facts);
+        return true;
+    }
 
     private TimeSpan Duration => _slot?.Duration ?? TimeSpan.Zero;
 
@@ -158,6 +169,8 @@ internal sealed partial class MediaTransportBar : UserControl
     {
         if (_slot is not { } slot)
             return;
+        MoreMenu.Hide();
+        MoreMenu.Items.Clear();
         _hover.Reset();
         _frames = null;
         slot.PlaybackChanged -= OnPlaybackChanged;
@@ -340,6 +353,14 @@ internal sealed partial class MediaTransportBar : UserControl
         }
         if (slot.ShowsPicture)
         {
+            var copy = new MenuFlyoutItem
+            {
+                Text = UiStrings.Get("CopyVideoFrame"),
+                KeyboardAcceleratorTextOverride = "Ctrl+C",
+                Icon = new SymbolIcon(Symbol.Copy),
+            };
+            copy.Click += (_, _) => CopyFrame();
+            MoreMenu.Items.Add(copy);
             AddSwitch(
                 "MediaFillLabel",
                 slot.Element.Stretch == Stretch.UniformToFill,

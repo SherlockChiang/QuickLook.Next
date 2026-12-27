@@ -1130,4 +1130,7 @@
   <data name="CopyPreviewPathButton.AutomationProperties.Name" xml:space="preserve"><value>複製正在預覽的檔案路徑</value></data>
   <data name="RotateImageRightText.Text" xml:space="preserve"><value>向右旋轉</value></data>
   <data name="RotateImageLeftText.Text" xml:space="preserve"><value>向左旋轉</value></data>
+  <data name="CopyVideoFrame" xml:space="preserve"><value>複製目前影格</value></data>
+  <data name="VideoFrameCopied" xml:space="preserve"><value>已複製目前影格</value></data>
+  <data name="CopyVideoFrameFailed" xml:space="preserve"><value>無法複製目前影片影格</value></data>
 </root>

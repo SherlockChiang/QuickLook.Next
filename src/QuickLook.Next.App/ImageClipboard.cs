@@ -59,6 +59,7 @@ internal static class ImageClipboard
     {
         try
         {
+            cancellationToken.ThrowIfCancellationRequested();
             for (int attempt = 0; !OpenClipboard(window); attempt++)
             {
                 if (attempt == 10)
@@ -67,6 +68,7 @@ internal static class ImageClipboard
             }
             try
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 if (!EmptyClipboard())
                     throw new Win32Exception();
                 foreach (Block block in blocks)

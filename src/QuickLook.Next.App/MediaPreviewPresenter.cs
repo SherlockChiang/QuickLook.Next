@@ -231,6 +231,8 @@ internal sealed class MediaPreviewPresenter
                 shown.Player.IsMuted = !shown.Player.IsMuted;
                 ShowChange();
                 return true;
+            case MediaKeyCommand.CopyFrame:
+                return _bar.CopyFrame();
             case MediaKeyCommand.TogglePlayback:
                 shown.TogglePlayback();
                 return true;

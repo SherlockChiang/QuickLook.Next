@@ -194,6 +194,9 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
             PdfSearchProgressRing, PdfSearchStatusText, PdfCopyPageTextButton);
         _mediaPresenter = new MediaPreviewPresenter(
             MediaPreviewPanel, MediaBar, AudioWaveform, _hosts.Raster, ShowStatus, _layout.ToggleFullscreen);
+        var frameCopy = new VideoFrameCopyController(
+            _previewSession, () => WinRT.Interop.WindowNative.GetWindowHandle(this), ShowStatus);
+        MediaBar.CopyRequested += (reader, position, facts) => _ = frameCopy.CopyAsync(reader, position, facts);
         _contentLoader = new PreviewContentLoader(_native, _mediaPresenter.PrepareAsync);
         _listingPresenter = CreateListingPreviewPresenter(folderCache, childResources);
 

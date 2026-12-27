@@ -10,6 +10,7 @@ internal enum MediaKeyCommand
     ChangeRate,
     ToggleMute,
     TogglePlayback,
+    CopyFrame,
 }
 
 /// <summary>Keys and limits for the media preview, independent of the player.</summary>
@@ -46,6 +47,7 @@ internal static class MediaPlaybackPolicy
             (OpenBracket, false, false) => (MediaKeyCommand.ChangeRate, -1),
             (CloseBracket, false, false) => (MediaKeyCommand.ChangeRate, 1),
             ('M', false, false) => (MediaKeyCommand.ToggleMute, 0),
+            ('C', true, false) => (MediaKeyCommand.CopyFrame, 0),
             (Space or 'P', false, false) => (MediaKeyCommand.TogglePlayback, 0),
             _ => (MediaKeyCommand.None, 0),
         };

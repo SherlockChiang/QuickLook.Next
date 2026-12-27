@@ -530,4 +530,7 @@
   <data name="CopyPreviewPathButton.AutomationProperties.Name" xml:space="preserve"><value>复制正在预览的文件的路径</value></data>
   <data name="RotateImageRightText.Text" xml:space="preserve"><value>向右旋转</value></data>
   <data name="RotateImageLeftText.Text" xml:space="preserve"><value>向左旋转</value></data>
+  <data name="CopyVideoFrame" xml:space="preserve"><value>复制当前帧</value></data>
+  <data name="VideoFrameCopied" xml:space="preserve"><value>已复制当前帧</value></data>
+  <data name="CopyVideoFrameFailed" xml:space="preserve"><value>无法复制当前视频帧</value></data>
 </root>

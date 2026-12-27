@@ -20,6 +20,9 @@ public sealed class MediaPlaybackPolicyTests
     [InlineData(0x20, false, false, MediaKeyCommand.TogglePlayback, 0)]
     [InlineData(0x20, true, false, MediaKeyCommand.None, 0)]
     [InlineData(0x20, false, true, MediaKeyCommand.None, 0)]
+    [InlineData((int)'C', true, false, MediaKeyCommand.CopyFrame, 0)]
+    [InlineData((int)'C', false, false, MediaKeyCommand.None, 0)]
+    [InlineData((int)'C', true, true, MediaKeyCommand.None, 0)]
     // Up and Down still switch files.
     [InlineData(0x26, false, false, MediaKeyCommand.None, 0)]
     [InlineData(0x28, false, false, MediaKeyCommand.None, 0)]
@@ -32,6 +35,7 @@ public sealed class MediaPlaybackPolicyTests
     [InlineData(MediaKeyCommand.Seek, true)]
     [InlineData(MediaKeyCommand.StepFrame, true)]
     [InlineData(MediaKeyCommand.ChangeRate, true)]
+    [InlineData(MediaKeyCommand.CopyFrame, false)]
     [InlineData(MediaKeyCommand.ToggleMute, false)]
     [InlineData(MediaKeyCommand.TogglePlayback, false)]
     internal void A_held_key_moves_on_but_never_flips_a_switch_again(MediaKeyCommand command, bool acts)
