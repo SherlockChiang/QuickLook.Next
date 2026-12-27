@@ -162,6 +162,25 @@ public sealed class PreviewNavigationLifecycleTests
     }
 
     [Fact]
+    public async Task Drop_replaces_Explorer_selection_and_a_late_drop_cannot_replace_newer_content()
+    {
+        await _navigation.HandleAsync(new(PreviewIntent.Open, ["a.txt", "b.txt"]));
+        var session = _coordinator.Session;
+        int generation = session.Generation;
+        await _navigation.OpenDroppedAsync(["x.txt", "y.txt"], false, generation);
+        Assert.Equal(1, _window.DetachCount);
+        Assert.Null(session.ExplorerAnchorPath);
+        Assert.Equal("x.txt", session.CurrentPath);
+        Assert.Equal("y.txt", session.SelectionNeighbor("x.txt", 1));
+        await _navigation.OpenDroppedAsync(["late.txt"], false, generation);
+        Assert.Equal("x.txt", session.CurrentPath);
+        await _navigation.CloseAsync();
+        await _navigation.OpenDroppedAsync(["later.txt"], false, session.Generation);
+        Assert.Equal(1, _window.DetachCount);
+        Assert.Null(session.CurrentPath);
+    }
+
+    [Fact]
     public async Task Manual_navigation_ignores_the_old_Explorer_anchor_but_accepts_a_new_selection()
     {
         await _navigation.HandleAsync(new(PreviewIntent.Open, ["anchor.txt"]));
@@ -407,6 +426,8 @@ public sealed class PreviewNavigationLifecycleTests
         public FileProbe ProbeFileHandle(SafeFileHandle sourceHandle, long expectedLength, string logicalPath)
             => throw new NotSupportedException();
 
+        public int DetachCount { get; private set; }
+        public void DetachExplorer() => DetachCount++;
         public void FollowExplorer(nint window, nint view, bool usePrimaryFallback) { }
         public PreviewCleanup? ResetSteps { get; set; }
         public void ShowLoading(string path)

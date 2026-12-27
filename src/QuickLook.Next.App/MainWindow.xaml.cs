@@ -98,6 +98,7 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
         _presentation = new PreviewPresentationController(_previewCoordinator, pdfTextController);
         _errors = new PreviewErrorController(_previewCoordinator);
         _dialogs = new PreviewDialogs(RootGrid);
+        new PreviewFileDrop(_navigation, _previewSession, _dialogs).Attach(RootGrid);
         ConfigureControlLabels();
         var thumbnailScheduler = new NativeThumbnailScheduler(_native);
         var folderCache = new FolderListingCache(_native.TryPreviewFolderListing);
@@ -594,6 +595,12 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
             _pdfPresenter.ZoomBy(factor);
     }
     void IPreviewNavigationTarget.ToggleFullscreen() => _layout.ToggleFullscreen();
+
+    void IPreviewNavigationTarget.DetachExplorer()
+    {
+        _shellNavigation.SetSource(0, 0);
+        _previewDisplayTracker.Stop();
+    }
 
     void IPreviewNavigationTarget.FollowExplorer(nint window, nint view, bool usePrimaryFallback)
     {

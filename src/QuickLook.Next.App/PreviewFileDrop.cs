@@ -1,0 +1,76 @@
+using Microsoft.UI.Xaml;
+using QuickLook.Next.Core;
+using System.IO;
+using Windows.ApplicationModel.DataTransfer;
+
+namespace QuickLook.Next.App;
+
+/// <summary>Accept only explicit filesystem items. A drop never moves, copies or launches the files.</summary>
+internal sealed class PreviewFileDrop(PreviewNavigationWorkflow navigation, PreviewSession session, PreviewDialogs dialogs)
+{
+    private const int ItemLimit = 512;
+    private long _lastDrop;
+
+    public void Attach(UIElement root)
+    {
+        root.AllowDrop = true;
+        root.DragOver += OnDragOver;
+        root.Drop += OnDrop;
+    }
+
+    private bool Accepts(DragEventArgs e)
+        => !dialogs.IsOpen && e.AllowedOperations.HasFlag(DataPackageOperation.Copy)
+            && e.DataView.Contains(StandardDataFormats.StorageItems);
+
+    private void OnDragOver(object sender, DragEventArgs e)
+    {
+        if (!Accepts(e))
+            return;
+        e.AcceptedOperation = DataPackageOperation.Copy;
+        e.DragUIOverride.Caption = UiStrings.Get("DropToPreview");
+        e.Handled = true;
+    }
+
+    private async void OnDrop(object sender, DragEventArgs e)
+    {
+        if (!Accepts(e))
+            return;
+        e.Handled = true;
+        e.AcceptedOperation = DataPackageOperation.None;
+        var deferral = e.GetDeferral();
+        int generation = session.Generation;
+        long id = ++_lastDrop;
+        var paths = new List<string>();
+        bool partial;
+        try
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(session.Token);
+            timeout.CancelAfter(TimeSpan.FromSeconds(5));
+            var items = await e.DataView.GetStorageItemsAsync().AsTask(timeout.Token);
+            if (id != _lastDrop || dialogs.IsOpen || generation != session.Generation)
+                return;
+            foreach (var item in items.Take(ItemLimit))
+            {
+                string path = item.Path;
+                if (path.Length is > 0 and <= 32767 && Path.IsPathFullyQualified(path)
+                    && !path.StartsWith(@"\\.\", StringComparison.Ordinal)
+                    && !path.StartsWith(@"\\?\", StringComparison.Ordinal))
+                    paths.Add(path);
+            }
+            if (paths.Count == 0)
+                return;
+            partial = paths.Count < items.Count;
+            e.AcceptedOperation = DataPackageOperation.Copy;
+        }
+        catch (Exception ex)
+        {
+            DiagLog.Write("App", $"read dropped files failed: {ex.HResult:X8}");
+            return;
+        }
+        finally { deferral.Complete(); }
+
+        try { await navigation.OpenDroppedAsync(paths, partial, generation); }
+        catch (OperationCanceledException) { }
+        catch (Exception ex) { DiagLog.Write("App", $"drop preview failed: {ex.HResult:X8}"); }
+    }
+}

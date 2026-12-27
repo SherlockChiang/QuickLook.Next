@@ -87,6 +87,8 @@ internal sealed class PreviewSession
     /// </summary>
     public void MoveExplorerAnchor(string path) => ExplorerAnchorPath = path;
 
+    public void ClearExplorerAnchor() => ExplorerAnchorPath = null;
+
     public void CommitPath(string path)
     {
         CurrentPath = path;

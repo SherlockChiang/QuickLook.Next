@@ -9,6 +9,7 @@ internal interface IPreviewNavigationTarget : IPreviewOpenTarget
     bool IsActiveForClose { get; }
     void ZoomBy(double factor);
     void ToggleFullscreen();
+    void DetachExplorer();
     void FollowExplorer(nint window, nint view, bool usePrimaryFallback);
     void CancelFrameCallbacks();
     void ResetPreview();
@@ -129,6 +130,17 @@ internal sealed class PreviewNavigationWorkflow(
         {
             if (!_stopped) target.HidePreviewWindow();
         }
+    }
+
+    public Task OpenDroppedAsync(IReadOnlyList<string> paths, bool partial, int generation)
+    {
+        // A data provider may finish after a different preview has opened or after close.
+        if (_stopped || !target.IsVisible || generation != Session.Generation || paths.Count == 0)
+            return Task.CompletedTask;
+        target.DetachExplorer();
+        Session.SetSelection(paths, partial);
+        Session.ClearExplorerAnchor();
+        return OpenWindowAsync(paths[0]);
     }
 
     public Task OpenWindowAsync(string path, IDisposable? archiveEntry = null)
