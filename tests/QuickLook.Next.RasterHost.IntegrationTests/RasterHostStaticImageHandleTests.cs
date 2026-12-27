@@ -303,6 +303,7 @@ public sealed class RasterHostStaticImageHandleTests(ITestOutputHelper output)
             Assert.IsType<HostReady>(await channel.ReceiveAsync(timeout.Token));
 
             int baselineHandles = 0;
+            int lowestHandles = 0;
             int peakHandles = 0;
             long baselinePrivateBytes = 0;
             long peakPrivateBytes = 0;
@@ -356,22 +357,28 @@ public sealed class RasterHostStaticImageHandleTests(ITestOutputHelper output)
                 host.Refresh();
                 if (cycle == warmupCycleCount)
                 {
-                    baselineHandles = host.HandleCount;
+                    baselineHandles = lowestHandles = host.HandleCount;
                     baselinePrivateBytes = host.PrivateMemorySize64;
                 }
                 else if (cycle > warmupCycleCount)
                 {
+                    lowestHandles = Math.Min(lowestHandles, host.HandleCount);
                     peakHandles = Math.Max(peakHandles, host.HandleCount);
                     peakPrivateBytes = Math.Max(peakPrivateBytes, host.PrivateMemorySize64);
                 }
             }
 
-            Assert.True(peakHandles > baselineHandles + handleRecoveryBudget);
+            // Each preview leaves about 11 handles to the garbage collector, which returns some 100 at a
+            // time. The baseline can be anywhere between two collections, even near the peak, so what the
+            // previews left behind is measured from the lowest count.
+            Assert.True(peakHandles > lowestHandles + handleRecoveryBudget);
             Assert.True(peakPrivateBytes >= baselinePrivateBytes);
             await WaitUntilAsync(() =>
             {
                 host.Refresh();
                 return host.HandleCount <= baselineHandles + handleRecoveryBudget
+                    // A baseline near the peak would accept a host that returns nothing.
+                    && host.HandleCount < peakHandles - handleRecoveryBudget
                     && host.PrivateMemorySize64 <= baselinePrivateBytes + privateByteRecoveryBudget;
             }, timeout.Token);
             Assert.False(File.Exists(logicalPath));
