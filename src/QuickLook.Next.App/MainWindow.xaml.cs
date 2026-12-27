@@ -617,10 +617,10 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
 
     void IPreviewNavigationTarget.HidePreviewWindow()
     {
-        SelectedFiles.Update([], null, false, false);
-        _imageSidecarController.Selection = [];
         _previewDisplayTracker.Stop();
         _reveal.HideWindow();
+        SelectedFiles.Update([], null, false, false);
+        _imageSidecarController.Selection = [];
         _rasterPresenter.ForgetKeptView();
         _animatedImagePresenter.ForgetKeptView();
         _infoRail.Reset();
