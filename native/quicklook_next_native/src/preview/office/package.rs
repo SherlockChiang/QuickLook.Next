@@ -95,8 +95,9 @@ impl Package {
             .transpose()
     }
 
-    pub(super) fn part_names(&self) -> impl Iterator<Item = &str> {
-        self.parts.keys().map(String::as_str)
+    /// Word moves the XML into its parsed trees. Relationships and media stay here.
+    pub(super) fn take_parts(&mut self) -> BTreeMap<String, String> {
+        std::mem::take(&mut self.parts)
     }
 
     /// The part a relationship points to, when it stays inside the package.

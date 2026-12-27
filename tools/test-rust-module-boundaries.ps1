@@ -105,6 +105,7 @@ $officePartLineLimits = [ordered]@{
     "window\simplify\tests.rs" = 160
     "window\tests.rs" = 160
     "xml.rs" = 350
+    "xml\nodes.rs" = 150
     "xml\tests.rs" = 120
 }
 $archivePath = Join-Path $Root "native\quicklook_next_native\src\preview\archive\mod.rs"

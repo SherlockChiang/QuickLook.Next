@@ -10,8 +10,8 @@ mod windows;
 use super::super::super::types::{OfficeBlockDto, OfficeParagraphDto};
 use super::super::super::OfficeReadError;
 use super::{
-    build_docx_layout, header_footer_text, load_document, parse_parts, wordprocessing_text,
-    OfficeContext, OfficeLayoutDto, OfficeResult, Package, PageWindow, XmlTree,
+    wordprocessing_text, OfficeContext, OfficeLayoutDto, OfficeResult, PageWindow, WordDocument,
+    XmlTree,
 };
 
 extern "C" fn always_cancel() -> bool {
@@ -60,6 +60,15 @@ fn document_window(
     entries: &[Entry],
     window: PageWindow,
 ) -> OfficeResult<(OfficeLayoutDto, String)> {
+    let word = prepare(context, entries)?;
+    let stories = word.stories(context)?;
+    let layout = word
+        .build_docx_layout(context, window)?
+        .expect("document pages");
+    Ok((layout, stories))
+}
+
+fn prepare(context: &mut OfficeContext, entries: &[Entry]) -> OfficeResult<WordDocument> {
     let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
     for (name, xml) in entries {
         writer
@@ -68,13 +77,7 @@ fn document_window(
         writer.write_all(xml.as_bytes()).expect("write ZIP entry");
     }
     let mut zip = ZipArchive::new(writer.finish().expect("finish ZIP")).expect("DOCX archive");
-    let mut package = Package::open(context, &mut zip, "word/media/")?;
-    let part = load_document(context, &mut zip, &mut package)?.expect("main part");
-    let parts = parse_parts(context, &package, &part)?;
-    let stories = header_footer_text(context, &package, &parts, &part)?;
-    let layout =
-        build_docx_layout(context, &package, &parts, &part, window)?.expect("document pages");
-    Ok((layout, stories))
+    Ok(WordDocument::open(context, &mut zip)?.expect("main part"))
 }
 
 fn layout(entries: &[Entry]) -> OfficeLayoutDto {

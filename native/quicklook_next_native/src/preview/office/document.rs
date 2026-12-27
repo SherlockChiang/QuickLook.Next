@@ -43,23 +43,17 @@ pub(in crate::preview) fn render_docx<R: Read + Seek>(
     window: PageWindow,
 ) -> OfficeResult<String> {
     let filename = file_name(path);
-    let mut package = Package::open(context, zip, "word/media/")?;
-    let Some(document) = load_document(context, zip, &mut package)? else {
+    let Some(word) = WordDocument::open(context, zip)? else {
         return Ok(office_error_json(
             path,
             "DOCX",
             "word/document.xml not found",
         ));
     };
-    let package = &package;
-    let parts = parse_parts(context, package, &document)?;
-    let Some(root) = parts.get(&document).map(XmlTree::root) else {
-        return Ok(office_error_json(path, "DOCX", "the document is empty"));
-    };
-
+    let root = word.parts[&word.document].root();
     let mut text = format!("Name: {filename}\nKind: Word document\n");
-    append_office_media_summary(&mut text, &package.media_names());
-    let stories = header_footer_text(context, package, &parts, &document)?;
+    append_office_media_summary(&mut text, &word.package.media_names());
+    let stories = word.stories(context)?;
     if !stories.is_empty() {
         text.push_str(&format!("Headers/footers:\n{stories}\n"));
     }
@@ -70,7 +64,7 @@ pub(in crate::preview) fn render_docx<R: Read + Seek>(
         text.push('\n');
         text.push_str(&truncate_preview_text(&body));
     }
-    let layout = build_docx_layout(context, package, &parts, &document, window)?;
+    let layout = word.build_docx_layout(context, window)?;
     Ok(office_preview_json_with_layout(
         path, "DOCX", text, "plain", "text", layout,
     ))
@@ -82,12 +76,10 @@ pub(in crate::preview) fn docx_pages<R: Read + Seek>(
     context: &mut OfficeContext,
     window: PageWindow,
 ) -> OfficeResult<Option<OfficeLayoutDto>> {
-    let mut package = Package::open(context, zip, "word/media/")?;
-    let Some(document) = load_document(context, zip, &mut package)? else {
+    let Some(word) = WordDocument::open(context, zip)? else {
         return Ok(None);
     };
-    let parts = parse_parts(context, &package, &document)?;
-    build_docx_layout(context, &package, &parts, &document, window)
+    word.build_docx_layout(context, window)
 }
 
 pub(in crate::preview) fn render_odf<R: Read + Seek>(
@@ -177,132 +169,164 @@ fn header_footer_parts(package: &Package, document: &str) -> Vec<String> {
     parts
 }
 
-fn parse_parts<'a>(
-    context: &mut OfficeContext,
-    package: &'a Package,
-    document: &str,
-) -> OfficeResult<BTreeMap<String, XmlTree<'a>>> {
-    let mut parts = BTreeMap::new();
-    for name in package.part_names() {
-        if name == PACKAGE_PART || name == document {
-            continue;
-        }
-        if let Some(tree) = package.parse(context, name)? {
-            parts.insert(name.to_string(), tree);
-        }
-    }
-    // Last, so that a huge body cannot use up the budget of its own styles.
-    if let Some(tree) = package.parse(context, document)? {
-        parts.insert(document.to_string(), tree);
-    }
-    Ok(parts)
+/// A document owns its XML and section index. Cancellation, numbering and page
+/// budgets belong to the individual read, never to a previous caller.
+struct WordDocument {
+    package: Package,
+    document: String,
+    parts: BTreeMap<String, XmlTree<'static>>,
+    sections: Vec<pages::Section>,
+    has_rendered_breaks: bool,
 }
 
-fn build_docx_layout(
-    context: &OfficeContext,
-    package: &Package,
-    parts: &BTreeMap<String, XmlTree<'_>>,
-    document: &str,
-    window: PageWindow,
-) -> OfficeResult<Option<OfficeLayoutDto>> {
-    let Some(tree) = parts.get(document) else {
-        return Ok(None);
-    };
-    let root = tree.root();
-    let Some(body) = root.child("body") else {
-        return Ok(None);
-    };
-    let related = |kind: &str| {
-        let part = package.target_of_kind(document, kind)?;
-        let (name, tree) = parts.get_key_value(&part)?;
-        Some((name.as_str(), tree.root()))
-    };
-    let settings = related("settings").map(|(_, root)| root);
-    let theme = related("theme")
-        .map(|(part, root)| Theme::parse(part, root))
-        .unwrap_or_default();
-    let colors = ColorMap::default();
-    let theme = WordTheme {
-        palette: Palette {
-            theme: &theme,
-            map: &colors,
-            placeholder: None,
-        },
-        script: east_asian_script(settings),
-    };
-    let mut numbering = Numbering::parse(related("numbering").map(|(_, root)| root));
-    let styles = Styles::parse(related("styles").map(|(_, root)| root), theme);
-    numbering.link_styles(&styles);
-    let converter = Converter {
-        office: context,
-        package,
-        parts,
-        theme,
-        styles: &styles,
-        numbering: &numbering,
-        default_tab: settings
-            .and_then(|node| node.child("defaultTabStop"))
-            .and_then(|node| dips(node, "val"))
-            .filter(|value| *value > 1.0)
-            .unwrap_or(48.0),
-        grid: Cell::new(None),
-    };
-    let setting = |name: &str| settings.and_then(|node| toggle(node, name)) == Some(true);
-    let sections = sections(body, document, package, setting("mirrorMargins"));
-    package.start_page();
-    let result = Document {
-        converter: &converter,
-        sections: &sections,
-        part: document,
-        has_rendered_breaks: body.descendant("lastRenderedPageBreak").is_some(),
-        different_even_pages: setting("evenAndOddHeaders"),
-        background: root
-            .child("background")
-            .filter(|_| setting("displayBackgroundShape"))
-            .and_then(|node| node.attr("color"))
-            .and_then(|value| Color::from_hex(&value))
-            .map(Color::hex),
+impl WordDocument {
+    fn open<R: Read + Seek>(
+        context: &mut OfficeContext,
+        zip: &mut ZipArchive<R>,
+    ) -> OfficeResult<Option<Self>> {
+        let mut package = Package::open(context, zip, "word/media/")?;
+        let Some(document) = load_document(context, zip, &mut package)? else {
+            return Ok(None);
+        };
+        let mut xml = package.take_parts();
+        let Some(body_xml) = xml.remove(&document) else {
+            return Ok(None);
+        };
+        xml.remove(PACKAGE_PART);
+        let mut parts = BTreeMap::new();
+        // Parse the body last so a large document cannot use up its own styles' node budget.
+        for (name, part) in xml.into_iter().chain([(document.clone(), body_xml)]) {
+            parts.insert(name, XmlTree::parse_owned(context, part)?);
+        }
+        let mirrored = package
+            .target_of_kind(&document, "settings")
+            .and_then(|part| parts.get(&part))
+            .and_then(|tree| toggle(tree.root(), "mirrorMargins"))
+            == Some(true);
+        let body = parts[&document].root().child("body");
+        let sections = body
+            .map(|node| sections(node, &document, &package, mirrored))
+            .unwrap_or_default();
+        let has_rendered_breaks = body
+            .and_then(|node| node.descendant("lastRenderedPageBreak"))
+            .is_some();
+        context.check_cancelled()?;
+        Ok(Some(Self {
+            package,
+            document,
+            parts,
+            sections,
+            has_rendered_breaks,
+        }))
     }
-    .build(window)?;
-    let represented_page_count = result.count;
-    let is_cut = result.share < 1.0 || tree.is_cut();
-    let Some(size) = result.sizes.first() else {
-        return Ok(None);
-    };
-    let (width, height) = (size.width, size.height);
-    let total_page_count = if is_cut {
-        let stored = parts
-            .get(PROPERTIES_PART)
-            .and_then(|tree| tree.root().child("Pages"))
-            .and_then(|node| node.text().trim().parse::<usize>().ok())
-            .unwrap_or(0);
-        let estimated = represented_page_count as f64 / result.share.max(0.001);
-        let estimated = (estimated.ceil() as usize).min(100_000);
-        (if stored > represented_page_count {
-            stored
+
+    fn stories(&self, context: &OfficeContext) -> OfficeResult<String> {
+        header_footer_text(context, &self.package, &self.parts, &self.document)
+    }
+
+    fn build_docx_layout(
+        &self,
+        context: &OfficeContext,
+        window: PageWindow,
+    ) -> OfficeResult<Option<OfficeLayoutDto>> {
+        context.check_cancelled()?;
+        if self.sections.is_empty() {
+            return Ok(None);
+        }
+        let (parts, package, document) = (&self.parts, &self.package, self.document.as_str());
+        let tree = &parts[document];
+        let root = tree.root();
+        let related = |kind: &str| {
+            let part = package.target_of_kind(document, kind)?;
+            let (name, tree) = parts.get_key_value(&part)?;
+            Some((name.as_str(), tree.root()))
+        };
+        let settings = related("settings").map(|(_, root)| root);
+        let theme = related("theme")
+            .map(|(part, root)| Theme::parse(part, root))
+            .unwrap_or_default();
+        let colors = ColorMap::default();
+        let theme = WordTheme {
+            palette: Palette {
+                theme: &theme,
+                map: &colors,
+                placeholder: None,
+            },
+            script: east_asian_script(settings),
+        };
+        let mut numbering = Numbering::parse(related("numbering").map(|(_, root)| root));
+        let styles = Styles::parse(related("styles").map(|(_, root)| root), theme);
+        numbering.link_styles(&styles);
+        let converter = Converter {
+            office: context,
+            package,
+            parts,
+            theme,
+            styles: &styles,
+            numbering: &numbering,
+            default_tab: settings
+                .and_then(|node| node.child("defaultTabStop"))
+                .and_then(|node| dips(node, "val"))
+                .filter(|value| *value > 1.0)
+                .unwrap_or(48.0),
+            grid: Cell::new(None),
+        };
+        let setting = |name: &str| settings.and_then(|node| toggle(node, name)) == Some(true);
+        package.start_page();
+        let result = Document {
+            converter: &converter,
+            sections: &self.sections,
+            part: document,
+            has_rendered_breaks: self.has_rendered_breaks,
+            different_even_pages: setting("evenAndOddHeaders"),
+            background: root
+                .child("background")
+                .filter(|_| setting("displayBackgroundShape"))
+                .and_then(|node| node.attr("color"))
+                .and_then(|value| Color::from_hex(&value))
+                .map(Color::hex),
+        }
+        .build(window)?;
+        let represented_page_count = result.count;
+        let is_cut = result.share < 1.0 || tree.is_cut();
+        let Some(size) = result.sizes.first() else {
+            return Ok(None);
+        };
+        let (width, height) = (size.width, size.height);
+        let total_page_count = if is_cut {
+            let stored = parts
+                .get(PROPERTIES_PART)
+                .and_then(|tree| tree.root().child("Pages"))
+                .and_then(|node| node.text().trim().parse::<usize>().ok())
+                .unwrap_or(0);
+            let estimated = represented_page_count as f64 / result.share.max(0.001);
+            let estimated = (estimated.ceil() as usize).min(100_000);
+            (if stored > represented_page_count {
+                stored
+            } else {
+                estimated
+            })
+            .max(represented_page_count + 1)
         } else {
-            estimated
-        })
-        .max(represented_page_count + 1)
-    } else {
-        represented_page_count
-    };
-    Ok(Some(OfficeLayoutDto {
-        layout_kind: "document".to_string(),
-        width,
-        height,
-        represented_page_count: window.reachable(represented_page_count, result.pages.len()),
-        total_page_count,
-        total_is_estimate: result.share < 1.0 && window.layout_limit() < MAX_OFFICE_PAGES,
-        page_limit: window.page_limit(),
-        page_sizes: if result.sizes.len() > 1 {
-            result.sizes
-        } else {
-            Vec::new()
-        },
-        pages: result.pages,
-        layers: Vec::new(),
-    }))
+            represented_page_count
+        };
+        Ok(Some(OfficeLayoutDto {
+            layout_kind: "document".to_string(),
+            width,
+            height,
+            represented_page_count: window.reachable(represented_page_count, result.pages.len()),
+            total_page_count,
+            total_is_estimate: result.share < 1.0 && window.layout_limit() < MAX_OFFICE_PAGES,
+            page_limit: window.page_limit(),
+            page_sizes: if result.sizes.len() > 1 {
+                result.sizes
+            } else {
+                Vec::new()
+            },
+            pages: result.pages,
+            layers: Vec::new(),
+        }))
+    }
 }
 
 /// The theme's script tag for the document's East Asian language.

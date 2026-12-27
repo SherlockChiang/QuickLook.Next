@@ -23,9 +23,9 @@ const MAX_PAGE_SIZES: usize = 1_000;
 type Stories = [Option<String>; 3];
 const STORY_TYPES: [&str; 3] = ["default", "first", "even"];
 
-pub(super) struct Section<'a> {
+pub(super) struct Section {
     geometry: PageGeometry,
-    nodes: Vec<XmlNode<'a>>,
+    nodes: Vec<u32>,
     continuous: bool,
     columns: usize,
     gap: f64,
@@ -43,8 +43,8 @@ pub(super) fn sections<'a>(
     part: &str,
     package: &Package,
     mirrored: bool,
-) -> Vec<Section<'a>> {
-    let mut sections: Vec<Section<'a>> = Vec::new();
+) -> Vec<Section> {
+    let mut sections: Vec<Section> = Vec::new();
     let mut nodes = Vec::new();
     let mut last = None;
     for node in flow_children(body) {
@@ -52,7 +52,7 @@ pub(super) fn sections<'a>(
             last = Some(node);
             continue;
         }
-        nodes.push(node);
+        nodes.push(node.index());
         if let Some(properties) = node.path(&["pPr", "sectPr"]) {
             let previous = sections.last();
             let section = Section::parse(
@@ -75,11 +75,11 @@ pub(super) fn sections<'a>(
     sections
 }
 
-impl<'a> Section<'a> {
-    fn parse(
+impl Section {
+    fn parse<'a>(
         node: Option<XmlNode<'a>>,
-        nodes: Vec<XmlNode<'a>>,
-        previous: Option<&Section<'a>>,
+        nodes: Vec<u32>,
+        previous: Option<&Section>,
         part: &str,
         package: &Package,
     ) -> Self {
@@ -187,7 +187,7 @@ impl PageDraft {
 
 pub(super) struct Document<'c, 'a> {
     pub(super) converter: &'c Converter<'a>,
-    pub(super) sections: &'c [Section<'a>],
+    pub(super) sections: &'c [Section],
     pub(super) part: &'c str,
     /// Word stored where it broke the pages itself.
     pub(super) has_rendered_breaks: bool,
@@ -231,7 +231,7 @@ struct Paginator<'c, 'a> {
 }
 
 impl Paginator<'_, '_> {
-    fn section(&self) -> &Section<'_> {
+    fn section(&self) -> &Section {
         &self.document.sections[self.section]
     }
 
@@ -619,6 +619,7 @@ impl Document<'_, '_> {
             .iter()
             .map(|section| section.nodes.len())
             .sum();
+        let tree = &self.converter.parts[self.part];
         let mut done_nodes = 0;
         let mut pieces = Vec::new();
         'sections: for (index, section) in self.sections.iter().enumerate() {
@@ -641,11 +642,13 @@ impl Document<'_, '_> {
                     break 'sections;
                 }
                 let neighbours = [
-                    position.checked_sub(1).map(|index| section.nodes[index]),
-                    section.nodes.get(position + 1).copied(),
+                    position
+                        .checked_sub(1)
+                        .map(|index| tree.node(section.nodes[index])),
+                    section.nodes.get(position + 1).map(|i| tree.node(*i)),
                 ];
                 self.converter
-                    .block(*node, neighbours, &scope, &mut pieces)?;
+                    .block(tree.node(*node), neighbours, &scope, &mut pieces)?;
                 for piece in pieces.drain(..) {
                     paginator.place(piece);
                     if paginator.is_full() {

@@ -28,6 +28,26 @@ fn tree_reads_names_attributes_and_kept_text() {
 }
 
 #[test]
+fn owned_trees_read_like_borrowed_ones_and_keep_only_decoded_text() {
+    let xml = r#"<w:r><w:t>翻页 plain</w:t><w:t>A &lt; B &unknown; &#x4E2D;</w:t><w:t><![CDATA[1 < 2]]></w:t><w:t xml:space="preserve"> </w:t><w:t/></w:r>"#;
+    let borrowed = XmlTree::parse(&mut OfficeContext::new(None), xml).expect("tree");
+    let owned = XmlTree::parse_owned(&mut OfficeContext::new(None), xml.to_string()).expect("tree");
+
+    let texts = |tree: &XmlTree<'_>| {
+        tree.root()
+            .children()
+            .map(|node| node.text())
+            .collect::<Vec<_>>()
+    };
+    let expected = ["翻页 plain", "A < B &unknown; 中", "1 < 2", " ", ""];
+    assert_eq!(texts(&borrowed), expected);
+    assert_eq!(texts(&owned), expected);
+    let second = owned.root().children().nth(1).expect("second text");
+    assert_eq!(owned.node(second.index()).text(), expected[1]);
+    assert!(owned.decoded.iter().all(|text| !text.contains("plain")));
+}
+
+#[test]
 fn tree_shares_one_node_budget_and_honors_cancellation() {
     let xml = format!("<r>{}</r>", "<a/>".repeat(600));
     let mut context = OfficeContext::new(None);

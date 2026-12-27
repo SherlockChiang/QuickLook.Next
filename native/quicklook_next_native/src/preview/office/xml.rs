@@ -1,30 +1,23 @@
-//! Bounded XML tree for Office parts. Names and attributes borrow from the source text, so a part
-//! costs a few machine words per element on top of its own decompressed XML.
+//! Bounded XML tree. Its nodes only point into the source text, so a part costs 20 bytes per element
+//! on top of its own decompressed XML. The caller lends that text, or hands it over with the tree.
 use std::borrow::Cow;
 
 use quick_xml::events::attributes::Attributes;
-use quick_xml::events::{BytesStart, Event};
+use quick_xml::events::Event;
 use quick_xml::{Reader, XmlVersion};
 
 use super::super::{xml_general_ref, xml_unescape_str, OfficeContext, OfficeResult};
+use nodes::{XmlNodeData, DECODED_TEXT, NO_NODE, SOURCE_TEXT};
 
+mod nodes;
 #[cfg(test)]
 mod tests;
 
 const MAX_OFFICE_XML_DEPTH: usize = 128;
-const NO_NODE: u32 = u32::MAX;
-
-struct XmlNodeData<'a> {
-    /// Everything between `<` and `>`; empty for text nodes.
-    tag: &'a str,
-    name_len: usize,
-    text: Option<Cow<'a, str>>,
-    first_child: u32,
-    next_sibling: u32,
-}
-
 pub(super) struct XmlTree<'a> {
-    nodes: Vec<XmlNodeData<'a>>,
+    source: Cow<'a, str>,
+    nodes: Vec<XmlNodeData>,
+    decoded: Vec<Box<str>>,
     is_cut: bool,
 }
 
@@ -62,13 +55,9 @@ impl<'a> XmlTree<'a> {
     pub(super) fn parse(context: &mut OfficeContext, xml: &'a str) -> OfficeResult<Self> {
         let mut reader = Reader::from_str(xml);
         let mut tree = Self {
-            nodes: vec![XmlNodeData {
-                tag: "",
-                name_len: 0,
-                text: None,
-                first_child: NO_NODE,
-                next_sibling: NO_NODE,
-            }],
+            source: Cow::Borrowed(xml),
+            nodes: vec![XmlNodeData::new(0, 0, 0)],
+            decoded: Vec::new(),
             is_cut: false,
         };
         // Each open element with the last child added to it.
@@ -89,11 +78,11 @@ impl<'a> XmlTree<'a> {
                         skipped_depth += 1;
                         continue;
                     }
-                    let index = tree.append(&mut open, tag_source(xml, &e), e.name().0.len(), None);
+                    let index = tree.append_tag(&mut open, &e);
                     open.push((index, NO_NODE));
                 }
                 Ok(Event::Empty(e)) if skipped_depth == 0 => {
-                    tree.append(&mut open, tag_source(xml, &e), e.name().0.len(), None);
+                    tree.append_tag(&mut open, &e);
                 }
                 Ok(Event::End(_)) => {
                     if skipped_depth > 0 {
@@ -103,16 +92,16 @@ impl<'a> XmlTree<'a> {
                     }
                 }
                 Ok(Event::Text(e)) if skipped_depth == 0 && tree.wants_text(&open) => {
-                    let text = xml_unescape_str(e.as_ref());
-                    tree.append(&mut open, "", 0, Some(Cow::Owned(text)));
+                    let raw: &str = e.as_ref();
+                    let decoded = raw.contains('&').then(|| xml_unescape_str(raw));
+                    tree.append_text(&mut open, raw, decoded);
                 }
                 Ok(Event::CData(e)) if skipped_depth == 0 && tree.wants_text(&open) => {
-                    let text = e.as_ref().to_string();
-                    tree.append(&mut open, "", 0, Some(Cow::Owned(text)));
+                    tree.append_text(&mut open, e.as_ref(), None);
                 }
                 Ok(Event::GeneralRef(e)) if skipped_depth == 0 && tree.wants_text(&open) => {
-                    let text = xml_general_ref(e.as_ref());
-                    tree.append(&mut open, "", 0, Some(Cow::Owned(text)));
+                    let decoded = xml_general_ref(e.as_ref());
+                    tree.append_text(&mut open, "", Some(decoded));
                 }
                 Ok(Event::Eof) | Err(_) => break,
                 _ => {}
@@ -120,6 +109,31 @@ impl<'a> XmlTree<'a> {
         }
         context.remaining_xml_nodes = context.remaining_xml_nodes.saturating_sub(tree.nodes.len());
         Ok(tree)
+    }
+
+    /// Like `parse`, for a tree that outlives the caller's text.
+    pub(super) fn parse_owned(
+        context: &mut OfficeContext,
+        xml: String,
+    ) -> OfficeResult<XmlTree<'static>> {
+        let XmlTree {
+            mut nodes,
+            mut decoded,
+            is_cut,
+            ..
+        } = XmlTree::parse(context, &xml)?;
+        nodes.shrink_to_fit();
+        decoded.shrink_to_fit();
+        Ok(XmlTree {
+            source: Cow::Owned(xml),
+            nodes,
+            decoded,
+            is_cut,
+        })
+    }
+
+    pub(super) fn node(&self, index: u32) -> XmlNode<'_> {
+        XmlNode { tree: self, index }
     }
 
     /// The part had more elements than the preview may keep.
@@ -132,53 +146,17 @@ impl<'a> XmlTree<'a> {
             return false;
         };
         let parent = &self.nodes[*parent as usize];
-        keeps_text(&parent.tag[..parent.name_len])
-    }
-
-    fn append(
-        &mut self,
-        open: &mut [(u32, u32)],
-        tag: &'a str,
-        name_len: usize,
-        text: Option<Cow<'a, str>>,
-    ) -> u32 {
-        let index = self.nodes.len() as u32;
-        self.nodes.push(XmlNodeData {
-            tag,
-            name_len: name_len.min(tag.len()),
-            text,
-            first_child: NO_NODE,
-            next_sibling: NO_NODE,
-        });
-        if let Some((parent, last_child)) = open.last_mut() {
-            if *last_child == NO_NODE {
-                self.nodes[*parent as usize].first_child = index;
-            } else {
-                self.nodes[*last_child as usize].next_sibling = index;
-            }
-            *last_child = index;
-        }
-        index
+        keeps_text(&self.slice(parent)[..parent.name_len as usize])
     }
 
     /// The document element, or an empty node when the part has none.
-    pub(super) fn root(&'a self) -> XmlNode<'a> {
+    pub(super) fn root(&self) -> XmlNode<'_> {
         let document = XmlNode {
             tree: self,
             index: 0,
         };
         document.children().next().unwrap_or(document)
     }
-}
-
-/// The tag's text inside `xml`. The reader hands out slices of that same string.
-fn tag_source<'a>(xml: &'a str, element: &BytesStart<'_>) -> &'a str {
-    let name = element.name().0;
-    let length = name.len() + element.attributes_raw().len();
-    (name.as_ptr() as usize)
-        .checked_sub(xml.as_ptr() as usize)
-        .and_then(|start| xml.get(start..start.checked_add(length)?))
-        .unwrap_or("")
 }
 
 pub(super) struct XmlChildren<'t> {
@@ -194,7 +172,7 @@ impl<'t> Iterator for XmlChildren<'t> {
             let index = self.next;
             let node = &self.tree.nodes[index as usize];
             self.next = node.next_sibling;
-            if node.text.is_none() {
+            if node.is_element() {
                 return Some(XmlNode {
                     tree: self.tree,
                     index,
@@ -206,14 +184,23 @@ impl<'t> Iterator for XmlChildren<'t> {
 }
 
 impl<'t> XmlNode<'t> {
-    fn data(self) -> &'t XmlNodeData<'t> {
+    fn data(self) -> &'t XmlNodeData {
         &self.tree.nodes[self.index as usize]
+    }
+
+    fn tag(self) -> (&'t str, usize) {
+        let data = self.data();
+        (self.tree.slice(data), data.name_len as usize)
+    }
+
+    pub(super) fn index(self) -> u32 {
+        self.index
     }
 
     /// The element's local name.
     pub(super) fn name(self) -> &'t str {
-        let data = self.data();
-        local(&data.tag[..data.name_len])
+        let (tag, name_len) = self.tag();
+        local(&tag[..name_len])
     }
 
     pub(super) fn is(self, name: &str) -> bool {
@@ -255,8 +242,10 @@ impl<'t> XmlNode<'t> {
         let mut next = self.data().first_child;
         while next != NO_NODE {
             let node = &self.tree.nodes[next as usize];
-            if let Some(value) = &node.text {
-                text.push_str(value);
+            match node.name_len {
+                SOURCE_TEXT => text.push_str(self.tree.slice(node)),
+                DECODED_TEXT => text.push_str(&self.tree.decoded[node.start as usize]),
+                _ => {}
             }
             next = node.next_sibling;
         }
@@ -274,8 +263,8 @@ impl<'t> XmlNode<'t> {
     }
 
     fn find_attr(self, name: &str, prefixed_only: bool) -> Option<Cow<'t, str>> {
-        let data = self.data();
-        let mut attributes = Attributes::new(data.tag, data.name_len);
+        let (tag, name_len) = self.tag();
+        let mut attributes = Attributes::new(tag, name_len);
         let mut prefixed = None;
         for attribute in attributes.with_checks(false).flatten() {
             let key = attribute.key.0;
