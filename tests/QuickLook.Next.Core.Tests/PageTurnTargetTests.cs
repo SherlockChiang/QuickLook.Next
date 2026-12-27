@@ -102,6 +102,69 @@ public sealed class PageTurnTargetTests
     }
 
     [Fact]
+    public void Completed_turns_do_not_claim_a_scroll_to_an_old_page()
+    {
+        var turn = new PageTurnTarget();
+        for (int page = 1; page <= 8; page++)
+        {
+            turn.TurnTo(page);
+            turn.AimAt(OffsetOf(page));
+            turn.OnViewChanged(isIntermediate: false);
+            Assert.Equal(page, turn.Follow(OffsetOf(page), OffsetOf));
+        }
+
+        turn.TurnTo(9);
+        turn.AimAt(900);
+        turn.OnViewChanging(900, scrollableHeight: 1200);
+        turn.OnViewChanging(200, scrollableHeight: 1200);
+
+        Assert.Null(turn.Page);
+        Assert.False(turn.IsTurning);
+        Assert.Null(turn.Follow(200, OffsetOf));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Finishing_a_redirect_keeps_only_its_last_offset(bool finalEvent)
+    {
+        var turn = new PageTurnTarget();
+        turn.TurnTo(2);
+        turn.AimAt(200);
+        turn.TurnTo(3);
+        turn.AimAt(300);
+        if (finalEvent)
+            turn.OnViewChanged(isIntermediate: false);
+        else
+            Assert.Equal(3, turn.Follow(300, OffsetOf));
+
+        turn.OnViewChanging(300.5, scrollableHeight: 900);
+        Assert.Equal(3, turn.Page);
+        turn.OnViewChanging(200, scrollableHeight: 900);
+        Assert.Null(turn.Page);
+    }
+
+    [Fact]
+    public void A_settled_offset_expires_on_layout_change_and_on_the_next_turn()
+    {
+        var turn = new PageTurnTarget();
+        turn.TurnTo(2);
+        turn.AimAt(200);
+        turn.OnViewChanged(isIntermediate: false);
+        turn.AimAt(260);
+        turn.OnViewChanging(200, scrollableHeight: 900);
+        Assert.Null(turn.Page);
+
+        turn.TurnTo(3);
+        turn.AimAt(300);
+        turn.Follow(300, OffsetOf);
+        turn.TurnTo(4);
+        turn.AimAt(400);
+        turn.OnViewChanging(300, scrollableHeight: 900);
+        Assert.Null(turn.Page);
+    }
+
+    [Fact]
     public void Turn_to_the_end_stops_where_the_document_cannot_scroll_further()
     {
         var turn = new PageTurnTarget();

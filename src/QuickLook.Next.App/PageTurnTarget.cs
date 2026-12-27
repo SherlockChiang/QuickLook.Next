@@ -21,6 +21,8 @@ internal sealed class PageTurnTarget
 
     public void TurnTo(int page)
     {
+        if (!IsTurning)
+            _aims.Clear();
         Page = page;
         IsTurning = true;
     }
@@ -30,7 +32,9 @@ internal sealed class PageTurnTarget
     {
         if (Page is null)
             return;
-        if (_aims.Count == MaxAims)
+        if (!IsTurning)
+            _aims.Clear();
+        else if (_aims.Count == MaxAims)
             _aims.RemoveAt(0);
         _aims.Add(offset);
     }
@@ -56,7 +60,16 @@ internal sealed class PageTurnTarget
     public void OnViewChanged(bool isIntermediate)
     {
         if (!isIntermediate)
-            IsTurning = false;
+            Settle();
+    }
+
+    // A delayed notification may still name the final offset. Earlier destinations
+    // belong only to the uninterrupted sequence of turns that just ended.
+    private void Settle()
+    {
+        IsTurning = false;
+        if (_aims.Count > 1)
+            _aims.RemoveRange(0, _aims.Count - 1);
     }
 
     /// <summary>The page turned to, or null when the scroll offset tells which page is the current one.</summary>
@@ -65,7 +78,7 @@ internal sealed class PageTurnTarget
         if (Page is not { } page)
             return null;
         if (Math.Abs(offset - offsetOf(page)) < Tolerance)
-            IsTurning = false;
+            Settle();
         else if (!IsTurning)
             Clear();
         return Page;
