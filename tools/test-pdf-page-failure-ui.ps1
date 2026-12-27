@@ -49,6 +49,8 @@ if ($presenter.Length -gt 0) {
             "PDF page errors must be bound to the current request, page generation, active state, and live page host."),
         @('HandlePageError\(PreviewPageError error\)[\s\S]{0,1200}?MarkPageFailed\(pageHost,\s*error\.PageIndex,\s*error\.TimedOut\)',
             "An accepted PDF page error must transition to Failed and render the page-local failure state."),
+        @('OnHostReplaced\(string requestId\)\s*\{\s*if \(!string\.Equals\(_requestId, requestId[\s\S]{0,240}?is not \(PdfPageState\.Requested or PdfPageState\.Rendering\)\)\s*continue;[\s\S]{0,420}?_requestedPages\.Remove\(pageIndex\);[\s\S]{0,80}?QueueVisiblePageRequest\(\);',
+            "After a host was replaced, exactly the unanswered pages of the current document must be requested again; a failed page may be what ended the host."),
         @('ShowPageFailure\(Border host,\s*int pageIndex,\s*bool timedOut\)[\s\S]{0,1000}?timedOut[\s\S]{0,160}?PdfPageTimedOutStatusFormat[\s\S]{0,180}?PdfPageFailedStatusFormat[\s\S]{0,500}?TextWrapping\s*=\s*TextWrapping\.Wrap[\s\S]{0,300}?SetLiveSetting\(label,\s*AutomationLiveSetting\.Polite\)[\s\S]{0,180}?SetHelpText\(host,\s*message\)[\s\S]{0,100}?host\.Child\s*=\s*label',
             "The page-local state must visibly distinguish timeout/failure with localized, wrapped, polite accessible text."),
         @('ReleasePageSurface\(int pageIndex\)[\s\S]{0,420}?_pageHosts\.TryGetValue\(pageIndex,\s*out var host\)[\s\S]{0,100}?ClearPageVisualState\(host\)[\s\S]{0,300}?PdfPageState\.Released',

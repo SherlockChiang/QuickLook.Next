@@ -279,6 +279,31 @@ internal sealed class PdfPreviewPresenter : IPagedPreview
         return true;
     }
 
+    /// <summary>
+    /// A new host serves this document. The lost one never answers its requests, so they are made again.
+    /// Pages keep the picture they show, and a page that failed stays failed: it may be what ended the host.
+    /// </summary>
+    public void OnHostReplaced(string requestId)
+    {
+        if (!string.Equals(_requestId, requestId, StringComparison.Ordinal))
+            return;
+        foreach (int pageIndex in _requestedPages.ToArray())
+        {
+            if (_pageStates[pageIndex] is not (PdfPageState.Requested or PdfPageState.Rendering))
+                continue;
+            if (_shownPages.TryGetValue(pageIndex, out ShownPage shown))
+            {
+                _requestedSizes[pageIndex] = ((int)shown.Width, (int)shown.Height);
+                SetPageState(pageIndex, PdfPageState.Rendered);
+            }
+            else
+            {
+                _requestedPages.Remove(pageIndex);
+            }
+        }
+        QueueVisiblePageRequest();
+    }
+
     /// <summary>The window moved to a display with another scale, or the scale of its display changed.</summary>
     public void FollowDisplay() => QueueVisiblePageRequest();
 

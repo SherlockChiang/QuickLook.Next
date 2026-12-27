@@ -55,8 +55,11 @@ internal sealed class RasterHostSupervisor : IImageRefreshHost, IImagePrefetchHo
     public event Action<PreviewImageThumbnail>? ImageThumbnailReceived;
     public event Action<PreviewImageRefreshError>? ImageRefreshFailed;
     public event Action<PreviewImageRegionError>? ImageRegionFailed;
-    /// <summary>Raised on the UI thread when a new host took over the image that is already shown.</summary>
-    public event Action<string>? ImageHandedOver;
+    /// <summary>
+    /// Raised on the UI thread with the request ID of the shown preview when a new host can answer for
+    /// it. Requests to the lost host stay unanswered.
+    /// </summary>
+    public event Action<string>? HostReplaced;
 
     public long AdapterLuid { get; private set; }
     public bool HdrScRgbSurfaceSupported { get; private set; }
@@ -78,6 +81,7 @@ internal sealed class RasterHostSupervisor : IImageRefreshHost, IImagePrefetchHo
         using var trace = DiagLog.TraceScope("App", "host start", 500);
         _stopping = false;
         int gen = ++_generation;
+        _active.OnHostStarting();
         HdrScRgbSurfaceSupported = false;
         ImageRefreshSupported = false;
         ImagePrefetchSupported = false;
@@ -160,31 +164,57 @@ internal sealed class RasterHostSupervisor : IImageRefreshHost, IImagePrefetchHo
             TryKillHost();
             throw;
         }
-        await HandOverActiveImageAsync(_channel, _host!, gen);
+        await HandOverActivePreviewAsync(_channel, _host!, gen);
     }
 
-    // A new host does not know the image on screen, so it could not sharpen, refresh or copy it.
-    private async Task HandOverActiveImageAsync(PipeChannel channel, Process host, int generation)
+    // A new host does not know the file on screen, so it could not sharpen or copy an image, or draw
+    // another page of a document.
+    private async Task HandOverActivePreviewAsync(PipeChannel channel, Process host, int generation)
     {
-        PreviewOpenHandle? open;
+        if (_active.Current.RequestId is not { } requestId)
+            return;
+        PreviewOpenHandle? open = null;
         try
         {
             open = _active.HandOver(source => WindowsHandleTransfer.DuplicateFileToProcess(source, host.SafeHandle));
         }
         catch (Exception ex)
         {
-            DiagLog.Write("App", "shown image could not be handed to the new host: " + ex.Message);
-            return;
+            DiagLog.Write("App", "shown preview could not be handed to the new host: " + ex.Message);
         }
-        if (open is null)
-            return;
+        if (open is not null)
+        {
+            DiagLog.Write(
+                "App", $"handing the shown preview to the new host; request={requestId}; kind={open.Probe.Kind}; gen={generation}");
+            Task sendTask = SendOpenHandleAsync(channel, generation, open);
+            RegisterHandleOpenSend(requestId, sendTask);
+            await sendTask;
+            if (generation != _generation)
+                return;
+            if (!open.RetainOnly)
+            {
+                // Its PreviewReady or PreviewError ends the wait.
+                _ = StopOnHandOverTimeoutAsync(requestId, generation);
+                return;
+            }
+        }
+        FinishHandOver(requestId);
+    }
 
-        DiagLog.Write("App", $"handing the shown image to the new host; request={open.RequestId}; gen={generation}");
-        Task sendTask = SendOpenHandleAsync(channel, generation, open);
-        RegisterHandleOpenSend(open.RequestId, sendTask);
-        await sendTask;
-        if (generation == _generation)
-            _ui.TryEnqueue(() => ImageHandedOver?.Invoke(open.RequestId));
+    private void FinishHandOver(string requestId)
+    {
+        if (_active.OnHostReady(requestId))
+            _ui.TryEnqueue(() => HostReplaced?.Invoke(requestId));
+    }
+
+    private async Task StopOnHandOverTimeoutAsync(string requestId, int generation)
+    {
+        string? path = _active.Current.Path;
+        await Task.Delay(PreviewTimeout);
+        if (!IsRestartContextCurrent(generation, requestId, path) || _active.IsServed(requestId))
+            return;
+        DiagLog.Write("App", $"RasterHost did not take over the shown preview in time; terminating host: request={requestId}; gen={generation}");
+        TryKillHost();
     }
 
     public async Task EnsureStartedAsync(CancellationToken cancellationToken = default)
@@ -269,7 +299,8 @@ internal sealed class RasterHostSupervisor : IImageRefreshHost, IImagePrefetchHo
                 break;
             case PreviewReady ready:
                 _active.MarkShown(ready.RequestId);
-                _pending.TryComplete(ready.RequestId, ready);
+                if (!_pending.TryComplete(ready.RequestId, ready))
+                    FinishHandOver(ready.RequestId);
                 break;
             case PreviewImageWaveform waveform:
                 _ui.TryEnqueue(() => ImageWaveformReceived?.Invoke(waveform));
@@ -304,12 +335,20 @@ internal sealed class RasterHostSupervisor : IImageRefreshHost, IImagePrefetchHo
                 break;
             case PreviewError error:
                 RemoveCloudRequestState(error.RequestId);
-                _pending.TryComplete(error.RequestId, error);
+                if (!_pending.TryComplete(error.RequestId, error))
+                    FinishHandOver(error.RequestId);
                 break;
             case PreviewPageError pageError:
                 _pendingCloudPages.TryRemove((pageError.RequestId, pageError.PageIndex, pageError.PageGeneration), out _);
                 if (pageError.TimedOut)
-                    RecycleHost(pageError.RequestId, $"PDF page timed out: page={pageError.PageIndex}; generation={pageError.PageGeneration}");
+                {
+                    // The next host can draw the other pages.
+                    _active.OnPageGivenUp(pageError.RequestId);
+                    RecycleHost(
+                        pageError.RequestId,
+                        $"PDF page timed out: page={pageError.PageIndex}; generation={pageError.PageGeneration}",
+                        keepsPreview: true);
+                }
                 _ui.TryEnqueue(() => PageErrorReceived?.Invoke(pageError));
                 break;
         }
@@ -412,9 +451,7 @@ internal sealed class RasterHostSupervisor : IImageRefreshHost, IImagePrefetchHo
         Microsoft.Win32.SafeHandles.SafeFileHandle? shownSource = null;
         try
         {
-            shownSource = probe.Kind.Equals("image", StringComparison.OrdinalIgnoreCase)
-                ? WindowsHandleTransfer.ShareFile(pinnedHandle)
-                : null;
+            shownSource = KeepSource(probe, pinnedHandle);
             hostHandle = WindowsHandleTransfer.DuplicateFileToProcess(pinnedHandle, host.SafeHandle);
         }
         catch
@@ -439,6 +476,24 @@ internal sealed class RasterHostSupervisor : IImageRefreshHost, IImagePrefetchHo
         Task sendTask = SendOpenHandleAsync(channel, generation, open);
         RegisterHandleOpenSend(requestId, sendTask);
         return (requestId, completion);
+    }
+
+    // The host keeps the pinned object of an image itself. A document only stays open with delete sharing
+    // there, and the App must not hold it any tighter.
+    private static Microsoft.Win32.SafeHandles.SafeFileHandle? KeepSource(
+        FileProbe probe, Microsoft.Win32.SafeHandles.SafeFileHandle pinnedHandle)
+    {
+        try
+        {
+            return probe.Kind.Equals("image", StringComparison.OrdinalIgnoreCase)
+                ? WindowsHandleTransfer.ShareFile(pinnedHandle)
+                : WindowsHandleTransfer.ReopenReadOnlyFile(pinnedHandle, probe.Size);
+        }
+        catch (Exception ex)
+        {
+            DiagLog.Write("App", "preview source not kept for another host: " + ex.Message);
+            return null;
+        }
     }
 
     private async Task SendOpenHandleAsync(PipeChannel channel, int generation, PreviewOpenHandle open)
@@ -694,6 +749,9 @@ internal sealed class RasterHostSupervisor : IImageRefreshHost, IImagePrefetchHo
 
     public async Task RenderPageAsync(string requestId, int pageIndex, long pageGeneration, double scale)
     {
+        // HostReplaced asks for this page again.
+        if (!_active.IsServed(requestId))
+            return;
         var key = (requestId, pageIndex, pageGeneration);
         bool trackCloudPage = _cloudOriginRequests.ContainsKey(requestId);
         if (trackCloudPage)
@@ -1072,10 +1130,11 @@ internal sealed class RasterHostSupervisor : IImageRefreshHost, IImagePrefetchHo
         catch { }
     }
 
-    private void RecycleHost(string requestId, string reason)
+    private void RecycleHost(string requestId, string reason, bool keepsPreview = false)
     {
         DiagLog.Write("App", $"recycling RasterHost: request={requestId}; reason={reason}");
-        _active.End(requestId);
+        if (!keepsPreview)
+            _active.End(requestId);
         ++_generation;
         _handleOpenSends.Clear();
         ClearCloudRequestState();
@@ -1086,8 +1145,8 @@ internal sealed class RasterHostSupervisor : IImageRefreshHost, IImagePrefetchHo
         _server = null;
         TryKillHost();
 
-        // Optional work can notice a lost host before its exit is reported, and the new generation
-        // makes that report stale. The preview on screen still needs a host.
+        // The new generation makes the exit report of this host stale, but the preview on screen may
+        // still need one: a page took too long, or optional work noticed a lost host first.
         (string? activeId, string? activePath) = _active.Current;
         if (activeId is not null)
             _ = RestartAsync(_generation, activeId, activePath);

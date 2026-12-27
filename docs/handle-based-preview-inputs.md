@@ -75,14 +75,19 @@ request that is already in progress.
    replacement, or disconnect while an already-acquired lease remains independently valid. SVG
    cancellation is observed between decode stages; `usvg` parsing and `resvg` rendering are not
    cooperatively interruptible, so these bounds do not provide a hard CPU-time cutoff.
-- While a local image is shown, the App keeps a second owner of its pinned file object
-  (`RasterActivePreview`). If RasterHost ends and is started again, the App duplicates that object
-  into the new host with `PreviewOpenHandle` and `RetainOnly`: the host retains the source under the
-  same request ID, decodes nothing and sends no reply, so sharpening, HDR refresh and copying work
-  again while the picture on screen stays. The logical path is never reopened. This happens only
-  after `PreviewReady` and once per preview, because the image itself may be what ended the host;
-  after a second loss the picture stays as it is until it is opened again. Compatibility opens by
-  path and PDF documents are not handed over.
+- While a local image or PDF is shown, the App keeps an owner of its file object
+  (`RasterActivePreview`), for a PDF with delete sharing like the host itself. If RasterHost ends and
+  is started again, the App duplicates that object into the new host with `PreviewOpenHandle` under
+  the same request ID. For an image it sets `RetainOnly`: the host retains the source, decodes
+  nothing and sends no reply, so sharpening, HDR refresh and copying work again. A PDF is opened
+  again; the App holds page requests back until `PreviewReady` or `PreviewError`, ends a host that
+  sends neither within 5 s, and ignores the repeated page sizes. What was on screen stays, and only
+  requests that the lost host left unanswered are made again. The logical path is never reopened.
+  This happens only after the first `PreviewReady` and once per preview, because the file itself may
+  be what ended the host. A PDF page that timed out is given up and does not count, up to eight times
+  per preview: the other pages go on in a new host. After a second loss, images stay as they are and
+  PDF pages report a failure until the file is opened again. Compatibility opens by path are not
+  handed over.
 - GIF, animated WebP, and APNG follow-ups resolve the parent preview ID to that retained source,
   acquire a separate animation lease, and call the capability-gated
   `ql_decode_animation_frames_handle`. The legacy `ql_decode_gif_frames_handle` export and bit 10

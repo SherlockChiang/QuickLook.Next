@@ -117,6 +117,12 @@ internal sealed class PreviewSurfaceReceiver(
             getSidecars()?.SetPreviewThumbnail(path, source);
     }
 
+    public void OnHostReplaced(string requestId)
+    {
+        if (Session.IsCurrentRequest(requestId))
+            getPdfPresenter()?.OnHostReplaced(requestId);
+    }
+
     public void OnPdfPageErrorReceived(PreviewPageError error)
     {
         if (!Session.IsCurrentRequest(error.RequestId)

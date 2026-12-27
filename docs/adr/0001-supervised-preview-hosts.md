@@ -32,8 +32,10 @@ disconnect, crash, timeout, partial HANDLE transfer, or protocol corruption
 fails pending work and recycles the affected host.
 Once untrusted input has entered a host, those failures never trigger a retry in
 a broader-privilege process. The replacement of a lost RasterHost may receive the
-exact file object of an image that was already shown, once per preview and
-without decoding it again; see ADR-0002 for the ownership rules.
+exact file object of an image or PDF that was already shown, under the same
+limits and once per preview. A PDF page that timed out is given up instead, and
+the document may continue in the next host, a bounded number of times. See
+ADR-0002 for the ownership rules.
 
 Background hosts request WER no-UI reporting and set the process error mode to
 fail closed against interactive Windows fault dialogs, including the

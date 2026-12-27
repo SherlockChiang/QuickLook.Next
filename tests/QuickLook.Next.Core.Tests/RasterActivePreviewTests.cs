@@ -38,9 +38,60 @@ public sealed class RasterActivePreviewTests : IDisposable
         Assert.True(Assert.IsType<PreviewOpenHandle>(ProtocolJson.Deserialize(ProtocolJson.Serialize(open))).RetainOnly);
 
         // This image may be what ends every host that gets it.
-        Assert.True(source.IsClosed);
         Assert.Null(_active.HandOver(_ => throw new InvalidOperationException("Handed over twice.")));
         Assert.Equal(("image", _path), _active.Current);
+        _active.End("image");
+        Assert.True(source.IsClosed);
+    }
+
+    [Fact]
+    public void Document_is_opened_again_and_survives_pages_that_take_too_long()
+    {
+        Begin("pdf", "pdf");
+        _active.MarkShown("pdf");
+        for (int page = 0; page < 8; page++)
+        {
+            PreviewOpenHandle open = Assert.IsType<PreviewOpenHandle>(_active.HandOver(_ => 77));
+            Assert.False(open.RetainOnly);
+            Assert.Null(_active.HandOver(_ => throw new InvalidOperationException("Handed over twice.")));
+            _active.OnPageGivenUp("other");
+            Assert.Null(_active.HandOver(_ => throw new InvalidOperationException("Not this document.")));
+            _active.OnPageGivenUp("pdf");
+        }
+        Assert.NotNull(_active.HandOver(_ => 77));
+        _active.OnPageGivenUp("pdf");
+        Assert.Null(_active.HandOver(_ => throw new InvalidOperationException("Endless restarts.")));
+
+        // Another preview starts with its own handover.
+        Begin("image");
+        _active.MarkShown("image");
+        Assert.NotNull(_active.HandOver(_ => 77));
+    }
+
+    [Fact]
+    public void Requests_wait_until_the_new_host_has_the_preview()
+    {
+        _active.OnHostStarting();
+        Assert.True(_active.IsServed("pdf")); // Started for the first preview.
+        Begin("pdf", "pdf");
+        Assert.True(_active.IsServed("pdf"));
+        Assert.False(_active.OnHostReady("pdf")); // The answer to the first open.
+
+        _active.OnHostStarting();
+        Assert.False(_active.IsServed("pdf"));
+        Assert.True(_active.IsServed("other"));
+        Assert.False(_active.OnHostReady("other"));
+        Assert.True(_active.OnHostReady("pdf"));
+        Assert.True(_active.IsServed("pdf"));
+        Assert.False(_active.OnHostReady("pdf")); // Untrusted hosts may repeat themselves.
+
+        _active.OnHostStarting();
+        Begin("next");
+        Assert.True(_active.IsServed("next"));
+        _active.OnHostStarting();
+        _active.End("next");
+        Assert.True(_active.IsServed("next"));
+        Assert.False(_active.OnHostReady("next"));
     }
 
     [Fact]
@@ -70,13 +121,13 @@ public sealed class RasterActivePreviewTests : IDisposable
         File.Delete(_path);
     }
 
-    private SafeFileHandle Begin(string requestId)
+    private SafeFileHandle Begin(string requestId, string kind = "image")
     {
         (SafeFileHandle pinned, long length) = WindowsHandleTransfer.OpenPinnedReadOnlyFile(_path);
         SafeFileHandle source = WindowsHandleTransfer.ShareFile(pinned);
         pinned.Dispose();
         Assert.Equal(length, RandomAccess.GetLength(source));
-        var probe = new FileProbe(_path, ".png", []) { Kind = "image", Size = length };
+        var probe = new FileProbe(_path, ".png", []) { Kind = kind, Size = length };
         _active.Begin(new PreviewOpenHandle(requestId, 1, length, _path, probe) { TargetWidth = 800, TargetHeight = 600 }, source);
         return source;
     }

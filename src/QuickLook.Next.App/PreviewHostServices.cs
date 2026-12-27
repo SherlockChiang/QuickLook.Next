@@ -27,8 +27,9 @@ internal sealed class PreviewHostServices(
         Raster.ImageThumbnailReceived += receiver.OnImageThumbnailReceived;
         Raster.ImageRefreshFailed += refresh.OnFailed;
         Raster.ImageRegionFailed += detail.OnFailed;
-        Raster.ImageHandedOver += requestId =>
+        Raster.HostReplaced += requestId =>
         {
+            receiver.OnHostReplaced(requestId);
             _ = refresh.OnHostReplacedAsync(requestId);
             _ = detail.OnHostReplacedAsync(requestId);
         };
