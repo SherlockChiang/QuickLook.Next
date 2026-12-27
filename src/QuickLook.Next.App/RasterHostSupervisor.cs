@@ -584,14 +584,14 @@ internal sealed class RasterHostSupervisor : IImageRefreshHost, IImagePrefetchHo
                 TargetWidth = targetWidth,
                 TargetHeight = targetHeight,
                 HdrDisplayEnabled = HdrDisplayEnabled,
-            }, cancellationToken) is PreviewImagePrefetchReady { Decoded: true };
+            }, cancellationToken, failIfNotSent: true) is PreviewImagePrefetchReady { Decoded: true };
 
     public async Task<NativeRasterImage?> MakeThumbnailAsync(
         string path, FileProbe probe, Microsoft.Win32.SafeHandles.SafeFileHandle source, CancellationToken cancellationToken)
         => await SendOptionalAsync(
             NeighborThumbnailSupported, source, NeighborThumbnailTimeout,
             (requestId, hostHandle) => new PreviewNeighborThumbnail(requestId, hostHandle, probe.Size, path, probe),
-            cancellationToken) is PreviewNeighborThumbnailReady { Thumbnail: { } thumbnail } && thumbnail.HasValidPixels()
+            cancellationToken, failIfNotSent: true) is PreviewNeighborThumbnailReady { Thumbnail: { } thumbnail } && thumbnail.HasValidPixels()
                 ? new NativeRasterImage(thumbnail.Bgra, thumbnail.Width, thumbnail.Height)
                 : null;
 
@@ -641,17 +641,20 @@ internal sealed class RasterHostSupervisor : IImageRefreshHost, IImagePrefetchHo
         }
     }
 
-    // Work that no visible preview depends on. Null means the host gave no answer.
+    // Work that no visible preview depends on. Null means the host gave no answer. A caller that remembers
+    // such files has to know when no host received one, because that says nothing about the file.
     private async Task<ControlMessage?> SendOptionalAsync(
         bool supported, Microsoft.Win32.SafeHandles.SafeFileHandle? source, TimeSpan timeout,
-        Func<string, long, ControlMessage> createMessage, CancellationToken cancellationToken)
+        Func<string, long, ControlMessage> createMessage, CancellationToken cancellationToken,
+        bool failIfNotSent = false)
     {
         using (source)
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (!supported || _channel is not { } channel || _host is not { } host)
-                return null;
+                return failIfNotSent ? throw new InvalidOperationException("RasterHost is unavailable.") : null;
 
+            bool sent = false;
             int generation = _generation;
             var (requestId, completion) = _pending.Begin(timeout);
             try
@@ -663,13 +666,14 @@ internal sealed class RasterHostSupervisor : IImageRefreshHost, IImagePrefetchHo
                 {
                     // The host owns the duplicate now, so this send is not cancelable.
                     await channel.SendAsync(createMessage(requestId, hostHandle));
+                    sent = true;
                 }
                 catch (Exception ex)
                 {
                     DiagLog.Write("App", $"optional request send failed: {ex.Message}");
                     if (generation == _generation)
                         RecycleHost(requestId, "optional request could not be delivered");
-                    return null;
+                    throw;
                 }
                 return await completion.WaitAsync(cancellationToken);
             }
@@ -677,6 +681,8 @@ internal sealed class RasterHostSupervisor : IImageRefreshHost, IImagePrefetchHo
             {
                 // Optional work never ends the host or the visible preview.
                 DiagLog.Write("App", $"optional request unavailable: {ex.Message}");
+                if (failIfNotSent && !sent)
+                    throw;
                 return null;
             }
             finally

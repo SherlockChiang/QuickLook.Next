@@ -8,7 +8,8 @@ internal interface INeighborThumbnailHost
 {
     bool NeighborThumbnailSupported { get; }
 
-    // Owns the source handle from the call on. Null means the image is not worth another try.
+    // Owns the source handle from the call on. Null means the image is not worth another try. Throws
+    // if no host received the image, for example because another one had just ended it.
     Task<NativeRasterImage?> MakeThumbnailAsync(
         string path, FileProbe probe, SafeFileHandle source, CancellationToken cancellationToken);
 }

@@ -85,6 +85,18 @@ public sealed class ImagePrefetchControllerTests : IDisposable
     }
 
     [Fact]
+    public async Task FileThatNoHostReceivedIsSentAgain()
+    {
+        var controller = Create();
+        _host.Reply = (_, _) => throw new InvalidOperationException("RasterHost is unavailable.");
+        await ShowAsync(controller, 2);
+        Assert.Equal([_images[3], _images[1]], _host.TakeRequested());
+        _host.Reply = (_, _) => Task.FromResult(true);
+        await ShowAsync(controller, 2);
+        Assert.Equal([_images[3], _images[1]], _host.TakeRequested());
+    }
+
+    [Fact]
     public async Task UnreadableNeighborDoesNotStopTheOtherOne()
     {
         var controller = Create();

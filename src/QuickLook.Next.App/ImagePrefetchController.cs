@@ -8,7 +8,8 @@ internal interface IImagePrefetchHost
 {
     bool ImagePrefetchSupported { get; }
 
-    // Owns the source handle from the call on. False means the image is not worth another try.
+    // Owns the source handle from the call on. False means the image is not worth another try. Throws
+    // if no host received the image.
     Task<bool> PrefetchImageAsync(
         string path, FileProbe probe, SafeFileHandle source,
         uint targetWidth, uint targetHeight, CancellationToken cancellationToken);

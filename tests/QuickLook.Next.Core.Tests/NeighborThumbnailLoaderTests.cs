@@ -55,6 +55,16 @@ public sealed class NeighborThumbnailLoaderTests : IDisposable
     }
 
     [Fact]
+    public async Task FileThatNoHostReceivedIsTriedAgain()
+    {
+        _host.Reply = _ => throw new InvalidOperationException("RasterHost is unavailable.");
+        Assert.Null(await _loader.LoadAsync(Snapshot(1), CancellationToken.None));
+        _host.Reply = _ => Task.FromResult<NativeRasterImage?>(Image);
+        Assert.Same(Image, await _loader.LoadAsync(Snapshot(1), CancellationToken.None));
+        Assert.All(_host.Sources, source => Assert.True(source.IsClosed));
+    }
+
+    [Fact]
     public async Task FileInUseIsTriedAgain()
     {
         _host.Reply = _ => Task.FromResult<NativeRasterImage?>(Image);
