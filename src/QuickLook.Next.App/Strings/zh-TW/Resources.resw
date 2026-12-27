@@ -1106,6 +1106,8 @@
   <data name="MediaSilentNoticeFormat" xml:space="preserve"><value>沒有聲音：Windows 無法解碼 {0} 音訊</value></data>
   <data name="MediaSilentCodecFormat" xml:space="preserve"><value>{0}（無聲音）</value></data>
   <data name="MediaFrameRateFormat" xml:space="preserve"><value>{0} 幀/秒</value></data>
+  <data name="FullscreenLabel" xml:space="preserve"><value>全螢幕 (F11)</value></data>
+  <data name="ExitFullscreenLabel" xml:space="preserve"><value>結束全螢幕 (F11)</value></data>
   <data name="CopyDetailText.Text" xml:space="preserve"><value>複製</value></data>
   <data name="CopyAllDetailsText.Text" xml:space="preserve"><value>全部複製</value></data>
   <data name="CopyDetailFormat" xml:space="preserve"><value>複製{0}</value></data>

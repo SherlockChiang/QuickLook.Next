@@ -228,6 +228,8 @@ internal sealed class PreviewKeyboardRouter(
 
     public bool TryHandleWindowEscape()
     {
+        if (isPreviewActiveForClose() && !dialogs.IsOpen && mediaPresenter.TryLeaveFullscreen())
+            return true;
         switch (PreviewKeyboardPolicy.ResolveEscape(
             isPreviewActiveForClose(),
             dialogs.IsOpen,

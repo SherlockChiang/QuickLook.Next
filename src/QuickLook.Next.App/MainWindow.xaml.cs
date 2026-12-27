@@ -193,7 +193,7 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
             new(PdfSearchBar, PdfSearchBox, PdfSearchCountText, PdfSearchPreviousButton, PdfSearchNextButton),
             PdfSearchProgressRing, PdfSearchStatusText, PdfCopyPageTextButton);
         _mediaPresenter = new MediaPreviewPresenter(
-            MediaPreviewPanel, AudioWaveform, _hosts.Raster, ShowStatus);
+            MediaPreviewPanel, AudioWaveform, _hosts.Raster, ShowStatus, _layout.ToggleFullscreen);
         _contentLoader = new PreviewContentLoader(_native, _mediaPresenter.PrepareAsync);
         _listingPresenter = CreateListingPreviewPresenter(folderCache, childResources);
 
@@ -449,6 +449,7 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
         _mediaPresenter.MediaFailed += OnMediaPreviewFailed;
         _mediaPresenter.DetailsKnown += OnMediaDetailsKnown;
         _mediaPresenter.HoldExpired += () => _reveal.BeginTransition();
+        _layout.FullscreenChanged += _mediaPresenter.FollowFullscreen;
         var surfaceReceiver = new PreviewSurfaceReceiver(
             _previewCoordinator,
             _imageRefresh,

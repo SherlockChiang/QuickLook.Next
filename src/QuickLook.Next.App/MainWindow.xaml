@@ -779,7 +779,11 @@
                                     VerticalAlignment="Stretch"
                                     AutomationProperties.Name="Media preview player">
                     <MediaPlayerElement.TransportControls>
-                        <MediaTransportControls IsPlaybackRateButtonVisible="True" IsPlaybackRateEnabled="True" />
+                        <local:VideoTransportControls IsPlaybackRateButtonVisible="True"
+                                                      IsPlaybackRateEnabled="True"
+                                                      IsRepeatButtonVisible="True"
+                                                      IsRepeatEnabled="True"
+                                                      ShowAndHideAutomatically="False" />
                     </MediaPlayerElement.TransportControls>
                 </MediaPlayerElement>
                 <MediaPlayerElement x:Name="NextMediaPreviewElement"
@@ -792,7 +796,11 @@
                                     VerticalAlignment="Stretch"
                                     AutomationProperties.Name="Media preview player">
                     <MediaPlayerElement.TransportControls>
-                        <MediaTransportControls IsPlaybackRateButtonVisible="True" IsPlaybackRateEnabled="True" />
+                        <local:VideoTransportControls IsPlaybackRateButtonVisible="True"
+                                                      IsPlaybackRateEnabled="True"
+                                                      IsRepeatButtonVisible="True"
+                                                      IsRepeatEnabled="True"
+                                                      ShowAndHideAutomatically="False" />
                     </MediaPlayerElement.TransportControls>
                 </MediaPlayerElement>
             </Grid>

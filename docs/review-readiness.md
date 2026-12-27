@@ -62,6 +62,25 @@ from real cameras. Clipboard paste and the media controls have no automated
 end-to-end test; the open rows are in the
 [desktop regression checklist](desktop-regression-checklist.md).
 
+## 2026-12-27 video preview batch (not yet accepted by hand)
+
+Built on `d808f40`. `MediaPreviewPresenter` now has two players. The next video opens in the hidden
+one and takes over once its first picture is there, while the last one stands still for at most
+700 ms. Switching between 17 videos of different codecs and sizes left the picture dark for 0 ms,
+after 150 to 230 ms before. The second player adds about 20 ms to the start of the App and about
+100 MB while videos are open; 8 seconds after closing, the App was back at 220 MB.
+
+A video that Windows cannot decode ends in the stable code `media.playback.unsupported` with the
+name of its codec, and a video whose sound cannot be decoded plays with a notice. The header shows
+length, frame rate and codecs. Rust recognizes transport streams (`.ts`, `.mts`, `.m2ts`) by their
+sync bytes, so TypeScript files stay text, and reads the frame rate of Matroska files, for which
+Windows reports half. The App fades the player's controls itself, steps by single frames and shows
+a video in full screen.
+
+The probes ran with generated videos on one computer. Pointer input, real camera recordings and
+slow network drives have not been tried; the open rows are in the
+[desktop regression checklist](desktop-regression-checklist.md).
+
 ## 2026-11-06 release validation for 1.0.3
 
 The clean `ad7c0382e45edddbcffe7c1257ca30c7ba9d66fc` checkout passed the

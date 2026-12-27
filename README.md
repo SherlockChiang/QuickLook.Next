@@ -62,6 +62,8 @@ The installer contains a signed MSIX and its project development certificate. Wi
 | Seek in audio or video | `Left` / `Right` (5 s), `Shift+Left` / `Shift+Right` (30 s) |
 | Play or pause, mute | `P` or a click on the picture, `M` |
 | Change playback speed | `[` / `]` |
+| Step through a video by one frame | `,` / `.` |
+| Show a video in full screen | Double-click the picture or `F11`; `Esc` returns to the window |
 | Move between PDF pages | `Left` / `Up` / `Page Up` and `Right` / `Down` / `Page Down` |
 | Zoom a PDF | `Ctrl` + mouse wheel, `Ctrl` + `+` / `-`, or pinch; `Ctrl+0` fits the window again |
 | Move a zoomed PDF | Drag the page, `Shift` + arrow keys, or `Shift` + mouse wheel sideways |
@@ -76,7 +78,7 @@ Space keeps its normal behavior when focus is inside a text field, button, list 
 | PDF and Office | Zoomable PDF pages of any size, and approximate DOCX, XLSX, and PPTX previews |
 | Text and data | Plain text, source code, configuration files, Markdown, CSV, TSV, and SQLite table sheets |
 | Archives and packages | Bounded listings, metadata summaries, package icons, and safe nested-entry previews for supported containers |
-| Audio and video | Formats supported by Windows Media Foundation, with lightweight container and codec metadata; audio shows a waveform that runs along with playback, click or drag it to seek |
+| Audio and video | Formats supported by Windows Media Foundation, including AVCHD camera recordings (MTS, M2TS), with length, frame rate and codecs; audio shows a waveform that runs along with playback, click or drag it to seek |
 | Specialist formats | Fonts, certificates, PE/EXE/DLL, ELF, minidumps, Torrent, mail, ebooks, CHM, and disk-image metadata |
 | Folders | Bounded directory listings with safe, prioritized thumbnail loading |
 

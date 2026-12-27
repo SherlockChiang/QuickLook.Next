@@ -506,6 +506,8 @@
   <data name="MediaSilentNoticeFormat" xml:space="preserve"><value>没有声音：Windows 无法解码 {0} 音频</value></data>
   <data name="MediaSilentCodecFormat" xml:space="preserve"><value>{0}（无声音）</value></data>
   <data name="MediaFrameRateFormat" xml:space="preserve"><value>{0} 帧/秒</value></data>
+  <data name="FullscreenLabel" xml:space="preserve"><value>全屏 (F11)</value></data>
+  <data name="ExitFullscreenLabel" xml:space="preserve"><value>退出全屏 (F11)</value></data>
   <data name="CopyDetailText.Text" xml:space="preserve"><value>复制</value></data>
   <data name="CopyAllDetailsText.Text" xml:space="preserve"><value>全部复制</value></data>
   <data name="CopyDetailFormat" xml:space="preserve"><value>复制{0}</value></data>

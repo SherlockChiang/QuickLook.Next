@@ -12,6 +12,9 @@ public sealed class MediaPlaybackPolicyTests
     [InlineData(0x27, false, true, MediaKeyCommand.Seek, 30)]
     [InlineData(0xDB, false, false, MediaKeyCommand.ChangeRate, -1)]
     [InlineData(0xDD, false, false, MediaKeyCommand.ChangeRate, 1)]
+    [InlineData(0xBC, false, false, MediaKeyCommand.StepFrame, -1)]
+    [InlineData(0xBE, false, false, MediaKeyCommand.StepFrame, 1)]
+    [InlineData(0xBE, false, true, MediaKeyCommand.None, 0)]
     [InlineData((int)'M', false, false, MediaKeyCommand.ToggleMute, 0)]
     [InlineData((int)'P', false, false, MediaKeyCommand.TogglePlayback, 0)]
     // Up and Down still switch files, and Space still closes.
@@ -25,6 +28,7 @@ public sealed class MediaPlaybackPolicyTests
 
     [Theory]
     [InlineData(MediaKeyCommand.Seek, true)]
+    [InlineData(MediaKeyCommand.StepFrame, true)]
     [InlineData(MediaKeyCommand.ChangeRate, true)]
     [InlineData(MediaKeyCommand.ToggleMute, false)]
     [InlineData(MediaKeyCommand.TogglePlayback, false)]
@@ -73,6 +77,37 @@ public sealed class MediaPlaybackPolicyTests
         => Assert.Equal(
             TimeSpan.FromSeconds(expected),
             MediaPlaybackPolicy.SeekTarget(TimeSpan.FromSeconds(from), TimeSpan.FromSeconds(duration), seconds));
+
+    [Theory]
+    [InlineData(30)]
+    [InlineData(25)]
+    [InlineData(29.97)]
+    [InlineData(23.976)]
+    [InlineData(60)]
+    public void Stepping_back_visits_every_frame_once(double rate)
+    {
+        // The player shows the frame that a position lies in, and reports whole ticks.
+        int Shown(TimeSpan position) => (int)Math.Floor(position.TotalSeconds * rate + 1e-4);
+        TimeSpan position = TimeSpan.FromSeconds(200 / rate);
+        for (int frame = Shown(position) - 1; frame >= 0; frame--)
+        {
+            position = MediaPlaybackPolicy.PreviousFrame(position, rate);
+            Assert.Equal(frame, Shown(position));
+        }
+        Assert.Equal(TimeSpan.Zero, MediaPlaybackPolicy.PreviousFrame(position, rate));
+    }
+
+    [Theory]
+    [InlineData(true, false, false, false, false)]
+    // A dragged timeline, a button reached with Tab and an open menu are all in use.
+    [InlineData(true, true, false, false, true)]
+    [InlineData(true, false, true, false, true)]
+    [InlineData(true, false, false, true, true)]
+    // A sound file has nothing else to look at.
+    [InlineData(false, false, false, false, true)]
+    public void Idle_controls_leave_only_a_picture(
+        bool showsPicture, bool pointerDown, bool keyboardInControls, bool menuOpen, bool keeps)
+        => Assert.Equal(keeps, MediaPlaybackPolicy.KeepsControls(showsPicture, pointerDown, keyboardInControls, menuOpen));
 
     [Theory]
     [InlineData(0, 10_000, true, false)]

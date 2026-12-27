@@ -39,6 +39,7 @@ internal sealed class MediaSlot
 
     public event Action<MediaSlot>? Opened;
     public event Action<MediaSlot>? Failed;
+    public event Action<MediaSlot>? PlaybackChanged;
 
     public MediaSlot(MediaPlayerElement element)
     {
@@ -47,13 +48,15 @@ internal sealed class MediaSlot
     }
 
     public MediaPlayerElement Element => _element;
-    public MediaTransportControls Controls => _element.TransportControls;
+    public VideoTransportControls Controls => (VideoTransportControls)_element.TransportControls;
     public string? Path => _file?.Path;
     public MediaFacts? Facts => _file?.Facts;
     public PreviewFailure Failure { get; private set; }
     public bool HasFailed => _file is { HasFailed: true };
     /// <summary>Whether something would vanish from the screen if this file were closed.</summary>
     public bool ShowsPicture => Facts is { Width: > 0, LacksVideoDecoder: false };
+    public bool IsPlaying => PlaybackState == MediaPlaybackState.Playing;
+    public bool IsPaused => PlaybackState == MediaPlaybackState.Paused;
     /// <summary>Ends with the first picture on screen, or with false when there will be none.</summary>
     public Task<bool> Started => _file?.Started.Task ?? Task.FromResult(false);
 
@@ -71,6 +74,7 @@ internal sealed class MediaSlot
                 {
                     if (session.PlaybackState == MediaPlaybackState.Playing)
                         Post(file => LogPhase(file, "playing"));
+                    Post(_ => PlaybackChanged?.Invoke(this));
                 };
             }
             return player;
@@ -224,6 +228,9 @@ internal sealed class MediaSlot
 
     private static bool IsUnsupported(MediaDecoderStatus status)
         => status is MediaDecoderStatus.UnsupportedSubtype or MediaDecoderStatus.UnsupportedEncoderProperties;
+
+    private MediaPlaybackState PlaybackState
+        => _file is null ? MediaPlaybackState.None : ReadSession(session => session.PlaybackState, MediaPlaybackState.None);
 
     private T ReadSession<T>(Func<MediaPlaybackSession, T> read, T fallback)
     {

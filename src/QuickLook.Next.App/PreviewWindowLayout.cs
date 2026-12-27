@@ -22,6 +22,8 @@ internal sealed class PreviewWindowLayout(
     public void ResizeForPreview(PreviewWindowBounds bounds, PreviewRenderResult result)
         => ResizeWindowForContent(bounds.ContentWidth(result.Width), result.Height, bounds);
 
+    public event Action<bool>? FullscreenChanged;
+
     public bool IsFullscreen { get; private set; }
 
     public (double Width, double Height) GetMaxContentSize(PreviewWindowBounds bounds)
@@ -93,6 +95,7 @@ internal sealed class PreviewWindowLayout(
             GetAppWindow().SetPresenter(AppWindowPresenterKind.FullScreen);
             titleBar.Visibility = Visibility.Collapsed;
             IsFullscreen = true;
+            FullscreenChanged?.Invoke(true);
         }
         catch (Exception ex)
         {
@@ -109,6 +112,7 @@ internal sealed class PreviewWindowLayout(
             GetAppWindow().SetPresenter(AppWindowPresenterKind.Default);
             titleBar.Visibility = Visibility.Visible;
             IsFullscreen = false;
+            FullscreenChanged?.Invoke(false);
         }
         catch (Exception ex)
         {

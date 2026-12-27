@@ -61,6 +61,8 @@ Lumpeek 是独立开发的 Windows 文件预览工具。选中照片按空格，
 | 音视频快退或快进 | `Left` / `Right`（5 秒），`Shift+Left` / `Shift+Right`（30 秒） |
 | 播放或暂停、静音 | `P` 或点击画面，`M` |
 | 调整播放速度 | `[` / `]` |
+| 视频逐帧前进或后退 | `,` / `.` |
+| 视频全屏 | 双击画面或按 `F11`；`Esc` 返回窗口 |
 | 切换 PDF 页面 | `Left` / `Up` / `Page Up` 和 `Right` / `Down` / `Page Down` |
 | 缩放 PDF | `Ctrl` + 鼠标滚轮、`Ctrl` + `+` / `-` 或双指捏合；`Ctrl+0` 恢复适应窗口 |
 | 移动放大后的 PDF | 拖动页面、`Shift` + 方向键，或 `Shift` + 鼠标滚轮左右移动 |
@@ -75,7 +77,7 @@ Lumpeek 是独立开发的 Windows 文件预览工具。选中照片按空格，
 | PDF 和 Office | 可缩放、支持不同页面尺寸的 PDF，以及 DOCX、XLSX、PPTX 的近似预览 |
 | 文本和数据 | 纯文本、源代码、配置文件、Markdown、CSV、TSV 和 SQLite 表格工作表 |
 | 压缩包和软件包 | 有安全边界的文件列表、元数据摘要、软件包图标和受支持容器的内部文件预览 |
-| 音视频 | Windows Media Foundation 支持的格式，以及轻量容器和编码信息；音频显示随播放滚动的声波，点击或拖动可跳转 |
+| 音视频 | Windows Media Foundation 支持的格式，包括摄像机的 AVCHD 录像（MTS、M2TS），并显示时长、帧率和编码；音频显示随播放滚动的声波，点击或拖动可跳转 |
 | 专业格式 | 字体、证书、PE/EXE/DLL、ELF、Minidump、Torrent、邮件、电子书、CHM 和磁盘映像元数据 |
 | 文件夹 | 有安全数量限制的目录列表和按优先级加载的缩略图 |
 

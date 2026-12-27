@@ -4,6 +4,7 @@ internal enum MediaKeyCommand
 {
     None,
     Seek,
+    StepFrame,
     ChangeRate,
     ToggleMute,
     TogglePlayback,
@@ -20,18 +21,22 @@ internal static class MediaPlaybackPolicy
     private const double AspectTolerance = 0.02;
     private const int Left = 0x25;
     private const int Right = 0x27;
+    private const int Comma = 0xBC;
+    private const int Period = 0xBE;
     private const int OpenBracket = 0xDB;
     private const int CloseBracket = 0xDD;
 
     /// <summary>
     /// Left and Right move within the file, so Up and Down remain the way to the next file.
-    /// The amount is in seconds for seeking and in steps for the speed.
+    /// The amount is in seconds for seeking and in steps for frames and for the speed.
     /// </summary>
     public static (MediaKeyCommand Command, int Amount) Resolve(int virtualKey, bool controlDown, bool shiftDown)
         => (virtualKey, controlDown, shiftDown) switch
         {
             (Left, false, _) => (MediaKeyCommand.Seek, shiftDown ? -30 : -5),
             (Right, false, _) => (MediaKeyCommand.Seek, shiftDown ? 30 : 5),
+            (Comma, false, false) => (MediaKeyCommand.StepFrame, -1),
+            (Period, false, false) => (MediaKeyCommand.StepFrame, 1),
             (OpenBracket, false, false) => (MediaKeyCommand.ChangeRate, -1),
             (CloseBracket, false, false) => (MediaKeyCommand.ChangeRate, 1),
             ('M', false, false) => (MediaKeyCommand.ToggleMute, 0),
@@ -41,7 +46,7 @@ internal static class MediaPlaybackPolicy
 
     /// <summary>Holding a key keeps seeking, but must not flip a switch back and forth.</summary>
     public static bool ActsWhileHeld(MediaKeyCommand command)
-        => command is MediaKeyCommand.Seek or MediaKeyCommand.ChangeRate;
+        => command is MediaKeyCommand.Seek or MediaKeyCommand.StepFrame or MediaKeyCommand.ChangeRate;
 
     public static TimeSpan SeekTarget(TimeSpan from, TimeSpan duration, int seconds)
     {
@@ -50,11 +55,30 @@ internal static class MediaPlaybackPolicy
     }
 
     /// <summary>
+    /// Whether the timeline and the buttons stay during playback although nothing happens. They cover
+    /// nothing in a sound file. A pointer that rests on them is no reason, because it stays where it
+    /// clicked last.
+    /// </summary>
+    public static bool KeepsControls(bool showsPicture, bool pointerDown, bool keyboardInControls, bool menuOpen)
+        => !showsPicture || pointerDown || keyboardInControls || menuOpen;
+
+    /// <summary>
     /// Whether the first picture is there. The position starts to move a little earlier, and a clip of a
     /// single frame is over before it gets that far.
     /// </summary>
     public static bool HasFirstPicture(TimeSpan position, TimeSpan duration, bool isPlaying)
         => position >= FirstPictureDelay || (position > TimeSpan.Zero && (!isPlaying || position >= duration));
+
+    /// <summary>
+    /// The middle of the frame before the one at this position, since the edge between two frames is
+    /// rounded to either of them.
+    /// </summary>
+    public static TimeSpan PreviousFrame(TimeSpan position, double frameRate)
+    {
+        // A little tolerance, because the start of a frame reads back slightly early.
+        double current = Math.Floor(position.TotalSeconds * frameRate + 0.05);
+        return TimeSpan.FromSeconds(Math.Max(0, current - 0.5) / frameRate);
+    }
 
     /// <summary>The next listed speed, also from one that the player's own menu offers.</summary>
     public static double NextRate(double current, int steps)

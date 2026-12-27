@@ -1,3 +1,4 @@
+using Microsoft.UI;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -25,15 +26,20 @@ internal sealed class MediaPreviewPresenter
     private static readonly TimeSpan CoveredLifetime = TimeSpan.FromMilliseconds(80);
 
     private readonly Grid _panel;
+    private readonly Thickness _panelMargin;
     private readonly MediaSlot[] _slots;
     private readonly Action<string?> _showStatus;
+    private readonly Action _toggleFullscreen;
     private readonly AudioWaveformPresenter _waveform;
+    private readonly MediaControlsFader _controls;
     private readonly DispatcherQueueTimer _holdTimer;
     private readonly DispatcherQueueTimer _coveredTimer;
     private MediaSlot? _shown;
     private MediaSlot? _covered;
     private MediaSlot? _prepared;
     private PreviewReady? _ready;
+    private bool _repeats;
+    private bool _isFullscreen;
     private bool _reportsMissingSound;
 
     public event Action<string, PreviewFailure>? MediaFailed;
@@ -46,10 +52,13 @@ internal sealed class MediaPreviewPresenter
         Grid panel,
         AudioWaveformView waveform,
         RasterHostSupervisor rasterHost,
-        Action<string?> showStatus)
+        Action<string?> showStatus,
+        Action toggleFullscreen)
     {
         _panel = panel;
+        _panelMargin = panel.Margin;
         _showStatus = showStatus;
+        _toggleFullscreen = toggleFullscreen;
         _slots = [.. panel.Children.OfType<MediaPlayerElement>().Select(element => new MediaSlot(element))];
         // Sound is never prepared out of sight, so it always plays in the first slot.
         _waveform = new AudioWaveformPresenter(waveform, _slots[0].Player.PlaybackSession, rasterHost);
@@ -57,7 +66,9 @@ internal sealed class MediaPreviewPresenter
         {
             slot.Opened += OnOpened;
             slot.Failed += OnFailed;
+            slot.Controls.FullscreenRequested += toggleFullscreen;
         }
+        _controls = new MediaControlsFader(panel, _slots, IsPicture);
         panel.AddHandler(UIElement.TappedEvent, new TappedEventHandler(OnTapped), handledEventsToo: true);
         panel.AddHandler(UIElement.DoubleTappedEvent, new DoubleTappedEventHandler(OnDoubleTapped), handledEventsToo: true);
         _holdTimer = CreateTimer(HoldLimit, EndHold);
@@ -86,6 +97,7 @@ internal sealed class MediaPreviewPresenter
         _prepared = null;
         if (_shown is not { ShowsPicture: true } shown || _panel.Visibility != Visibility.Visible)
             return false;
+        _controls.Follow(null);
         shown.Player.Pause();
         LeaveShown();
         IsHolding = true;
@@ -140,6 +152,8 @@ internal sealed class MediaPreviewPresenter
         _shown = slot;
         _ready = ready;
         slot.Show();
+        ShowFullscreenState();
+        _controls.Follow(slot, continues: _covered is not null);
         if (ready.ShowsWaveform)
             _waveform.Show(path);
         ReportMissingSound(slot);
@@ -160,6 +174,7 @@ internal sealed class MediaPreviewPresenter
     {
         LeaveShown();
         StopHolding();
+        _controls.Follow(null);
         _shown = null;
         _covered = null;
         _prepared = null;
@@ -167,6 +182,21 @@ internal sealed class MediaPreviewPresenter
         _waveform.Clear();
         foreach (MediaSlot slot in _slots)
             slot.Close();
+    }
+
+    public void FollowFullscreen(bool isFullscreen)
+    {
+        _isFullscreen = isFullscreen;
+        ShowFullscreenState();
+    }
+
+    /// <summary>Escape leads out of a full-screen video first, and out of the preview after that.</summary>
+    public bool TryLeaveFullscreen()
+    {
+        if (!_isFullscreen || _shown is not { ShowsPicture: true })
+            return false;
+        _toggleFullscreen();
+        return true;
     }
 
     public bool TryHandleKey(VirtualKey key, bool controlDown, bool shiftDown, bool repeat)
@@ -182,12 +212,15 @@ internal sealed class MediaPreviewPresenter
             case MediaKeyCommand.Seek:
                 Seek(shown, amount);
                 return true;
+            case MediaKeyCommand.StepFrame:
+                StepFrame(shown, amount);
+                return true;
             case MediaKeyCommand.ChangeRate:
                 ChangeRate(shown, amount);
                 return true;
             case MediaKeyCommand.ToggleMute:
                 shown.Player.IsMuted = !shown.Player.IsMuted;
-                shown.Controls.Show();
+                _controls.Wake();
                 return true;
             case MediaKeyCommand.TogglePlayback:
                 TogglePlayback(shown);
@@ -200,16 +233,36 @@ internal sealed class MediaPreviewPresenter
     private void Open(MediaSlot slot, string path, bool isVideo)
     {
         slot.Open(path, isVideo);
+        slot.Player.IsLoopingEnabled = _repeats;
+        slot.Controls.ShowRepeats(_repeats);
     }
 
-    private static void Seek(MediaSlot shown, int seconds)
+    private void Seek(MediaSlot shown, int seconds)
     {
         MediaPlaybackSession session = shown.Player.PlaybackSession;
         if (!session.CanSeek || session.NaturalDuration <= TimeSpan.Zero)
             return;
         // Position already reads back as the last target, so the steps of a held key add up.
         session.Position = MediaPlaybackPolicy.SeekTarget(session.Position, session.NaturalDuration, seconds);
-        shown.Controls.Show();
+        _controls.Wake();
+    }
+
+    private void StepFrame(MediaSlot shown, int direction)
+    {
+        if (!shown.ShowsPicture)
+            return;
+        MediaPlaybackSession session = shown.Player.PlaybackSession;
+        // The player's own step back goes 1/24 s, whatever the video's rate is.
+        if (direction > 0)
+            shown.Player.StepForwardOneFrame();
+        else if (_ready is { FrameRate: > 0 } ready && session.CanSeek)
+        {
+            shown.Player.Pause();
+            session.Position = MediaPlaybackPolicy.PreviousFrame(session.Position, ready.FrameRate);
+        }
+        else
+            shown.Player.StepBackwardOneFrame();
+        _controls.Wake();
     }
 
     private void ChangeRate(MediaSlot shown, int steps)
@@ -237,8 +290,11 @@ internal sealed class MediaPreviewPresenter
     // The first click of a double click already toggled playback; undo it.
     private void OnDoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
     {
-        if (IsActive && IsPicture(e.OriginalSource))
-            TogglePlayback(_shown!);
+        if (!IsActive || !IsPicture(e.OriginalSource))
+            return;
+        TogglePlayback(_shown!);
+        if (_shown!.ShowsPicture)
+            _toggleFullscreen();
     }
 
     /// <summary>Whether a click landed on the picture and not on the player's own controls.</summary>
@@ -249,7 +305,7 @@ internal sealed class MediaPreviewPresenter
              element = VisualTreeHelper.GetParent(element))
         {
             if (element is ButtonBase or RangeBase or CommandBar
-                or FrameworkElement { Name: "ControlPanel_ControlPanelVisibilityStates_Border" })
+                or FrameworkElement { Name: VideoTransportControls.BarName })
                 return false;
         }
         return true;
@@ -260,6 +316,8 @@ internal sealed class MediaPreviewPresenter
         if (slot != _shown || _ready is not { } ready || slot.Facts is not { } facts)
             return;
         _ready = facts.ApplyTo(ready, UiStrings.Get("MediaSilentCodecFormat"));
+        ShowFullscreenState();
+        _controls.Wake();
         ReportMissingSound(slot);
         DetailsKnown?.Invoke(_ready);
     }
@@ -279,6 +337,17 @@ internal sealed class MediaPreviewPresenter
             return;
         _reportsMissingSound = true;
         _showStatus(UiStrings.Format(UiStrings.Get("MediaSilentNoticeFormat"), facts.AudioCodec ?? "?"));
+    }
+
+    /// <summary>A picture fills the whole screen, while a sound keeps the look of the window.</summary>
+    private void ShowFullscreenState()
+    {
+        if (_shown is not { } shown)
+            return;
+        bool fills = _isFullscreen && shown.ShowsPicture;
+        _panel.Margin = fills ? default : _panelMargin;
+        _panel.Background = fills ? new SolidColorBrush(Colors.Black) : null;
+        shown.Controls.ShowFullscreen(available: shown.ShowsPicture, active: _isFullscreen);
     }
 
     private void CloseCovered()
@@ -313,6 +382,7 @@ internal sealed class MediaPreviewPresenter
         if (_shown?.Path is null)
             return;
         MediaPlayer player = _shown.Player;
+        _repeats = player.IsLoopingEnabled;
         foreach (MediaSlot slot in _slots)
             slot.Element.Stretch = _shown.Element.Stretch;
         AppSettings.SaveMediaSound(MediaPlaybackPolicy.NormalizeVolume(player.Volume), player.IsMuted);

@@ -74,6 +74,7 @@ session's focus policy. A replacement error or an Explorer switch invalidates th
 | Space | Hook toggles the preview: close when visible, open otherwise (`WM_QL_PREVIEW` / `WM_QL_CLOSE`) | `PreviewKeyboardRouter.CloseFromKeyboard` unless the focused element uses Space. The media picture does not: only a focused player button or slider keeps the key |
 | Arrow keys | Delayed selection switch: generation-checked 80 ms timer re-reads the active Explorer tab or desktop selection (`WM_QL_SWITCH_DELAYED`) | In PDF, Word and PowerPoint previews Left/Up and Right/Down move by whole pages (`IPagedPreview`), when there is more than one; bare Left/Right during image preview tunnel at `RootGrid.PreviewKeyDown` (unless modal, search, or text input is active) so filmstrip/rail controls cannot swallow image switching; other arrow keys navigate neighboring images or files when unhandled by the focused control. While media plays, bare Left/Right seek 5 seconds and Shift+Left/Right 30 seconds, so only Up/Down switch files; Shift+arrows pan a zoomed image or PDF |
 | [ / ] | — | Media: slower / faster |
+| , / . | — | Video: previous / next frame, which also pauses |
 | M, P | — | Media: mute, play or pause |
 | R / Shift+R | — | Image: rotate clockwise / counterclockwise, for this view only |
 | Ctrl+C | — | Selected text in the details rail copies itself; otherwise image: copy the picture as shown |
@@ -114,7 +115,13 @@ session's focus policy. A replacement error or an Explorer switch invalidates th
   subclass. `PdfViewInput` handles both, so that zoom steps and the point under the pointer agree.
 - Media keys tunnel at `RootGrid.PreviewKeyDown`, because the player's sliders and buttons would
   otherwise take the arrows. A click on the picture toggles playback; the player's own controls are
-  excluded by walking up from the click's source.
+  excluded by walking up from the click's source. A double click undoes that toggle and switches full
+  screen, as F11 does.
+- `MediaControlsFader` takes the timeline and buttons off a playing video after 2.5 seconds without
+  input. They stay while a button has keyboard focus, a pointer is held down or a menu is open, and
+  come back when one of them gets the focus, so Tab never moves through hidden buttons.
+- Esc first leaves a video's full screen (`MediaPreviewPresenter.TryLeaveFullscreen`), and closes the
+  preview only from the window. Other previews close at once, as before.
 - Preview-owned sibling navigation follows the source Shell view's display order (its sort,
   grouping and folders) when the preview came from Explorer or the desktop, so preview arrows
   and Explorer arrows agree. `ql_shell_neighbor` walks `IFolderView::Item` indices on the Shell
