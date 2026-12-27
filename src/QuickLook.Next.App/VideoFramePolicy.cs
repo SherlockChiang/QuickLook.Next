@@ -22,6 +22,10 @@ internal static class VideoFramePolicy
         return (Math.Max(1, (int)Math.Round(width * scale)), Math.Max(1, (int)Math.Round(height * scale)));
     }
 
+    // MediaComposition may pad an odd video dimension to the next even pixel.
+    public static bool Matches(int expected, uint actual)
+        => expected is > 0 and <= 4096 && (actual == expected || actual == expected + (expected & 1));
+
     public static TimeSpan Sample(TimeSpan position, TimeSpan duration)
         => TimeSpan.FromTicks(Math.Clamp(position.Ticks, 0, Math.Max(0, duration.Ticks - 1)));
 }

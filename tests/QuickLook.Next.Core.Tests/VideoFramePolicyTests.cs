@@ -22,6 +22,15 @@ public sealed class VideoFramePolicyTests
         Assert.Equal(TimeSpan.FromTicks(99), VideoFramePolicy.Sample(TimeSpan.FromTicks(100), TimeSpan.FromTicks(100)));
     }
 
+    [Theory]
+    [InlineData(61, 62, true)]
+    [InlineData(61, 61, true)]
+    [InlineData(61, 60, false)]
+    [InlineData(108, 109, false)]
+    [InlineData(4097, 4098, false)]
+    public void Windows_can_pad_odd_frame_dimensions_only(int expected, int actual, bool accepted)
+        => Assert.Equal(accepted, VideoFramePolicy.Matches(expected, (uint)actual));
+
     [Fact]
     public void Landscape_portrait_and_small_frames_are_bounded()
     {

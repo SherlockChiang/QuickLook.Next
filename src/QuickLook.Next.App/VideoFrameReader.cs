@@ -30,10 +30,11 @@ internal sealed class VideoFrameReader(string path)
                 using var stream = await _composition.GetThumbnailAsync(
                     position, width, height, VideoFramePrecision.NearestFrame).AsTask(token);
                 var decoder = await BitmapDecoder.CreateAsync(stream).AsTask(token);
-                if (decoder.PixelWidth != width || decoder.PixelHeight != height)
-                    throw new InvalidOperationException("Unexpected video frame dimensions");
+                if (!VideoFramePolicy.Matches(width, decoder.PixelWidth) || !VideoFramePolicy.Matches(height, decoder.PixelHeight))
+                    throw new InvalidOperationException($"Unexpected video frame dimensions {decoder.PixelWidth}x{decoder.PixelHeight}, wanted {width}x{height}");
                 var pixels = await decoder.GetPixelDataAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Premultiplied,
-                    new BitmapTransform(), ExifOrientationMode.IgnoreExifOrientation,
+                    new BitmapTransform { Bounds = new BitmapBounds { Width = (uint)width, Height = (uint)height } },
+                    ExifOrientationMode.IgnoreExifOrientation,
                     ColorManagementMode.DoNotColorManage).AsTask(token);
                 return new NativeRasterImage(pixels.DetachPixelData(), width, height);
             }
