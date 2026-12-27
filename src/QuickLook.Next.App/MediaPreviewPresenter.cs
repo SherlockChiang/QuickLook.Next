@@ -201,9 +201,12 @@ internal sealed class MediaPreviewPresenter
 
     public bool TryHandleKey(VirtualKey key, bool controlDown, bool shiftDown, bool repeat)
     {
+        var (command, amount) = MediaPlaybackPolicy.Resolve((int)key, controlDown, shiftDown);
+        // Whoever pauses too early for the next video must not close the preview instead.
+        if (IsHolding)
+            return command == MediaKeyCommand.TogglePlayback;
         if (!IsActive)
             return false;
-        var (command, amount) = MediaPlaybackPolicy.Resolve((int)key, controlDown, shiftDown);
         if (repeat && !MediaPlaybackPolicy.ActsWhileHeld(command))
             return command != MediaKeyCommand.None;
         MediaSlot shown = _shown!;

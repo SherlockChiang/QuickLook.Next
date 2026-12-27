@@ -17,10 +17,12 @@ public sealed class MediaPlaybackPolicyTests
     [InlineData(0xBE, false, true, MediaKeyCommand.None, 0)]
     [InlineData((int)'M', false, false, MediaKeyCommand.ToggleMute, 0)]
     [InlineData((int)'P', false, false, MediaKeyCommand.TogglePlayback, 0)]
+    [InlineData(0x20, false, false, MediaKeyCommand.TogglePlayback, 0)]
+    [InlineData(0x20, true, false, MediaKeyCommand.None, 0)]
+    [InlineData(0x20, false, true, MediaKeyCommand.None, 0)]
     // Up and Down still switch files, and Space still closes.
     [InlineData(0x26, false, false, MediaKeyCommand.None, 0)]
     [InlineData(0x28, false, false, MediaKeyCommand.None, 0)]
-    [InlineData(0x20, false, false, MediaKeyCommand.None, 0)]
     [InlineData(0x27, true, false, MediaKeyCommand.None, 0)]
     [InlineData((int)'M', true, false, MediaKeyCommand.None, 0)]
     internal void Media_keys_resolve(int key, bool control, bool shift, MediaKeyCommand command, int amount)

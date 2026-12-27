@@ -49,7 +49,7 @@ The installer contains a signed MSIX and its project development certificate. Wi
 
 | Action | Shortcut |
 | --- | --- |
-| Open or close preview | `Space` |
+| Open or close preview | `Space`; plays or pauses while audio or video is shown |
 | Close preview | `Esc` |
 | Reload current preview | `F5` |
 | Enter or leave fullscreen | `F11` |
@@ -60,7 +60,7 @@ The installer contains a signed MSIX and its project development certificate. Wi
 | Rotate the image view | `R` / `Shift+R` |
 | Copy the image | `Ctrl+C`, or right-click the image |
 | Seek in audio or video | `Left` / `Right` (5 s), `Shift+Left` / `Shift+Right` (30 s) |
-| Play or pause, mute | `P` or a click on the picture, `M` |
+| Play or pause, mute | `Space`, `P` or a click on the picture; `M` |
 | Change playback speed | `[` / `]` |
 | Step through a video by one frame | `,` / `.` |
 | Show a video in full screen | Double-click the picture or `F11`; `Esc` returns to the window |

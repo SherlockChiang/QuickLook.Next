@@ -60,20 +60,16 @@ internal sealed class PreviewKeyboardRouter(
         }
     }
 
-    // Tunnelled, because the player's own controls would otherwise take the arrows, and a click on
-    // the picture would leave Space without its usual meaning.
+    // Tunnelled, because the player's own controls would otherwise take the arrows. Space belongs to a button only
+    // when it was reached with Tab: after a click it pauses, wherever the click was.
     private bool TryHandleMediaKey(VirtualKey key, bool repeat, object? focusedElement)
     {
-        if (!mediaPresenter.IsActive || !isPreviewActiveForClose() || dialogs.IsOpen || IsVirtualKeyDown(VirtualKey.Menu))
+        if (!isPreviewActiveForClose() || dialogs.IsOpen || IsVirtualKeyDown(VirtualKey.Menu))
             return false;
-        bool controlDown = IsVirtualKeyDown(VirtualKey.Control);
-        bool shiftDown = IsVirtualKeyDown(VirtualKey.Shift);
-        if (key != VirtualKey.Space)
-            return mediaPresenter.TryHandleKey(key, controlDown, shiftDown, repeat);
-        if (controlDown || shiftDown || focusedElement is ButtonBase or RangeBase)
+        if (key == VirtualKey.Space && focusedElement is ButtonBase { FocusState: FocusState.Keyboard })
             return false;
-        CloseFromKeyboard();
-        return true;
+        return mediaPresenter.TryHandleKey(
+            key, IsVirtualKeyDown(VirtualKey.Control), IsVirtualKeyDown(VirtualKey.Shift), repeat);
     }
 
     public void OnRootGridKeyDown(object sender, KeyRoutedEventArgs e)

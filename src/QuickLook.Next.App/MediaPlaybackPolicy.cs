@@ -19,6 +19,7 @@ internal static class MediaPlaybackPolicy
     private const double MinVideoWidth = 480;
     private const double MinVideoHeight = 270;
     private const double AspectTolerance = 0.02;
+    private const int Space = 0x20;
     private const int Left = 0x25;
     private const int Right = 0x27;
     private const int Comma = 0xBC;
@@ -27,7 +28,8 @@ internal static class MediaPlaybackPolicy
     private const int CloseBracket = 0xDD;
 
     /// <summary>
-    /// Left and Right move within the file, so Up and Down remain the way to the next file.
+    /// Left and Right move within the file, so Up and Down remain the way to the next file. Space pauses,
+    /// as in every player, so Escape is the key that closes sound and video.
     /// The amount is in seconds for seeking and in steps for frames and for the speed.
     /// </summary>
     public static (MediaKeyCommand Command, int Amount) Resolve(int virtualKey, bool controlDown, bool shiftDown)
@@ -40,7 +42,7 @@ internal static class MediaPlaybackPolicy
             (OpenBracket, false, false) => (MediaKeyCommand.ChangeRate, -1),
             (CloseBracket, false, false) => (MediaKeyCommand.ChangeRate, 1),
             ('M', false, false) => (MediaKeyCommand.ToggleMute, 0),
-            ('P', false, false) => (MediaKeyCommand.TogglePlayback, 0),
+            (Space or 'P', false, false) => (MediaKeyCommand.TogglePlayback, 0),
             _ => (MediaKeyCommand.None, 0),
         };
 
