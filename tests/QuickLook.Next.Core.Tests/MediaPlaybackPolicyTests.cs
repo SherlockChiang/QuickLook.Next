@@ -86,7 +86,7 @@ public sealed class MediaPlaybackPolicyTests
     [InlineData(29.97)]
     [InlineData(23.976)]
     [InlineData(60)]
-    public void Stepping_back_visits_every_frame_once(double rate)
+    public void Stepping_visits_every_frame_once(double rate)
     {
         // The player shows the frame that a position lies in, and reports whole ticks.
         int Shown(TimeSpan position) => (int)Math.Floor(position.TotalSeconds * rate + 1e-4);
@@ -97,6 +97,14 @@ public sealed class MediaPlaybackPolicyTests
             Assert.Equal(frame, Shown(position));
         }
         Assert.Equal(TimeSpan.Zero, MediaPlaybackPolicy.PreviousFrame(position, rate));
+
+        TimeSpan duration = TimeSpan.FromSeconds(200 / rate);
+        for (int frame = 1; frame < 200; frame++)
+        {
+            position = MediaPlaybackPolicy.NextFrame(position, duration, rate);
+            Assert.Equal(frame, Shown(position));
+        }
+        Assert.Equal(position, MediaPlaybackPolicy.NextFrame(position, duration, rate));
     }
 
     [Theory]

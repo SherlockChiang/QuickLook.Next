@@ -39,6 +39,8 @@ internal sealed class MediaPreviewPresenter
     private MediaSlot? _prepared;
     private PreviewReady? _ready;
     private bool _repeats;
+    private bool _knowsFrame;
+    private CancellationTokenSource? _frameSearch;
     private bool _isFullscreen;
     private bool _reportsMissingSound;
 
@@ -67,6 +69,7 @@ internal sealed class MediaPreviewPresenter
         {
             slot.Opened += OnOpened;
             slot.Failed += OnFailed;
+            slot.PlaybackChanged += OnPlaybackChanged;
         }
         _bar = bar;
         bar.FullscreenRequested += toggleFullscreen;
@@ -258,20 +261,73 @@ internal sealed class MediaPreviewPresenter
         ShowChange();
     }
 
+    /// <summary>
+    /// Moves by one frame. A paused picture runs on for up to 0.4 s, which the position does not tell, so
+    /// only the player's own step knows where it is.
+    /// </summary>
     private void StepFrame(MediaSlot shown, int direction)
     {
-        if (!shown.ShowsPicture)
+        if (!shown.ShowsPicture || _frameSearch is not null)
             return;
-        // The player's own step back goes 1/24 s, whatever the video's rate is.
-        if (direction > 0)
-            shown.Player.StepForwardOneFrame();
-        else if (_ready is { FrameRate: > 0 } ready && shown.CanSeek)
+        double rate = shown.CanSeek ? _ready?.FrameRate ?? 0 : 0;
+        if (shown.IsPlaying)
         {
+            // The next frame is the one that is due now.
             shown.Player.Pause();
-            shown.SeekTo(MediaPlaybackPolicy.PreviousFrame(shown.Position, ready.FrameRate));
+            if (direction < 0 && rate > 0)
+                shown.SeekTo(MediaPlaybackPolicy.PreviousFrame(shown.Position, rate));
+        }
+        else if (rate <= 0)
+        {
+            if (direction > 0)
+                shown.Player.StepForwardOneFrame();
+            else
+                shown.Player.StepBackwardOneFrame();
+        }
+        else if (direction < 0 && _knowsFrame)
+        {
+            // The player's own step back always goes 1/24 s.
+            shown.SeekTo(MediaPlaybackPolicy.PreviousFrame(shown.Position, rate));
         }
         else
-            shown.Player.StepBackwardOneFrame();
+        {
+            StepFromPicture(shown, direction, rate);
+        }
+        ShowChange();
+    }
+
+    private async void StepFromPicture(MediaSlot shown, int direction, double rate)
+    {
+        using var search = new CancellationTokenSource();
+        _frameSearch = search;
+        TimeSpan told = shown.Position;
+        shown.Player.StepForwardOneFrame();
+        try
+        {
+            // The answer takes a few milliseconds. Now and then the player leaves the step out.
+            for (int wait = 0; wait < 10 && shown.Position == told; wait++)
+                await Task.Delay(10, search.Token);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        // The file was left in between, and a step in the next one may already search again.
+        if (search.IsCancellationRequested)
+            return;
+        _frameSearch = null;
+        if (shown.IsPlaying)
+            return;
+        bool stepped = shown.Position != told;
+        if (direction < 0)
+        {
+            TimeSpan picture = stepped ? MediaPlaybackPolicy.PreviousFrame(shown.Position, rate) : told;
+            shown.SeekTo(MediaPlaybackPolicy.PreviousFrame(picture, rate));
+        }
+        else if (!stepped)
+        {
+            shown.SeekTo(MediaPlaybackPolicy.NextFrame(told, shown.Duration, rate));
+        }
+        _knowsFrame = true;
         ShowChange();
     }
 
@@ -323,6 +379,12 @@ internal sealed class MediaPreviewPresenter
         ShowChange();
         ReportMissingSound(slot);
         DetailsKnown?.Invoke(_ready);
+    }
+
+    private void OnPlaybackChanged(MediaSlot slot)
+    {
+        if (slot == _shown && slot.IsPlaying)
+            _knowsFrame = false;
     }
 
     private void OnFailed(MediaSlot slot)
@@ -380,6 +442,9 @@ internal sealed class MediaPreviewPresenter
     /// <summary>What was set for one file applies to the next, whichever player that uses.</summary>
     private void LeaveShown()
     {
+        _frameSearch?.Cancel();
+        _frameSearch = null;
+        _knowsFrame = false;
         if (_reportsMissingSound)
             _showStatus(null);
         _reportsMissingSound = false;

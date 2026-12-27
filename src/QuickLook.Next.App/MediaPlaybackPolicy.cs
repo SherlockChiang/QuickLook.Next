@@ -80,11 +80,18 @@ internal static class MediaPlaybackPolicy
     /// rounded to either of them.
     /// </summary>
     public static TimeSpan PreviousFrame(TimeSpan position, double frameRate)
+        => TimeSpan.FromSeconds(Math.Max(0, FrameAt(position, frameRate) - 0.5) / frameRate);
+
+    /// <summary>The middle of the frame after the one at this position, or the position in the last one.</summary>
+    public static TimeSpan NextFrame(TimeSpan position, TimeSpan duration, double frameRate)
     {
-        // A little tolerance, because the start of a frame reads back slightly early.
-        double current = Math.Floor(position.TotalSeconds * frameRate + 0.05);
-        return TimeSpan.FromSeconds(Math.Max(0, current - 0.5) / frameRate);
+        TimeSpan next = TimeSpan.FromSeconds((FrameAt(position, frameRate) + 1.5) / frameRate);
+        return next < duration ? next : position;
     }
+
+    // A little tolerance, because the start of a frame reads back slightly early.
+    private static double FrameAt(TimeSpan position, double frameRate)
+        => Math.Floor(position.TotalSeconds * frameRate + 0.05);
 
     /// <summary>The next listed speed, also from one between them.</summary>
     public static double NextRate(double current, int steps)

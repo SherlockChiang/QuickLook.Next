@@ -82,6 +82,11 @@ timeline pauses the video until it ends, and the bar offers speed, repeat, volum
 subtitles. The players are created without the XAML controls, so nothing of those is loaded any more.
 Space plays and pauses; Esc closes.
 
+After a pause the picture runs on for 0.2 to 0.4 seconds, which the player's position does not tell, so
+single frames start from the player's own step. Pictures of the window, compared with every frame around
+them, showed one frame per key in H.264, HEVC and VP9 files; only the first step after a pause was off, by
+one to five frames in 3 of about 30 cases, instead of 4 to 12 every time.
+
 Known issue: with Intel driver 32.0.101.8243 (Arc graphics, October 2025) the process ends about once in 40
 openings of a 4K video. The driver calls `abort` below `msvproc.dll`, the video processor of Media
 Foundation. The single-player App before `3910efb` ends the same way, and so does a window with nothing but
