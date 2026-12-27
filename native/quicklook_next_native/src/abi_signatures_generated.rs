@@ -14,6 +14,8 @@ const _: extern "C" fn() -> u32 = crate::ffi::contract::ql_abi_version;
 #[rustfmt::skip]
 const _: extern "C" fn() -> u64 = crate::ffi::contract::ql_capabilities;
 #[rustfmt::skip]
+const _: extern "C" fn(u64) -> () = crate::ffi::office_pages::ql_close_office_pages;
+#[rustfmt::skip]
 const _: unsafe extern "C" fn(isize, u64, *const u8, usize, u32, u32, *mut u8, usize, *mut usize, Option<extern "C" fn() -> bool>) -> i32 = crate::ql_decode_animation_frames_handle;
 #[rustfmt::skip]
 const _: unsafe extern "C" fn(isize, u64, *const u8, usize, u32, u32, *mut u8, usize, *mut usize, Option<extern "C" fn() -> bool>) -> i32 = crate::ql_decode_gif_frames_handle;
@@ -80,6 +82,8 @@ const _: unsafe extern "C" fn(*const u8, usize, *const u8, usize, *const u8, usi
 #[rustfmt::skip]
 const _: unsafe extern "C" fn(*const u8, usize, *const u8, usize) -> i32 = crate::ffi::routing::ql_is_text;
 #[rustfmt::skip]
+const _: extern "C" fn() -> u64 = crate::ffi::office_pages::ql_open_office_pages;
+#[rustfmt::skip]
 const _: unsafe extern "C" fn(*const u8, usize, *mut u8, usize, Option<extern "C" fn() -> bool>) -> i32 = crate::ffi::path_preview::ql_preview_archive;
 #[rustfmt::skip]
 const _: unsafe extern "C" fn(isize, u64, *const u8, usize, *mut u8, usize, *mut usize, Option<extern "C" fn() -> bool>) -> i32 = crate::ffi::handle_container::ql_preview_archive_handle;
@@ -112,7 +116,7 @@ const _: unsafe extern "C" fn(*const u8, usize, *mut u8, usize, Option<extern "C
 #[rustfmt::skip]
 const _: unsafe extern "C" fn(isize, u64, *const u8, usize, *mut u8, usize, *mut usize, Option<extern "C" fn() -> bool>) -> i32 = crate::ffi::handle_container::ql_preview_office_handle;
 #[rustfmt::skip]
-const _: unsafe extern "C" fn(isize, u64, *const u8, usize, u32, u32, *mut u8, usize, *mut usize, Option<extern "C" fn() -> bool>) -> i32 = crate::ffi::handle_container::ql_preview_office_pages_handle;
+const _: unsafe extern "C" fn(isize, u64, *const u8, usize, u64, u32, u32, *mut u8, usize, *mut usize, Option<extern "C" fn() -> bool>) -> i32 = crate::ffi::handle_container::ql_preview_office_pages_handle;
 #[rustfmt::skip]
 const _: unsafe extern "C" fn(isize, u64, *const u8, usize, *mut u8, usize, *mut usize, Option<extern "C" fn() -> bool>) -> i32 = crate::ffi::handle_container::ql_preview_package_handle;
 #[rustfmt::skip]

@@ -158,7 +158,7 @@ internal sealed class OfficePageSource(
         int last = first;
         while (last - first + 1 < PagesPerRequest && IsMissing(last + 1))
             last++;
-        // Every request lays the document out again, so scrolling back also reads whole batches. They
+        // Presentations open the file for every request, so scrolling back also reads whole batches. They
         // end next to the viewport and hold no more than an answer can carry: it drops their end.
         if (last < _wanted.First)
         {

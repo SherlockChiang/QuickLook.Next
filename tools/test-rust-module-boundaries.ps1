@@ -82,6 +82,7 @@ $officePartLineLimits = [ordered]@{
     "document\flow.rs" = 1050
     "document\flow\floating.rs" = 750
     "document\flow\tables.rs" = 550
+    "document\kept.rs" = 150
     "document\measure.rs" = 150
     "document\numbering.rs" = 260
     "document\pages.rs" = 800
@@ -90,6 +91,7 @@ $officePartLineLimits = [ordered]@{
     "document\styles.rs" = 700
     "document\tests\content.rs" = 220
     "document\tests\floating.rs" = 220
+    "document\tests\kept.rs" = 160
     "document\tests\resume.rs" = 260
     "document\tests\text.rs" = 220
     "document\tests\windows.rs" = 220
@@ -1995,7 +1997,7 @@ if ($failures.Count -eq 0) {
         $officeText -notmatch '(?m)^mod workbook;\s*$' -or
         $officeText -match '(?m)^pub(?:\([^)]+\))?\s+mod\s' -or
         $officeText -notmatch '(?m)^pub\(super\) use document::\{render_docx, render_odf\};\s*$' -or
-        $officeText -notmatch '(?m)^pub\(super\) use document::docx_pages;\s*$' -or
+        $officeText -notmatch '(?m)^pub\(super\) use document::\{close_office_pages, docx_pages, open_office_pages\};\s*$' -or
         $officeText -notmatch '(?m)^pub\(super\) use presentation::render_pptx;\s*$' -or
         $officeText -notmatch '(?m)^pub\(super\) use presentation::pptx_pages;\s*$' -or
         $officeText -notmatch '(?m)^pub\(super\) use window::PageWindow;\s*$' -or
@@ -2024,11 +2026,11 @@ if ($failures.Count -eq 0) {
         ).Count -ne 1 -or
         [regex]::Matches(
             $previewText,
-            '"docx"\s*\|\s*"docm"\s*=>\s*docx_pages\('
+            '"docx"\s*\|\s*"docm"\s*=>\s*\{[^{}]*OpenPreview\s*\{[^{}]*\};\s*docx_pages\('
         ).Count -ne 1 -or
         [regex]::Matches(
             $previewText,
-            '"pptx"\s*\|\s*"pptm"\s*=>\s*pptx_pages\('
+            '"pptx"\s*\|\s*"pptm"\s*=>\s*\{\s*pptx_pages\('
         ).Count -ne 1) {
         $failures.Add("preview.rs must route document, presentation, and workbook formats exactly once through preview::office.")
     }
@@ -2295,6 +2297,12 @@ if ($failures.Count -eq 0) {
             @("document\pages\resume.rs", 'if self\.bytes \+ bytes > MAX_CHECKPOINT_BYTES \{\s*return;'),
             @("document\tests\resume.rs", 'fn docx_windows_of_an_open_document_match_those_of_a_new_one\('),
             @("document\tests\resume.rs", 'fn docx_cancelled_windows_leave_an_open_document_intact\('),
+            @("document\kept.rs", 'const MAX_OPEN_PREVIEWS: usize = 4;'),
+            @("document\kept.rs", 'const MAX_KEPT_BYTES: usize = 96 \* 1024 \* 1024;'),
+            @("document\kept.rs", 'previews\.open\.len\(\) >= MAX_OPEN_PREVIEWS'),
+            @("document\kept.rs", 'taken \+ bytes > MAX_KEPT_BYTES'),
+            @("document\tests\kept.rs", 'fn docx_documents_are_kept_for_their_own_preview_and_file_only\('),
+            @("document\tests\kept.rs", 'fn docx_kept_documents_have_a_limit_in_number_and_size\('),
             @("package.rs", 'target: \(!external\)\.then\('),
             @("shapes.rs", 'groups\.len\(\) >= MAX_GROUP_DEPTH'),
             @("shapes.rs", '\.take\(MAX_TABLE_ROWS\)'),
@@ -2363,11 +2371,13 @@ if ($failures.Count -eq 0) {
     $officeDocumentExports = [regex]::Matches(
         $officeDocumentText,
         '(?m)^pub(?:\([^)]+\))?\s+')
-    if ($officeDocumentExports.Count -ne 3 -or
+    if ($officeDocumentExports.Count -ne 5 -or
+        $officeDocumentText -notmatch '(?m)^pub\(in crate::preview\) fn open_office_pages\(\) -> u64' -or
+        $officeDocumentText -notmatch '(?m)^pub\(in crate::preview\) fn close_office_pages\(id: u64\)' -or
         $officeDocumentText -notmatch '(?m)^pub\(in crate::preview\) fn docx_pages(?:<[^>]+>)?\(' -or
         $officeDocumentText -notmatch '(?m)^pub\(in crate::preview\) fn render_docx(?:<[^>]+>)?\(' -or
         $officeDocumentText -notmatch '(?m)^pub\(in crate::preview\) fn render_odf(?:<[^>]+>)?\(') {
-        $failures.Add("The document module must expose only its three narrow renderers to office/mod.rs.")
+        $failures.Add("The document module must expose only its three narrow renderers and the lifetime of kept documents to office/mod.rs.")
     }
 
     $officePresentationExports = [regex]::Matches(

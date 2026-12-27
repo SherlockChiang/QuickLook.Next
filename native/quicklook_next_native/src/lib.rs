@@ -71,6 +71,9 @@ pub(crate) use ffi::handle_structured::{
     ql_preview_executable_handle, ql_preview_mail_handle, ql_preview_text_handle,
     ql_preview_torrent_handle,
 };
+// Keep the lifetime of Office page previews available to crate-local tests.
+#[allow(unused_imports)]
+pub(crate) use ffi::office_pages::{ql_close_office_pages, ql_open_office_pages};
 // Keep the moved path-preview symbols available to crate-local tests and adapters.
 #[allow(unused_imports)]
 pub(crate) use ffi::path_preview::{
@@ -5475,6 +5478,7 @@ mod handle_v2_tests {
     fn office_pages(
         file: &fs::File,
         logical_name: &str,
+        open_pages: u64,
         first_page: u32,
         page_count: u32,
     ) -> std::result::Result<serde_json::Value, i32> {
@@ -5488,6 +5492,7 @@ mod handle_v2_tests {
                     file.metadata().unwrap().len(),
                     logical_name.as_ptr(),
                     logical_name.len(),
+                    open_pages,
                     first_page,
                     page_count,
                     output.as_mut_ptr(),
@@ -6890,14 +6895,14 @@ mod handle_v2_tests {
         assert_eq!(preview["officeLayout"]["representedPageCount"], 50);
         assert!(shown < 50);
 
-        let next = office_pages(&file, logical_name, shown as u32 + 1, 20).expect("next pages");
+        let next = office_pages(&file, logical_name, 0, shown as u32 + 1, 20).expect("next pages");
         assert_eq!(next["layoutKind"], "document");
         assert_eq!(next["pages"].as_array().unwrap().len(), 20);
         assert_eq!(next["pages"][0]["index"], shown + 1);
         assert_eq!(next["totalPageCount"], 50);
         assert_eq!(file.stream_position().unwrap(), 13);
 
-        let status = |name, first, count| office_pages(&file, name, first, count).err();
+        let status = |name, first, count| office_pages(&file, name, 0, first, count).err();
         assert_eq!(status(logical_name, 0, 4), Some(QL_ERROR_INVALID_ARGUMENT));
         assert_eq!(status(logical_name, 4, 0), Some(QL_ERROR_INVALID_ARGUMENT));
         assert_eq!(
@@ -6912,6 +6917,40 @@ mod handle_v2_tests {
 
         drop(file);
         let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn office_pages_of_an_open_preview_stay_those_of_its_file() {
+        let document = |text: &str| {
+            let paragraph = format!(
+                r#"<w:p><w:pPr><w:pageBreakBefore/></w:pPr><w:r><w:t>{text}</w:t></w:r></w:p>"#
+            );
+            let xml = format!(
+                "<w:document><w:body>{}</w:body></w:document>",
+                paragraph.repeat(200)
+            );
+            zip_bytes(&[("word/document.xml", xml.as_bytes())])
+        };
+        let (path, file) = create_input("bin", &document("Page"));
+        let (other_path, other) = create_input("bin", &document("Another file"));
+        let open_pages = ql_open_office_pages();
+
+        for first in [17, 33, 150, 1, 200] {
+            let kept = office_pages(&file, "a.docx", open_pages, first, 16).expect("pages");
+            let read = office_pages(&file, "a.docx", 0, first, 16).expect("pages");
+            assert_eq!(kept, read, "pages from {first}");
+        }
+        // Another file under the same ID is not taken for the first one.
+        let answer = office_pages(&other, "a.docx", open_pages, 17, 1).expect("pages");
+        assert!(answer.to_string().contains("Another file"));
+        ql_close_office_pages(open_pages);
+        // A request that comes late still gets its pages.
+        let late = office_pages(&file, "a.docx", open_pages, 17, 1).expect("pages");
+        assert_eq!(late["pages"][0]["index"], 17);
+
+        drop((file, other));
+        let _ = fs::remove_file(path);
+        let _ = fs::remove_file(other_path);
     }
 
     #[test]

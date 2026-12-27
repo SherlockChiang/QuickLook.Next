@@ -631,3 +631,21 @@ impl<'a> Styles<'a> {
         style
     }
 }
+
+/// The theme's script tag for the document's East Asian language.
+pub(super) fn east_asian_script(settings: Option<XmlNode<'_>>) -> &'static str {
+    let language = settings
+        .and_then(|node| node.child("themeFontLang"))
+        .and_then(|node| node.attr("eastAsia"))
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    if language.starts_with("ja") {
+        "Jpan"
+    } else if language.starts_with("ko") {
+        "Hang"
+    } else if matches!(language.as_str(), "zh-tw" | "zh-hk" | "zh-mo") {
+        "Hant"
+    } else {
+        "Hans"
+    }
+}

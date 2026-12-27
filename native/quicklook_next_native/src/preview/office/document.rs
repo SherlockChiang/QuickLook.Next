@@ -7,6 +7,7 @@ use quick_xml::Reader;
 use zip::ZipArchive;
 
 mod flow;
+mod kept;
 mod measure;
 mod numbering;
 mod pages;
@@ -17,9 +18,9 @@ mod tests;
 
 use super::super::{
     file_name, local_xml_name, normalize_preview_lines, office_error_json,
-    office_preview_json_with_layout, office_text_json, read_office_zip_text, truncate_preview_text,
-    xml_general_ref, xml_unescape_str, OfficeContext, OfficeLayoutDto, OfficeResult,
-    MAX_OFFICE_TEXT_CHARS,
+    office_preview_json_with_layout, office_reader_error, office_text_json, read_office_zip_text,
+    truncate_preview_text, xml_general_ref, xml_unescape_str, OfficeContext, OfficeLayoutDto,
+    OfficeResult, OpenPreview, ReaderPreviewError, MAX_OFFICE_TEXT_CHARS,
 };
 use super::image::append_office_media_summary;
 use super::package::{alternate_content, Package};
@@ -27,9 +28,10 @@ use super::theme::{Color, ColorMap, Palette, Theme};
 use super::window::{PageWindow, MAX_OFFICE_PAGES};
 use super::xml::{XmlNode, XmlTree};
 use flow::Converter;
+use kept::KEPT_DOCUMENTS;
 use numbering::Numbering;
-use pages::{sections, Document, Progress};
-use styles::{dips, toggle, Styles, WordTheme};
+use pages::{sections, Document, Progress, MAX_CHECKPOINT_BYTES};
+use styles::{dips, east_asian_script, toggle, Styles, WordTheme};
 
 const MAX_DOCUMENT_PART_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_HEADER_PARTS: usize = 24;
@@ -70,16 +72,37 @@ pub(in crate::preview) fn render_docx<R: Read + Seek>(
     ))
 }
 
-/// Some pages of a document whose preview is already open.
+/// Some pages of a document whose preview is already open. Only the first request reads the file.
 pub(in crate::preview) fn docx_pages<R: Read + Seek>(
-    zip: &mut ZipArchive<R>,
+    open_zip: impl FnOnce() -> Result<ZipArchive<R>, ReaderPreviewError>,
     context: &mut OfficeContext,
     window: PageWindow,
-) -> OfficeResult<Option<OfficeLayoutDto>> {
-    let Some(mut word) = WordDocument::open(context, zip)? else {
-        return Ok(None);
+    preview: OpenPreview,
+) -> Result<Option<OfficeLayoutDto>, ReaderPreviewError> {
+    let mut word = match KEPT_DOCUMENTS.take(preview) {
+        Some(word) => word,
+        None => {
+            let opened = WordDocument::open(context, &mut open_zip()?);
+            let Some(word) = opened.map_err(office_reader_error)? else {
+                return Ok(None);
+            };
+            word
+        }
     };
-    word.build_docx_layout(context, window)
+    let layout = word.build_docx_layout(context, window);
+    // Also when it was cancelled: the next request goes on from the pages it reached.
+    KEPT_DOCUMENTS.keep(preview, word);
+    layout.map_err(office_reader_error)
+}
+
+/// Lets the document of one preview stay parsed between its page requests. Returns the preview's
+/// ID, or 0 when too many are open.
+pub(in crate::preview) fn open_office_pages() -> u64 {
+    KEPT_DOCUMENTS.open()
+}
+
+pub(in crate::preview) fn close_office_pages(id: u64) {
+    KEPT_DOCUMENTS.close(id);
 }
 
 pub(in crate::preview) fn render_odf<R: Read + Seek>(
@@ -227,6 +250,16 @@ impl WordDocument {
         header_footer_text(context, &self.package, &self.parts, &self.document)
     }
 
+    /// Roughly the memory this takes, with room for all checkpoints.
+    fn retained_bytes(&self) -> usize {
+        let trees = self.parts.values().map(XmlTree::retained_bytes);
+        let nodes = self.sections.iter().map(|section| section.nodes.len() * 4);
+        self.package.retained_bytes()
+            + trees.sum::<usize>()
+            + nodes.sum::<usize>()
+            + MAX_CHECKPOINT_BYTES
+    }
+
     fn build_docx_layout(
         &mut self,
         context: &OfficeContext,
@@ -330,24 +363,6 @@ impl WordDocument {
             pages: result.pages,
             layers: Vec::new(),
         }))
-    }
-}
-
-/// The theme's script tag for the document's East Asian language.
-fn east_asian_script(settings: Option<XmlNode<'_>>) -> &'static str {
-    let language = settings
-        .and_then(|node| node.child("themeFontLang"))
-        .and_then(|node| node.attr("eastAsia"))
-        .unwrap_or_default()
-        .to_ascii_lowercase();
-    if language.starts_with("ja") {
-        "Jpan"
-    } else if language.starts_with("ko") {
-        "Hang"
-    } else if matches!(language.as_str(), "zh-tw" | "zh-hk" | "zh-mo") {
-        "Hant"
-    } else {
-        "Hans"
     }
 }
 

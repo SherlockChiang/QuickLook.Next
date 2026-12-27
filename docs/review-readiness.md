@@ -260,7 +260,7 @@ items remain open.
   have focused modules as well. Most path/HANDLE FFI families are isolated, including static
   image and waveform HANDLE adapters; animation ABI, decode implementation, and Explorer/hook
   ownership still share the native root. Schema v2 generates ABI constants and
-  compile-time checks for all 71 project C exports and three callback types.
+  compile-time checks for all 73 project C exports and three callback types.
   Version/capability getters are constant-evaluated and runtime-tested against
   exact schema values. Function implementations and managed declarations remain
   handwritten. Schema bindings cover 70 P/Invokes in seven owners across App,
@@ -514,6 +514,7 @@ pwsh -NoProfile -File tools\guard-format-registry.ps1
 pwsh -NoProfile -File tools\guard-stale-callbacks.ps1
 pwsh -NoProfile -File tools\guard-architecture.ps1 -SkipDist
 pwsh -NoProfile -File tools\benchmark-handle-handoff.ps1
+pwsh -NoProfile -File tools\benchmark-office-pages.ps1
 git diff --check
 ```
 
@@ -556,7 +557,9 @@ The shared bounded-reader helpers now live in `preview/bounded.rs`. Its
   themes, master artwork, shapes, tables, charts, headers, and page breaks from
   the Rust parser (`preview/office/`), drawn page by page near the viewport by
   `OfficePageRenderer`. Up to 16 pages come with the initial HANDLE preview and the others,
-  up to 10,000, on request (`OfficePageSource`, `ql_preview_office_pages_handle`).
+  up to 10,000, on request (`OfficePageSource`, `ql_preview_office_pages_handle`). ParserHost keeps
+  an open Word document parsed, with pagination checkpoints, so that later requests lay out only
+  nearby pages (`preview/office/document/kept.rs`, `document/pages/resume.rs`).
   A page too large for one response keeps its place and a labeled simplified preview.
   The caption and accessible name both disclose the reduction.
   PDF, Word, and PowerPoint share one page bar and the same page keys, and

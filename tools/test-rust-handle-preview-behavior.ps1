@@ -31,12 +31,13 @@ $layoutDimension = [regex]::Match($previewText, '(?m)^pub\(crate\) const MAX_OFF
 $databaseLimits = @([regex]::Matches($previewText, '(?m)^pub\(crate\) const MAX_(?:DATABASE_HANDLE|SQLITE_WAL|SQLITE_SHM)_BYTES:[^\r\n]*;') | ForEach-Object Value)
 $databaseProviderText = Get-Content -LiteralPath (Join-Path $sourceRoot 'preview/database/mod.rs') -Raw
 $companionReader = [regex]::Match($databaseProviderText, '(?ms)^pub\(crate\) struct DatabaseCompanionReader<[^\r\n]+\{.*?^\}').Value
+$officePagesRequest = [regex]::Match($previewText, '(?ms)^#\[derive\([^\r\n]*\)\]\r?\npub\(crate\) struct OfficePagesRequest \{.*?^\}').Value
 $cancelHelper = [regex]::Match($libText, '(?ms)^fn cancel_requested\([^\r\n]*\) -> bool \{\r?\n.*?^\}').Value
 $typesText = Get-Content -LiteralPath (Join-Path $sourceRoot 'preview/types.rs') -Raw
 $readerError = [regex]::Match($typesText, '(?ms)^#\[derive\([^\r\n]*\)\]\r?\npub\(crate\) enum ReaderPreviewError \{.*?^\}').Value
 if ($crateLints -notmatch 'unsafe_op_in_unsafe_fn' -or $crateLints -notmatch 'clippy::undocumented_unsafe_blocks' -or
     -not $logicalLimit -or -not $pathLimit -or -not $imageRefLimit -or -not $layoutDimension -or
-    $databaseLimits.Count -ne 3 -or -not $companionReader -or
+    $databaseLimits.Count -ne 3 -or -not $companionReader -or -not $officePagesRequest -or
     -not $cancelHelper -or -not $readerError) { throw 'Actual HANDLE safety/type contracts are missing.' }
 
 function Edit-HandleFixture([string]$Text, $Case) {
@@ -111,7 +112,7 @@ foreach ($export in @(
         'preview::render_package_reader(file, logical_name, expected_length, cancel_cb)'
     }
     elseif ($family -ceq 'office_pages') {
-        "preview::render_office_pages_reader(`n                    file,`n                    logical_name,`n                    expected_length,`n                    first_page,`n                    page_count,`n                    cancel_cb,`n                )"
+        "preview::render_office_pages_reader(`n                    file,`n                    logical_name,`n                    expected_length,`n                    modified_unix,`n                    preview::OfficePagesRequest {`n                        open_pages,`n                        first_page,`n                        page_count,`n                    },`n                    cancel_cb,`n                )"
     }
     else {
         "preview::render_${family}_reader(`n                    file,`n                    logical_name,`n                    expected_length,`n                    modified_unix,`n                    cancel_cb,`n                )"
@@ -124,7 +125,7 @@ foreach ($export in @(
             Scope = $export; Before = $providerCall;
             After = $providerCall.Replace($mutation.Argument, $mutation.Replacement); Count = 1 }
     }
-    if ($family -cnotin @('package', 'office_pages')) {
+    if ($family -cne 'package') {
         $cases += @{ Name = "$export-modified"; Expected = 'container_dispatch'; Target = 'container';
             Scope = $export; Before = $providerCall;
             After = $providerCall.Replace('modified_unix', 'modified_unix.saturating_add(1)'); Count = 1 }
@@ -134,8 +135,9 @@ foreach ($export in @(
         After = "out_required,`n            None,"; Count = 1 }
 }
 foreach ($mutation in @(
-        @{ Name = 'first-page'; Before = "                    first_page,`n"; After = "                    first_page.saturating_add(1),`n"; Expected = 'container_dispatch' },
-        @{ Name = 'page-count'; Before = "                    page_count,`n"; After = "                    page_count.saturating_add(1),`n"; Expected = 'container_dispatch' },
+        @{ Name = 'open-pages'; Before = "                        open_pages,`n"; After = "                        open_pages: open_pages.saturating_add(1),`n"; Expected = 'container_dispatch' },
+        @{ Name = 'first-page'; Before = "                        first_page,`n"; After = "                        first_page: first_page.saturating_add(1),`n"; Expected = 'container_dispatch' },
+        @{ Name = 'page-count'; Before = "                        page_count,`n"; After = "                        page_count: page_count.saturating_add(1),`n"; Expected = 'container_dispatch' },
         @{ Name = 'first-page-zero'; Before = 'first_page == 0'; After = 'std::hint::black_box(false) && first_page == 0'; Expected = 'office_page_ranges' },
         @{ Name = 'page-count-zero'; Before = 'page_count == 0'; After = 'std::hint::black_box(false) && page_count == 0'; Expected = 'office_page_ranges' })) {
     $cases += @{ Name = "ql_preview_office_pages_handle-$($mutation.Name)"; Target = 'container'; Scope = 'ql_preview_office_pages_handle'
@@ -437,6 +439,7 @@ mod preview {
     $layoutDimension
     $($databaseLimits -join "`n")
     $companionReader
+    $officePagesRequest
     pub fn is_text_file(_name: &str, ext: &str, _bytes: &[u8]) -> bool { ext == ".txt" }
     #[derive(Default)] pub struct AnimationProbe { pub is_animated: Option<bool> }
     pub fn probe_image_animation_reader(_file: &mut std::fs::File, _name: &str, _size: u64) -> Option<AnimationProbe> { None }

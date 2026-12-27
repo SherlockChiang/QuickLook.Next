@@ -29,6 +29,8 @@ internal sealed class RetainedPreviewSource(
         officeLayoutImages is null
             ? new Dictionary<string, long>(StringComparer.Ordinal)
             : new Dictionary<string, long>(officeLayoutImages, StringComparer.Ordinal);
+    // The document that stays parsed for this preview's page requests, from the first one on.
+    private ulong _openPages;
     private bool _disposed;
 
     public SafeFileHandle Handle { get; } = handle;
@@ -112,7 +114,9 @@ internal sealed class RetainedPreviewSource(
             try
             {
                 var leaseHandle = WindowsHandleTransfer.ReopenReadOnlyFile(Handle, Length);
-                lease = new RetainedPreviewSourceLease(leaseHandle, Length, LogicalName);
+                if (followUp == RetainedPreviewFollowUps.OfficePages && _openPages == 0)
+                    _openPages = ParserNativePreview.OpenOfficePages();
+                lease = new RetainedPreviewSourceLease(leaseHandle, Length, LogicalName, _openPages);
                 return true;
             }
             catch
@@ -141,6 +145,8 @@ internal sealed class RetainedPreviewSource(
                 return;
             _disposed = true;
             Handle.Dispose();
+            if (_openPages != 0)
+                ParserNativePreview.CloseOfficePages(_openPages);
         }
     }
 }
@@ -148,13 +154,16 @@ internal sealed class RetainedPreviewSource(
 internal sealed class RetainedPreviewSourceLease(
     SafeFileHandle handle,
     long length,
-    string logicalName) : IDisposable
+    string logicalName,
+    ulong openPages = 0) : IDisposable
 {
     private int _disposed;
 
     public SafeFileHandle Handle { get; } = handle;
     public long Length { get; } = length;
     public string LogicalName { get; } = logicalName;
+    /// <summary>For the page requests of an Office preview; zero for any other follow-up.</summary>
+    public ulong OpenPages { get; } = openPages;
 
     public void Dispose()
     {

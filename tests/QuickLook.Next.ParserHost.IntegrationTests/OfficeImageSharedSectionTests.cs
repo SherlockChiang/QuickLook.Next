@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.IO.Compression;
 using System.IO.Pipes;
 using System.Security.Cryptography;
+using System.Text.Json;
 using QuickLook.Next.Contracts;
 using QuickLook.Next.Core;
 using Xunit;
@@ -216,21 +217,104 @@ public sealed class OfficeImageSharedSectionTests
             do
                 response = await session.Channel.ReceiveAsync(session.Token);
             while (response is OfficePagesReady early && early.RequestId != wanted);
-            OfficePagesReady ready = Assert.IsType<OfficePagesReady>(response);
-            Assert.Equal(2_900, ready.Layout.Pages[0].Index);
-            Assert.Equal(3_000, ready.Layout.RepresentedPageCount);
-            Assert.False(ready.Layout.TotalIsEstimate);
+            OfficeLayout wantedPages = Assert.IsType<OfficePagesReady>(response).Layout;
+            Assert.Equal(2_900, wantedPages.Pages[0].Index);
+            Assert.Equal(3_000, wantedPages.RepresentedPageCount);
+            Assert.False(wantedPages.TotalIsEstimate);
 
-            // Closing the preview also stops the pages that are still being laid out.
-            await session.Channel.SendAsync(
-                new OfficePagesOpen(NewRequestId(), previewRequestId, 1_000, 16), session.Token);
-            await session.Channel.SendAsync(new PreviewClose(previewRequestId), session.Token);
+            // Closing a preview also stops the pages that are still being laid out. The first request
+            // of a preview reads the whole document. Its answer may still come first.
+            (string closedId, _) =
+                await OpenOfficeHandleAsync(session, sourcePath, Path.Combine(tempDirectory, "missing-stop.docx"));
+            string late = NewRequestId();
+            await session.Channel.SendAsync(new OfficePagesOpen(late, closedId, 1_000, 16), session.Token);
+            await session.Channel.SendAsync(new PreviewClose(closedId), session.Token);
+            string last = NewRequestId();
+            await session.Channel.SendAsync(new OfficePagesOpen(last, closedId, 1_000, 16), session.Token);
+            do
+                response = await session.Channel.ReceiveAsync(session.Token);
+            while (response is OfficePagesReady ready && ready.RequestId == late);
+            Assert.Equal(last, Assert.IsType<PreviewError>(response).RequestId);
             await WaitUntilAsync(() => TryOverwriteFile(sourcePath, "released"), session.Token);
         }
         finally
         {
             TryDeleteDirectory(tempDirectory);
         }
+    }
+
+    [Fact]
+    public async Task Office_pages_stay_the_same_while_the_document_is_kept_between_requests()
+    {
+        string tempDirectory = CreateTempDirectory();
+        string sourcePath = Path.Combine(tempDirectory, "physical-kept.bin");
+        string shorterPath = Path.Combine(tempDirectory, "physical-shorter.bin");
+        CreateDocxWithPages(sourcePath, pageCount: 600, picturePage: 300);
+        CreateDocxWithPages(shorterPath, pageCount: 400, picturePage: 30);
+        string logicalPath = Path.Combine(tempDirectory, "missing-kept.docx");
+
+        await using ParserHostTestSession session = await ParserHostTestSession.StartAsync(Timeout);
+        try
+        {
+            // Onwards, a jump, back again, to the end and to the start, first all in one preview.
+            int[] firstPages = [17, 33, 290, 274, 585, 17];
+            var kept = new List<string>();
+            (string keptId, _) = await OpenOfficeHandleAsync(session, sourcePath, logicalPath);
+            foreach (int first in firstPages)
+                kept.Add(JsonSerializer.Serialize(await OpenOfficePagesAsync(session, keptId, first, 16)));
+
+            // The next preview replaces that one, even with a file of the same name.
+            (string shorterId, _) = await OpenOfficeHandleAsync(session, shorterPath, logicalPath);
+            await AssertOfficePagesRejectedAsync(session, new OfficePagesOpen(NewRequestId(), keptId, 33, 16));
+            OfficeLayout shorter = await OpenOfficePagesAsync(session, shorterId, 385, 16);
+            Assert.Equal((400, 16), (shorter.RepresentedPageCount, shorter.Pages.Length));
+
+            foreach ((int first, string answer) in firstPages.Zip(kept))
+            {
+                (string freshId, _) = await OpenOfficeHandleAsync(session, sourcePath, logicalPath);
+                Assert.Equal(
+                    JsonSerializer.Serialize(await OpenOfficePagesAsync(session, freshId, first, 16)),
+                    answer);
+            }
+        }
+        finally
+        {
+            TryDeleteDirectory(tempDirectory);
+        }
+    }
+
+    [Fact]
+    public void Retained_office_source_keeps_one_document_open_until_it_ends()
+    {
+        string tempDirectory = CreateTempDirectory();
+        string path = Path.Combine(tempDirectory, "retained.docx");
+        File.WriteAllText(path, "retained source bytes");
+        ulong previous = 0;
+        // Far more previews than the native library keeps at once, so none may stay behind.
+        for (int round = 0; round < 12; round++)
+        {
+            var pinned = WindowsHandleTransfer.OpenPinnedReadOnlyFile(path);
+            using var source = new RetainedPreviewSource(
+                pinned.Handle,
+                pinned.Length,
+                "retained.docx",
+                "office",
+                RetainedPreviewFollowUps.OfficeHero | RetainedPreviewFollowUps.OfficePages);
+            ulong OpenPages(RetainedPreviewFollowUps followUp)
+            {
+                Assert.True(source.TryAcquire(followUp, out RetainedPreviewSourceLease? lease));
+                using (lease)
+                    return lease!.OpenPages;
+            }
+
+            Assert.Equal(0ul, OpenPages(RetainedPreviewFollowUps.OfficeHero));
+            ulong openPages = OpenPages(RetainedPreviewFollowUps.OfficePages);
+            Assert.NotEqual(0ul, openPages);
+            Assert.NotEqual(previous, openPages);
+            Assert.Equal(openPages, OpenPages(RetainedPreviewFollowUps.OfficePages));
+            previous = openPages;
+        }
+        TryDeleteDirectory(tempDirectory);
     }
 
     [Fact]

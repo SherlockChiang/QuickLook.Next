@@ -89,6 +89,7 @@ $nativeOfficeWindow = Join-Path $nativeOfficeFolder "window.rs"
 $nativeOfficeWindowTests = Join-Path $nativeOfficeFolder "window/tests.rs"
 $nativeOfficeDocumentPages = Join-Path $nativeOfficeFolder "document/pages.rs"
 $nativeOfficeDocumentResume = Join-Path $nativeOfficeFolder "document/pages/resume.rs"
+$nativeOfficeKeptDocuments = Join-Path $nativeOfficeFolder "document/kept.rs"
 $nativeOfficeDocumentWindowTests = Join-Path $nativeOfficeFolder "document/tests/windows.rs"
 $nativeOfficeXml = Join-Path $nativeOfficeFolder "xml.rs"
 $nativeOfficeXmlTests = Join-Path $nativeOfficeFolder "xml/tests.rs"
@@ -488,7 +489,7 @@ Require-Pattern $nativeAbi 'MaxOfficePages\s*=\s*10_000;[\s\S]*MaxOfficePagesPer
     "Office previews must remain capped at 10000 pages and 32 pages per request."
 Require-Pattern $officePageSource 'PagesPerRequest\s*=\s*16;[\s\S]*PagesAhead\s*=\s*8;[\s\S]*PagesBehind\s*=\s*4;[\s\S]*MaxLoadedPages\s*=\s*96;[\s\S]*if\s*\(_request\s+is\s*\{\s*\}\s*running\)[\s\S]*running\.Contains\(index\)\)\s*return;\s*CancelRequest\(\);[\s\S]*\.Take\(_pages\.Count\s*-\s*MaxLoadedPages\)' `
     "Office page loading must keep one request in flight, cancel superseded ones, and retain at most 96 pages."
-# Every request lays the document out from its start again.
+# Every request is a round trip to ParserHost, and presentations open the file for each.
 Require-Pattern $officePageSource 'last\s*<\s*_wanted\.First\)\s*\{\s*while\s*\(last\s*-\s*first\s*\+\s*1\s*<\s*_pagesPerAnswer\s*&&\s*IsMissing\(first\s*-\s*1\)\)\s*first--;' `
     "Scrolling back through an Office document must read whole batches instead of a few pages per request."
 Require-Pattern $officePageSource 'if\s*\(!ReferenceEquals\(_request,\s*request\)\)\s*return;[\s\S]*OfficePagesJson\.IsValid\(layout,\s*request\.First\s*\+\s*1,\s*request\.Count\)' `
@@ -809,6 +810,8 @@ Require-Pattern $nativeOfficeDocumentPages 'const MAX_CHECKPOINT_BYTES:\s*usize\
     "DOCX pagination must stop at its page limit, keep only the requested pages, and stay within the response budget."
 Require-Pattern $nativeOfficeDocumentResume 'const CHECKPOINT_PAGES:\s*usize\s*=\s*64;[\s\S]*self\.bytes\s*\+\s*bytes\s*>\s*MAX_CHECKPOINT_BYTES\s*\{\s*return;' `
     "DOCX checkpoints must stay 64 pages apart and within 8 MiB per document."
+Require-Pattern $nativeOfficeKeptDocuments 'MAX_OPEN_PREVIEWS:\s*usize\s*=\s*4;[\s\S]*MAX_KEPT_BYTES:\s*usize\s*=\s*96\s*\*\s*1024\s*\*\s*1024;[\s\S]*open\.len\(\)\s*>=\s*MAX_OPEN_PREVIEWS[\s\S]*\(kept\.source_len,\s*kept\.modified_unix\)\s*==\s*\(preview\.source_len,\s*preview\.modified_unix\)[\s\S]*taken\s*\+\s*bytes\s*>\s*MAX_KEPT_BYTES' `
+    "DOCX documents kept between page requests must stay bounded and bound to their own preview and file."
 Require-Pattern $nativeOfficeDocumentWindowTests 'docx_windows_show_the_same_pages_as_one_layout[\s\S]*docx_first_response_estimates_the_length_of_long_documents[\s\S]*docx_layout_stops_at_the_page_limit_and_says_so' `
     "DOCX tests must retain page-window and page-limit coverage."
 Require-Pattern $nativeOfficeDocumentTests 'docx_layout_honors_cancellation[\s\S]*OfficeContext::new\(Some\(always_cancel\)\)[\s\S]*OfficeReadError::Cancelled' `

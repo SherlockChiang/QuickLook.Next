@@ -1083,6 +1083,9 @@ if (Test-Path $parserHostProgram) {
         $officePageRequestsText -notmatch 'OfficePagesJson\.TryParse\([\s\S]*TryCollectOfficeLayoutImages\(layout,[\s\S]*parent\.TryAddOfficeLayoutImages\(images\)[\s\S]*SendAsync\(new\s+OfficePagesReady\(' -or
         $officePageRequestsText -notmatch 'finally[\s\S]*_layoutGate\.Release\(\)[\s\S]*lease\.Dispose\(\)[\s\S]*current\.Dispose\(\)' -or
         $officePageRequestsText -match '\bFile\.|FileStream\(|OpenPinned' -or
+        $officePageRequestsText -notmatch 'TryPreviewOfficePagesHandle\([\s\S]*lease\.OpenPages,' -or
+        $retainedSourceText -notmatch 'followUp\s*==\s*RetainedPreviewFollowUps\.OfficePages\s*&&\s*_openPages\s*==\s*0\)\s*_openPages\s*=\s*ParserNativePreview\.OpenOfficePages\(\);' -or
+        $retainedSourceText -notmatch 'public\s+void\s+Dispose\(\)\s*\{\s*lock\s*\(_gate\)[\s\S]*?Handle\.Dispose\(\);\s*if\s*\(_openPages\s*!=\s*0\)\s*ParserNativePreview\.CloseOfficePages\(_openPages\);' -or
         $retainedSourceText -notmatch 'TryAddOfficeLayoutImages\([\s\S]*lock\s*\(_gate\)[\s\S]*_disposed\s*\|\|\s*\(FollowUps\s*&\s*RetainedPreviewFollowUps\.OfficePages\)\s*==\s*0[\s\S]*>\s*MaxOfficeLayoutImages') {
         Add-Failure "ParserHost Office pages must come from a leased parent HANDLE, publish their image refs before the answer, and end with their parent"
     }
@@ -1447,6 +1450,17 @@ if (Test-Path $parserHostProgram) {
     if ($nativeContractText -match '(?m)^\s*(?:pub(?:\([^)]+\))?\s+)?use\s+[^;\r\n]*::\*[^;\r\n]*;' -or
         $nativeContractText -notmatch '(?s)fn\s+ql_probe\([^)]*\)\s*->\s*i32\s*\{\s*ffi_boundary\(\|\|') {
         Add-Failure "ffi::contract must retain explicit imports and the probe panic boundary"
+    }
+    $nativeOfficePagesFfiPath = Join-Path $Root "native/quicklook_next_native/src/ffi/office_pages.rs"
+    $nativeOfficePagesFfiText = Get-Content -LiteralPath $nativeOfficePagesFfiPath -Raw
+    $officePagesExports = @([regex]::Matches(
+            $nativeOfficePagesFfiText,
+            '(?m)^pub\s+extern\s+"C"\s+fn\s+(?<name>[A-Za-z0-9_]+)\s*\(') |
+            ForEach-Object { $_.Groups["name"].Value })
+    if (($officePagesExports -join ",") -cne "ql_open_office_pages,ql_close_office_pages" -or
+        [regex]::Matches($nativeOfficePagesFfiText, '(?m)^\s*(?:ffi_void_boundary\(\|\||let mut open_pages = 0;)').Count -ne 3 -or
+        $nativeOfficePagesFfiText -match '\bunsafe\b|\*(?:const|mut)\s') {
+        Add-Failure "ffi::office_pages must only open and close previews by ID, inside the panic boundary and without pointers"
     }
 
     # FFI route adapters live in a focused module; scan that file independently so an export

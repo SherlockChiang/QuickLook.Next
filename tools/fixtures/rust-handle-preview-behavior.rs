@@ -174,19 +174,20 @@ pub(crate) fn office_reader(
     container_reader(file, "office", name, length, Some(modified), cb)
 }
 
-// The range every page request of this fixture asks for.
-const OFFICE_PAGES: (u32, u32) = (17, 16);
+// The open preview and the range every page request of this fixture asks for.
+const OFFICE_PAGES: (u64, u32, u32) = (1 << 40, 17, 16);
 
 pub(crate) fn office_pages_reader(
     file: File,
     name: &str,
     length: u64,
-    first_page: u32,
-    page_count: u32,
+    modified: i64,
+    request: preview::OfficePagesRequest,
     cb: Option<CancelCallback>,
 ) -> Result<String, ReaderPreviewError> {
-    assert_eq!((first_page, page_count), OFFICE_PAGES);
-    container_reader(file, "office-pages", name, length, None, cb)
+    let range = (request.open_pages, request.first_page, request.page_count);
+    assert_eq!(range, OFFICE_PAGES);
+    container_reader(file, "office-pages", name, length, Some(modified), cb)
 }
 
 pub(crate) fn ebook_reader(
@@ -456,6 +457,7 @@ impl FamilyExport {
                     input.name_len,
                     OFFICE_PAGES.0,
                     OFFICE_PAGES.1,
+                    OFFICE_PAGES.2,
                     out,
                     cap,
                     required,
@@ -1015,6 +1017,7 @@ fn office_page_ranges() {
                     input.length,
                     input.name,
                     input.name_len,
+                    OFFICE_PAGES.0,
                     first_page,
                     page_count,
                     out.as_mut_ptr(),
@@ -1109,7 +1112,7 @@ fn family_dispatch(exports: &[FamilyExport]) {
                     call.modified,
                     if matches!(
                         export,
-                        FamilyExport::Package | FamilyExport::OfficePages | FamilyExport::Text
+                        FamilyExport::Package | FamilyExport::Text
                     ) {
                         None
                     } else {

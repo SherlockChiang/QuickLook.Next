@@ -88,6 +88,7 @@ internal sealed class OfficePageRequests(
                 lease.Handle,
                 lease.Length,
                 lease.LogicalName,
+                lease.OpenPages,
                 open.FirstPage,
                 open.PageCount,
                 cancellationToken);

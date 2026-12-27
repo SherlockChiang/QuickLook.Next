@@ -136,6 +136,14 @@ impl<'a> XmlTree<'a> {
         XmlNode { tree: self, index }
     }
 
+    /// The memory this tree takes together with its source.
+    pub(super) fn retained_bytes(&self) -> usize {
+        let decoded = self.decoded.iter().map(|text| 32 + text.len());
+        self.source.len()
+            + self.nodes.len() * std::mem::size_of::<XmlNodeData>()
+            + decoded.sum::<usize>()
+    }
+
     /// The part had more elements than the preview may keep.
     pub(super) fn is_cut(&self) -> bool {
         self.is_cut

@@ -72,6 +72,14 @@ impl MediaIndex {
             .then_some((selected.0.as_str(), selected.1))
     }
 
+    pub(super) fn retained_bytes(&self) -> usize {
+        self.entries
+            .values()
+            .flatten()
+            .map(|(name, _)| 128 + name.len() * 2)
+            .sum()
+    }
+
     /// Every picture with a name of its own, in name order.
     pub(super) fn names(&self) -> Vec<String> {
         self.entries

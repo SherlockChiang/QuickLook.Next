@@ -126,7 +126,8 @@ pub unsafe extern "C" fn ql_preview_office_handle(
 
 /// Render some pages of a Word document or slides of a PowerPoint presentation whose preview is
 /// already open, as an `officeLayout` object. `first_page` starts at one. The response may hold
-/// fewer pages than asked for, and always at least one while `first_page` exists.
+/// fewer pages than asked for, and always at least one while `first_page` exists. `open_pages` comes
+/// from `ql_open_office_pages` for this same file, or is 0.
 ///
 /// # Safety
 /// The pointer, buffer, lifetime, and ownership requirements are identical to
@@ -137,6 +138,7 @@ pub unsafe extern "C" fn ql_preview_office_pages_handle(
     expected_length: u64,
     logical_name_utf8: *const u8,
     logical_name_len: usize,
+    open_pages: u64,
     first_page: u32,
     page_count: u32,
     out_buf: *mut u8,
@@ -155,7 +157,7 @@ pub unsafe extern "C" fn ql_preview_office_pages_handle(
             out_cap,
             out_required,
             cancel_cb,
-            |file, logical_name, _, _| {
+            |file, logical_name, _, modified_unix| {
                 if first_page == 0 || page_count == 0 {
                     return Err(QL_ERROR_INVALID_ARGUMENT);
                 }
@@ -163,8 +165,12 @@ pub unsafe extern "C" fn ql_preview_office_pages_handle(
                     file,
                     logical_name,
                     expected_length,
-                    first_page,
-                    page_count,
+                    modified_unix,
+                    preview::OfficePagesRequest {
+                        open_pages,
+                        first_page,
+                        page_count,
+                    },
                     cancel_cb,
                 )
                 .map_err(reader_preview_status)
@@ -270,6 +276,7 @@ mod tests {
                 0,
                 0,
                 std::ptr::null(),
+                0,
                 0,
                 1,
                 1,

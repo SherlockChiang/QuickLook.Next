@@ -82,11 +82,16 @@ internal static class ParserNativePreview
             out nuint outRequired,
             NativeCancelCallback? cancelCb);
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    private static extern ulong ql_open_office_pages();
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    private static extern void ql_close_office_pages(ulong openPages);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
     private static extern int ql_preview_office_pages_handle(
             nint sourceHandle,
             ulong expectedLength,
             [In] byte[] logicalNameUtf8,
             nuint logicalNameLen,
+            ulong openPages,
             uint firstPage,
             uint pageCount,
             [In, Out] byte[] outBuf,
@@ -396,11 +401,20 @@ internal static class ParserNativePreview
             cancellationToken);
     }
 
+    /// <summary>
+    /// Lets a Word document stay parsed between the page requests of one preview. Zero when too many
+    /// previews are open, which only makes their pages slower. End it with <see cref="CloseOfficePages"/>.
+    /// </summary>
+    public static ulong OpenOfficePages() => ql_open_office_pages();
+
+    public static void CloseOfficePages(ulong openPages) => ql_close_office_pages(openPages);
+
     /// <summary>Lays out more pages of an Office document. The first page is number one.</summary>
     public static (int Status, string? Json) TryPreviewOfficePagesHandle(
         SafeFileHandle sourceHandle,
         long sourceLength,
         string logicalPath,
+        ulong openPages,
         int firstPage,
         int pageCount,
         CancellationToken cancellationToken)
@@ -416,6 +430,7 @@ internal static class ParserNativePreview
                     length,
                     name,
                     nameLength,
+                    openPages,
                     (uint)firstPage,
                     (uint)pageCount,
                     outBuf,

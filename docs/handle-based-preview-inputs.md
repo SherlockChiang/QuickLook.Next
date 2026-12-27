@@ -60,7 +60,8 @@ request that is already in progress.
   acquires an independent read-only lease and calls `ql_preview_office_pages_handle`; the pictures of
   those pages join the parent's whitelist before `OfficePagesReady` is sent. A stale parent, a parent
   that already sent every page, or a range outside the limits fails closed. `OfficePagesClose` and the
-  end of the parent cancel the layout and release its lease.
+  end of the parent cancel the layout and release its lease. A Word document stays parsed until its
+  parent ends, see [Pages on request](#pages-on-request).
 - Local certificate previews read at most 1 MiB from offset zero of the transferred HANDLE with
   `RandomAccess.ReadAsync`, then parse one DER/PEM certificate with the .NET span loader. They are
   stateless and release the input after publication without creating a `parser-input` anchor.
@@ -312,7 +313,7 @@ export signature or callback types. It regenerates
 `native/quicklook_next_native/src/abi_generated.rs` and
 `src/QuickLook.Next.Core/NativeAbi.Generated.cs`, plus production-compiled Rust
 function-pointer checks in `abi_signatures_generated.rs`. Do not edit these files by hand.
-The checks cover all 71 project exports, three nullable callback types and exact
+The checks cover all 73 project exports, three nullable callback types and exact
 constant-evaluated version/capability values. Discovery also has a runtime test.
 `tools/generate-native-abi.ps1 -Check` performs an exact-content comparison, and the architecture
 guard runs malformed-schema/compiler fixtures and inspects the already built win-x64 DLL's
@@ -322,7 +323,7 @@ QuickLook ABI calls. Missing/extra names, forwarders, unnamed exports, ordinal
 aliases and non-executable export RVAs fail this check.
 Managed aggregate capability groups, resource limits, validation methods, and native P/Invoke
 declarations remain handwritten. PE names cannot validate signature or marshalling.
-The schema's seven managed owners list the exact 70 imports and eight callback
+The schema's seven managed owners list the exact 72 imports and eight callback
 definitions in four Release assemblies. `tools/test-managed-native-abi.ps1`
 decodes compiled metadata without loading the assemblies/dependencies, checking
 fixed-arity exact-name Cdecl binding, PreserveSig, native-sized integer types, scalar Out
@@ -594,15 +595,30 @@ OfficePagesClose
   RequestId
 ```
 
-- Nothing is kept between requests. `ql_preview_office_pages_handle` paginates the document again from
-  the retained HANDLE and keeps the pages of its window, which are the same ones because the source is.
-  Presentations read only the slides of the window. A document of 2,000 pages takes about 0.15 s.
+- The first request of a preview reads the document from the retained HANDLE, lays all of it out and
+  keeps the pages of its window. Every page is where any other request has it because the source is the
+  same. Presentations read only the slides of a window, every time.
+- A Word document then stays in ParserHost for the next requests of the same preview, so that they need
+  neither the file nor the pages before them. `RetainedPreviewSource` gets an ID from
+  `ql_open_office_pages` with the first request, passes it with each one and ends it with
+  `ql_close_office_pages` when it is disposed. The native side drops a document when the length or the
+  modified time of its HANDLE differs. ID 0, an unknown ID and a second request at the same time read
+  the file again, and so does the request after a panic. An ID gives no access to a file: every
+  request still brings its leased HANDLE.
+- What stays is the XML with its compact node tree and a checkpoint about every 64 pages: the page that
+  was being filled, the list numbers and the page sizes. A request starts at the last checkpoint before
+  its window and stops after it. A cancelled layout keeps the checkpoints it reached. Checkpoints take
+  at most 8 MiB per document, and at most four previews with 96 MiB together are kept; what does not
+  fit is laid out from further ahead or read again. A long text set in columns has checkpoints only
+  after its page breaks, where no column is open.
+- `tools/benchmark-office-pages.ps1` compares both ways and checks that they return the same pages. In
+  documents of 1,500 to 5,000 pages, a request after the first took 0.5 to 3 ms instead of 50 to 90 ms.
 - The first response lays out at most 256 Word pages. For longer documents `totalIsEstimate` gives
   the App a provisional scroll extent only. The first successful follow-up supplies the preview count
   for the header, details, page bar and accessibility information. Late answers from old files are ignored.
 - A new window starts at the first missing visible page. Prefetch follows the scrolling direction in
-  whole batches: every request paginates the document again, so few large ones are cheaper than many
-  small ones. Backwards a batch holds no more pages than the last answers could carry, because an
+  whole batches: every request is a round trip, and presentations open the file for each, so few large
+  ones are cheaper than many small ones. Backwards a batch holds no more pages than the last answers could carry, because an
   answer drops the end of its range, which is what lies next to the viewport. A request that already
   brings the missing page is left to finish.
 - When the host declines a batch or a prefetch, those pages wait until visible. Each then gets one

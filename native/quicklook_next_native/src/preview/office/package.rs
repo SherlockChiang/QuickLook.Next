@@ -150,6 +150,15 @@ impl Package {
         self.page_elements.set(MAX_OFFICE_PAGE_ELEMENTS);
     }
 
+    /// Roughly the memory of everything here but the parts themselves.
+    pub(super) fn retained_bytes(&self) -> usize {
+        let parts = self.parts.iter().map(|(name, xml)| name.len() + xml.len());
+        let relationships = self.relationships.values().flatten().map(|(id, relation)| {
+            128 + id.len() + relation.kind.len() + relation.target.as_ref().map_or(0, String::len)
+        });
+        parts.sum::<usize>() + relationships.sum::<usize>() + self.media.retained_bytes()
+    }
+
     pub(super) fn elements_left(&self) -> usize {
         self.page_elements.get()
     }

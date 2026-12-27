@@ -246,35 +246,71 @@ pub fn render_office_reader<R: Read + Seek>(
     )
 }
 
+/// Lets the document of one preview stay parsed between its page requests. Returns the preview's
+/// ID, or 0 when too many are open.
+pub(crate) fn open_office_pages() -> u64 {
+    office::open_office_pages()
+}
+
+pub(crate) fn close_office_pages(open_pages: u64) {
+    office::close_office_pages(open_pages);
+}
+
+/// Which pages of an open preview to lay out.
+#[derive(Clone, Copy)]
+pub(crate) struct OfficePagesRequest {
+    /// From `open_office_pages`, or 0 to keep nothing for the next request.
+    pub(crate) open_pages: u64,
+    pub(crate) first_page: u32,
+    pub(crate) page_count: u32,
+}
+
+/// The preview that asks for more pages and what its file looks like.
+#[derive(Clone, Copy)]
+struct OpenPreview {
+    /// From `open_office_pages`, or 0 to keep nothing.
+    id: u64,
+    source_len: u64,
+    modified_unix: i64,
+}
+
 /// Pages of a document or slides of a presentation whose preview is already open, as an
-/// `OfficeLayoutDto`. Nothing is kept between calls: the pages are where they were because the
-/// source is the same.
+/// `OfficeLayoutDto`. The pages are where they were because the source is the same. A Word document
+/// stays parsed between the requests of one preview; the slides of a window are read anew.
 pub(crate) fn render_office_pages_reader<R: Read + Seek>(
     reader: R,
     logical_name: &str,
     source_len: u64,
-    first_page: u32,
-    page_count: u32,
+    modified_unix: i64,
+    request: OfficePagesRequest,
     cancel_cb: Option<extern "C" fn() -> bool>,
 ) -> Result<String, ReaderPreviewError> {
-    let window =
-        PageWindow::new(first_page, page_count).ok_or(ReaderPreviewError::LimitExceeded)?;
+    let window = PageWindow::new(request.first_page, request.page_count)
+        .ok_or(ReaderPreviewError::LimitExceeded)?;
     if source_len > MAX_OFFICE_INPUT_BYTES {
         return Err(ReaderPreviewError::LimitExceeded);
     }
     let extension = office_extension(logical_name);
-    let mut zip = open_validated_zip(reader, source_len, MAX_OFFICE_ZIP_ENTRIES as u64, cancel_cb)?;
+    let open_zip =
+        || open_validated_zip(reader, source_len, MAX_OFFICE_ZIP_ENTRIES as u64, cancel_cb);
     let mut context = OfficeContext::new(cancel_cb);
     let layout = match extension.as_str() {
-        "docx" | "docm" => docx_pages(&mut zip, &mut context, window),
-        "pptx" | "pptm" => pptx_pages(&mut zip, &mut context, window),
+        "docx" | "docm" => {
+            let preview = OpenPreview {
+                id: request.open_pages,
+                source_len,
+                modified_unix,
+            };
+            docx_pages(open_zip, &mut context, window, preview)?
+        }
+        "pptx" | "pptm" => {
+            pptx_pages(&mut open_zip()?, &mut context, window).map_err(office_reader_error)?
+        }
         _ => return Err(ReaderPreviewError::Malformed),
     };
-    match layout {
-        Ok(Some(layout)) => Ok(to_json(&layout)),
-        Ok(None) => Err(ReaderPreviewError::Malformed),
-        Err(error) => Err(office_reader_error(error)),
-    }
+    layout
+        .map(|layout| to_json(&layout))
+        .ok_or(ReaderPreviewError::Malformed)
 }
 
 fn office_extension(logical_name: &str) -> String {

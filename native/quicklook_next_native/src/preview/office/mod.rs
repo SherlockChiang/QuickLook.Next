@@ -19,7 +19,7 @@ mod xml;
 
 use super::{OfficeContext, OfficeResult, MAX_OFFICE_ZIP_ENTRIES};
 
-pub(super) use document::docx_pages;
+pub(super) use document::{close_office_pages, docx_pages, open_office_pages};
 pub(super) use document::{render_docx, render_odf};
 pub(super) use image::{
     extract_office_image_bgra, extract_office_image_bgra_reader,

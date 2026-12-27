@@ -28,7 +28,7 @@ const STORY_TYPES: [&str; 3] = ["default", "first", "even"];
 
 pub(super) struct Section {
     geometry: PageGeometry,
-    nodes: Vec<u32>,
+    pub(super) nodes: Vec<u32>,
     continuous: bool,
     columns: usize,
     gap: f64,
@@ -200,7 +200,7 @@ pub(super) struct Document<'c, 'a> {
 }
 
 /// Estimated memory of all checkpoints of one document. Windows behind the last one start there.
-const MAX_CHECKPOINT_BYTES: usize = 8 * 1024 * 1024;
+pub(super) const MAX_CHECKPOINT_BYTES: usize = 8 * 1024 * 1024;
 
 /// What the layouts of one document have found out so far.
 #[derive(Default)]
