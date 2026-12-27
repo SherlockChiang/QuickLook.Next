@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.IO.Pipes;
 using System.Security.Cryptography;
+using System.Threading.Channels;
 using QuickLook.Next.Contracts;
 using QuickLook.Next.Core;
 using Windows.Graphics.Imaging;
@@ -121,6 +122,10 @@ public sealed class ImageRegionDecodeTests
             using var channel = new PipeChannel(pipe);
             await channel.SendAsync(new Hello(Environment.ProcessId, token), timeout.Token);
             Assert.True(Assert.IsType<HostReady>(await channel.ReceiveAsync(timeout.Token)).ImageRegionSupported);
+            // Read all the time, as RasterHostSupervisor does. The host holds its publish gate while it sends,
+            // and an open or a close waits for that gate, so unread extras of an image would stop both sides.
+            var received = Channel.CreateUnbounded<ControlMessage>();
+            _ = ReadAllAsync();
 
             string svgId = "";
             string id = await OpenAsync(photo);
@@ -200,12 +205,31 @@ public sealed class ImageRegionDecodeTests
             Task RequestAsync(string requestId, long generation, ImageRegion area)
                 => channel.SendAsync(new PreviewImageRegionOpen(requestId, generation, false, area), timeout.Token);
 
+            // Only reads: a release sent from here could wait for the host while it waits for a reader.
+            async Task ReadAllAsync()
+            {
+                try
+                {
+                    while (await channel.ReceiveAsync(timeout.Token) is { } message)
+                        received.Writer.TryWrite(message);
+                    received.Writer.Complete();
+                }
+                catch (Exception exception)
+                {
+                    received.Writer.Complete(exception);
+                }
+            }
+
+            async Task<ControlMessage> ReceiveAsync()
+                => await received.Reader.WaitToReadAsync(timeout.Token) && received.Reader.TryRead(out ControlMessage? message)
+                    ? message
+                    : throw RasterHostProcessTestHelper.HostClosed(host, "RasterHost closed during region test");
+
             async Task<ControlMessage> NextReplyAsync(bool strict = false)
             {
                 while (true)
                 {
-                    ControlMessage message = await channel.ReceiveAsync(timeout.Token)
-                        ?? throw RasterHostProcessTestHelper.HostClosed(host, "RasterHost closed during region test");
+                    ControlMessage message = await ReceiveAsync();
                     if (message is PreviewSurface surface)
                         await channel.SendAsync(new PreviewSurfaceRelease(surface.TransferId), timeout.Token);
                     // Extras of the previous image can still be on their way.
@@ -240,8 +264,7 @@ public sealed class ImageRegionDecodeTests
                 await SendOpenAsync(requestId, path, "image");
                 while (true)
                 {
-                    ControlMessage message = await channel.ReceiveAsync(timeout.Token)
-                        ?? throw RasterHostProcessTestHelper.HostClosed(host, "RasterHost closed during region test");
+                    ControlMessage message = await ReceiveAsync();
                     if (message is PreviewSurface surface)
                         await channel.SendAsync(new PreviewSurfaceRelease(surface.TransferId), timeout.Token);
                     if (message is PreviewError error)
