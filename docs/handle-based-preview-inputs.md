@@ -614,7 +614,9 @@ OfficePagesClose
 - Word and PowerPoint windows budget 1.5 MiB of native layout JSON and account for escaping on the
   managed pipe. If the first page alone is too large, Rust drops artwork without content, the
   largest first and only as much as it has to, so that light text keeps its plain dark backdrop. A
-  shape with text keeps its filled box. If that is not enough, a 4 KiB plain-text excerpt remains.
+  shape with text keeps its filled box. For separate text frames, the nearest underlying fill
+  covering at least half the frame is also kept, including on the master. Complex paths may become
+  rectangles. If that is not enough, a 4 KiB plain-text excerpt remains.
   `simplified` marks a reduced page in its caption and accessible name. A later oversized page starts its own window. The pipe limit stays at 4 Mi characters.
 - At most 10,000 pages can be reached. An answer may hold fewer pages than asked for, but never none
   while the first of them exists; the App asks again from where it ended. `OfficePagesJson` checks the

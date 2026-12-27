@@ -17,6 +17,8 @@ fn backdrop() -> OfficeLayoutItemDto {
 
 fn freeform(path_bytes: usize) -> OfficeLayoutItemDto {
     OfficeLayoutItemDto {
+        y: 120.0,
+        height: 300.0,
         shape: Some("path".to_string()),
         path: Some("L".repeat(path_bytes)),
         fill_color: Some("#336699".to_string()),
@@ -27,6 +29,8 @@ fn freeform(path_bytes: usize) -> OfficeLayoutItemDto {
 fn white_title() -> OfficeLayoutItemDto {
     OfficeLayoutItemDto {
         kind: "text".to_string(),
+        width: 960.0,
+        height: 80.0,
         text: Some("White title".to_string()),
         blocks: vec![OfficeBlockDto::default()],
         ..Default::default()
@@ -64,6 +68,42 @@ fn light_text_keeps_its_dark_backdrop_when_artwork_is_dropped() {
     );
     // Only as much goes as has to, the topmost first.
     assert_eq!(page.items.len(), 2 + 3);
+}
+
+#[test]
+fn a_separate_title_keeps_its_filled_box_on_the_slide_or_master() {
+    for on_master in [false, true] {
+        let mut page = OfficePageDto {
+            background_color: Some("#FFFFFF".into()),
+            items: vec![white_title()],
+            ..Default::default()
+        };
+        let mut layers = vec![];
+        let banner = OfficeLayoutItemDto {
+            y: 0.0,
+            height: 100.0,
+            fill_color: Some("#101820".into()),
+            ..freeform(MAX_OFFICE_LAYOUT_JSON_BYTES)
+        };
+        if on_master {
+            page.layer = Some(0);
+            layers.push(OfficeLayerDto {
+                items: vec![banner],
+            });
+        } else {
+            page.items.insert(0, banner);
+        }
+        assert!(admit(&mut page, &mut layers) <= MAX_OFFICE_LAYOUT_JSON_BYTES);
+        assert!(page.simplified);
+        let title = page.items.last().unwrap();
+        assert_eq!(title.text.as_deref(), Some("White title"));
+        let item = layers
+            .first()
+            .map_or(&page.items[0], |layer| &layer.items[0]);
+        assert_eq!(item.fill_color.as_deref(), Some("#101820"));
+        assert_eq!(item.height, 100.0);
+        assert!(item.path.is_none() && item.shape.is_none());
+    }
 }
 
 #[test]

@@ -109,7 +109,7 @@ impl ResponseBudget {
         layers: &mut [OfficeLayerDto],
     ) -> bool {
         let mut pictures = self.pictures.clone();
-        retain_page_items(page, layers, &mut |item| {
+        retain_page_items(page, layers, &mut |item, _| {
             pictures.extend(item.image_ref.clone());
             true
         });
@@ -132,7 +132,7 @@ impl ResponseBudget {
         if pictures.len() > MAX_OFFICE_LAYOUT_IMAGES {
             page.simplified = true;
             pictures.clear();
-            retain_page_items(page, layers, &mut |item| {
+            retain_page_items(page, layers, &mut |item, _| {
                 item.image_ref.as_ref().is_none_or(|reference| {
                     pictures.contains(reference)
                         || (pictures.len() < MAX_OFFICE_LAYOUT_IMAGES
@@ -165,30 +165,35 @@ impl ResponseBudget {
     }
 }
 
-/// Decides about one drawn item. They always come in the same order.
-type Keep<'k> = dyn FnMut(&mut OfficeLayoutItemDto) -> bool + 'k;
+/// Only layer and page items share page coordinates. Nested drawings have no page index.
+type Keep<'k> = dyn FnMut(&mut OfficeLayoutItemDto, Option<usize>) -> bool + 'k;
 
 fn retain_page_items(page: &mut OfficePageDto, layers: &mut [OfficeLayerDto], keep: &mut Keep<'_>) {
+    let mut indices = 0..;
     for layer in layers {
-        retain_items(&mut layer.items, keep);
+        retain_items(&mut layer.items, &mut indices, keep);
     }
-    retain_items(&mut page.items, keep);
+    retain_items(&mut page.items, &mut indices, keep);
     for blocks in [&mut page.header, &mut page.blocks, &mut page.footer] {
         retain_block_items(blocks, keep);
     }
 }
 
-fn retain_items(items: &mut Vec<OfficeLayoutItemDto>, keep: &mut Keep<'_>) {
+fn retain_items(
+    items: &mut Vec<OfficeLayoutItemDto>,
+    indices: &mut dyn Iterator<Item = usize>,
+    keep: &mut Keep<'_>,
+) {
     items.retain_mut(|item| {
         retain_block_items(&mut item.blocks, keep);
-        keep(item)
+        keep(item, indices.next())
     });
 }
 
 fn retain_block_items(blocks: &mut [OfficeBlockDto], keep: &mut Keep<'_>) {
     for block in blocks {
         if let Some(drawing) = &mut block.drawing {
-            retain_items(&mut drawing.items, keep);
+            retain_items(&mut drawing.items, &mut std::iter::empty(), keep);
         }
         for column in block.columns.iter_mut().flat_map(|set| &mut set.columns) {
             retain_block_items(column, keep);

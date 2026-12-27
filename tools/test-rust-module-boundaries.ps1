@@ -101,6 +101,7 @@ $officePartLineLimits = [ordered]@{
     "theme\tests.rs" = 160
     "window.rs" = 220
     "window\simplify.rs" = 180
+    "window\simplify\backdrops.rs" = 120
     "window\simplify\tests.rs" = 160
     "window\tests.rs" = 160
     "xml.rs" = 350
@@ -2281,6 +2282,7 @@ if ($failures.Count -eq 0) {
             @("window\tests.rs", 'fn responses_end_before_the_page_with_too_many_pictures\('),
             @("window\tests.rs", 'fn responses_end_before_their_json_outgrows_the_control_message\('),
             @("window\simplify\tests.rs", 'fn light_text_keeps_its_dark_backdrop_when_artwork_is_dropped\('),
+            @("window\simplify\backdrops.rs", 'fn covers\('),
             @("document\pages.rs", 'self\.closed >= self\.window\.layout_limit\(\)'),
             @("document\pages.rs", 'if self\.window\.contains\(self\.closed\) \{'),
             @("document\pages.rs", '!budget\.admit\('),

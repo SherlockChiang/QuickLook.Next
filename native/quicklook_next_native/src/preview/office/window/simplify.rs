@@ -9,6 +9,8 @@ use super::super::super::types::{
 use super::super::package::budgeted_json_length;
 use super::retain_page_items;
 
+mod backdrops;
+
 #[cfg(test)]
 mod tests;
 
@@ -21,9 +23,18 @@ pub(super) fn drop_artwork(
     layers: &mut [OfficeLayerDto],
     excess: usize,
 ) -> bool {
+    let backdrops = backdrops::find(page, layers);
+    let keep_box = |item: &OfficeLayoutItemDto, index: Option<usize>| {
+        has_content(item) || index.is_some_and(|i| backdrops[i])
+    };
     let mut costs = Vec::new();
-    retain_page_items(page, layers, &mut |item| {
-        costs.push((artwork_cost(item), costs.len()));
+    retain_page_items(page, layers, &mut |item, index| {
+        let cost = if keep_box(item, index) {
+            item.path.as_ref().map_or(0, String::len)
+        } else {
+            budgeted_json_length(item)
+        };
+        costs.push((cost, costs.len()));
         true
     });
     costs.sort_unstable_by(|left, right| right.cmp(left));
@@ -38,29 +49,21 @@ pub(super) fn drop_artwork(
         .map(|(_, position)| position)
         .collect::<BTreeSet<_>>();
     let mut position = 0;
-    retain_page_items(page, layers, &mut |item| {
+    retain_page_items(page, layers, &mut |item, index| {
         position += 1;
         if !dropped.contains(&(position - 1)) {
             return true;
         }
-        // The plain box of a shape keeps its fill behind its own text.
+        // The plain box keeps the fill behind its own text or a separate text frame.
         item.path = None;
         item.shape = None;
-        has_content(item)
+        keep_box(item, index)
     });
     !dropped.is_empty()
 }
 
 fn has_content(item: &OfficeLayoutItemDto) -> bool {
     item.image_ref.is_some() || item.text.is_some() || !item.blocks.is_empty()
-}
-
-fn artwork_cost(item: &OfficeLayoutItemDto) -> usize {
-    if has_content(item) {
-        item.path.as_ref().map_or(0, String::len)
-    } else {
-        budgeted_json_length(item)
-    }
 }
 
 /// Keep identity, dimensions and a plain excerpt even if one text box exceeds the budget.
