@@ -605,6 +605,9 @@ OfficePagesClose
   small ones. Backwards a batch holds no more pages than the last answers could carry, because an
   answer drops the end of its range, which is what lies next to the viewport. A request that already
   brings the missing page is left to finish.
+- When a PowerPoint slide runs out of XML nodes after earlier slides, the response ends before it.
+  The next window reads it with a fresh budget. If it already starts a window, it keeps the readable
+  content and is marked simplified. Missing or oversized slide parts also keep a marked placeholder.
 - Word and PowerPoint windows budget 1.5 MiB of native layout JSON and account for escaping on the
   managed pipe. If the first page alone is too large, Rust drops artwork without content, the
   largest first and only as much as it has to, so that light text keeps its plain dark backdrop. A

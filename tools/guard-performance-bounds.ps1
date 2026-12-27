@@ -798,6 +798,8 @@ Require-Pattern $nativeOfficePresentation 'fn build_pptx_layout<R:\s*Read\s*\+\s
     "PPT layout parsing must check cancellation per slide, read only its window, and stop at the response budget."
 Require-Pattern $nativeOfficePresentationTests 'ppt_slides_inherit_place_style_and_artwork_from_their_master_once[\s\S]*shared layout/master parts must only consume the decompression budget once[\s\S]*ppt_layout_stops_before_its_json_outgrows_the_control_message[\s\S]*ppt_layout_honors_cancellation' `
     "PPT tests must retain shared-part, JSON-size, and cancellation regressions."
+Require-Pattern $nativeOfficePresentationContentTests 'ppt_cut_slide_is_read_again_with_a_fresh_node_budget[\s\S]*ppt_cut_first_slide_keeps_readable_content_and_advances' `
+    "PowerPoint windows must test both retrying a cut slide and advancing past a cut first slide."
 Require-Pattern $nativeOfficePresentationContentTests 'fn\s+ppt_pictures_become_references_and_stay_within_the_image_budget\(' `
     "PPT tests must retain their image budget regression."
 Require-Pattern $nativeOfficeDocument 'const MAX_DOCUMENT_PART_BYTES:\s*u64\s*=\s*16\s*\*\s*1024\s*\*\s*1024[\s\S]*const MAX_HEADER_PARTS:\s*usize\s*=\s*24' `

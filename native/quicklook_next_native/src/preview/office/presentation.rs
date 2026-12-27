@@ -91,7 +91,7 @@ fn build_pptx_layout<R: Read + Seek>(
     let total_page_count = order.len();
     order.truncate(MAX_OFFICE_PAGES);
     let slides = load_slides(context, zip, package, &order, window)?;
-    if slides.iter().all(Option::is_none) && window.first() == 0 {
+    if order.is_empty() {
         return Ok(None);
     }
     let package = &*package;
@@ -132,6 +132,12 @@ fn build_pptx_layout<R: Read + Seek>(
                 .map(|tree| (parts, tree)),
             None => None,
         };
+        // All slides in a response share the XML node budget. Give a cut slide a fresh
+        // window unless it already starts one, in which case we must make progress.
+        let cut = slide.as_ref().is_some_and(|(_, tree)| tree.is_cut());
+        if cut && !pages.is_empty() {
+            break;
+        }
         let mut page = match &slide {
             Some((parts, tree)) => {
                 deck.page(context, parts, tree.root(), index + 1, first_number + index)?
@@ -139,17 +145,22 @@ fn build_pptx_layout<R: Read + Seek>(
             // A slide that cannot be read keeps its place, so that the others keep theirs.
             None => OfficePageDto {
                 title: format!("Slide {}", index + 1),
+                simplified: true,
                 index: index + 1,
                 width,
                 height,
                 ..OfficePageDto::default()
             },
         };
+        page.simplified |= cut;
         if !budget.admit(&mut page, &mut deck.layers[layers_before..]) {
             deck.layers.truncate(layers_before);
             break;
         }
         pages.push(page);
+        if cut {
+            break;
+        }
     }
 
     Ok(Some(OfficeLayoutDto {

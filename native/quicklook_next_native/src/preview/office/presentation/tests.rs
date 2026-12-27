@@ -162,6 +162,8 @@ fn ppt_slides_arrive_in_windows_and_keep_their_place() {
         "the missing slide is blank"
     );
     assert_eq!(later.pages[1].title, "Slide 120");
+    assert!(later.pages[1].simplified);
+    assert!(window(120, 1).pages[0].simplified);
     assert_eq!(later.pages[1].width, later.pages[0].width);
     assert_eq!(slide_text(&later.pages[2].items), "125");
 

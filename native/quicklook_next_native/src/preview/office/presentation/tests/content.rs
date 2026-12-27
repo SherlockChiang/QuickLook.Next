@@ -1,6 +1,83 @@
-//! Groups, pictures and tables on a slide.
+//! Slide content and its limits.
 use super::super::super::super::MAX_OFFICE_LAYOUT_IMAGES;
-use super::{item, layout, one_slide, presentation, rels, runs, slide, words, FRAME};
+use super::{
+    item, layout, layout_window, one_slide, presentation, rels, runs, shape, slide, slide_text,
+    words, OfficeContext, PageWindow, FRAME,
+};
+
+#[test]
+fn ppt_cut_slide_is_read_again_with_a_fresh_node_budget() {
+    let dense = "<p:sp/>".repeat(80);
+    let entries = [
+        presentation(),
+        slide(1, &dense),
+        slide(2, &(dense + &shape("", FRAME, &words("Second")))),
+        slide(3, &shape("", FRAME, &words("Third"))),
+    ];
+    let read = |window| {
+        let mut context = OfficeContext::new(None);
+        context.remaining_xml_nodes = 150;
+        layout_window(&mut context, &entries, window)
+    };
+    let first = read(PageWindow::FIRST);
+    assert_eq!(first.pages.len(), 1);
+    assert_eq!(first.represented_page_count, 3);
+    assert_eq!(read(PageWindow::ONLY).represented_page_count, 1);
+
+    let next = read(PageWindow::new(2, 2).unwrap());
+    assert_eq!(next.pages.len(), 2);
+    assert_eq!(next.pages[0].index, 2);
+    assert_eq!(slide_text(&next.pages[0].items), "Second");
+    assert_eq!(slide_text(&next.pages[1].items), "Third");
+    assert!(!next.pages[0].simplified);
+    let alone = read(PageWindow::new(2, 1).unwrap());
+    assert_eq!(
+        serde_json::to_value(&next.pages[0]).unwrap(),
+        serde_json::to_value(&alone.pages[0]).unwrap()
+    );
+}
+
+#[test]
+fn ppt_cut_first_slide_keeps_readable_content_and_advances() {
+    let first = shape("", FRAME, &words("Opening")) + &"<p:sp/>".repeat(150);
+    let entries = [
+        presentation(),
+        slide(1, &first),
+        slide(2, &shape("", FRAME, &words("Next"))),
+    ];
+    let mut context = OfficeContext::new(None);
+    context.remaining_xml_nodes = 100;
+    let layout = layout_window(&mut context, &entries, PageWindow::FIRST);
+    assert_eq!(layout.pages.len(), 1);
+    assert!(layout.pages[0].simplified);
+    assert_eq!(slide_text(&layout.pages[0].items), "Opening");
+    assert_eq!(layout.represented_page_count, 2);
+}
+
+#[test]
+fn ppt_missing_first_slide_keeps_later_slides_reachable() {
+    let entries = [
+        super::entry(
+            "ppt/presentation.xml",
+            r#"<p:presentation><p:sldIdLst><p:sldId r:id="s1"/><p:sldId r:id="s2"/></p:sldIdLst></p:presentation>"#,
+        ),
+        rels(
+            "ppt/presentation.xml",
+            &[
+                ("s1", "slide", "slides/slide1.xml"),
+                ("s2", "slide", "slides/slide2.xml"),
+            ],
+        ),
+        slide(2, &shape("", FRAME, &words("Next"))),
+    ];
+    let first = layout_window(
+        &mut OfficeContext::new(None),
+        &entries,
+        PageWindow::new(1, 1).unwrap(),
+    );
+    assert!(first.pages[0].simplified);
+    assert_eq!(first.represented_page_count, 2);
+}
 
 #[test]
 fn ppt_groups_place_their_children() {
