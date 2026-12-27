@@ -49,7 +49,7 @@ The installer contains a signed MSIX and its project development certificate. Wi
 
 | Action | Shortcut |
 | --- | --- |
-| Open or close preview | `Space`; plays or pauses while audio or video is shown |
+| Open or close preview | `Space`. After using playback controls, Space plays or pauses and `Esc` closes the preview |
 | Close preview | `Esc` |
 | Reload current preview | `F5` |
 | Enter or leave fullscreen | `F11` |
@@ -60,7 +60,7 @@ The installer contains a signed MSIX and its project development certificate. Wi
 | Rotate the image view | `R` / `Shift+R` |
 | Copy the image | `Ctrl+C`, or right-click the image |
 | Seek in audio or video | `Left` / `Right` (5 s), `Shift+Left` / `Shift+Right` (30 s) |
-| Play or pause, mute | `Space`, `P` or a click on the picture; `M` |
+| Play or pause, mute | `P` or click the picture. Space also works after interacting with the player. Press `M` to mute |
 | Change playback speed | `[` / `]` |
 | Copy the current video frame (up to 4096 px per side) | `Ctrl+C` or the More menu |
 | Step through a video by one frame | `,` / `.` |
@@ -69,7 +69,7 @@ The installer contains a signed MSIX and its project development certificate. Wi
 | Zoom a PDF | `Ctrl` + mouse wheel, `Ctrl` + `+` / `-`, or pinch; `Ctrl+0` fits the window again |
 | Move a zoomed PDF | Drag the page, `Shift` + arrow keys, or `Shift` + mouse wheel sideways |
 
-Space keeps its normal behavior when focus is inside a text field, button, list item, toggle, or slider. Closing a preview hides the window; Lumpeek remains available from the system tray.
+Space activates buttons reached with Tab. Hovering over a video does not change the shortcut. Switching files restores Space to closing the preview. Closing a preview hides the window; Lumpeek remains available from the system tray.
 
 Hover over the video timeline to preview a frame without seeking. If Windows cannot extract the picture, the time is still shown.
 

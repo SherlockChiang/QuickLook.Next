@@ -11,6 +11,7 @@ internal enum MediaKeyCommand
     ToggleMute,
     TogglePlayback,
     CopyFrame,
+    ClosePreview,
 }
 
 /// <summary>Keys and limits for the media preview, independent of the player.</summary>
@@ -33,11 +34,11 @@ internal static class MediaPlaybackPolicy
     private const int CloseBracket = 0xDD;
 
     /// <summary>
-    /// Left and Right move within the file, so Up and Down remain the way to the next file. Space pauses,
-    /// as in every player, so Escape is the key that closes sound and video.
+    /// Space closes a passive preview. After a deliberate player action it controls playback.
+    /// Left and Right seek, leaving Up and Down for moving between files.
     /// The amount is in seconds for seeking and in steps for frames and for the speed.
     /// </summary>
-    public static (MediaKeyCommand Command, int Amount) Resolve(int virtualKey, bool controlDown, bool shiftDown)
+    public static (MediaKeyCommand Command, int Amount) Resolve(int virtualKey, bool controlDown, bool shiftDown, bool engaged)
         => (virtualKey, controlDown, shiftDown) switch
         {
             (Left, false, _) => (MediaKeyCommand.Seek, shiftDown ? -30 : -5),
@@ -48,6 +49,7 @@ internal static class MediaPlaybackPolicy
             (CloseBracket, false, false) => (MediaKeyCommand.ChangeRate, 1),
             ('M', false, false) => (MediaKeyCommand.ToggleMute, 0),
             ('C', true, false) => (MediaKeyCommand.CopyFrame, 0),
+            (Space, false, false) when !engaged => (MediaKeyCommand.ClosePreview, 0),
             (Space or 'P', false, false) => (MediaKeyCommand.TogglePlayback, 0),
             _ => (MediaKeyCommand.None, 0),
         };

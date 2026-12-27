@@ -272,7 +272,8 @@ internal sealed class PreviewKeyboardRouter(
     }
 
     public bool ShouldHandleSpaceAsClose()
-        => PreviewKeyboardPolicy.ShouldHandleSpaceAsClose(isPreviewActiveForClose(), dialogs.IsOpen);
+        => !mediaPresenter.IsActive && !mediaPresenter.IsHolding
+            && PreviewKeyboardPolicy.ShouldHandleSpaceAsClose(isPreviewActiveForClose(), dialogs.IsOpen);
 
     public static bool IsVirtualKeyDown(VirtualKey key)
         => (InputKeyboardSource.GetKeyStateForCurrentThread(key)

@@ -29,13 +29,25 @@ public sealed class MediaPlaybackPolicyTests
     [InlineData(0x27, true, false, MediaKeyCommand.None, 0)]
     [InlineData((int)'M', true, false, MediaKeyCommand.None, 0)]
     internal void Media_keys_resolve(int key, bool control, bool shift, MediaKeyCommand command, int amount)
-        => Assert.Equal((command, amount), MediaPlaybackPolicy.Resolve(key, control, shift));
+        => Assert.Equal((command, amount), MediaPlaybackPolicy.Resolve(key, control, shift, engaged: true));
+
+    [Theory]
+    [InlineData(false, MediaKeyCommand.ClosePreview)]
+    [InlineData(true, MediaKeyCommand.TogglePlayback)]
+    internal void Only_explicit_player_interaction_gives_Space_to_playback(bool engaged, MediaKeyCommand expected)
+    {
+        Assert.Equal(expected, MediaPlaybackPolicy.Resolve(0x20, false, false, engaged).Command);
+        Assert.Equal(MediaKeyCommand.TogglePlayback, MediaPlaybackPolicy.Resolve('P', false, false, engaged).Command);
+        Assert.Equal(MediaKeyCommand.None, MediaPlaybackPolicy.Resolve(0x20, true, false, engaged).Command);
+        Assert.Equal(MediaKeyCommand.None, MediaPlaybackPolicy.Resolve(0x20, false, true, engaged).Command);
+    }
 
     [Theory]
     [InlineData(MediaKeyCommand.Seek, true)]
     [InlineData(MediaKeyCommand.StepFrame, true)]
     [InlineData(MediaKeyCommand.ChangeRate, true)]
     [InlineData(MediaKeyCommand.CopyFrame, false)]
+    [InlineData(MediaKeyCommand.ClosePreview, false)]
     [InlineData(MediaKeyCommand.ToggleMute, false)]
     [InlineData(MediaKeyCommand.TogglePlayback, false)]
     internal void A_held_key_moves_on_but_never_flips_a_switch_again(MediaKeyCommand command, bool acts)

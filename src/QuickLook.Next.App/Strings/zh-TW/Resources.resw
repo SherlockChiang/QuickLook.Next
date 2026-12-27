@@ -1138,4 +1138,6 @@
   <data name="SelectionGrid" xml:space="preserve"><value>瀏覽所選檔案</value></data>
   <data name="SelectionCount" xml:space="preserve"><value>檔案 {0} / {1}</value></data>
   <data name="SelectionPartial" xml:space="preserve"><value>檔案 {0} / {1} · 部分</value></data>
+  <data name="MediaInitialPause" xml:space="preserve"><value>暫停 (P) · 空白鍵關閉預覽</value></data>
+  <data name="MediaInitialPlay" xml:space="preserve"><value>播放 (P) · 空白鍵關閉預覽</value></data>
 </root>

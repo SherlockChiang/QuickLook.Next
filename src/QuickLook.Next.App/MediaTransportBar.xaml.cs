@@ -74,6 +74,17 @@ internal sealed partial class MediaTransportBar : UserControl
             _hover.Move(_frames ??= new(path), at, Duration, size, e.GetCurrentPoint(this).Position.X, ActualWidth);
     }
 
+    public bool Engaged { get; private set; }
+
+    // Hover, automatic playback and player callbacks deliberately never enter playback mode.
+    public void Engage()
+    {
+        if (Engaged || _slot is null)
+            return;
+        Engaged = true;
+        FollowPlayback();
+    }
+
     public event Action? FullscreenRequested;
     public event Action<VideoFrameReader, TimeSpan, MediaFacts>? CopyRequested;
 
@@ -93,6 +104,7 @@ internal sealed partial class MediaTransportBar : UserControl
     public void Follow(MediaSlot slot)
     {
         Leave();
+        Engaged = false;
         _slot = slot;
         slot.PlaybackChanged += OnPlaybackChanged;
         slot.PositionChanged += OnPositionChanged;
@@ -213,7 +225,9 @@ internal sealed partial class MediaTransportBar : UserControl
         // Dragging pauses in between, which is not what the button is about.
         bool showsPause = plays || slot.IsBusy || _resumesAfterDrag;
         PlayIcon.Glyph = showsPause ? "\uF8AE" : "\uF5B0";
-        Label(PlayButton, showsPause ? "MediaPauseLabel" : "MediaPlayLabel");
+        Label(PlayButton, Engaged
+            ? (showsPause ? "MediaPauseLabel" : "MediaPlayLabel")
+            : (showsPause ? "MediaInitialPause" : "MediaInitialPlay"));
     }
 
     private void OnFrame(object? sender, object e) => ShowPosition();
@@ -255,6 +269,7 @@ internal sealed partial class MediaTransportBar : UserControl
     {
         if (_isUpdating || _slot is not { } slot)
             return;
+        Engage();
         // The first change comes from the click itself. The next ones look for a moment, which works
         // better without bits of sound.
         if (_isPressed && !_isDragged)
@@ -283,14 +298,23 @@ internal sealed partial class MediaTransportBar : UserControl
             Refresh();
     }
 
-    private void OnPlayClick(object sender, RoutedEventArgs e) => _slot?.TogglePlayback();
+    private void OnPlayClick(object sender, RoutedEventArgs e)
+    {
+        Engage();
+        _slot?.TogglePlayback();
+    }
 
-    private void OnFullscreenClick(object sender, RoutedEventArgs e) => FullscreenRequested?.Invoke();
+    private void OnFullscreenClick(object sender, RoutedEventArgs e)
+    {
+        Engage();
+        FullscreenRequested?.Invoke();
+    }
 
     private void OnRepeatClick(object sender, RoutedEventArgs e) => SetRepeats(RepeatButton.IsChecked == true);
 
     private void SetRepeats(bool repeats)
     {
+        Engage();
         if (_slot is { } slot)
             slot.Player.IsLoopingEnabled = repeats;
         Refresh();
@@ -312,6 +336,7 @@ internal sealed partial class MediaTransportBar : UserControl
 
     private void OnVolumeOpening(object sender, object e)
     {
+        Engage();
         if (_slot is not { } slot)
             return;
         _isUpdating = true;
@@ -337,12 +362,14 @@ internal sealed partial class MediaTransportBar : UserControl
 
     private void OnSpeedMenuOpening(object sender, object e)
     {
+        Engage();
         SpeedMenu.Items.Clear();
         AddRates(SpeedMenu.Items);
     }
 
     private void OnMoreMenuOpening(object sender, object e)
     {
+        Engage();
         MoreMenu.Items.Clear();
         if (_slot is not { } slot)
             return;

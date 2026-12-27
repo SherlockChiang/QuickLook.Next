@@ -80,7 +80,7 @@ Windows reports half. The App steps by single frames and shows a video in full s
 stays in place while videos change, and `MediaControlsFader` takes it off a playing video. A drag of the
 timeline pauses the video until it ends, and the bar offers speed, repeat, volume, audio tracks and
 subtitles. The players are created without the XAML controls, so nothing of those is loaded any more.
-Space plays and pauses; Esc closes.
+Space initially closes the preview. After an explicit player action it controls playback until the file changes. Esc closes.
 
 After a pause the picture runs on for 0.2 to 0.4 seconds, which the player's position does not tell, so
 single frames start from the player's own step. Pictures of the window, compared with every frame around

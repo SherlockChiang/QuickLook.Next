@@ -489,6 +489,7 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
         PreviewRoot.SizeChanged += OnRootSizeChanged;
         AnimatedImagePreviewRoot.SizeChanged += OnAnimatedImageRootSizeChanged;
         PreviewContentHost.SizeChanged += OnPreviewContentHostSizeChanged;
+        _mediaPresenter.CloseRequested += _keyboard.CloseFromKeyboard;
         RootGrid.PreviewKeyDown += _keyboard.OnRootGridPreviewKeyDown;
         RootGrid.KeyDown += _keyboard.OnRootGridKeyDown;
         foreach (ScrollViewer pages in new[] { PdfScrollViewer, OfficeScrollViewer })

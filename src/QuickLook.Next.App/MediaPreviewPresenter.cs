@@ -72,6 +72,7 @@ internal sealed class MediaPreviewPresenter
             slot.PlaybackChanged += OnPlaybackChanged;
         }
         _bar = bar;
+        waveform.SeekRequested += _ => bar.Engage();
         bar.FullscreenRequested += toggleFullscreen;
         panel.ActualThemeChanged += (_, _) => bar.RefreshTheme();
         _controls = new MediaControlsFader(panel, bar, _slots, IsPicture);
@@ -192,6 +193,8 @@ internal sealed class MediaPreviewPresenter
 
     public void FollowFullscreen(bool isFullscreen)
     {
+        if (isFullscreen && IsActive)
+            _bar.Engage();
         _isFullscreen = isFullscreen;
         ShowFullscreenState();
     }
@@ -205,16 +208,21 @@ internal sealed class MediaPreviewPresenter
         return true;
     }
 
+    public event Action? CloseRequested;
+
     public bool TryHandleKey(VirtualKey key, bool controlDown, bool shiftDown, bool repeat)
     {
-        var (command, amount) = MediaPlaybackPolicy.Resolve((int)key, controlDown, shiftDown);
+        var (command, amount) = MediaPlaybackPolicy.Resolve((int)key, controlDown, shiftDown, _bar.Engaged);
         // Whoever pauses too early for the next video must not close the preview instead.
         if (IsHolding)
-            return command == MediaKeyCommand.TogglePlayback;
+            return command is MediaKeyCommand.TogglePlayback or MediaKeyCommand.ClosePreview;
         if (!IsActive)
             return false;
         if (repeat && !MediaPlaybackPolicy.ActsWhileHeld(command))
             return command != MediaKeyCommand.None;
+        if (command is MediaKeyCommand.Seek or MediaKeyCommand.ChangeRate or MediaKeyCommand.ToggleMute
+            or MediaKeyCommand.TogglePlayback || (command == MediaKeyCommand.StepFrame && _shown!.ShowsPicture))
+            _bar.Engage();
         MediaSlot shown = _shown!;
         switch (command)
         {
@@ -230,6 +238,9 @@ internal sealed class MediaPreviewPresenter
             case MediaKeyCommand.ToggleMute:
                 shown.Player.IsMuted = !shown.Player.IsMuted;
                 ShowChange();
+                return true;
+            case MediaKeyCommand.ClosePreview:
+                CloseRequested?.Invoke();
                 return true;
             case MediaKeyCommand.CopyFrame:
                 return _bar.CopyFrame();
@@ -344,7 +355,10 @@ internal sealed class MediaPreviewPresenter
     private void OnTapped(object sender, TappedRoutedEventArgs e)
     {
         if (IsActive && IsPicture(e.OriginalSource))
+        {
+            _bar.Engage();
             _shown!.TogglePlayback();
+        }
     }
 
     // The first click of a double click already toggled playback; undo it.

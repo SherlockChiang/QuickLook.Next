@@ -700,4 +700,6 @@
   <data name="SelectionGrid" xml:space="preserve"><value>Browse selected files</value></data>
   <data name="SelectionCount" xml:space="preserve"><value>File {0} / {1}</value></data>
   <data name="SelectionPartial" xml:space="preserve"><value>File {0} / {1} · Partial</value></data>
+  <data name="MediaInitialPause" xml:space="preserve"><value>Pause (P) · Space closes preview</value></data>
+  <data name="MediaInitialPlay" xml:space="preserve"><value>Play (P) · Space closes preview</value></data>
 </root>
