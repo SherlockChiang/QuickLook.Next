@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Threading.Channels;
 using Windows.Data.Pdf;
@@ -14,17 +15,25 @@ namespace QuickLook.Next.RasterHost;
 
 internal sealed class PdfPreviewSession : IAsyncDisposable
 {
-    private const double MaxRenderDimension = 2200.0;
+    private const double MaxRenderScale = 16.0;
+    // Reading a page size takes a few microseconds, so only a damaged or remote file meets the time limit.
+    private const int MaxPageGeometries = 20_000;
+    private static readonly TimeSpan PageGeometryTimeLimit = TimeSpan.FromMilliseconds(200);
     private static readonly TimeSpan PageRenderTimeout = TimeSpan.FromSeconds(12);
     private const long MaxDiskCacheBytes = 256L * 1024 * 1024;
     private const long MaxPendingDiskCacheWriteBytes = 64L * 1024 * 1024;
+    // Pages drawn for a zoomed view are seldom needed again and would push out many others.
+    private const long MaxCachedPageBytes = 32L * 1024 * 1024;
+    // Dead page pixels are large objects, which the runtime alone would collect far too late for the
+    // memory limit of this process.
+    private const long CollectAfterPageBytes = 48L * 1024 * 1024;
     private static readonly WinColor White = new() { A = 255, R = 255, G = 255, B = 255 };
 
     // Cross-session rendered-page cache: re-previewing the same PDF at the same zoom skips the
     // Windows.Data.Pdf render entirely (and the surface churn it drives). Keyed by path+mtime+page+dims,
     // bounded by total BGRA bytes with LRU eviction. HANDLE sessions use a Win32 file identity
     // instead of logical path metadata, so an untrusted logical name cannot alias cache authority.
-    private const long MaxCacheBytes = 128L * 1024 * 1024;
+    private const long MaxCacheBytes = 64L * 1024 * 1024;
     private static readonly object _cacheLock = new();
     private static readonly Dictionary<string, CachedPage> _pageCache = new();
     private static readonly LinkedList<string> _cacheLru = new();
@@ -51,6 +60,7 @@ internal sealed class PdfPreviewSession : IAsyncDisposable
     private static bool _diskCacheInitialized;
     private static long _diskCacheBytes;
     private static long _pendingDiskCacheWriteBytes;
+    private static long _uncollectedPageBytes;
 
     private sealed record DiskCacheWrite(string Key, byte[] Bgra, int Width, int Height);
 
@@ -99,6 +109,11 @@ internal sealed class PdfPreviewSession : IAsyncDisposable
     public string Path { get; }
     public uint PageCount => Document.PageCount;
     public WinSize FirstPageSize { get; }
+
+    /// <summary>
+    /// The sizes of the pages from the first one on, or null when they are all alike. Pages past the
+    /// end of the list count as large as the first one.
+    /// </summary>
     public PdfPageGeometry[]? PageGeometries { get; }
 
     private PdfDocument Document => _document ?? throw new ObjectDisposedException(nameof(PdfPreviewSession));
@@ -114,9 +129,40 @@ internal sealed class PdfPreviewSession : IAsyncDisposable
             throw new InvalidOperationException("PDF contains no pages.");
 
         using PdfPage first = document.GetPage(0);
+        PdfPageGeometry[]? geometries = ReadPageGeometries(document, first.Size);
         watch.Stop();
         DiagLog.Write("RasterHost", $"pdf open {watch.ElapsedMilliseconds}ms; pages={document.PageCount}; path={path}");
-        return new PdfPreviewSession(path, document, first.Size, pageGeometries: null, $"path:{path}:{mtime}");
+        return new PdfPreviewSession(path, document, first.Size, geometries, $"path:{path}:{mtime}");
+    }
+
+    private static PdfPageGeometry[]? ReadPageGeometries(PdfDocument document, WinSize firstPageSize)
+    {
+        var watch = Stopwatch.StartNew();
+        int count = (int)Math.Min(document.PageCount, MaxPageGeometries);
+        PdfPageGeometry first = ToGeometry(firstPageSize);
+        var geometries = new List<PdfPageGeometry>(count) { first };
+        bool alike = true;
+        while (geometries.Count < count && watch.Elapsed < PageGeometryTimeLimit)
+        {
+            PdfPageGeometry geometry = first;
+            try
+            {
+                using PdfPage page = document.GetPage((uint)geometries.Count);
+                geometry = ToGeometry(page.Size);
+            }
+            catch
+            {
+                // The page fails again when it is drawn, and is reported then.
+            }
+            alike &= geometry == first;
+            geometries.Add(geometry);
+        }
+        if (geometries.Count < document.PageCount)
+            DiagLog.Write("RasterHost", $"pdf page sizes read {geometries.Count}/{document.PageCount} in {watch.ElapsedMilliseconds}ms");
+        return alike ? null : [.. geometries];
+
+        // Short numbers keep the message about a long document small.
+        static PdfPageGeometry ToGeometry(WinSize size) => new(Math.Round(size.Width, 2), Math.Round(size.Height, 2));
     }
 
     public static async Task<PdfPreviewSession> OpenHandleAsync(
@@ -141,13 +187,14 @@ internal sealed class PdfPreviewSession : IAsyncDisposable
             if (document.PageCount == 0)
                 throw new InvalidOperationException("PDF contains no pages.");
             using PdfPage first = document.GetPage(0);
+            PdfPageGeometry[]? geometries = ReadPageGeometries(document, first.Size);
             watch.Stop();
             DiagLog.Write("RasterHost", $"pdf HANDLE open {watch.ElapsedMilliseconds}ms; pages={document.PageCount}; name={name}");
             return new PdfPreviewSession(
                 name,
                 document,
                 first.Size,
-                pageGeometries: null,
+                geometries,
                 cacheIdentity,
                 fileStream,
                 randomAccessStream);
@@ -226,6 +273,8 @@ internal sealed class PdfPreviewSession : IAsyncDisposable
 
     private static void StoreCached(string key, byte[] bgra, int w, int h, bool writeDisk = true)
     {
+        if (bgra.LongLength > MaxCachedPageBytes)
+            return;
         lock (_cacheLock)
         {
             if (_pageCache.TryGetValue(key, out var existing))
@@ -389,7 +438,9 @@ internal sealed class PdfPreviewSession : IAsyncDisposable
             if (_inflightRenders.TryGetValue(key, out var existing))
                 return existing;
 
-            Task<(byte[] Bgra, int Width, int Height)> task = CompleteInflightAsync(key, start);
+            // Windows may draw a page before it returns. Under this lock that would hold up every other
+            // page, and the finished one would remove itself before it is added here.
+            Task<(byte[] Bgra, int Width, int Height)> task = Task.Run(() => CompleteInflightAsync(key, start));
             _inflightRenders[key] = task;
             return task;
         }
@@ -458,11 +509,10 @@ internal sealed class PdfPreviewSession : IAsyncDisposable
         token.ThrowIfCancellationRequested();
         WinSize pageSize = GetPageSize(document, pageIndex);
 
-        double targetScale = Math.Clamp(scale, 0.1, 4.0);
-        targetScale = Math.Min(targetScale, MaxRenderDimension / Math.Max(pageSize.Width, pageSize.Height));
-        targetScale = Math.Max(0.1, targetScale);
-        uint targetW = Math.Max(1, (uint)Math.Round(pageSize.Width * targetScale));
-        uint targetH = Math.Max(1, (uint)Math.Round(pageSize.Height * targetScale));
+        double targetScale = Math.Clamp(scale, 0, MaxRenderScale);
+        (int width, int height) = PdfRenderBudget.Fit(pageSize.Width * targetScale, pageSize.Height * targetScale);
+        uint targetW = (uint)width;
+        uint targetH = (uint)height;
 
         string cacheKey = $"{_cacheIdentity}|{pageIndex}|{targetW}x{targetH}";
         if (TryGetCached(cacheKey, out var cached) && IsExpectedSize(cached, targetW, targetH))
@@ -525,8 +575,17 @@ internal sealed class PdfPreviewSession : IAsyncDisposable
             renderWatch.Stop();
             DiagLog.Write("RasterHost", $"pdf page render {renderWatch.ElapsedMilliseconds}ms; page={pageIndex}; target={targetW}x{targetH}; path={Path}");
 
-            stream.Seek(0);
+            CollectDeadPages((long)targetW * targetH * 4);
             var decodeWatch = Stopwatch.StartNew();
+            if (TryReadBitmap(stream, checked((int)targetW), checked((int)targetH)) is { } direct)
+            {
+                decodeWatch.Stop();
+                DiagLog.Write("RasterHost", $"pdf page bitmap read {decodeWatch.ElapsedMilliseconds}ms; page={pageIndex}; bytes={direct.Length}; path={Path}");
+                return (direct, checked((int)targetW), checked((int)targetH));
+            }
+
+            // A scaled display may get a bitmap of another size than the one asked for.
+            stream.Seek(0);
             BitmapDecoder decoder = await BitmapDecoder.CreateAsync(stream);
             PixelDataProvider pixels = await decoder.GetPixelDataAsync(
                 BitmapPixelFormat.Bgra8,
@@ -549,6 +608,54 @@ internal sealed class PdfPreviewSession : IAsyncDisposable
         {
             _documentRenderLock.Release();
         }
+    }
+
+    private static void CollectDeadPages(long pageBytes)
+    {
+        if (Interlocked.Add(ref _uncollectedPageBytes, pageBytes) <= CollectAfterPageBytes)
+            return;
+        Interlocked.Exchange(ref _uncollectedPageBytes, 0);
+        GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive);
+    }
+
+    /// <summary>
+    /// Copies the pixels of a plain 32-bit bitmap of exactly this size. The system decoder would hold
+    /// two more copies of the page until their wrappers are finalized.
+    /// </summary>
+    private static byte[]? TryReadBitmap(IRandomAccessStream stream, int width, int height)
+    {
+        const int HeaderBytes = 54;
+        // Small on purpose: the runtime keeps the memory it hands to a system stream pinned until a later
+        // collection. The page itself must not be, or it would outlive its use.
+        const int BufferBytes = 64 * 1024;
+        int stride = checked(width * 4);
+        if (stream.Size != (ulong)(HeaderBytes + (long)stride * height))
+            return null;
+
+        using Stream input = stream.GetInputStreamAt(0).AsStreamForRead(BufferBytes);
+        Span<byte> header = stackalloc byte[HeaderBytes];
+        input.ReadExactly(header);
+        int rows = BitConverter.ToInt32(header[22..]);
+        if (header[0] != 'B' || header[1] != 'M'
+            || BitConverter.ToInt32(header[10..]) != HeaderBytes
+            || BitConverter.ToInt32(header[18..]) != width
+            || (rows != height && rows != -height)
+            || BitConverter.ToInt16(header[28..]) != 32
+            || BitConverter.ToInt32(header[30..]) != 0)
+        {
+            return null;
+        }
+
+        byte[] bgra = GC.AllocateUninitializedArray<byte>(checked(stride * height));
+        for (int row = 0; row < height; row++)
+        {
+            Span<byte> line = bgra.AsSpan((rows > 0 ? height - 1 - row : row) * stride, stride);
+            input.ReadExactly(line);
+            // The fourth byte has no meaning in this format; the page lies on opaque white.
+            foreach (ref uint pixel in MemoryMarshal.Cast<byte, uint>(line))
+                pixel |= 0xFF000000;
+        }
+        return bgra;
     }
 
     private void EnterOperation()

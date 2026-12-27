@@ -310,7 +310,12 @@ internal sealed unsafe class CompositionProducer : IDisposable
     {
         lock (_sync)
         {
-            if (_pageSwapchains.Remove((requestId, pageIndex, pageGeneration), out var sc)) ReleaseCom(sc);
+            if (!_pageSwapchains.Remove((requestId, pageIndex, pageGeneration), out var sc))
+                return;
+            ReleaseCom(sc);
+            // Released surfaces keep their memory until the device gets its next work. Large pages of a
+            // zoomed document would add up to the memory limit of this process meanwhile.
+            _ctx.Flush();
         }
     }
 
