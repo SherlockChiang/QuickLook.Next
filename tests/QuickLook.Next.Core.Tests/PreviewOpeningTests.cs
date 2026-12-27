@@ -168,6 +168,18 @@ public sealed class PreviewOpeningTests
         Assert.Equal(["host"], target.Closed);
     }
 
+    [Fact]
+    public async Task AKnownReasonFromTheAppIsShownAsItIsAndNeverReachesAHost()
+    {
+        var reason = new PreviewFailure(PreviewFailureKind.MediaUnsupported, false, "ProRes", Phase: "media-playback");
+        var coordinator = new PreviewCoordinator();
+        var target = new Target(new Probe("video")) { ContentFailure = new PreviewFailedException(reason) };
+        await coordinator.OpenAsync(target, "a.mov", PreviewNavigationSource.ExplorerOpen);
+        Assert.Equal(reason, Assert.Single(target.Failures));
+        Assert.Empty(target.Hosts);
+        Assert.Empty(target.Presented);
+    }
+
     private sealed class Probe(string kind, bool pinned = false) : IPreviewFileProbe
     {
         public bool SupportsHandleProbe => pinned;
@@ -202,6 +214,7 @@ public sealed class PreviewOpeningTests
         public Task Startup { get; init; } = Task.CompletedTask;
         public Task<ControlMessage> Completion { get; init; } = Task.FromResult<ControlMessage>(new PreviewReady("host", "image", "A", 1, 1));
         public PreviewReady? Native { get; init; }
+        public Exception? ContentFailure { get; init; }
         public FileProbe? HostProbe { get; private set; }
         public List<PreviewRoute> LocalRoutes { get; } = [];
         public List<PreviewRoute> Hosts { get; } = [];
@@ -216,7 +229,7 @@ public sealed class PreviewOpeningTests
         public Task<PreviewReady?> LoadContentAsync(PreviewSessionSnapshot session, FileProbe input, PreviewRoute route)
         {
             LocalRoutes.Add(route);
-            return Task.FromResult(Native);
+            return ContentFailure is null ? Task.FromResult(Native) : Task.FromException<PreviewReady?>(ContentFailure);
         }
 
         public Task EnsureHostAsync(PreviewRoute route, CancellationToken token)

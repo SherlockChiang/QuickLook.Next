@@ -104,6 +104,7 @@ internal sealed class PreviewCoordinator
             if (!Session.IsCurrent(session)) return;
             PreviewFailure failure = ex switch
             {
+                PreviewFailedException known => known.Failure,
                 TimeoutException => new(PreviewFailureKind.TimedOut, true),
                 IOException or ObjectDisposedException or InvalidOperationException => new(PreviewFailureKind.Service, true),
                 _ => new(PreviewFailureKind.Content, false),

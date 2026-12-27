@@ -2,7 +2,13 @@ using QuickLook.Next.Core;
 
 namespace QuickLook.Next.App;
 
-internal enum PreviewFailureKind { Content, TimedOut, Service, Surface, CodecRequired, DecodeFailed }
+internal enum PreviewFailureKind { Content, TimedOut, Service, Surface, CodecRequired, DecodeFailed, MediaUnsupported }
+
+/// <summary>A provider in the App knows why the file cannot be shown.</summary>
+internal sealed class PreviewFailedException(PreviewFailure failure) : Exception(failure.ErrorCode)
+{
+    public PreviewFailure Failure { get; } = failure;
+}
 
 internal readonly record struct PreviewFailure(
     PreviewFailureKind Kind,
@@ -16,6 +22,7 @@ internal readonly record struct PreviewFailure(
         PreviewFailureKind.TimedOut => PreviewErrorCodes.TimedOut,
         PreviewFailureKind.Service => PreviewErrorCodes.ServiceUnavailable,
         PreviewFailureKind.Surface => PreviewErrorCodes.SurfaceFailed,
+        PreviewFailureKind.MediaUnsupported => PreviewErrorCodes.MediaUnsupported,
         _ => PreviewErrorCodes.ContentFailed,
     };
 

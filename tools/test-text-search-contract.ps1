@@ -87,6 +87,8 @@ if ($mainWindow.Length -gt 0 -and $keyboardRouter.Length -gt 0 -and $keyboardPol
     $contentView = Read-RequiredFile "src/QuickLook.Next.App/PreviewContentView.cs"
     $documents = Read-RequiredFile "src/QuickLook.Next.App/PreviewDocumentRenderer.cs"
     Require-Pattern $contentView '_cleanup = new\(\s*images\.Clear, documents\.Clear, panels\.ResetPreviewState, chrome\.Reset\);[\s\S]{0,100}Reset\(\) => _cleanup\.Run\(\)' "Content reset must release both renderer groups."
+    Require-Pattern $contentView 'public void ResetUnlessHeld\(\)\s*\{\s*if \(documents\.HoldsVideo\)\s*chrome\.Reset\(\);\s*else\s*Reset\(\);\s*\}' "Only a video that is still held on screen may outlive a content reset."
+    Require-Pattern $mainWindow 'IPreviewNavigationTarget\.ResetPreview\(\)\s*\{\s*_contentView\.ClearHeldVideo\(\);\s*ResetPreview\(\);\s*\}' "Closing a preview must release a held video before the reset."
     Require-Pattern $documents '_cleanup = new\(\s*media\.Clear, pdf\.Clear, text\.Clear,[\s\S]{0,140}Clear\(\) => _cleanup\.Run\(\)' "Document reset must clear PDF and text presenters."
     $mainWindowRequirements = @(
         @('RootGrid\.KeyDown \+= _keyboard\.OnRootGridKeyDown;',
@@ -95,7 +97,7 @@ if ($mainWindow.Length -gt 0 -and $keyboardRouter.Length -gt 0 -and $keyboardPol
             "Text search box changes must forward to PreviewSearchController."),
         @('OnTextSearchBoxKeyDown\([^\r\n]*\)\s*=>\s*_search\.OnTextSearchBoxKeyDown\(e,\s*PreviewKeyboardRouter\.IsVirtualKeyDown\(Windows\.System\.VirtualKey\.Shift\)\)',
             "Text search box keys must forward to PreviewSearchController."),
-        @('_reset = new PreviewCleanup\([\s\S]{0,130}_search\.ResetTextSearchUi, _search\.ResetPdfSearchUi, _contentView\.Reset,[\s\S]*private void ResetPreview\(\)[\s\S]{0,200}_reset\.Run\(\)',
+        @('_reset = new PreviewCleanup\([\s\S]{0,130}_search\.ResetTextSearchUi, _search\.ResetPdfSearchUi, _contentView\.ResetUnlessHeld,[\s\S]*private void ResetPreview\(\)[\s\S]{0,200}_reset\.Run\(\)',
             "Preview reset must hide and clear text/PDF search before releasing presenter state.")
     )
     foreach ($requirement in $mainWindowRequirements) {

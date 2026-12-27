@@ -15,10 +15,16 @@ internal sealed class PreviewRevealView(
     ProgressRing LoadingRing,
     TextBlock StatusText)
 {
-    public void BeginTransition()
+    private bool _keepsContent;
+
+    /// <param name="keepContent">What is shown stays until the new content replaces it.</param>
+    public void BeginTransition(bool keepContent = false)
     {
-        PreviewContentHost.Opacity = 0;
+        _keepsContent = keepContent;
         PreviewContentHost.IsHitTestVisible = false;
+        if (keepContent)
+            return;
+        PreviewContentHost.Opacity = 0;
         ErrorPanel.Visibility = Visibility.Collapsed;
         LoadingRing.Visibility = Visibility.Visible;
         LoadingRing.IsActive = true;
@@ -106,7 +112,9 @@ internal sealed class PreviewRevealView(
     {
         PreviewContentHost.Opacity = 1;
         PreviewContentHost.IsHitTestVisible = true;
-        if (appearance.PrefersReducedMotion)
+        bool replaced = _keepsContent;
+        _keepsContent = false;
+        if (replaced || appearance.PrefersReducedMotion)
             return;
 
         var visual = ElementCompositionPreview.GetElementVisual(PreviewContentHost);

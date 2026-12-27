@@ -68,4 +68,23 @@ public sealed class PreviewMetadataTests
         Assert.Equal("MKV Video", partial.BuildSummary("-", "Modified {0}"));
         Assert.Equal("5 MB  |  MKV Video", (partial with { Size = "5 MB" }).BuildSummary("-", "Modified {0}"));
     }
+
+    [Theory]
+    [InlineData(0, 0, "")]
+    [InlineData(0.4, 0, "0:01")]
+    [InlineData(65.2, 25, "1:05  |  25 fps")]
+    [InlineData(3725, 0, "1:02:05")]
+    [InlineData(90_000, 0, "25:00:00")]
+    // Neither a stream without an end nor nonsense from a damaged file.
+    [InlineData(1e12, 0.2, "")]
+    [InlineData(double.NaN, double.NaN, "")]
+    public void Length_and_frame_rate_are_shown_when_known(double duration, double rate, string expected)
+        => Assert.Equal(expected, PreviewMetadata.FormatPlayback(duration, rate, "{0} fps"));
+
+    [Fact]
+    public void Playback_follows_the_size_of_the_picture()
+    {
+        var info = new PreviewMetadata("movie", "Video", "movie.mp4", "800 x 600", "2 MB", "MP4", "now", "H.264 · AAC", "0:20  |  30 fps");
+        Assert.StartsWith("800 x 600  |  0:20  |  30 fps  |  2 MB  |  H.264 · AAC  |  MP4", info.BuildSummary("-", "{0}"));
+    }
 }

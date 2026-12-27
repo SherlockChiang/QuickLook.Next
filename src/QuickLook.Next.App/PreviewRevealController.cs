@@ -29,13 +29,13 @@ internal sealed class PreviewRevealController(
     public bool IsRevealPending => _previewRevealPending;
     public bool IsActiveForClose => _previewVisible || _previewRevealPending;
 
-    public void BeginTransition()
+    public void BeginTransition(bool keepContent = false)
     {
         CancelFrameCallbacks();
         DiagLog.Write("App", $"preview transition begin; visible={_previewVisible}; request={Session.CurrentRequestId}");
         native.SetPreviewVisible(true);
         _previewRevealPending = true;
-        view.BeginTransition();
+        view.BeginTransition(keepContent);
     }
 
     public void ShowLoadingShell()

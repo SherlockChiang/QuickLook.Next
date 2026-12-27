@@ -18,6 +18,11 @@ internal sealed class PreviewDocumentRenderer(
 
     public void Clear() => _cleanup.Run();
 
+    /// <summary>The shown video stands still until the next one replaces it.</summary>
+    public bool HoldsVideo => media.IsHolding;
+
+    public void ClearMedia() => media.Clear();
+
     public void RefreshPalette()
     {
         table.RefreshPalette();

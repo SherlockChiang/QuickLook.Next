@@ -26,7 +26,9 @@ internal static class PreviewMetadataFormatter
         string modified = ModifiedText(path, probe);
         return new PreviewMetadata(
             title, kind, string.IsNullOrWhiteSpace(path) ? UiStrings.EmptyValue : path,
-            dimensions, size, type, modified, PreviewMetadata.ExtractContainer(ready.TextContent));
+            dimensions, size, type, modified,
+            ready.CodecText ?? PreviewMetadata.ExtractContainer(ready.TextContent),
+            PreviewMetadata.FormatPlayback(ready.DurationSeconds, ready.FrameRate, UiStrings.Get("MediaFrameRateFormat")));
     }
 
     private static string BuildDimensionsText(PreviewReady ready)

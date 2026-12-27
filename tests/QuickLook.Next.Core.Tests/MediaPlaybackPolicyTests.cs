@@ -75,6 +75,18 @@ public sealed class MediaPlaybackPolicyTests
             MediaPlaybackPolicy.SeekTarget(TimeSpan.FromSeconds(from), TimeSpan.FromSeconds(duration), seconds));
 
     [Theory]
+    [InlineData(0, 10_000, true, false)]
+    [InlineData(10, 10_000, true, false)]
+    [InlineData(40, 10_000, true, true)]
+    // A clip of one frame ends at once, and a paused player will not move on.
+    [InlineData(20, 20, true, true)]
+    [InlineData(10, 10_000, false, true)]
+    [InlineData(0, 0, false, false)]
+    public void The_first_picture_is_awaited(int position, int duration, bool isPlaying, bool expected)
+        => Assert.Equal(expected, MediaPlaybackPolicy.HasFirstPicture(
+            TimeSpan.FromMilliseconds(position), TimeSpan.FromMilliseconds(duration), isPlaying));
+
+    [Theory]
     [InlineData(1, 1, 1.25)]
     [InlineData(1, -1, 0.75)]
     [InlineData(2, 1, 2)]

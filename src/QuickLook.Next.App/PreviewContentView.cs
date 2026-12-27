@@ -17,6 +17,25 @@ internal sealed class PreviewContentView(
 
     public void Reset() => _cleanup.Run();
 
+    /// <summary>Leaves a video that still stands on screen, since nothing else was shown after it.</summary>
+    public void ResetUnlessHeld()
+    {
+        if (documents.HoldsVideo)
+            chrome.Reset();
+        else
+            Reset();
+    }
+
+    /// <summary>The next file is no video, or takes too long to become one.</summary>
+    public void ClearHeldVideo()
+    {
+        if (!documents.HoldsVideo)
+            return;
+        documents.ClearMedia();
+        panels.ResetPreviewState();
+        reveal.BeginTransition();
+    }
+
     public void RefreshPalette() => documents.RefreshPalette();
 
     public void Reveal(bool activate) => reveal.Reveal(activate);
@@ -72,8 +91,8 @@ internal sealed class PreviewContentView(
         }
     }
 
-    /// <summary>The same video keeps playing; only its size became known.</summary>
-    public void UpdateVideoSize(PreviewReady ready)
+    /// <summary>The same file keeps playing; the player only knows more about it now.</summary>
+    public void UpdateMedia(PreviewReady ready)
     {
         chrome.Show(ready, showRasterTools: false);
         var bounds = PreviewWindowBounds.For(PreviewRenderer.Media);
@@ -82,6 +101,7 @@ internal sealed class PreviewContentView(
 
     public void ShowError(string title, string message)
     {
+        documents.ClearMedia();
         panels.ShowError();
         chrome.ShowError(title, message);
         layout.ResizeForTextContent(520, 352);

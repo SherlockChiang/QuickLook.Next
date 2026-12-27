@@ -14,6 +14,8 @@ internal static class UiStrings
             PreviewFailureKind.Surface => (PreviewDisplayFailedTitle, PreviewDisplayFailedMessage),
             PreviewFailureKind.CodecRequired => (ImageCodecRequiredTitle, Format(ImageCodecRequiredMessageFormat, failure.FormatDisplayName)),
             PreviewFailureKind.DecodeFailed => (ImageDecodeFailedTitle, ImageDecodeFailedMessage),
+            PreviewFailureKind.MediaUnsupported => (
+                Get("MediaUnsupportedTitle"), Format(Get("MediaUnsupportedMessageFormat"), failure.ReportedFormat ?? "?")),
             _ => (PreviewContentFailedTitle, PreviewContentFailedMessage),
         };
 

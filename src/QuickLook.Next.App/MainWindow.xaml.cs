@@ -81,7 +81,6 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
     public MainWindow()
     {
         _previewSession = _previewCoordinator.Session;
-        _contentLoader = new PreviewContentLoader(_native);
         _inputs = new PreviewInputPreparer(_native);
         InitializeComponent();
         _navigation = new PreviewNavigationWorkflow(
@@ -194,7 +193,8 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
             new(PdfSearchBar, PdfSearchBox, PdfSearchCountText, PdfSearchPreviousButton, PdfSearchNextButton),
             PdfSearchProgressRing, PdfSearchStatusText, PdfCopyPageTextButton);
         _mediaPresenter = new MediaPreviewPresenter(
-            MediaPreviewElement, AudioWaveform, _hosts.Raster, ShowStatus);
+            MediaPreviewPanel, AudioWaveform, _hosts.Raster, ShowStatus);
+        _contentLoader = new PreviewContentLoader(_native, _mediaPresenter.PrepareAsync);
         _listingPresenter = CreateListingPreviewPresenter(folderCache, childResources);
 
         _reveal = new PreviewRevealController(
@@ -220,7 +220,7 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
             _errors, _contentView.ShowError, ErrorText, ErrorActionsPanel, ErrorRetryButton, ErrorOpenFileButton);
         _reset = new PreviewCleanup(
             _imageRefresh.Clear, _imageDetail.Clear, _cloudPreview.ResetCloudProgressUi,
-            _search.ResetTextSearchUi, _search.ResetPdfSearchUi, _contentView.Reset,
+            _search.ResetTextSearchUi, _search.ResetPdfSearchUi, _contentView.ResetUnlessHeld,
             ImageMenu.Hide, UpdateImageAnimationPlaybackButton);
         _keyboard = new PreviewKeyboardRouter(
             _dialogs,
@@ -354,7 +354,7 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
             TablePreviewContainer,
             OfficeScrollViewer,
             OfficeCoveragePanel,
-            MediaPreviewElement,
+            MediaPreviewPanel,
             ListingPanel,
             ErrorPanel,
             PreviewInfoRail,
@@ -447,7 +447,8 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
         _imageInput.Attach();
         _search.Attach();
         _mediaPresenter.MediaFailed += OnMediaPreviewFailed;
-        _mediaPresenter.VideoSizeCorrected += OnVideoSizeCorrected;
+        _mediaPresenter.DetailsKnown += OnMediaDetailsKnown;
+        _mediaPresenter.HoldExpired += () => _reveal.BeginTransition();
         var surfaceReceiver = new PreviewSurfaceReceiver(
             _previewCoordinator,
             _imageRefresh,
@@ -593,7 +594,11 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
     }
 
     void IPreviewNavigationTarget.CancelFrameCallbacks() => _reveal.CancelFrameCallbacks();
-    void IPreviewNavigationTarget.ResetPreview() => ResetPreview();
+    void IPreviewNavigationTarget.ResetPreview()
+    {
+        _contentView.ClearHeldVideo();
+        ResetPreview();
+    }
 
     void IPreviewNavigationTarget.HidePreviewWindow()
     {
@@ -610,7 +615,7 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
 
     void IPreviewOpenTarget.ShowLoading(string path)
     {
-        _reveal.BeginTransition();
+        _reveal.BeginTransition(keepContent: _mediaPresenter.TryHold());
         ResetPreview();
         _chrome.ShowLoading(path);
         _reveal.ShowLoadingShell();
@@ -618,14 +623,25 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
 
     Task<CloudFileAvailability?> IPreviewOpenTarget.EnsureAvailableAsync(
         PreviewSessionSnapshot session, CloudFileAvailability availability)
-        => _cloudPreview.EnsureAvailableAsync(session, availability);
+    {
+        if (availability != CloudFileAvailability.Local)
+            _contentView.ClearHeldVideo();
+        return _cloudPreview.EnsureAvailableAsync(session, availability);
+    }
 
     Task<PreviewReady?> IPreviewOpenTarget.LoadContentAsync(
         PreviewSessionSnapshot session, FileProbe probe, PreviewRoute route)
-        => _contentLoader.LoadAsync(session, probe, route, _previewCoordinator.Availability);
+    {
+        if (route != PreviewRoute.Media || !probe.Kind.Equals("video", StringComparison.OrdinalIgnoreCase))
+            _contentView.ClearHeldVideo();
+        return _contentLoader.LoadAsync(session, probe, route, _previewCoordinator.Availability);
+    }
 
     Task IPreviewOpenTarget.EnsureHostAsync(PreviewRoute route, CancellationToken token)
-        => _hosts.EnsureStartedAsync(route, token);
+    {
+        _contentView.ClearHeldVideo();
+        return _hosts.EnsureStartedAsync(route, token);
+    }
 
     PreviewHostOpen IPreviewOpenTarget.BeginHost(PreparedPreviewInput input, PreviewRouteDecision decision)
         => _hosts.BeginHost(input, decision, _hdrDisplayCapability.Capability, _imageRefresh);
@@ -704,22 +720,19 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
     private bool TryShowErrorPreview(PreviewSessionSnapshot session, PreviewFailure failure, string? phase = null)
         => _errorPresenter.TryShow(session, failure, phase);
 
-    private void OnMediaPreviewFailed(string path)
+    private void OnMediaPreviewFailed(string path, PreviewFailure failure)
     {
         if (!_previewSession.TryGetActiveSnapshot(path, out PreviewSessionSnapshot session))
             return;
 
-        TryShowErrorPreview(
-            session,
-            new PreviewFailure(PreviewFailureKind.Content, false),
-            phase: "media-playback");
+        TryShowErrorPreview(session, failure);
     }
 
-    private void OnVideoSizeCorrected(PreviewReady ready)
+    private void OnMediaDetailsKnown(PreviewReady ready)
     {
         // The header already names the next file while that one loads.
         if (_previewSession.PendingPath is null && _previewSession.IsCurrentPath(ready.MediaPath))
-            _contentView.UpdateVideoSize(ready);
+            _contentView.UpdateMedia(ready);
     }
 
     private void OnRootSizeChanged(object sender, SizeChangedEventArgs e)
@@ -916,8 +929,14 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
         }
     }
 
-    private void ShowStatus(string status)
+    private void ShowStatus(string? status)
     {
+        if (status is null)
+        {
+            StatusBar.Visibility = Visibility.Collapsed;
+            return;
+        }
+
         // StatusText follows the preview, so switching files would replace the notice in it.
         NoticeText.Text = status;
         NoticeText.Visibility = Visibility.Visible;

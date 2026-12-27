@@ -663,6 +663,11 @@
   <data name="KeepImageViewText.Text" xml:space="preserve"><value>Keep zoom between images</value></data>
   <data name="KeepImageViewToggle.AutomationProperties.Name" xml:space="preserve"><value>Keep zoom and position when switching images</value></data>
   <data name="PlaybackSpeedFormat" xml:space="preserve"><value>Speed {0}×</value></data>
+  <data name="MediaUnsupportedTitle" xml:space="preserve"><value>Windows can’t play this file</value></data>
+  <data name="MediaUnsupportedMessageFormat" xml:space="preserve"><value>Its format ({0}) may need a video extension that is not installed, or the file is damaged. Open it in another player, or look for the extension in the Microsoft Store.</value></data>
+  <data name="MediaSilentNoticeFormat" xml:space="preserve"><value>No sound: Windows can’t decode {0} audio</value></data>
+  <data name="MediaSilentCodecFormat" xml:space="preserve"><value>{0} (no sound)</value></data>
+  <data name="MediaFrameRateFormat" xml:space="preserve"><value>{0} fps</value></data>
   <data name="CopyDetailText.Text" xml:space="preserve"><value>Copy</value></data>
   <data name="CopyAllDetailsText.Text" xml:space="preserve"><value>Copy all</value></data>
   <data name="CopyDetailFormat" xml:space="preserve"><value>Copy {0}</value></data>

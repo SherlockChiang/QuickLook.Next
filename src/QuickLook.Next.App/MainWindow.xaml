@@ -767,20 +767,35 @@
                                 Spacing="4" />
                 </ScrollViewer>
             </Grid>
-            <MediaPlayerElement x:Name="MediaPreviewElement"
-                                x:Uid="MediaPreviewElement"
-                                Visibility="Collapsed"
-                                Margin="14,0,14,14"
-                                AreTransportControlsEnabled="True"
-                                AutoPlay="True"
-                                Background="Transparent"
-                                HorizontalAlignment="Stretch"
-                                VerticalAlignment="Stretch"
-                                AutomationProperties.Name="Media preview player">
-                <MediaPlayerElement.TransportControls>
-                    <MediaTransportControls IsPlaybackRateButtonVisible="True" IsPlaybackRateEnabled="True" />
-                </MediaPlayerElement.TransportControls>
-            </MediaPlayerElement>
+            <!-- Two players: the next video opens in the hidden one and replaces the last once it has a picture. -->
+            <Grid x:Name="MediaPreviewPanel" Visibility="Collapsed" Margin="14,0,14,14">
+                <MediaPlayerElement x:Name="MediaPreviewElement"
+                                    x:Uid="MediaPreviewElement"
+                                    Visibility="Collapsed"
+                                    AreTransportControlsEnabled="True"
+                                    AutoPlay="True"
+                                    Background="Transparent"
+                                    HorizontalAlignment="Stretch"
+                                    VerticalAlignment="Stretch"
+                                    AutomationProperties.Name="Media preview player">
+                    <MediaPlayerElement.TransportControls>
+                        <MediaTransportControls IsPlaybackRateButtonVisible="True" IsPlaybackRateEnabled="True" />
+                    </MediaPlayerElement.TransportControls>
+                </MediaPlayerElement>
+                <MediaPlayerElement x:Name="NextMediaPreviewElement"
+                                    x:Uid="MediaPreviewElement"
+                                    Visibility="Collapsed"
+                                    AreTransportControlsEnabled="True"
+                                    AutoPlay="True"
+                                    Background="Transparent"
+                                    HorizontalAlignment="Stretch"
+                                    VerticalAlignment="Stretch"
+                                    AutomationProperties.Name="Media preview player">
+                    <MediaPlayerElement.TransportControls>
+                        <MediaTransportControls IsPlaybackRateButtonVisible="True" IsPlaybackRateEnabled="True" />
+                    </MediaPlayerElement.TransportControls>
+                </MediaPlayerElement>
+            </Grid>
             <!-- As wide as the player's slider and right above it, so both show the same position. -->
             <local:AudioWaveformView x:Name="AudioWaveform"
                                      Visibility="Collapsed"

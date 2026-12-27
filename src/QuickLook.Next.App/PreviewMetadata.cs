@@ -8,7 +8,7 @@ namespace QuickLook.Next.App;
 // metadata falls back to a file-system lookup.
 internal sealed record PreviewMetadata(
     string Title, string Kind, string PathText, string Dimensions,
-    string Size, string Type, string Modified, string Container)
+    string Size, string Type, string Modified, string Container, string Playback = "")
 {
     public static string ResolveTitle(string? path, string fallback, string appName)
     {
@@ -22,11 +22,29 @@ internal sealed record PreviewMetadata(
             ? string.Format(CultureInfo.CurrentCulture, format, ready.SourceWidth, ready.SourceHeight)
             : null;
 
+    /// <summary>Length and frame rate of a media file, or nothing while neither is known.</summary>
+    public static string FormatPlayback(double durationSeconds, double frameRate, string frameRateFormat)
+    {
+        var parts = new List<string>();
+        if (durationSeconds is > 0 and < 360_000)
+        {
+            var duration = TimeSpan.FromSeconds(Math.Max(1, Math.Round(durationSeconds)));
+            parts.Add(duration.TotalHours >= 1
+                ? $"{(int)duration.TotalHours}:{duration:mm\\:ss}"
+                : duration.ToString("m\\:ss", CultureInfo.InvariantCulture));
+        }
+        if (frameRate >= 1)
+            parts.Add(string.Format(CultureInfo.CurrentCulture, frameRateFormat, Math.Round(frameRate, 2)));
+        return string.Join("  |  ", parts);
+    }
+
     public string BuildSummary(string emptyValue, string modifiedFormat)
     {
         var parts = new List<string>();
         if (Dimensions != emptyValue)
             parts.Add(Dimensions);
+        if (Playback.Length > 0)
+            parts.Add(Playback);
         if (Size != emptyValue)
             parts.Add(Size);
         if (!string.IsNullOrWhiteSpace(Container))

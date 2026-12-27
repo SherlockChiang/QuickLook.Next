@@ -13,6 +13,7 @@ internal enum MediaKeyCommand
 internal static class MediaPlaybackPolicy
 {
     private static readonly double[] Rates = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
+    private static readonly TimeSpan FirstPictureDelay = TimeSpan.FromMilliseconds(30);
     // The player's own buttons need about this much room.
     private const double MinVideoWidth = 480;
     private const double MinVideoHeight = 270;
@@ -47,6 +48,13 @@ internal static class MediaPlaybackPolicy
         TimeSpan target = from + TimeSpan.FromSeconds(seconds);
         return target < TimeSpan.Zero ? TimeSpan.Zero : target > duration ? duration : target;
     }
+
+    /// <summary>
+    /// Whether the first picture is there. The position starts to move a little earlier, and a clip of a
+    /// single frame is over before it gets that far.
+    /// </summary>
+    public static bool HasFirstPicture(TimeSpan position, TimeSpan duration, bool isPlaying)
+        => position >= FirstPictureDelay || (position > TimeSpan.Zero && (!isPlaying || position >= duration));
 
     /// <summary>The next listed speed, also from one that the player's own menu offers.</summary>
     public static double NextRate(double current, int steps)

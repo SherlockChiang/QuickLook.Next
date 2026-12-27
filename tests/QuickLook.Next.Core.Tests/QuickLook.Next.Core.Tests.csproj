@@ -119,6 +119,8 @@
              Link="AppModel\AudioWaveformTimeline.cs" />
     <Compile Include="..\..\src\QuickLook.Next.App\MediaPlaybackPolicy.cs"
              Link="MediaPlaybackPolicy.cs" />
+    <Compile Include="..\..\src\QuickLook.Next.App\MediaFacts.cs"
+             Link="MediaFacts.cs" />
     <Compile Include="..\..\src\QuickLook.Next.App\ImageClipboard.cs"
              Link="ImageClipboard.cs" />
     <Compile Include="..\..\src\QuickLook.Next.App\RasterZoomPolicy.cs"

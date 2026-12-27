@@ -20,6 +20,10 @@ public sealed class PreviewFailureTests
         Assert.False(failure.CanRetry);
     }
 
+    [Fact]
+    public void AnUnplayableFileHasItsOwnStableCode()
+        => Assert.Equal(PreviewErrorCodes.MediaUnsupported, new PreviewFailure(PreviewFailureKind.MediaUnsupported, false).ErrorCode);
+
     [Theory]
     [InlineData("HEIF", "HEIC/HEIF")]
     [InlineData("jxl", "JPEG XL")]

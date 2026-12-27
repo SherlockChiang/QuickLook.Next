@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -12,75 +11,141 @@ using VirtualKey = Windows.System.VirtualKey;
 namespace QuickLook.Next.App;
 
 /// <summary>
-/// Plays the previewed media file. One player serves every file, because creating a new one adds
-/// about 100 ms to each switch; the decoder and its video memory go when the source is cleared.
+/// Plays the previewed media file. The next video opens in a second player out of sight and takes over
+/// once its first picture is there. Until then the last one stands still, so nothing goes dark between them.
 /// </summary>
 internal sealed class MediaPreviewPresenter
 {
-    private readonly MediaPlayerElement _mediaElement;
-    private readonly DispatcherQueue _dispatcher;
-    private readonly Action<string> _showStatus;
-    private readonly AudioWaveformPresenter _waveform;
-    private string? _currentPath;
-    private PreviewReady? _ready;
-    // Player events arrive on worker threads and may belong to a file that is already gone.
-    private int _version;
-    private Stopwatch? _openWatch;
+    // A file that needs longer, such as one on a slow share, is left to the player and its progress bar.
+    private static readonly TimeSpan PrepareLimit = TimeSpan.FromSeconds(2);
+    // After this the picture of the last file would look like an answer, so the loading view takes over.
+    private static readonly TimeSpan HoldLimit = TimeSpan.FromMilliseconds(700);
 
-    public event Action<string>? MediaFailed;
-    /// <summary>The player knows the video size better than the file's index did.</summary>
-    public event Action<PreviewReady>? VideoSizeCorrected;
+    // Two players are not always drawn in the same frame, so the covered one goes a little later.
+    private static readonly TimeSpan CoveredLifetime = TimeSpan.FromMilliseconds(80);
+
+    private readonly Grid _panel;
+    private readonly MediaSlot[] _slots;
+    private readonly Action<string?> _showStatus;
+    private readonly AudioWaveformPresenter _waveform;
+    private readonly DispatcherQueueTimer _holdTimer;
+    private readonly DispatcherQueueTimer _coveredTimer;
+    private MediaSlot? _shown;
+    private MediaSlot? _covered;
+    private MediaSlot? _prepared;
+    private PreviewReady? _ready;
+    private bool _reportsMissingSound;
+
+    public event Action<string, PreviewFailure>? MediaFailed;
+    /// <summary>The player opened the file after it was shown, and knows more about it than its index did.</summary>
+    public event Action<PreviewReady>? DetailsKnown;
+    /// <summary>The next video takes longer than a still picture of the last one may stay.</summary>
+    public event Action? HoldExpired;
 
     public MediaPreviewPresenter(
-        MediaPlayerElement mediaElement,
+        Grid panel,
         AudioWaveformView waveform,
         RasterHostSupervisor rasterHost,
-        Action<string> showStatus)
+        Action<string?> showStatus)
     {
-        _mediaElement = mediaElement;
-        _dispatcher = mediaElement.DispatcherQueue;
+        _panel = panel;
         _showStatus = showStatus;
-        MediaPlayer player = mediaElement.MediaPlayer;
-        _waveform = new AudioWaveformPresenter(waveform, player.PlaybackSession, rasterHost);
-        player.Volume = MediaPlaybackPolicy.NormalizeVolume(AppSettings.Current.MediaVolume);
-        player.IsMuted = AppSettings.Current.MediaMuted;
-        player.MediaOpened += (_, _) => Post(OnOpened);
-        player.MediaFailed += (_, args) =>
+        _slots = [.. panel.Children.OfType<MediaPlayerElement>().Select(element => new MediaSlot(element))];
+        // Sound is never prepared out of sight, so it always plays in the first slot.
+        _waveform = new AudioWaveformPresenter(waveform, _slots[0].Player.PlaybackSession, rasterHost);
+        foreach (MediaSlot slot in _slots)
         {
-            DiagLog.Write("App", "media playback failed: " + args.ErrorMessage);
-            Post(NotifyFailed);
-        };
-        player.PlaybackSession.PlaybackStateChanged += (session, _) =>
-        {
-            if (session.PlaybackState == MediaPlaybackState.Playing)
-                Post(OnPlaying);
-        };
-        mediaElement.AddHandler(UIElement.TappedEvent, new TappedEventHandler(OnTapped), handledEventsToo: true);
-        mediaElement.AddHandler(UIElement.DoubleTappedEvent, new DoubleTappedEventHandler(OnDoubleTapped), handledEventsToo: true);
+            slot.Opened += OnOpened;
+            slot.Failed += OnFailed;
+        }
+        panel.AddHandler(UIElement.TappedEvent, new TappedEventHandler(OnTapped), handledEventsToo: true);
+        panel.AddHandler(UIElement.DoubleTappedEvent, new DoubleTappedEventHandler(OnDoubleTapped), handledEventsToo: true);
+        _holdTimer = CreateTimer(HoldLimit, EndHold);
+        _coveredTimer = CreateTimer(CoveredLifetime, CloseCovered);
     }
 
-    public bool IsActive => _currentPath is not null && _mediaElement.Visibility == Visibility.Visible;
+    private DispatcherQueueTimer CreateTimer(TimeSpan interval, Action elapsed)
+    {
+        DispatcherQueueTimer timer = _panel.DispatcherQueue.CreateTimer();
+        timer.Interval = interval;
+        timer.IsRepeating = false;
+        timer.Tick += (_, _) => elapsed();
+        return timer;
+    }
+
+    /// <summary>The last video stands still until the next one has a picture.</summary>
+    public bool IsHolding { get; private set; }
+
+    public bool IsActive => _shown is not null && !IsHolding && _panel.Visibility == Visibility.Visible;
+
+    /// <summary>Keeps the shown video on screen for a file that is about to be opened, if there is one.</summary>
+    public bool TryHold()
+    {
+        CloseCovered();
+        _prepared?.Close();
+        _prepared = null;
+        if (_shown is not { ShowsPicture: true } shown || _panel.Visibility != Visibility.Visible)
+            return false;
+        shown.Player.Pause();
+        LeaveShown();
+        IsHolding = true;
+        _holdTimer.Start();
+        return true;
+    }
+
+    /// <summary>Opens a video out of sight and returns when its first picture is there.</summary>
+    /// <returns>What the player knows about it so far, or null if it needs longer.</returns>
+    public async Task<MediaFacts?> PrepareAsync(string path, CancellationToken token)
+    {
+        MediaSlot slot = _slots.First(candidate => candidate != _shown);
+        _prepared = slot;
+        _panel.Visibility = Visibility.Visible;
+        Open(slot, path, isVideo: true);
+        try
+        {
+            // The next request closes this slot, so a canceled one has nothing left to clean up.
+            if (!await slot.Started.WaitAsync(PrepareLimit, token) && _prepared == slot)
+                throw new PreviewFailedException(slot.Failure);
+        }
+        catch (TimeoutException)
+        {
+            DiagLog.Write("App", "media not ready in time; shown while it loads");
+        }
+        token.ThrowIfCancellationRequested();
+        return slot.Facts;
+    }
 
     public PreviewRenderResult Render(PreviewReady ready, (double Width, double Height) maxContent)
     {
-        Clear();
-        _currentPath = ready.MediaPath;
+        string path = ready.MediaPath!;
+        MediaSlot slot;
+        if (_prepared is { } prepared && prepared.Path == path && !ready.ShowsWaveform)
+        {
+            slot = prepared;
+        }
+        else
+        {
+            // Every picture was prepared, so this file only has sound.
+            Clear();
+            slot = _slots[0];
+            Open(slot, path, isVideo: false);
+        }
+
+        CloseCovered();
+        _covered = _shown;
+        _covered?.SendBack();
+        _coveredTimer.Start();
+        StopHolding();
+        _prepared = null;
+        _shown = slot;
         _ready = ready;
-        _openWatch = Stopwatch.StartNew();
-
-        try
-        {
-            var uri = new Uri(ready.MediaPath!);
-            _mediaElement.Source = Windows.Media.Core.MediaSource.CreateFromUri(uri);
-            if (ready.ShowsWaveform)
-                _waveform.Show(ready.MediaPath!);
-        }
-        catch (Exception ex)
-        {
-            DiagLog.Write("App", "media load failed: " + ex);
-            NotifyFailed();
-        }
-
+        slot.Show();
+        if (ready.ShowsWaveform)
+            _waveform.Show(path);
+        ReportMissingSound(slot);
+        // Some decoders give up right after the first picture, before anyone listened for it.
+        if (slot.HasFailed)
+            _panel.DispatcherQueue.TryEnqueue(() => OnFailed(slot));
         return Measure(ready, maxContent);
     }
 
@@ -93,22 +158,15 @@ internal sealed class MediaPreviewPresenter
 
     public void Clear()
     {
-        bool hadMedia = _currentPath is not null;
-        _version++;
-        _currentPath = null;
+        LeaveShown();
+        StopHolding();
+        _shown = null;
+        _covered = null;
+        _prepared = null;
         _ready = null;
-        _openWatch = null;
         _waveform.Clear();
-        if (_mediaElement.MediaPlayer is { } player)
-        {
-            player.Pause();
-            if (hadMedia)
-                AppSettings.SaveMediaSound(MediaPlaybackPolicy.NormalizeVolume(player.Volume), player.IsMuted);
-        }
-        var source = _mediaElement.Source;
-        _mediaElement.Source = null;
-        if (source is IDisposable disposableSource)
-            disposableSource.Dispose();
+        foreach (MediaSlot slot in _slots)
+            slot.Close();
     }
 
     public bool TryHandleKey(VirtualKey key, bool controlDown, bool shiftDown, bool repeat)
@@ -118,71 +176,76 @@ internal sealed class MediaPreviewPresenter
         var (command, amount) = MediaPlaybackPolicy.Resolve((int)key, controlDown, shiftDown);
         if (repeat && !MediaPlaybackPolicy.ActsWhileHeld(command))
             return command != MediaKeyCommand.None;
+        MediaSlot shown = _shown!;
         switch (command)
         {
             case MediaKeyCommand.Seek:
-                Seek(amount);
+                Seek(shown, amount);
                 return true;
             case MediaKeyCommand.ChangeRate:
-                ChangeRate(amount);
+                ChangeRate(shown, amount);
                 return true;
             case MediaKeyCommand.ToggleMute:
-                _mediaElement.MediaPlayer.IsMuted = !_mediaElement.MediaPlayer.IsMuted;
-                _mediaElement.TransportControls.Show();
+                shown.Player.IsMuted = !shown.Player.IsMuted;
+                shown.Controls.Show();
                 return true;
             case MediaKeyCommand.TogglePlayback:
-                TogglePlayback();
+                TogglePlayback(shown);
                 return true;
             default:
                 return false;
         }
     }
 
-    private void Seek(int seconds)
+    private void Open(MediaSlot slot, string path, bool isVideo)
     {
-        MediaPlaybackSession session = _mediaElement.MediaPlayer.PlaybackSession;
+        slot.Open(path, isVideo);
+    }
+
+    private static void Seek(MediaSlot shown, int seconds)
+    {
+        MediaPlaybackSession session = shown.Player.PlaybackSession;
         if (!session.CanSeek || session.NaturalDuration <= TimeSpan.Zero)
             return;
         // Position already reads back as the last target, so the steps of a held key add up.
         session.Position = MediaPlaybackPolicy.SeekTarget(session.Position, session.NaturalDuration, seconds);
-        _mediaElement.TransportControls.Show();
+        shown.Controls.Show();
     }
 
-    private void ChangeRate(int steps)
+    private void ChangeRate(MediaSlot shown, int steps)
     {
-        MediaPlaybackSession session = _mediaElement.MediaPlayer.PlaybackSession;
+        MediaPlaybackSession session = shown.Player.PlaybackSession;
         double rate = MediaPlaybackPolicy.NextRate(session.PlaybackRate, steps);
         session.PlaybackRate = rate;
         _showStatus(UiStrings.Format(UiStrings.Get("PlaybackSpeedFormat"), rate.ToString("0.##")));
     }
 
-    private void TogglePlayback()
+    private static void TogglePlayback(MediaSlot shown)
     {
-        MediaPlayer player = _mediaElement.MediaPlayer;
-        if (player.PlaybackSession.PlaybackState == MediaPlaybackState.Playing)
-            player.Pause();
+        if (shown.Player.PlaybackSession.PlaybackState == MediaPlaybackState.Playing)
+            shown.Player.Pause();
         else
-            player.Play();
+            shown.Player.Play();
     }
 
     private void OnTapped(object sender, TappedRoutedEventArgs e)
     {
         if (IsActive && IsPicture(e.OriginalSource))
-            TogglePlayback();
+            TogglePlayback(_shown!);
     }
 
     // The first click of a double click already toggled playback; undo it.
     private void OnDoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
     {
         if (IsActive && IsPicture(e.OriginalSource))
-            TogglePlayback();
+            TogglePlayback(_shown!);
     }
 
     /// <summary>Whether a click landed on the picture and not on the player's own controls.</summary>
     private bool IsPicture(object? source)
     {
         for (var element = source as DependencyObject;
-             element is not null && !ReferenceEquals(element, _mediaElement);
+             element is not null && !ReferenceEquals(element, _panel);
              element = VisualTreeHelper.GetParent(element))
         {
             if (element is ButtonBase or RangeBase or CommandBar
@@ -192,47 +255,66 @@ internal sealed class MediaPreviewPresenter
         return true;
     }
 
-    private void OnOpened()
+    private void OnOpened(MediaSlot slot)
     {
-        LogOpenPhase("opened");
-        MediaPlaybackSession session = _mediaElement.MediaPlayer.PlaybackSession;
-        if (_ready is not { } ready || !MediaPlaybackPolicy.CorrectsSize(
-                ready.SourceWidth, ready.SourceHeight, session.NaturalVideoWidth, session.NaturalVideoHeight))
+        if (slot != _shown || _ready is not { } ready || slot.Facts is not { } facts)
             return;
-        _ready = ready with
-        {
-            SourceWidth = (int)session.NaturalVideoWidth,
-            SourceHeight = (int)session.NaturalVideoHeight,
-        };
-        VideoSizeCorrected?.Invoke(_ready);
+        _ready = facts.ApplyTo(ready, UiStrings.Get("MediaSilentCodecFormat"));
+        ReportMissingSound(slot);
+        DetailsKnown?.Invoke(_ready);
     }
 
-    private void OnPlaying()
+    private void OnFailed(MediaSlot slot)
     {
-        LogOpenPhase("playing");
-        _openWatch = null;
+        if (slot != _shown || !slot.HasFailed || slot.Path is not { } path)
+            return;
+        PreviewFailure failure = slot.Failure;
+        Clear();
+        MediaFailed?.Invoke(path, failure);
     }
 
-    private void LogOpenPhase(string phase)
+    private void ReportMissingSound(MediaSlot slot)
     {
-        if (_openWatch is { } watch)
-            DiagLog.Write("App", $"media {phase} {watch.ElapsedMilliseconds}ms");
+        if (slot.Facts is not { LacksAudioDecoder: true } facts)
+            return;
+        _reportsMissingSound = true;
+        _showStatus(UiStrings.Format(UiStrings.Get("MediaSilentNoticeFormat"), facts.AudioCodec ?? "?"));
     }
 
-    private void Post(Action action)
+    private void CloseCovered()
     {
-        int version = Volatile.Read(ref _version);
-        _dispatcher.TryEnqueue(() =>
-        {
-            if (version == _version && _currentPath is not null)
-                action();
-        });
+        _covered?.Close();
+        _covered = null;
     }
 
-    private void NotifyFailed()
+    private void EndHold()
     {
-        _waveform.Clear();
-        if (!string.IsNullOrWhiteSpace(_currentPath))
-            MediaFailed?.Invoke(_currentPath);
+        if (!IsHolding)
+            return;
+        StopHolding();
+        _shown?.Close();
+        _shown = null;
+        _ready = null;
+        HoldExpired?.Invoke();
+    }
+
+    private void StopHolding()
+    {
+        _holdTimer.Stop();
+        IsHolding = false;
+    }
+
+    /// <summary>What was set for one file applies to the next, whichever player that uses.</summary>
+    private void LeaveShown()
+    {
+        if (_reportsMissingSound)
+            _showStatus(null);
+        _reportsMissingSound = false;
+        if (_shown?.Path is null)
+            return;
+        MediaPlayer player = _shown.Player;
+        foreach (MediaSlot slot in _slots)
+            slot.Element.Stretch = _shown.Element.Stretch;
+        AppSettings.SaveMediaSound(MediaPlaybackPolicy.NormalizeVolume(player.Volume), player.IsMuted);
     }
 }

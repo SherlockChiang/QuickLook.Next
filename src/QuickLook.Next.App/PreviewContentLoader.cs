@@ -4,7 +4,8 @@ using QuickLook.Next.Core;
 namespace QuickLook.Next.App;
 
 // Only the media and native routes may use these path-based preview providers.
-internal sealed class PreviewContentLoader(NativeBridge native)
+internal sealed class PreviewContentLoader(
+    NativeBridge native, Func<string, CancellationToken, Task<MediaFacts?>> prepareVideo)
 {
     public async Task<PreviewReady?> LoadAsync(
         PreviewSessionSnapshot session, FileProbe probe, PreviewRoute route, CloudFileAvailability availability)
@@ -45,12 +46,19 @@ internal sealed class PreviewContentLoader(NativeBridge native)
     private async Task<PreviewReady> LoadMediaAsync(PreviewSessionSnapshot session, FileProbe probe)
     {
         var (generation, previewToken, path, _) = session;
-        PreviewReady? mediaInfo = await Task.Run(() => native.TryPreview($"media-info-{generation}", path, probe, previewToken), previewToken);
-        previewToken.ThrowIfCancellationRequested();
-        DiagLog.Write("App", $"preview native media info end gen={generation}; hasInfo={mediaInfo is not null}");
         bool audio = probe.Kind.Equals("audio", StringComparison.OrdinalIgnoreCase);
+        // The player opens the file while its index is read. Sound has no first picture to wait for.
+        Task<MediaFacts?> opening = audio ? Task.FromResult<MediaFacts?>(null) : prepareVideo(path, previewToken);
+        Task<PreviewReady?> reading = Task.Run(
+            () => native.TryPreview($"media-info-{generation}", path, probe, previewToken), previewToken);
+        await Task.WhenAll(opening, reading);
+        previewToken.ThrowIfCancellationRequested();
+        PreviewReady? mediaInfo = reading.Result;
+        MediaFacts? facts = opening.Result;
+        DiagLog.Write("App", $"preview media info end gen={generation}; hasInfo={mediaInfo is not null}; opened={facts is not null}");
+        audio |= facts is { IsSoundOnly: true };
         bool waveform = audio && MediaPlaybackPolicy.HasWaveform(probe.Extension);
-        return new PreviewReady(
+        var ready = new PreviewReady(
             $"media-{generation}",
             "media",
             System.IO.Path.GetFileName(path),
@@ -61,10 +69,12 @@ internal sealed class PreviewContentLoader(NativeBridge native)
             ShowsWaveform = waveform,
             SourceWidth = audio ? 0 : mediaInfo?.SourceWidth ?? 0,
             SourceHeight = audio ? 0 : mediaInfo?.SourceHeight ?? 0,
+            FrameRate = audio ? 0 : mediaInfo?.FrameRate ?? 0,
             TextContent = mediaInfo?.TextContent,
             TextFormat = mediaInfo?.TextFormat,
             TextLanguage = mediaInfo?.TextLanguage,
         };
+        return facts?.ApplyTo(ready, UiStrings.Get("MediaSilentCodecFormat")) ?? ready;
     }
 
     private async Task<PreviewReady?> LoadNativeAsync(PreviewSessionSnapshot session, FileProbe probe)
