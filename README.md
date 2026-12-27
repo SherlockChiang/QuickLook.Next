@@ -70,6 +70,8 @@ The installer contains a signed MSIX and its project development certificate. Wi
 
 Space keeps its normal behavior when focus is inside a text field, button, list item, toggle, or slider. Closing a preview hides the window; Lumpeek remains available from the system tray.
 
+Hover over the video timeline to preview a frame without seeking. If Windows cannot extract the picture, the time is still shown.
+
 ## Supported Content
 
 | Category | Preview experience |

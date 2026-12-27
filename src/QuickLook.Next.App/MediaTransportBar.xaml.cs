@@ -24,6 +24,8 @@ internal sealed partial class MediaTransportBar : UserControl
 
     private readonly DispatcherQueueTimer _busyTimer;
     private MediaSlot? _slot;
+    private readonly VideoHoverPreview _hover;
+    private VideoFrameReader? _frames;
     private bool _isShown = true;
     private bool _isFullscreen;
     private bool _isUpdating;
@@ -35,12 +37,15 @@ internal sealed partial class MediaTransportBar : UserControl
     public MediaTransportBar()
     {
         InitializeComponent();
+        _hover = new VideoHoverPreview(HoverCard, HoverImage, HoverTime);
+        Timeline.AddHandler(PointerMovedEvent, new PointerEventHandler(OnHover), handledEventsToo: true);
+        Timeline.PointerExited += (_, _) => _hover.Hide();
         _busyTimer = DispatcherQueue.CreateTimer();
         _busyTimer.Interval = BusyDelay;
         _busyTimer.IsRepeating = false;
         _busyTimer.Tick += (_, _) => ShowBusy(_slot is { IsBusy: true });
         // The slider keeps these events to itself.
-        Timeline.AddHandler(PointerPressedEvent, new PointerEventHandler((_, _) => _isPressed = true), handledEventsToo: true);
+        Timeline.AddHandler(PointerPressedEvent, new PointerEventHandler((_, _) => { _isPressed = true; _hover.Hide(); }), handledEventsToo: true);
         Timeline.AddHandler(PointerReleasedEvent, new PointerEventHandler((_, _) => EndDrag()), handledEventsToo: true);
         Timeline.AddHandler(PointerCaptureLostEvent, new PointerEventHandler((_, _) => EndDrag()), handledEventsToo: true);
         Timeline.ThumbToolTipValueConverter = new TimeConverter(this);
@@ -52,6 +57,21 @@ internal sealed partial class MediaTransportBar : UserControl
         Label(MuteButton, "MediaMuteLabel");
         Label(MoreButton, "MediaMoreLabel");
         ShowFullscreen(false);
+    }
+
+    private void OnHover(object sender, PointerRoutedEventArgs e)
+    {
+        var point = e.GetCurrentPoint(Timeline);
+        if (_isPressed || point.IsInContact || !_isShown || !Timeline.IsEnabled || _slot is not
+            { ShowsPicture: true, Path: { } path, Facts: { } facts, IsBusy: false })
+        {
+            _hover.Hide();
+            return;
+        }
+        var at = VideoFramePolicy.Position(point.Position.X, Timeline.ActualWidth, Duration);
+        var size = VideoFramePolicy.Fit(facts.Width, facts.Height, VideoFramePolicy.ThumbnailWidth, VideoFramePolicy.ThumbnailHeight);
+        if (size.Width > 0)
+            _hover.Move(_frames ??= new(path), at, Duration, size, e.GetCurrentPoint(this).Position.X, ActualWidth);
     }
 
     public event Action? FullscreenRequested;
@@ -99,6 +119,8 @@ internal sealed partial class MediaTransportBar : UserControl
     /// <summary>Fades the bar in or out.</summary>
     public void Show(bool show)
     {
+        if (!show)
+            _hover.Hide();
         _isShown = show;
         Surface.Opacity = show ? 1 : 0;
         IsHitTestVisible = show && _slot is not null;
@@ -136,6 +158,8 @@ internal sealed partial class MediaTransportBar : UserControl
     {
         if (_slot is not { } slot)
             return;
+        _hover.Reset();
+        _frames = null;
         slot.PlaybackChanged -= OnPlaybackChanged;
         slot.PositionChanged -= OnPositionChanged;
         _slot = null;
@@ -209,6 +233,9 @@ internal sealed partial class MediaTransportBar : UserControl
         BusyBar.IsIndeterminate = busy;
         BusyBar.Visibility = VisibleIf(busy);
         Timeline.Opacity = busy ? 0 : 1;
+        Timeline.IsHitTestVisible = !busy;
+        if (busy)
+            _hover.Hide();
     }
 
     private void OnTimelineChanged(object sender, RangeBaseValueChangedEventArgs e)
@@ -392,7 +419,11 @@ internal sealed partial class MediaTransportBar : UserControl
 
     private static string FormatRate(double rate) => rate.ToString("0.##") + "×";
 
-    private void OnSizeChanged(object sender, SizeChangedEventArgs e) => ArrangeButtons();
+    private void OnSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        _hover?.Hide();
+        ArrangeButtons();
+    }
 
     private void ArrangeButtons()
     {

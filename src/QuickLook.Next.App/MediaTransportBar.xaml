@@ -141,6 +141,7 @@
             </Style>
         </ResourceDictionary>
     </UserControl.Resources>
+    <Grid>
     <Border x:Name="Surface"
             Height="48"
             MaxWidth="760"
@@ -250,4 +251,15 @@
             </Button>
         </Grid>
     </Border>
+    <Canvas IsHitTestVisible="False" VerticalAlignment="Top">
+        <Border x:Name="HoverCard" Visibility="Collapsed" Canvas.ZIndex="1"
+                Background="{ThemeResource MediaBarSurfaceBrush}" BorderBrush="{ThemeResource MediaBarBorderBrush}"
+                BorderThickness="1" CornerRadius="8" Padding="4">
+            <StackPanel Spacing="3">
+                <Image x:Name="HoverImage" Stretch="Uniform" MaxWidth="192" MaxHeight="108" />
+                <TextBlock x:Name="HoverTime" Style="{StaticResource MediaBarTimeStyle}" MinWidth="62" />
+            </StackPanel>
+        </Border>
+    </Canvas>
+    </Grid>
 </UserControl>

@@ -117,6 +117,7 @@
              Link="AppModel\RasterActivePreview.cs" />
     <Compile Include="..\..\src\QuickLook.Next.App\AudioWaveformTimeline.cs"
              Link="AppModel\AudioWaveformTimeline.cs" />
+    <Compile Include="..\..\src\QuickLook.Next.App\VideoFramePolicy.cs" Link="VideoFramePolicy.cs" />
     <Compile Include="..\..\src\QuickLook.Next.App\MediaPlaybackPolicy.cs"
              Link="MediaPlaybackPolicy.cs" />
     <Compile Include="..\..\src\QuickLook.Next.App\MediaFacts.cs"
