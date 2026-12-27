@@ -223,6 +223,62 @@ public sealed class OfficePageSourceTests
     }
 
     [Fact]
+    public void Failed_reverse_prefetch_waits_for_visibility_then_reads_just_that_page()
+    {
+        var host = new FakeHost();
+        var source = host.Open(Layout(1, 16, 500));
+        source.Want(300, 300);
+        host.Requests[0].Answer(Layout(301, 16, 500));
+        Assert.Equal((285, 16), (host.Requests[1].FirstPage, host.Requests[1].PageCount));
+        host.Requests[1].Answer(null);
+        source.Want(300, 300);
+
+        Assert.Equal(2, host.Requests.Count);
+        Assert.DoesNotContain(Enumerable.Range(284, 16), source.HasFailed);
+        source.Want(299, 300);
+        var retry = host.Requests[^1];
+        Assert.Equal((300, 1), (retry.FirstPage, retry.PageCount));
+        retry.Answer(Layout(300, 1, 500));
+        Assert.NotNull(source.PageOrNull(299));
+        Assert.Equal(3, host.Requests.Count);
+    }
+
+    [Fact]
+    public void Failed_single_page_prefetch_that_became_visible_gets_one_retry()
+    {
+        var host = new FakeHost();
+        var source = host.Open(Layout(1, 16, 17));
+        source.Want(15, 15);
+        source.Want(16, 16);
+        Assert.Single(host.Requests).Answer(null);
+        Assert.False(source.HasFailed(16));
+        var retry = host.Requests[^1];
+        Assert.Equal((17, 1), (retry.FirstPage, retry.PageCount));
+        retry.Answer(null);
+        source.Want(16, 16);
+        Assert.True(source.HasFailed(16));
+        Assert.Equal(2, host.Requests.Count);
+    }
+
+    [Fact]
+    public void A_failed_probe_does_not_hide_later_pages_or_follow_another_parent()
+    {
+        var host = new FakeHost();
+        var source = host.Open(Layout(1, 16, 256, total: 900, isEstimate: true));
+        source.Want(0, 0);
+        host.Requests[0].Answer(null);
+        source.Want(16, 16);
+        var retry = host.Requests[^1];
+        Assert.Equal((17, 1), (retry.FirstPage, retry.PageCount));
+
+        source.Start("other", Layout(1, 16, 500));
+        retry.Answer(null);
+        Assert.True(retry.Token.IsCancellationRequested);
+        source.Want(16, 16);
+        Assert.Equal((17, 16), (host.Requests[^1].FirstPage, host.Requests[^1].PageCount));
+    }
+
+    [Fact]
     public void Failed_pages_are_not_retried_until_someone_comes_back_to_them()
     {
         var host = new FakeHost();
@@ -230,13 +286,19 @@ public sealed class OfficePageSourceTests
         source.Want(16, 17);
         host.Requests[0].Answer(null);
 
+        // One bad page in a batch must not take down its healthy neighbour.
+        Assert.Equal((17, 1), (host.Requests[^1].FirstPage, host.Requests[^1].PageCount));
+        host.Requests[1].Answer(null);
+        Assert.Equal((18, 1), (host.Requests[^1].FirstPage, host.Requests[^1].PageCount));
+        host.Requests[2].Answer(Layout(18, 1, 500));
         Assert.True(source.HasFailed(16));
-        Assert.Equal(1, host.Changes);
+        Assert.NotNull(source.PageOrNull(17));
+        Assert.Equal(3, host.Changes);
         source.Want(16, 17);
-        Assert.Single(host.Requests);
+        Assert.Equal(3, host.Requests.Count);
 
         source.Want(200, 200);
-        host.Requests[1].Answer(Layout(201, 16, 500));
+        host.Requests[3].Answer(Layout(201, 16, 500));
         Assert.False(source.HasFailed(16));
         source.Want(16, 17);
         Assert.Equal(17, host.Requests[^1].FirstPage);
@@ -262,6 +324,10 @@ public sealed class OfficePageSourceTests
         Assert.True(source.HasFailed(16));
         Assert.Null(source.PageOrNull(16));
         Assert.Equal(500, source.PageCount);
+        Assert.Single(host.Requests);
+        Assert.False(source.HasFailed(18));
+        source.Want(18, 18);
+        Assert.Equal((19, 1), (host.Requests[^1].FirstPage, host.Requests[^1].PageCount));
     }
 
     [Fact]

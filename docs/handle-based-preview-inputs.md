@@ -605,6 +605,9 @@ OfficePagesClose
   small ones. Backwards a batch holds no more pages than the last answers could carry, because an
   answer drops the end of its range, which is what lies next to the viewport. A request that already
   brings the missing page is left to finish.
+- When the host declines a batch or a prefetch, those pages wait until visible. Each then gets one
+  individual request. A failed visible single page stays failed until the reader moves away and
+  returns. Malformed answers and transport exceptions never trigger an immediate retry of that page.
 - When a PowerPoint slide runs out of XML nodes after earlier slides, the response ends before it.
   The next window reads it with a fresh budget. If it already starts a window, it keeps the readable
   content and is marked simplified. Missing or oversized slide parts also keep a marked placeholder.

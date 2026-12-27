@@ -25,6 +25,8 @@ internal sealed class OfficePageSource(
     // Dragging the scroll bar passes many pages that nobody wants to see.
     private readonly TimeSpan _settleDelay = settleDelay ?? TimeSpan.FromMilliseconds(40);
     private readonly Dictionary<int, OfficeLoadedPage> _pages = [];
+    // A failed batch tells us nothing about each page. Ask for it alone when it is visible.
+    private readonly HashSet<int> _deferredPages = [];
     private readonly HashSet<int> _failedPages = [];
     private OfficeLayout? _layout;
     private (double Width, double Height)[] _sizes = [];
@@ -73,6 +75,7 @@ internal sealed class OfficePageSource(
     {
         CancelRequest();
         _pages.Clear();
+        _deferredPages.Clear();
         _failedPages.Clear();
         _layout = null;
         _sizes = [];
@@ -114,8 +117,10 @@ internal sealed class OfficePageSource(
             _scrollingBack = first < _wanted.First;
         _wanted = (first, Math.Clamp(last, first, PageCount - 1));
         // Coming back to a page that could not be loaded tries it again.
-        _failedPages.RemoveWhere(index =>
-            index < _wanted.First - FailureMemoryPages || index > _wanted.Last + FailureMemoryPages);
+        bool FarAway(int index) =>
+            index < _wanted.First - FailureMemoryPages || index > _wanted.Last + FailureMemoryPages;
+        _failedPages.RemoveWhere(FarAway);
+        _deferredPages.RemoveWhere(FarAway);
         TrimPages();
         RequestNext();
     }
@@ -133,7 +138,7 @@ internal sealed class OfficePageSource(
         }
         if (_parentPreviewRequestId is not { } parent || NextRange() is not var (first, count))
             return;
-        _request = new PageRequest(first, count);
+        _request = new PageRequest(first, count, isPrefetch: !IsVisible(first));
         _ = LoadAsync(_request, parent);
     }
 
@@ -148,6 +153,8 @@ internal sealed class OfficePageSource(
             ?? (_wantsExactCount ? FirstMissing(0, PageCount - 1) : null);
         if (start is not { } first)
             return null;
+        if (_deferredPages.Contains(first))
+            return (first, 1);
         int last = first;
         while (last - first + 1 < PagesPerRequest && IsMissing(last + 1))
             last++;
@@ -165,22 +172,27 @@ internal sealed class OfficePageSource(
     private int? FirstMissing(int first, int last)
     {
         for (int index = Math.Max(0, first); index <= Math.Min(last, PageCount - 1); index++)
-            if (IsMissing(index))
+            if (IsMissing(index) || (IsVisible(index) && _deferredPages.Contains(index)))
                 return index;
         return null;
     }
 
+    private bool IsVisible(int index) => index >= _wanted.First && index <= _wanted.Last;
+
     private bool IsMissing(int index)
-        => index >= 0 && index < PageCount && !_pages.ContainsKey(index) && !_failedPages.Contains(index);
+        => index >= 0 && index < PageCount && !_pages.ContainsKey(index)
+            && !_failedPages.Contains(index) && !_deferredPages.Contains(index);
 
     private async Task LoadAsync(PageRequest request, string parent)
     {
         OfficeLayout? layout = null;
+        bool declined = false;
         try
         {
             if (_settleDelay > TimeSpan.Zero)
                 await Task.Delay(_settleDelay, request.Token);
             layout = await loadPages!(parent, request.First + 1, request.Count, request.Token);
+            declined = layout is null;
         }
         catch (OperationCanceledException) { }
         catch (Exception ex)
@@ -198,7 +210,17 @@ internal sealed class OfficePageSource(
         {
             _wantsExactCount = false;
             for (int index = request.First; index < request.First + request.Count; index++)
-                _failedPages.Add(index);
+            {
+                // Never loop on a visible single-page failure or immediately replay a
+                // malformed answer or transport exception. A prefetch may now be in view.
+                if ((request.Count > 1 || request.IsPrefetch) && (declined || !IsVisible(index)))
+                    _deferredPages.Add(index);
+                else
+                {
+                    _deferredPages.Remove(index);
+                    _failedPages.Add(index);
+                }
+            }
         }
         else if (!TotalIsEstimate && (wasEstimate || previousTotal != TotalPageCount))
         {
@@ -226,7 +248,10 @@ internal sealed class OfficePageSource(
             : Math.Min(PagesPerRequest, _pagesPerAnswer * 2);
         OfficeLayout shared = layout with { Pages = [] };
         for (int offset = 0; offset < layout.Pages.Length; offset++)
+        {
+            _deferredPages.Remove(request.First + offset);
             _pages[request.First + offset] = new OfficeLoadedPage(shared, layout.Pages[offset]);
+        }
         TrimPages();
         return true;
     }
@@ -275,12 +300,13 @@ internal sealed class OfficePageSource(
 
     private static double PageEdge(double value) => double.IsFinite(value) ? Math.Clamp(value, 96, 10_000) : 96;
 
-    private sealed class PageRequest(int first, int count) : IDisposable
+    private sealed class PageRequest(int first, int count, bool isPrefetch) : IDisposable
     {
         private readonly CancellationTokenSource _cancellation = new();
 
         public int First { get; } = first;
         public int Count { get; } = count;
+        public bool IsPrefetch { get; } = isPrefetch;
         public CancellationToken Token => _cancellation.Token;
 
         public bool Contains(int index) => index >= First && index < First + Count;
