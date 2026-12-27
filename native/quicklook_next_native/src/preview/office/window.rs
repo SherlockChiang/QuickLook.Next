@@ -69,6 +69,11 @@ impl PageWindow {
         self.layout_limit
     }
 
+    /// The page after the window.
+    pub(super) fn end(self) -> usize {
+        self.first + self.count
+    }
+
     /// Pages of `count` that the App can show, when this response brought `sent` of them.
     pub(super) fn reachable(self, count: usize, sent: usize) -> usize {
         if self == Self::ONLY {
@@ -88,7 +93,7 @@ impl PageWindow {
     }
 
     pub(super) fn contains(self, index: usize) -> bool {
-        (self.first..self.first + self.count).contains(&index)
+        (self.first..self.end()).contains(&index)
     }
 }
 

@@ -27,14 +27,26 @@ pub(super) enum Suffix {
     Nothing,
 }
 
+/// How far the lists have counted.
+#[derive(Clone, Default)]
+pub(super) struct Counts {
+    /// The current number of every level, per definition.
+    numbers: BTreeMap<u32, [Option<u32>; 9]>,
+    /// Lists whose own start value has been used.
+    started: BTreeMap<u32, [bool; 9]>,
+}
+
+impl Counts {
+    pub(super) fn estimated_bytes(&self) -> usize {
+        self.numbers.len() * 96 + self.started.len() * 24
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Numbering<'a> {
     definitions: BTreeMap<u32, XmlNode<'a>>,
     lists: BTreeMap<u32, List<'a>>,
-    /// The current number of every level, per definition.
-    counters: RefCell<BTreeMap<u32, [Option<u32>; 9]>>,
-    /// Lists whose own start value has been used.
-    started: RefCell<BTreeMap<u32, [bool; 9]>>,
+    counts: RefCell<Counts>,
 }
 
 fn id_of(node: XmlNode<'_>, name: &str) -> Option<u32> {
@@ -68,6 +80,14 @@ impl<'a> Numbering<'a> {
             }
         }
         numbering
+    }
+
+    pub(super) fn counts(&self) -> Counts {
+        self.counts.borrow().clone()
+    }
+
+    pub(super) fn set_counts(&self, counts: Counts) {
+        self.counts.replace(counts);
     }
 
     /// Follows definitions that only name a list style.
@@ -123,9 +143,9 @@ impl<'a> Numbering<'a> {
                 .and_then(|node| value(node, "start"))
                 .unwrap_or(1)
         };
-        let mut all_counters = self.counters.borrow_mut();
-        let counters = all_counters.entry(list.abstract_id).or_default();
-        let mut started = self.started.borrow_mut();
+        let mut counts = self.counts.borrow_mut();
+        let Counts { numbers, started } = &mut *counts;
+        let counters = numbers.entry(list.abstract_id).or_default();
         let started = started.entry(id).or_default();
         let restart = self
             .level_override(id, level)

@@ -4,6 +4,7 @@ use zip::ZipArchive;
 
 mod content;
 mod floating;
+mod resume;
 mod text;
 mod windows;
 
@@ -60,7 +61,7 @@ fn document_window(
     entries: &[Entry],
     window: PageWindow,
 ) -> OfficeResult<(OfficeLayoutDto, String)> {
-    let word = prepare(context, entries)?;
+    let mut word = prepare(context, entries)?;
     let stories = word.stories(context)?;
     let layout = word
         .build_docx_layout(context, window)?

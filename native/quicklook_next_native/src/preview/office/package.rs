@@ -150,6 +150,14 @@ impl Package {
         self.page_elements.set(MAX_OFFICE_PAGE_ELEMENTS);
     }
 
+    pub(super) fn elements_left(&self) -> usize {
+        self.page_elements.get()
+    }
+
+    pub(super) fn set_elements_left(&self, count: usize) {
+        self.page_elements.set(count);
+    }
+
     /// Takes one element from the page's budget. False when it is used up.
     pub(super) fn take_element(&self) -> bool {
         let left = self.page_elements.get();

@@ -85,9 +85,12 @@ $officePartLineLimits = [ordered]@{
     "document\measure.rs" = 150
     "document\numbering.rs" = 260
     "document\pages.rs" = 800
+    "document\pages\finish.rs" = 150
+    "document\pages\resume.rs" = 150
     "document\styles.rs" = 700
     "document\tests\content.rs" = 220
     "document\tests\floating.rs" = 220
+    "document\tests\resume.rs" = 260
     "document\tests\text.rs" = 220
     "document\tests\windows.rs" = 220
     "drawing_text.rs" = 850
@@ -2102,7 +2105,7 @@ if ($failures.Count -eq 0) {
             'const MAX_DOCUMENT_PART_BYTES: u64 = 16 \* 1024 \* 1024;',
             'const MAX_HEADER_PARTS: usize = 24;',
             'parts\.truncate\(MAX_HEADER_PARTS\)',
-            '\.build\(window\)\?')) {
+            '\.build\(window, &mut self\.progress\)\?')) {
         if ($officeDocumentText -notmatch $requiredDocument) {
             $failures.Add("Document module lost a bounded parser/routing invariant: $requiredDocument")
         }
@@ -2284,9 +2287,14 @@ if ($failures.Count -eq 0) {
             @("window\tests.rs", 'fn responses_end_before_their_json_outgrows_the_control_message\('),
             @("window\simplify\tests.rs", 'fn light_text_keeps_its_dark_backdrop_when_artwork_is_dropped\('),
             @("window\simplify\backdrops.rs", 'fn covers\('),
-            @("document\pages.rs", 'self\.closed >= self\.window\.layout_limit\(\)'),
+            @("document\pages.rs", 'Some\(_\) => window\.end\(\)\.min\(window\.layout_limit\(\)\),\s*None => window\.layout_limit\(\),'),
+            @("document\pages.rs", 'self\.closed >= self\.limit'),
             @("document\pages.rs", 'if self\.window\.contains\(self\.closed\) \{'),
             @("document\pages.rs", '!budget\.admit\('),
+            @("document\pages.rs", 'const MAX_CHECKPOINT_BYTES: usize = 8 \* 1024 \* 1024;'),
+            @("document\pages\resume.rs", 'if self\.bytes \+ bytes > MAX_CHECKPOINT_BYTES \{\s*return;'),
+            @("document\tests\resume.rs", 'fn docx_windows_of_an_open_document_match_those_of_a_new_one\('),
+            @("document\tests\resume.rs", 'fn docx_cancelled_windows_leave_an_open_document_intact\('),
             @("package.rs", 'target: \(!external\)\.then\('),
             @("shapes.rs", 'groups\.len\(\) >= MAX_GROUP_DEPTH'),
             @("shapes.rs", '\.take\(MAX_TABLE_ROWS\)'),

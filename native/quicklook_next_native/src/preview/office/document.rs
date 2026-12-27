@@ -28,7 +28,7 @@ use super::window::{PageWindow, MAX_OFFICE_PAGES};
 use super::xml::{XmlNode, XmlTree};
 use flow::Converter;
 use numbering::Numbering;
-use pages::{sections, Document};
+use pages::{sections, Document, Progress};
 use styles::{dips, toggle, Styles, WordTheme};
 
 const MAX_DOCUMENT_PART_BYTES: u64 = 16 * 1024 * 1024;
@@ -43,7 +43,7 @@ pub(in crate::preview) fn render_docx<R: Read + Seek>(
     window: PageWindow,
 ) -> OfficeResult<String> {
     let filename = file_name(path);
-    let Some(word) = WordDocument::open(context, zip)? else {
+    let Some(mut word) = WordDocument::open(context, zip)? else {
         return Ok(office_error_json(
             path,
             "DOCX",
@@ -76,7 +76,7 @@ pub(in crate::preview) fn docx_pages<R: Read + Seek>(
     context: &mut OfficeContext,
     window: PageWindow,
 ) -> OfficeResult<Option<OfficeLayoutDto>> {
-    let Some(word) = WordDocument::open(context, zip)? else {
+    let Some(mut word) = WordDocument::open(context, zip)? else {
         return Ok(None);
     };
     word.build_docx_layout(context, window)
@@ -169,14 +169,16 @@ fn header_footer_parts(package: &Package, document: &str) -> Vec<String> {
     parts
 }
 
-/// A document owns its XML and section index. Cancellation, numbering and page
-/// budgets belong to the individual read, never to a previous caller.
+/// A document with its XML and what earlier windows found out about its pages. Cancellation and
+/// response budgets belong to one window only.
 struct WordDocument {
     package: Package,
     document: String,
     parts: BTreeMap<String, XmlTree<'static>>,
     sections: Vec<pages::Section>,
+    /// Word stored where it broke the pages itself.
     has_rendered_breaks: bool,
+    progress: Progress,
 }
 
 impl WordDocument {
@@ -217,6 +219,7 @@ impl WordDocument {
             parts,
             sections,
             has_rendered_breaks,
+            progress: Progress::default(),
         }))
     }
 
@@ -225,7 +228,7 @@ impl WordDocument {
     }
 
     fn build_docx_layout(
-        &self,
+        &mut self,
         context: &OfficeContext,
         window: PageWindow,
     ) -> OfficeResult<Option<OfficeLayoutDto>> {
@@ -286,10 +289,11 @@ impl WordDocument {
                 .and_then(|value| Color::from_hex(&value))
                 .map(Color::hex),
         }
-        .build(window)?;
-        let represented_page_count = result.count;
-        let is_cut = result.share < 1.0 || tree.is_cut();
-        let Some(size) = result.sizes.first() else {
+        .build(window, &mut self.progress)?;
+        let totals = result.totals;
+        let represented_page_count = totals.count;
+        let is_cut = totals.share < 1.0 || tree.is_cut();
+        let Some(size) = totals.sizes.first() else {
             return Ok(None);
         };
         let (width, height) = (size.width, size.height);
@@ -299,7 +303,7 @@ impl WordDocument {
                 .and_then(|tree| tree.root().child("Pages"))
                 .and_then(|node| node.text().trim().parse::<usize>().ok())
                 .unwrap_or(0);
-            let estimated = represented_page_count as f64 / result.share.max(0.001);
+            let estimated = represented_page_count as f64 / totals.share.max(0.001);
             let estimated = (estimated.ceil() as usize).min(100_000);
             (if stored > represented_page_count {
                 stored
@@ -316,10 +320,10 @@ impl WordDocument {
             height,
             represented_page_count: window.reachable(represented_page_count, result.pages.len()),
             total_page_count,
-            total_is_estimate: result.share < 1.0 && window.layout_limit() < MAX_OFFICE_PAGES,
+            total_is_estimate: totals.share < 1.0 && window.layout_limit() < MAX_OFFICE_PAGES,
             page_limit: window.page_limit(),
-            page_sizes: if result.sizes.len() > 1 {
-                result.sizes
+            page_sizes: if totals.sizes.len() > 1 {
+                totals.sizes
             } else {
                 Vec::new()
             },

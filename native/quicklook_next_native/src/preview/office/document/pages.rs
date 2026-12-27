@@ -4,14 +4,17 @@ use super::super::super::types::{
     OfficePageSizeDto, OfficeTableDto,
 };
 use super::super::super::OfficeResult;
-use super::super::drawing_text::format_number;
 use super::super::geometry::round;
 use super::super::package::Package;
-use super::super::window::{PageWindow, ResponseBudget};
+use super::super::window::{PageWindow, ResponseBudget, MAX_OFFICE_PAGES};
 use super::super::xml::XmlNode;
 use super::flow::{flow_children, Converter, PageGeometry, Piece, Scope};
-use super::measure::{block_height, blocks_height, row_height};
+use super::measure::{block_height, row_height};
 use super::styles::{dips, toggle};
+mod finish;
+mod resume;
+
+use resume::{Checkpoints, Start};
 
 const MAX_COLUMNS: usize = 8;
 /// How far estimated text may run over a page before a page Word measured is split anyway.
@@ -165,6 +168,7 @@ impl Section {
     }
 }
 
+#[derive(Clone)]
 struct PageDraft {
     section: usize,
     /// The number Word prints on the page. Even ones are left-hand pages.
@@ -195,9 +199,25 @@ pub(super) struct Document<'c, 'a> {
     pub(super) background: Option<String>,
 }
 
+/// Estimated memory of all checkpoints of one document. Windows behind the last one start there.
+const MAX_CHECKPOINT_BYTES: usize = 8 * 1024 * 1024;
+
+/// What the layouts of one document have found out so far.
+#[derive(Default)]
+pub(super) struct Progress {
+    checkpoints: Checkpoints,
+    /// Known once a layout has seen every page that can be reached.
+    totals: Option<Totals>,
+}
+
 pub(super) struct Pages {
     /// The pages of the window, or fewer when they are too much for one response.
     pub(super) pages: Vec<OfficePageDto>,
+    pub(super) totals: Totals,
+}
+
+#[derive(Clone)]
+pub(super) struct Totals {
     /// Pages of the whole document, as far as it could be laid out.
     pub(super) count: usize,
     /// The share of the document those pages hold.
@@ -215,6 +235,8 @@ struct PageItems {
 struct Paginator<'c, 'a> {
     document: &'c Document<'c, 'a>,
     window: PageWindow,
+    /// Nothing past this page matters any more.
+    limit: usize,
     /// The page that still takes content.
     current: Option<PageDraft>,
     /// Pages before the current one. Only those inside the window are kept.
@@ -236,7 +258,7 @@ impl Paginator<'_, '_> {
     }
 
     fn is_full(&self) -> bool {
-        self.closed >= self.window.layout_limit()
+        self.closed >= self.limit
     }
 
     fn start_page(&mut self, opens_section: bool) {
@@ -598,12 +620,18 @@ fn clamp_row_spans(table: &mut OfficeTableDto) {
 }
 
 impl Document<'_, '_> {
-    /// Lays out the document from its start, so that every page is where any other window has it,
-    /// and keeps the pages of this window.
-    pub(super) fn build(&self, window: PageWindow) -> OfficeResult<Pages> {
+    /// Lays out the document and keeps the pages of this window. Every page is where any other
+    /// window has it: the layout starts at the first page, or where an earlier one passed by.
+    pub(super) fn build(&self, window: PageWindow, progress: &mut Progress) -> OfficeResult<Pages> {
+        // Once the totals are known, the pages behind the window have nothing left to tell.
+        let limit = match &progress.totals {
+            Some(_) => window.end().min(window.layout_limit()),
+            None => window.layout_limit(),
+        };
         let mut paginator = Paginator {
             document: self,
             window,
+            limit,
             current: None,
             closed: 0,
             kept: Vec::new(),
@@ -620,15 +648,19 @@ impl Document<'_, '_> {
             .map(|section| section.nodes.len())
             .sum();
         let tree = &self.converter.parts[self.part];
-        let mut done_nodes = 0;
         let mut pieces = Vec::new();
-        'sections: for (index, section) in self.sections.iter().enumerate() {
+        let mut start = progress.checkpoints.resume(&mut paginator);
+        let mut done_nodes = start.as_ref().map_or(0, |start| start.done_nodes);
+        let sections = self.sections.iter().enumerate();
+        'sections: for (index, section) in sections.skip(paginator.section) {
             paginator.section = index;
             self.converter.grid.set(section.grid);
             let same_size = index > 0
                 && self.sections[index - 1].geometry.width == section.geometry.width
                 && self.sections[index - 1].geometry.height == section.geometry.height;
-            if index == 0 || !(section.continuous && same_size) {
+            // A checkpoint is always past the start of its section.
+            let resumed = start.take();
+            if resumed.is_none() && (index == 0 || !(section.continuous && same_size)) {
                 paginator.settle_pending();
                 if index > 0 && paginator.is_page_empty() {
                     paginator.current = None;
@@ -637,10 +669,12 @@ impl Document<'_, '_> {
             }
             let mut scope = Scope::new(self.part, section.geometry);
             scope.width = section.column_width();
-            for (position, node) in section.nodes.iter().enumerate() {
+            let first_node = resumed.map_or(0, |start: Start| start.node);
+            for (position, node) in section.nodes.iter().enumerate().skip(first_node) {
                 if paginator.is_full() {
                     break 'sections;
                 }
+                progress.checkpoints.offer(&paginator, position, done_nodes);
                 let neighbours = [
                     position
                         .checked_sub(1)
@@ -664,17 +698,27 @@ impl Document<'_, '_> {
             paginator.flush_columns(balance);
         }
         paginator.settle_pending();
-        let is_cut = paginator.is_full();
-        if !is_cut {
+        let is_full = paginator.is_full();
+        if !is_full {
             paginator.close_page();
         }
-        // A trailing page break leaves nothing worth showing.
-        let trailing = if is_cut { 0 } else { paginator.empty_tail };
-        let count = (paginator.closed - trailing).max(1);
+        let totals = progress.totals.clone().unwrap_or_else(|| {
+            // A trailing page break leaves nothing worth showing.
+            let trailing = if is_full { 0 } else { paginator.empty_tail };
+            let share = done_nodes as f64 / total_nodes.max(1) as f64;
+            Totals {
+                count: (paginator.closed - trailing).max(1),
+                share: if is_full { share.min(0.99) } else { 1.0 },
+                sizes: paginator.sizes,
+            }
+        });
+        if window.layout_limit() == MAX_OFFICE_PAGES {
+            progress.totals.get_or_insert_with(|| totals.clone());
+        }
         let mut drafts = paginator.kept;
-        drafts.truncate(count.saturating_sub(window.first()));
+        drafts.truncate(totals.count.saturating_sub(window.first()));
 
-        let page_count = (!is_cut).then_some(count);
+        let page_count = (totals.share == 1.0).then_some(totals.count);
         let mut budget = ResponseBudget::default();
         let mut pages = Vec::new();
         for (index, draft) in drafts.into_iter().enumerate() {
@@ -684,92 +728,6 @@ impl Document<'_, '_> {
             }
             pages.push(page);
         }
-        let share = done_nodes as f64 / total_nodes.max(1) as f64;
-        Ok(Pages {
-            pages,
-            count,
-            share: if is_cut { share.min(0.99) } else { 1.0 },
-            sizes: paginator.sizes,
-        })
-    }
-
-    fn finish_page(
-        &self,
-        draft: PageDraft,
-        index: usize,
-        page_count: Option<usize>,
-    ) -> OfficeResult<OfficePageDto> {
-        let section = &self.sections[draft.section];
-        let number = draft.number;
-        let kind = if section.title_page && draft.opens_section {
-            1
-        } else if self.different_even_pages && number.is_multiple_of(2) {
-            2
-        } else {
-            0
-        };
-        let label = format_number(number, &section.number_format);
-        let geometry = section.geometry.on_side(draft.geometry.left_hand);
-        self.converter.grid.set(None);
-        let story = |part: &Option<String>, origin: f64| -> OfficeResult<_> {
-            let tree = part
-                .as_deref()
-                .and_then(|part| Some((part, self.converter.parts.get(part)?)));
-            let Some((part, tree)) = tree else {
-                return Ok((Vec::new(), Vec::new()));
-            };
-            let mut scope = Scope::new(part, geometry);
-            scope.origin = Some(origin);
-            scope.page_number = Some(&label);
-            scope.page_count = page_count;
-            self.converter.container(tree.root(), &scope)
-        };
-        let (header, mut items) = story(&section.headers[kind], geometry.header_distance)?;
-        let footer_origin = geometry.height - geometry.footer_distance - 20.0;
-        let (footer, footer_items) = story(&section.footers[kind], footer_origin)?;
-        items.extend(footer_items);
-        for item in &mut items {
-            item.behind_text = true;
-        }
-
-        let width = geometry.text_width();
-        let mut margins = draft.geometry.margins;
-        if !header.is_empty() {
-            let bottom = geometry.header_distance + blocks_height(&header, width);
-            margins[1] = margins[1].max(bottom.min(geometry.height * 0.5));
-        }
-        if !footer.is_empty() {
-            let top = geometry.footer_distance + blocks_height(&footer, width);
-            margins[3] = margins[3].max(top.min(geometry.height * 0.4));
-        }
-        let mut floating = draft.items;
-        floating.sort_by(|left, right| left.0.total_cmp(&right.0));
-        items.extend(floating.into_iter().flat_map(|(_, items)| items));
-        items.sort_by_key(|item| !item.behind_text);
-        for (index, item) in items.iter_mut().enumerate() {
-            item.z_index = index;
-        }
-        let has_stories = !header.is_empty() || !footer.is_empty();
-        Ok(OfficePageDto {
-            title: format!("Page {index}"),
-            index,
-            width: round(geometry.width),
-            height: round(geometry.height),
-            background_color: Some(
-                self.background
-                    .clone()
-                    .unwrap_or_else(|| "#FFFFFF".to_string()),
-            ),
-            items,
-            margins: Some(margins.map(round)),
-            blocks: draft.blocks,
-            header,
-            footer,
-            header_footer_distance: has_stories.then_some([
-                round(geometry.header_distance),
-                round(geometry.footer_distance),
-            ]),
-            ..OfficePageDto::default()
-        })
+        Ok(Pages { pages, totals })
     }
 }

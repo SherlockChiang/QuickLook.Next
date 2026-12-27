@@ -88,6 +88,7 @@ $nativeOfficePackage = Join-Path $nativeOfficeFolder "package.rs"
 $nativeOfficeWindow = Join-Path $nativeOfficeFolder "window.rs"
 $nativeOfficeWindowTests = Join-Path $nativeOfficeFolder "window/tests.rs"
 $nativeOfficeDocumentPages = Join-Path $nativeOfficeFolder "document/pages.rs"
+$nativeOfficeDocumentResume = Join-Path $nativeOfficeFolder "document/pages/resume.rs"
 $nativeOfficeDocumentWindowTests = Join-Path $nativeOfficeFolder "document/tests/windows.rs"
 $nativeOfficeXml = Join-Path $nativeOfficeFolder "xml.rs"
 $nativeOfficeXmlTests = Join-Path $nativeOfficeFolder "xml/tests.rs"
@@ -804,8 +805,10 @@ Require-Pattern $nativeOfficePresentationContentTests 'fn\s+ppt_pictures_become_
     "PPT tests must retain their image budget regression."
 Require-Pattern $nativeOfficeDocument 'const MAX_DOCUMENT_PART_BYTES:\s*u64\s*=\s*16\s*\*\s*1024\s*\*\s*1024[\s\S]*const MAX_HEADER_PARTS:\s*usize\s*=\s*24' `
     "DOCX layout must retain bounded parts and headers."
-Require-Pattern $nativeOfficeDocumentPages 'self\.closed\s*>=\s*self\.window\.layout_limit\(\)[\s\S]*if\s+self\.window\.contains\(self\.closed\)\s*\{\s*self\.kept\.push\(page\);[\s\S]*!budget\.admit\(' `
+Require-Pattern $nativeOfficeDocumentPages 'const MAX_CHECKPOINT_BYTES:\s*usize\s*=\s*8\s*\*\s*1024\s*\*\s*1024;[\s\S]*self\.closed\s*>=\s*self\.limit[\s\S]*if\s+self\.window\.contains\(self\.closed\)\s*\{\s*self\.kept\.push\(page\);[\s\S]*Some\(_\)\s*=>\s*window\.end\(\)\.min\(window\.layout_limit\(\)\),\s*None\s*=>\s*window\.layout_limit\(\),[\s\S]*!budget\.admit\(' `
     "DOCX pagination must stop at its page limit, keep only the requested pages, and stay within the response budget."
+Require-Pattern $nativeOfficeDocumentResume 'const CHECKPOINT_PAGES:\s*usize\s*=\s*64;[\s\S]*self\.bytes\s*\+\s*bytes\s*>\s*MAX_CHECKPOINT_BYTES\s*\{\s*return;' `
+    "DOCX checkpoints must stay 64 pages apart and within 8 MiB per document."
 Require-Pattern $nativeOfficeDocumentWindowTests 'docx_windows_show_the_same_pages_as_one_layout[\s\S]*docx_first_response_estimates_the_length_of_long_documents[\s\S]*docx_layout_stops_at_the_page_limit_and_says_so' `
     "DOCX tests must retain page-window and page-limit coverage."
 Require-Pattern $nativeOfficeDocumentTests 'docx_layout_honors_cancellation[\s\S]*OfficeContext::new\(Some\(always_cancel\)\)[\s\S]*OfficeReadError::Cancelled' `
