@@ -52,6 +52,7 @@ public sealed record NativeHookStatus(NativeHookState State, string? Component =
 public sealed record NativeIntent(PreviewIntent Intent, IReadOnlyList<string> Paths)
 {
     public string? PrimaryPath => Paths.Count > 0 ? Paths[0] : null;
+    public bool PartialSelection { get; init; }
     public nint SourceWindowHandle { get; init; }
     public nint SourceViewHandle { get; init; }
 
@@ -82,6 +83,7 @@ public sealed record NativeIntent(PreviewIntent Intent, IReadOnlyList<string> Pa
         {
             result = result with
             {
+                PartialSelection = parts.Contains("<partial>"),
                 SourceWindowHandle = ReadHandle(parts, 1, "<hwnd="),
                 SourceViewHandle = ReadHandle(parts, 2, "<view="),
             };

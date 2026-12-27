@@ -177,12 +177,17 @@ internal sealed class PreviewNavigationWorkflow(
         if (intent.Intent is PreviewIntent.Open or PreviewIntent.Switch && intent.PrimaryPath is { } path)
         {
             bool isExplorerSwitch = intent.Intent == PreviewIntent.Switch;
-            if (isExplorerSwitch && !Session.ShouldAcceptExplorerSwitch(path, target.IsVisible))
+            bool group = intent.Paths.Count > 1 || intent.PartialSelection;
+            bool sameGroup = group && intent.PartialSelection == Session.PartialSelection
+                && Session.Selection.SequenceEqual(intent.Paths, StringComparer.OrdinalIgnoreCase);
+            bool changedGroup = (group || Session.BrowsingSelection) && !sameGroup;
+            // Explorer still owns the entire selection while the window moves through its members.
+            if (isExplorerSwitch && (!target.IsVisible || sameGroup
+                || (!changedGroup && !Session.ShouldAcceptExplorerSwitch(path, target.IsVisible))))
                 return;
 
-            if (intent.Intent == PreviewIntent.Open
-                && target.IsVisible
-                && string.Equals(Session.ActivePath, path, StringComparison.OrdinalIgnoreCase))
+            if (intent.Intent == PreviewIntent.Open && target.IsVisible && !changedGroup
+                && (sameGroup || string.Equals(Session.ActivePath, path, StringComparison.OrdinalIgnoreCase)))
             {
                 if (ToggleGuard.ShouldIgnoreToggleClose(path, Environment.TickCount64))
                 {
@@ -197,6 +202,7 @@ internal sealed class PreviewNavigationWorkflow(
             PreviewNavigationSource source = intent.Intent == PreviewIntent.Open
                 ? PreviewNavigationSource.ExplorerOpen
                 : PreviewNavigationSource.ExplorerSwitch;
+            Session.SetSelection(intent.Paths, intent.PartialSelection);
             target.FollowExplorer(intent.SourceWindowHandle, intent.SourceViewHandle, usePrimaryFallback: !isExplorerSwitch);
             await coordinator.OpenAsync(target, path, source, receivedAt: receivedAt);
         }

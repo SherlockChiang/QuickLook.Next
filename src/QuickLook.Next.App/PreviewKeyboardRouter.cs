@@ -38,7 +38,9 @@ internal sealed class PreviewKeyboardRouter(
             || IsVirtualKeyDown(VirtualKey.Menu);
         // A desktop window only reports its focus for a given XamlRoot.
         object? focusedElement = FocusManager.GetFocusedElement(((UIElement)sender).XamlRoot);
-        if (TryHandleMediaKey(e.Key, e.KeyStatus.WasKeyDown, focusedElement))
+        if (TrySwitchSelection(e.Key, IsVirtualKeyDown(VirtualKey.Control),
+                IsVirtualKeyDown(VirtualKey.Shift) || IsVirtualKeyDown(VirtualKey.Menu))
+            || TryHandleMediaKey(e.Key, e.KeyStatus.WasKeyDown, focusedElement))
         {
             e.Handled = true;
             return;
@@ -176,10 +178,20 @@ internal sealed class PreviewKeyboardRouter(
 
     /// <summary>Keys that arrive while only the window itself, and no control, has the focus.</summary>
     public bool TryHandleWindowKey(VirtualKey key, bool controlDown, bool shiftDown, bool repeat)
-        => (isPreviewActiveForClose() && !dialogs.IsOpen && mediaPresenter.TryHandleKey(key, controlDown, shiftDown, repeat))
+        => TrySwitchSelection(key, controlDown, shiftDown)
+            || (isPreviewActiveForClose() && !dialogs.IsOpen && mediaPresenter.TryHandleKey(key, controlDown, shiftDown, repeat))
             || TryHandleNavigation(key, controlDown || shiftDown)
             || (isPreviewActiveForClose() && !dialogs.IsOpen
                 && (imageInput.TryHandleKey(key, controlDown, shiftDown, repeat) || zoomPages(key, controlDown, shiftDown)));
+
+    private bool TrySwitchSelection(VirtualKey key, bool controlDown, bool otherModifier)
+    {
+        if (!controlDown || otherModifier || key is not (VirtualKey.PageUp or VirtualKey.PageDown)
+            || !shellNavigation.BrowsingSelection || !isPreviewActiveForClose() || dialogs.IsOpen)
+            return false;
+        _ = shellNavigation.NavigateAsync(key == VirtualKey.PageUp ? -1 : 1, imagesOnly: false);
+        return true;
+    }
 
     public bool TryHandleNavigation(VirtualKey key, bool modifierDown)
     {

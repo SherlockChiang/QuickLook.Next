@@ -54,6 +54,8 @@ internal sealed class ImageSidecarController : IFilmstripNavigation
         _filmstripList.ItemsSource = Items;
     }
 
+    public IReadOnlyList<string> Selection { get; set; } = [];
+
     public ObservableCollection<ImageFilmstripItem> Items { get; private set; } = [];
 
     public void Clear()
@@ -90,7 +92,9 @@ internal sealed class ImageSidecarController : IFilmstripNavigation
             if (string.IsNullOrWhiteSpace(folder))
                 return;
 
-            string[] siblings = await Task.Run(() =>
+            string[] siblings = Selection.Count > 0
+                ? Selection.Where(_isImagePath).ToArray()
+                : await Task.Run(() =>
             {
                 var listing = _loadFolderListing(folder);
                 return listing is null

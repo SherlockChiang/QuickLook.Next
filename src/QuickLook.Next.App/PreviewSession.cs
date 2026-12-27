@@ -23,6 +23,23 @@ internal sealed class PreviewSession
     private CancellationTokenSource? _operationCts;
     private PreviewErrorContext? _errorContext;
 
+    public string[] Selection { get; private set; } = [];
+    public bool PartialSelection { get; private set; }
+    public bool BrowsingSelection => Selection.Length > 0;
+
+    public void SetSelection(IReadOnlyList<string> paths, bool partial = false)
+    {
+        PartialSelection = partial;
+        Selection = paths.Count > 1 || partial ? paths.Distinct(StringComparer.OrdinalIgnoreCase).ToArray() : [];
+    }
+
+    public string? SelectionNeighbor(string path, int delta)
+    {
+        int index = Array.FindIndex(Selection, item => string.Equals(item, path, StringComparison.OrdinalIgnoreCase));
+        return index < 0 || Selection.Length < 2 ? null
+            : Selection[(index + delta % Selection.Length + Selection.Length) % Selection.Length];
+    }
+
     public int Generation { get; private set; }
     public string? CurrentPath { get; private set; }
     public string? PendingPath { get; private set; }
@@ -43,6 +60,8 @@ internal sealed class PreviewSession
         CancelOperation();
         _operationCts = new CancellationTokenSource();
         Generation++;
+        if (BrowsingSelection && !Selection.Contains(path, StringComparer.OrdinalIgnoreCase))
+            SetSelection([]);
         PendingPath = path;
         _errorContext = null;
         Source = source;
@@ -80,6 +99,7 @@ internal sealed class PreviewSession
         PendingPath = null;
         CurrentRequestId = null;
         ExplorerAnchorPath = null;
+        SetSelection([]);
         _errorContext = null;
     }
 

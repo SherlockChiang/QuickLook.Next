@@ -621,6 +621,7 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
     {
         _reveal.BeginTransition(keepContent: _mediaPresenter.TryHold());
         ResetPreview();
+        _imageSidecarController.Selection = _previewSession.Selection;
         _chrome.ShowLoading(path);
         _reveal.ShowLoadingShell();
     }

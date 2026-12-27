@@ -1568,15 +1568,57 @@ unsafe fn read_view_selection(view: &IShellView) -> Result<Vec<String>> {
     if n == 0 {
         return Ok(Vec::new());
     }
-    // SAFETY: The count check ensures index zero exists; items remains alive on this STA.
-    let item = unsafe { items.GetItemAt(0) }?;
-    // SAFETY: The successful Shell call returns a CoTaskMem-allocated string owned by the guard.
-    let pw = PwstrGuard(unsafe { item.GetDisplayName(SIGDN_FILESYSPATH) }?);
-    let path =
-        // SAFETY: The Shell-provided, nul-terminated UTF-16 allocation remains owned by pw.
-        unsafe { pw.0.to_string() }
-            .map_err(|_| Error::from_hresult(HRESULT(0x80070057u32 as i32)))?;
-    Ok(vec![path])
+    // Keep selection work bounded on the Shell STA. Virtual items have no filesystem path.
+    const MAX_SELECTED: u32 = 512;
+    const MAX_PATH_BYTES: usize = 256 * 1024;
+    let mut paths = Vec::new();
+    let mut bytes = 0;
+    for index in 0..n.min(MAX_SELECTED) {
+        // SAFETY: index is below the count of the owned selection array on this STA.
+        let Ok(item) = (unsafe { items.GetItemAt(index) }) else {
+            continue;
+        };
+        // SAFETY: The successful Shell call returns a string owned by the guard.
+        let Ok(name) = (unsafe { item.GetDisplayName(SIGDN_FILESYSPATH) }) else {
+            continue;
+        };
+        let name = PwstrGuard(name);
+        // SAFETY: The Shell-provided string stays live through conversion.
+        let Ok(path) = (unsafe { name.0.to_string() }) else {
+            continue;
+        };
+        if path.is_empty() || path.contains(['\t', '\r', '\n']) {
+            continue;
+        }
+        bytes += path.len();
+        if bytes > MAX_PATH_BYTES {
+            break;
+        }
+        paths.push(path);
+    }
+    if paths.len() > 1 {
+        // SAFETY: Both interfaces belong to this view and stay on its originating STA.
+        let focus = unsafe {
+            let folder: Result<IShellFolder> = folder_view.GetFolder();
+            folder.ok().and_then(|folder| {
+                let index = folder_view.GetFocusedItem().ok()?;
+                (index >= 0)
+                    .then(|| shell_item_path(&folder_view, &folder, index))
+                    .flatten()
+            })
+        };
+        if let Some(index) = focus.and_then(|focused| {
+            paths
+                .iter()
+                .position(|path| path.eq_ignore_ascii_case(&focused))
+        }) {
+            paths.rotate_left(index);
+        }
+    }
+    if !paths.is_empty() && paths.len() < n as usize {
+        paths.push("<partial>".to_owned());
+    }
+    Ok(paths)
 }
 
 unsafe fn cached_shell_windows() -> Result<IShellWindows> {

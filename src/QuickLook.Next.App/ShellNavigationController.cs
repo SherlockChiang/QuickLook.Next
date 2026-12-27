@@ -45,6 +45,13 @@ internal sealed class ShellNavigationController(
 
     public bool CanNavigate => !string.IsNullOrWhiteSpace(_session.ActivePath) && !coordinator.HasArchiveEntry;
 
+    public bool BrowsingSelection => _session.BrowsingSelection && CanNavigate;
+
+    public Task SelectFileAsync(string path)
+        => BrowsingSelection && _session.Selection.Contains(path, StringComparer.OrdinalIgnoreCase)
+            ? PreviewSiblingPathAsync(path, imagesOnly: false)
+            : Task.CompletedTask;
+
     public void SetSource(nint frame, nint view) => (_frame, _view) = (frame, view);
 
     public nint TakeSourceFrame()
@@ -58,6 +65,13 @@ internal sealed class ShellNavigationController(
     {
         if (!CanNavigate || _session.ActivePath is not { } currentPath)
             return;
+
+        if (_session.BrowsingSelection)
+        {
+            if (_session.SelectionNeighbor(currentPath, delta) is { } next)
+                await SelectFileAsync(next);
+            return;
+        }
 
         int generation = _session.Generation;
         if (_lookupGeneration == generation)
@@ -113,6 +127,12 @@ internal sealed class ShellNavigationController(
         if (!CanNavigate || _session.ActivePath is not { } currentPath)
             return null;
 
+        if (_session.BrowsingSelection)
+        {
+            var next = _session.SelectionNeighbor(currentPath, delta);
+            return IsImagePath(next) ? next : null;
+        }
+
         (nint frame, nint view) = (_frame, _view);
         if (frame != 0 && view != 0)
         {
@@ -158,6 +178,12 @@ internal sealed class ShellNavigationController(
             return;
         }
 
+        if (_session.BrowsingSelection)
+        {
+            if (_session.Selection.Contains(path, StringComparer.OrdinalIgnoreCase))
+                await previewPath(path);
+            return;
+        }
         if (imagesOnly)
             filmstrip.SelectCurrent(path);
         if (syncShellSelection)

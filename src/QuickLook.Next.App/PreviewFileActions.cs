@@ -89,9 +89,17 @@ internal sealed class PreviewFileActions(
             session,
             File.Exists,
             dialogs.ConfirmDeleteAsync,
-            sidecars.NextPathAfterDelete,
+            path => session.BrowsingSelection
+                ? session.SelectionNeighbor(path, 1)
+                : sidecars.NextPathAfterDelete(path),
             static path => FileSystem.DeleteFile(path, UIOption.OnlyErrorDialogs, RecycleOption.SendToRecycleBin),
-            sidecars.RemovePath,
+            path =>
+            {
+                sidecars.RemovePath(path);
+                if (session.BrowsingSelection)
+                    session.SetSelection(session.Selection.Where(item =>
+                        !string.Equals(item, path, StringComparison.OrdinalIgnoreCase)).ToArray(), session.PartialSelection);
+            },
             showStatus,
             preview,
             close,

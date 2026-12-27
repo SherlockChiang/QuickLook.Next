@@ -144,6 +144,24 @@ public sealed class PreviewNavigationLifecycleTests
     }
 
     [Fact]
+    public async Task Changed_selection_with_the_same_first_path_replaces_the_group_and_close_forgets_it()
+    {
+        await _navigation.HandleAsync(new(PreviewIntent.Open, ["a.txt", "b.txt"]));
+        await _navigation.OpenWindowAsync("b.txt");
+        await _navigation.HandleAsync(new(PreviewIntent.Switch, ["a.txt", "b.txt"]));
+        Assert.Equal("b.txt", _coordinator.Session.CurrentPath);
+        await _navigation.HandleAsync(new(PreviewIntent.Switch, ["a.txt", "c.txt"]));
+        Assert.Equal("a.txt", _coordinator.Session.CurrentPath);
+        Assert.Equal(["a.txt", "c.txt"], _coordinator.Session.Selection);
+        await _navigation.HandleAsync(new(PreviewIntent.Switch, ["a.txt"]));
+        Assert.False(_coordinator.Session.BrowsingSelection);
+        await _navigation.HandleAsync(new(PreviewIntent.Switch, ["a.txt", "d.txt"]));
+        Assert.True(_coordinator.Session.BrowsingSelection);
+        await _navigation.CloseAsync();
+        Assert.False(_coordinator.Session.BrowsingSelection);
+    }
+
+    [Fact]
     public async Task Manual_navigation_ignores_the_old_Explorer_anchor_but_accepts_a_new_selection()
     {
         await _navigation.HandleAsync(new(PreviewIntent.Open, ["anchor.txt"]));

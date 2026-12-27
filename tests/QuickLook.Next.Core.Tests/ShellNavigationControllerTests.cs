@@ -1,3 +1,4 @@
+using QuickLook.Next.Core;
 using Xunit;
 
 namespace QuickLook.Next.App;
@@ -85,6 +86,47 @@ public sealed class ShellNavigationControllerTests
         Assert.Null(source.Selected);
         Assert.Null(source.Synced);
         coordinator.Session.CancelOperation();
+    }
+
+    [Fact]
+    public async Task Mixed_selection_does_not_change_Explorer_or_fall_back_to_the_folder()
+    {
+        var source = new Source(() => throw new InvalidOperationException("Unexpected Shell lookup"));
+        var coordinator = new PreviewCoordinator();
+        var session = coordinator.Session;
+        session.SetSelection(["first.png", "report.pdf", "last.jpg"]);
+        session.Begin("first.png", PreviewNavigationSource.ExplorerOpen);
+        session.CommitPath("first.png");
+        var navigation = CreateNavigation(coordinator, source);
+
+        Assert.Null(await navigation.PeekImageAsync(1, default));
+        Assert.Equal("last.jpg", await navigation.PeekImageAsync(-1, default));
+        await navigation.NavigateAsync(1, imagesOnly: true);
+        Assert.Equal("report.pdf", source.Previewed);
+        await navigation.NavigateAsync(-1, imagesOnly: false);
+        Assert.Equal("last.jpg", source.Previewed);
+        await navigation.SelectImageAsync("elsewhere.png");
+        Assert.Equal("last.jpg", source.Previewed);
+        Assert.Null(source.Synced);
+        Assert.Equal("first.png", session.ExplorerAnchorPath);
+        session.CancelOperation();
+    }
+
+    [Fact]
+    public async Task A_partial_selection_with_one_usable_file_still_preserves_Explorer_selection()
+    {
+        var intent = NativeIntent.TryParse("OPEN\t<hwnd=1>\t<view=2>\tfile.png\t<partial>")!;
+        Assert.True(intent.PartialSelection);
+        Assert.Equal(["file.png"], intent.Paths);
+        var source = new Source(() => throw new InvalidOperationException("Unexpected Shell lookup"));
+        var coordinator = new PreviewCoordinator();
+        var session = coordinator.Session;
+        session.SetSelection(intent.Paths, intent.PartialSelection);
+        session.Begin("file.png", PreviewNavigationSource.ExplorerOpen);
+        await CreateNavigation(coordinator, source).NavigateAsync(1, imagesOnly: false);
+        Assert.Null(source.Previewed);
+        Assert.Null(source.Synced);
+        session.CancelOperation();
     }
 
     [Fact]
