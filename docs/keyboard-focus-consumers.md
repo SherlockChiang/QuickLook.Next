@@ -72,6 +72,7 @@ session's focus policy. A replacement error or an Explorer switch invalidates th
 | Input | Explorer owns keyboard focus | Preview window owns keyboard focus |
 | --- | --- | --- |
 | Space | Hook toggles the preview: close when visible, open otherwise (`WM_QL_PREVIEW` / `WM_QL_CLOSE`) | `PreviewKeyboardRouter.CloseFromKeyboard` unless the focused element uses Space. While audio or video is shown it plays or pauses instead, unless a button was reached with Tab; Esc closes. For the 700 ms that a held video waits for the next file, Space does nothing |
+| Ctrl+Page Up/Down | Explorer shortcut | Previous/next file in a multi-selection, independent of the page or playback position. Browsing a group leaves the Explorer selection intact. |
 | Arrow keys | Delayed selection switch: generation-checked 80 ms timer re-reads the active Explorer tab or desktop selection (`WM_QL_SWITCH_DELAYED`) | In PDF, Word and PowerPoint previews Left/Up and Right/Down move by whole pages (`IPagedPreview`), when there is more than one; bare Left/Right during image preview tunnel at `RootGrid.PreviewKeyDown` (unless modal, search, or text input is active) so filmstrip/rail controls cannot swallow image switching; other arrow keys navigate neighboring images or files when unhandled by the focused control. While media plays, bare Left/Right seek 5 seconds and Shift+Left/Right 30 seconds, so only Up/Down switch files; Shift+arrows pan a zoomed image or PDF |
 | [ / ] | — | Media: slower / faster |
 | , / . | — | Video: previous / next frame, which also pauses |

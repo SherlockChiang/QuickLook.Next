@@ -69,6 +69,23 @@ internal sealed class ImageSidecarController : IFilmstripNavigation
         _filmstrip.Visibility = Visibility.Collapsed;
     }
 
+    public async Task<ImageSource?> SelectionThumbnailAsync(string path, CancellationToken token)
+    {
+        var snapshots = await ThumbnailFileSnapshots.ReadAsync([path], token);
+        if (!snapshots.TryGetValue(path, out var file) || !file.IsLocal)
+            return null;
+        if (_thumbnailCache.TryGet(file, 96, out ImageSource? cached))
+            return cached;
+        NativeRasterImage? raster = await _loadThumbnail(path, 96, token);
+        if (raster is null && _isImagePath(path))
+            raster = await _makeThumbnail(file, token);
+        token.ThrowIfCancellationRequested();
+        if (raster is null || _createBitmapSource(raster) is not { } image)
+            return null;
+        _thumbnailCache.Add(file, 96, image);
+        return image;
+    }
+
     public void SetPreviewThumbnail(string path, ImageSource source)
     {
         // Retain only the active request's surface thumbnail. Do not cache it under a fresh path

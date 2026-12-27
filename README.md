@@ -73,6 +73,8 @@ Space keeps its normal behavior when focus is inside a text field, button, list 
 
 Hover over the video timeline to preview a frame without seeking. If Windows cannot extract the picture, the time is still shown.
 
+Select multiple files in Explorer or on the desktop and press Space. Cycle through the selection with the arrows beside the file count or `Ctrl+PageUp` / `Ctrl+PageDown`. Click the count for a thumbnail grid. Up to 512 items are checked. A partial label indicates omissions such as virtual items or a selection over the limit.
+
 ## Supported Content
 
 | Category | Preview experience |

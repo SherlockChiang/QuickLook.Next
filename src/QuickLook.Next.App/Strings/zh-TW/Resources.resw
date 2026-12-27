@@ -1133,4 +1133,9 @@
   <data name="CopyVideoFrame" xml:space="preserve"><value>複製目前影格</value></data>
   <data name="VideoFrameCopied" xml:space="preserve"><value>已複製目前影格</value></data>
   <data name="CopyVideoFrameFailed" xml:space="preserve"><value>無法複製目前影片影格</value></data>
+  <data name="SelectionPrevious" xml:space="preserve"><value>上一個所選檔案 (Ctrl+Page Up)</value></data>
+  <data name="SelectionNext" xml:space="preserve"><value>下一個所選檔案 (Ctrl+Page Down)</value></data>
+  <data name="SelectionGrid" xml:space="preserve"><value>瀏覽所選檔案</value></data>
+  <data name="SelectionCount" xml:space="preserve"><value>檔案 {0} / {1}</value></data>
+  <data name="SelectionPartial" xml:space="preserve"><value>檔案 {0} / {1} · 部分</value></data>
 </root>

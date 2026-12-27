@@ -147,6 +147,7 @@
 
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
@@ -209,10 +210,11 @@
             </Border>
         </Grid>
 
+        <local:SelectionBar x:Name="SelectedFiles" Grid.Row="1" Visibility="Collapsed" />
         <!-- Content Area -->
         <Grid x:Name="PreviewContentHost"
               x:Uid="PreviewContentHost"
-              Grid.Row="1"
+              Grid.Row="2"
               AutomationProperties.Name="Preview content">
             <FlyoutBase.AttachedFlyout>
                 <MenuFlyout x:Name="ImageMenu">
@@ -1513,7 +1515,7 @@
 
         <ProgressRing x:Name="LoadingRing"
                       x:Uid="LoadingRing"
-                      Grid.Row="1"
+                      Grid.Row="2"
                       Visibility="Collapsed"
                       IsActive="False"
                       Width="32"
@@ -1524,7 +1526,7 @@
                        AutomationProperties.LiveSetting="Polite" />
 
         <Border x:Name="CloudProgressPanel"
-                Grid.Row="1"
+                Grid.Row="2"
                 Visibility="Collapsed"
                 MaxWidth="520"
                 Margin="28"
@@ -1551,7 +1553,7 @@
 
         <StackPanel x:Name="ErrorPanel"
                     x:Uid="ErrorPanel"
-                    Grid.Row="1"
+                    Grid.Row="2"
                     Visibility="Collapsed"
                     HorizontalAlignment="Center"
                     VerticalAlignment="Center"

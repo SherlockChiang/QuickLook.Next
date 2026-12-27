@@ -695,4 +695,9 @@
   <data name="CopyVideoFrame" xml:space="preserve"><value>Copy current frame</value></data>
   <data name="VideoFrameCopied" xml:space="preserve"><value>Video frame copied</value></data>
   <data name="CopyVideoFrameFailed" xml:space="preserve"><value>Could not copy this video frame</value></data>
+  <data name="SelectionPrevious" xml:space="preserve"><value>Previous selected file (Ctrl+Page Up)</value></data>
+  <data name="SelectionNext" xml:space="preserve"><value>Next selected file (Ctrl+Page Down)</value></data>
+  <data name="SelectionGrid" xml:space="preserve"><value>Browse selected files</value></data>
+  <data name="SelectionCount" xml:space="preserve"><value>File {0} / {1}</value></data>
+  <data name="SelectionPartial" xml:space="preserve"><value>File {0} / {1} · Partial</value></data>
 </root>

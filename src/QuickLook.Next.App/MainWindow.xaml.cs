@@ -177,6 +177,7 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
             _previewCoordinator, _native, folderCache.Get, _imageSidecarController,
             () => WinRT.Interop.WindowNative.GetWindowHandle(this),
             path => _navigation.OpenWindowAsync(path));
+        SelectedFiles.Attach(_shellNavigation, _imageSidecarController);
         _exifPresenter = CreateExifPreviewPresenter();
 
         _pagerBar = new PreviewPagerBar(
@@ -453,6 +454,8 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
         _mediaPresenter.DetailsKnown += OnMediaDetailsKnown;
         _mediaPresenter.HoldExpired += () => _reveal.BeginTransition();
         _layout.FullscreenChanged += _mediaPresenter.FollowFullscreen;
+        _layout.FullscreenChanged += fullscreen => SelectedFiles.Update(
+            _previewSession.Selection, _previewSession.ActivePath, _previewSession.PartialSelection, fullscreen);
         var surfaceReceiver = new PreviewSurfaceReceiver(
             _previewCoordinator,
             _imageRefresh,
@@ -479,7 +482,7 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
             WinRT.Interop.WindowNative.GetWindowHandle(this),
             _keyboard.ShouldHandleSpaceAsClose,
             _keyboard.CloseFromKeyboard,
-            _keyboard.TryHandleWindowEscape,
+            () => SelectedFiles.Dismiss() || _keyboard.TryHandleWindowEscape(),
             _keyboard.TryHandleWindowKey,
             (delta, x, y, controlDown) => _imageInput.OnWindowMouseWheel(delta, x, y)
                 || (controlDown && _pdfInput.ZoomFromWindow(delta, x, y)));
@@ -606,6 +609,8 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
 
     void IPreviewNavigationTarget.HidePreviewWindow()
     {
+        SelectedFiles.Update([], null, false, false);
+        _imageSidecarController.Selection = [];
         _previewDisplayTracker.Stop();
         _reveal.HideWindow();
         _rasterPresenter.ForgetKeptView();
@@ -622,6 +627,7 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
         _reveal.BeginTransition(keepContent: _mediaPresenter.TryHold());
         ResetPreview();
         _imageSidecarController.Selection = _previewSession.Selection;
+        SelectedFiles.Update(_previewSession.Selection, path, _previewSession.PartialSelection, _layout.IsFullscreen);
         _chrome.ShowLoading(path);
         _reveal.ShowLoadingShell();
     }
