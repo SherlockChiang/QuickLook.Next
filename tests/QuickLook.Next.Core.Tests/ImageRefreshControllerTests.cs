@@ -68,6 +68,45 @@ public sealed class ImageRefreshControllerTests
         session.CancelOperation();
     }
 
+    [Fact]
+    public async Task NewHostIsAskedAgainOnlyForWhatTheLostHostDidNotDeliver()
+    {
+        var session = new PreviewSession();
+        session.SetRequestId("image");
+        var host = new Host { HdrDisplayEnabled = false };
+        var target = (1000u, 500u);
+        var controller = new ImageRefreshController(session, default, () => host, () => true, () => target);
+        controller.Begin("image", false);
+        await controller.ScheduleZoomAsync();
+        var surface = new PreviewSurface("image", 0, 1, 1, 96, "BGRA8") { ImageGeneration = 1 };
+        controller.Commit(surface);
+        await ReplaceHostAsync();
+        Assert.Single(host.Sent); // Everything asked for is on screen.
+
+        // A display change and a deeper zoom are both lost with the host.
+        host.HdrDisplayEnabled = true;
+        await controller.ScheduleDisplayAsync();
+        target = (3000u, 1500u);
+        await controller.ScheduleZoomAsync();
+        await controller.ScheduleZoomAsync();
+        Assert.Equal(3, host.Sent.Count);
+        controller.OnFailed(new PreviewImageRefreshError("image", 3));
+        await ReplaceHostAsync();
+        PreviewImageRefresh last = host.Sent[^1];
+        Assert.Equal((5L, true, 3000u, 1500u), (last.ImageGeneration, last.HdrDisplayEnabled, last.TargetWidth, last.TargetHeight));
+        Assert.False(controller.CanAccept(surface with { ImageGeneration = 3 }));
+        Assert.True(controller.CanAccept(surface with { ImageGeneration = 5 }));
+
+        async Task ReplaceHostAsync()
+        {
+            var dispatcher = new ConcurrentExclusiveSchedulerPair();
+            await Task.Factory.StartNew(
+                () => controller.OnHostReplacedAsync("image"),
+                CancellationToken.None, TaskCreationOptions.DenyChildAttach, dispatcher.ExclusiveScheduler).Unwrap();
+            dispatcher.Complete();
+        }
+    }
+
     private sealed class Host : IImageRefreshHost
     {
         public bool HdrDisplayEnabled { get; set; } = true;

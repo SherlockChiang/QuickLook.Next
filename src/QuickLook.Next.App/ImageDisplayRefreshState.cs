@@ -9,6 +9,7 @@ internal sealed class ImageDisplayRefreshState
     private bool _requestedHdr;
     private uint _targetWidth;
     private uint _targetHeight;
+    private (bool Hdr, uint TargetWidth, uint TargetHeight) _displayed;
     private long _generation;
     private long _displayedGeneration;
 
@@ -18,11 +19,19 @@ internal sealed class ImageDisplayRefreshState
         _requestedHdr = hdrEnabled;
         _targetWidth = 0;
         _targetHeight = 0;
+        _displayed = (hdrEnabled, 0, 0);
         _generation = 0;
         _displayedGeneration = 0;
     }
 
     public void Clear() => _requestId = null;
+
+    /// <summary>The host is a new one, so a refresh that was not displayed yet may be asked for again.</summary>
+    public void OnHostReplaced(string requestId)
+    {
+        if (_requestId == requestId)
+            (_requestedHdr, _targetWidth, _targetHeight) = _displayed;
+    }
 
     /// <summary>Re-render after the display's HDR state changed, keeping any zoom decode box.</summary>
     public PreviewImageRefresh? Request(string requestId, bool hdrEnabled)
@@ -69,6 +78,7 @@ internal sealed class ImageDisplayRefreshState
     {
         long previous = _displayedGeneration;
         _displayedGeneration = surface.ImageGeneration;
+        _displayed = (_requestedHdr, _targetWidth, _targetHeight);
         return previous > 0
             ? new PreviewImageRefreshClose(surface.RequestId, previous)
             : null;

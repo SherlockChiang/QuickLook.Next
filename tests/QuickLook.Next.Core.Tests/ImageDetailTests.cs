@@ -234,6 +234,59 @@ public sealed class ImageDetailTests
         Assert.False(f.Controller.Handles("other"));
     }
 
+    [Fact]
+    public async Task New_host_gets_the_lost_request_again_and_keeps_the_shown_region()
+    {
+        var f = new Fixture();
+        await f.Controller.ScheduleAsync();
+        f.Receive(f.Host.Opened[0]);
+        ImageRegion? shown = f.Target.Region;
+
+        // Nothing is missing on screen, so nothing is asked again.
+        await f.Controller.OnHostReplacedAsync("image");
+        Assert.Single(f.Host.Opened);
+        Assert.Equal(shown, f.Target.Region);
+
+        // The host ends before it answers. Without a reset this view would count as requested forever.
+        f.Target.DetailView = View(left: 0);
+        await f.Controller.ScheduleAsync();
+        await f.Controller.ScheduleAsync();
+        Assert.Equal(2, f.Host.Opened.Count);
+        await f.Controller.OnHostReplacedAsync("other");
+        Assert.Equal(2, f.Host.Opened.Count);
+        await f.Controller.OnHostReplacedAsync("image");
+        Assert.Equal(3, f.Host.Opened.Count);
+        Assert.Equal(f.Host.Opened[1].Region, f.Host.Opened[2].Region);
+        Assert.Equal(shown, f.Target.Region);
+
+        // A late answer to the lost request changes nothing.
+        f.Controller.OnFailed(new PreviewImageRegionError("image", f.Host.Opened[1].RegionGeneration));
+        f.Receive(f.Host.Opened[1]);
+        Assert.Equal(shown, f.Target.Region);
+        Assert.True(f.Controller.Handles("image"));
+        f.Receive(f.Host.Opened[2]);
+        Assert.Equal(f.Host.Opened[2].Region, f.Target.Region);
+    }
+
+    [Fact]
+    public async Task Failure_without_a_host_does_not_outlive_the_restart()
+    {
+        var f = new Fixture();
+        f.Host.Send = _ => throw new IOException("Pipe is broken");
+        await f.Controller.ScheduleAsync();
+        Assert.False(f.Controller.Handles("image"));
+
+        f.Host.Send = null;
+        await f.Controller.OnHostReplacedAsync("image");
+        f.Receive(f.Host.Opened[1]);
+        Assert.NotNull(f.Target.Region);
+
+        // The next file is already open when the news about the last one arrives.
+        f.Session.SetRequestId("next");
+        await f.Controller.OnHostReplacedAsync("image");
+        Assert.Equal(2, f.Host.Opened.Count);
+    }
+
     private sealed class Fixture
     {
         public PreviewSession Session { get; } = new();

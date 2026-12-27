@@ -67,6 +67,19 @@ internal sealed class ImageDetailController(
         return ScheduleAsync();
     }
 
+    /// <summary>
+    /// A new host took over this image. The lost one never answers its request, and what failed
+    /// while there was no host can work now. The shown region stays on screen.
+    /// </summary>
+    public Task OnHostReplacedAsync(string requestId)
+    {
+        if (requestId != _requestId || !session.IsCurrentRequest(requestId))
+            return Task.CompletedTask;
+        _requested = null;
+        _unavailableRequestId = null;
+        return ScheduleAsync();
+    }
+
     public async Task ScheduleAsync()
     {
         if (session.CurrentRequestId is not { } requestId)

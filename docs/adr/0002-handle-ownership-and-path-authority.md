@@ -42,6 +42,10 @@ hydration, missing HANDLE capabilities, pin failures, and Shell compatibility.
 They must fail closed and must not become an implicit fallback after a pinned
 HANDLE request has begun.
 
+The App keeps its own owner of the pinned object only while it shows a local
+image, so that a replaced RasterHost can be given the same object. That owner
+ends with the preview or with the single handover, whichever comes first.
+
 ## Consequences
 
 - File identity remains stable across rename/replace races.

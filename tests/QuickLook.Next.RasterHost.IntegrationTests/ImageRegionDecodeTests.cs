@@ -122,6 +122,7 @@ public sealed class ImageRegionDecodeTests
             await channel.SendAsync(new Hello(Environment.ProcessId, token), timeout.Token);
             Assert.True(Assert.IsType<HostReady>(await channel.ReceiveAsync(timeout.Token)).ImageRegionSupported);
 
+            string svgId = "";
             string id = await OpenAsync(photo);
             var region = new ImageRegion(3000, 4000, 500, 700, 1600, 900);
             for (long generation = 1; generation <= 6; generation++)
@@ -166,16 +167,40 @@ public sealed class ImageRegionDecodeTests
             await channel.SendAsync(new PreviewClose(id), timeout.Token);
 
             // The native decoder has no partial decode; the App then asks for a larger whole image.
-            string svgId = await OpenAsync(vector);
+            svgId = await OpenAsync(vector);
             await RequestAsync(svgId, 1, new ImageRegion(4000, 3000, 0, 0, 100, 100));
             Assert.Equal(new PreviewImageRegionError(svgId, 1), await NextReplyAsync());
             await channel.SendAsync(new PreviewClose(svgId), timeout.Token);
+
+            // A host that replaces a lost one gets the shown image without drawing it again, and the
+            // very next message can already use it.
+            string shownId = RandomNumberGenerator.GetHexString(32).ToLowerInvariant();
+            await SendOpenAsync(shownId, photo, "image", retainOnly: true);
+            await RequestAsync(shownId, 1, region);
+            PreviewSurface sharpened = Assert.IsType<PreviewSurface>(await NextReplyAsync(strict: true));
+            Assert.Equal((shownId, 1L), (sharpened.RequestId, sharpened.RegionGeneration));
+            await channel.SendAsync(new PreviewImagePixelsOpen(copyId, shownId), timeout.Token);
+            Assert.Equal(3000, Assert.IsType<PreviewImagePixelsReady>(await NextReplyAsync(strict: true)).Width);
+            await channel.SendAsync(new PreviewImagePixelsClose(copyId), timeout.Token);
+            await channel.SendAsync(new PreviewImageRefresh(shownId, 1, false) { TargetWidth = 900, TargetHeight = 900 }, timeout.Token);
+            Assert.Equal((1L, 900u), await NextReplyAsync(strict: true) is PreviewSurface refreshed
+                ? (refreshed.ImageGeneration, refreshed.Height) : default);
+            await channel.SendAsync(new PreviewClose(shownId), timeout.Token);
+            await RequestAsync(shownId, 2, region);
+            Assert.Equal(new PreviewImageRegionError(shownId, 2), await NextReplyAsync(strict: true));
+            File.Delete(photo); // Closing released the file.
+
+            // Only images can be kept this way.
+            string refusedId = RandomNumberGenerator.GetHexString(32).ToLowerInvariant();
+            await SendOpenAsync(refusedId, vector, "pdf", retainOnly: true);
+            Assert.Equal(refusedId, Assert.IsType<PreviewError>(await NextReplyAsync(strict: true)).RequestId);
+            File.Delete(vector);
             Assert.False(host.HasExited);
 
             Task RequestAsync(string requestId, long generation, ImageRegion area)
                 => channel.SendAsync(new PreviewImageRegionOpen(requestId, generation, false, area), timeout.Token);
 
-            async Task<ControlMessage> NextReplyAsync()
+            async Task<ControlMessage> NextReplyAsync(bool strict = false)
             {
                 while (true)
                 {
@@ -183,26 +208,36 @@ public sealed class ImageRegionDecodeTests
                         ?? throw RasterHostProcessTestHelper.HostClosed(host, "RasterHost closed during region test");
                     if (message is PreviewSurface surface)
                         await channel.SendAsync(new PreviewSurfaceRelease(surface.TransferId), timeout.Token);
-                    if (message is PreviewSurface { RegionGeneration: > 0 } or PreviewImageRegionError or PreviewImagePixelsReady or PreviewError)
+                    // Extras of the previous image can still be on their way.
+                    if (message is PreviewImageThumbnail { RequestId: var late } && late == svgId
+                        || message is PreviewImageWaveform { RequestId: var later } && later == svgId)
+                        continue;
+                    if (strict || message is PreviewSurface { RegionGeneration: > 0 } or PreviewImageRegionError or PreviewImagePixelsReady or PreviewError)
                         return message;
                 }
             }
 
-            async Task<string> OpenAsync(string path)
+            async Task SendOpenAsync(string requestId, string path, string kind, bool retainOnly = false)
             {
-                string requestId = RandomNumberGenerator.GetHexString(32).ToLowerInvariant();
                 var source = WindowsHandleTransfer.OpenPinnedReadOnlyFile(path);
                 using (source.Handle)
                 {
                     await channel.SendAsync(new PreviewOpenHandle(
                         requestId, WindowsHandleTransfer.DuplicateFileToProcess(source.Handle, host.SafeHandle),
                         source.Length, path,
-                        new FileProbe(path, Path.GetExtension(path), []) { Kind = "image", Size = source.Length })
+                        new FileProbe(path, Path.GetExtension(path), []) { Kind = kind, Size = source.Length })
                     {
                         TargetWidth = 800,
                         TargetHeight = 600,
+                        RetainOnly = retainOnly,
                     }, timeout.Token);
                 }
+            }
+
+            async Task<string> OpenAsync(string path)
+            {
+                string requestId = RandomNumberGenerator.GetHexString(32).ToLowerInvariant();
+                await SendOpenAsync(requestId, path, "image");
                 while (true)
                 {
                     ControlMessage message = await channel.ReceiveAsync(timeout.Token)

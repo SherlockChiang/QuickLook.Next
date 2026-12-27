@@ -45,10 +45,8 @@ internal sealed class RasterHostSupervisor : IImageRefreshHost, IImagePrefetchHo
     private bool _stopping;
     private bool _backgroundEfficiencyEnabled = true;
     private readonly SemaphoreSlim _startLock = new(1, 1);
-    private readonly object _stateLock = new();
+    private readonly RasterActivePreview _active = new();
     private TaskCompletionSource _ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
-    private string? _activeRequestId;
-    private string? _activePath;
 
     /// <summary>Raised on the UI thread when the host hands over a (new) shared surface to compose.</summary>
     public event Action<PreviewSurface>? SurfaceReceived;
@@ -57,6 +55,8 @@ internal sealed class RasterHostSupervisor : IImageRefreshHost, IImagePrefetchHo
     public event Action<PreviewImageThumbnail>? ImageThumbnailReceived;
     public event Action<PreviewImageRefreshError>? ImageRefreshFailed;
     public event Action<PreviewImageRegionError>? ImageRegionFailed;
+    /// <summary>Raised on the UI thread when a new host took over the image that is already shown.</summary>
+    public event Action<string>? ImageHandedOver;
 
     public long AdapterLuid { get; private set; }
     public bool HdrScRgbSurfaceSupported { get; private set; }
@@ -160,6 +160,31 @@ internal sealed class RasterHostSupervisor : IImageRefreshHost, IImagePrefetchHo
             TryKillHost();
             throw;
         }
+        await HandOverActiveImageAsync(_channel, _host!, gen);
+    }
+
+    // A new host does not know the image on screen, so it could not sharpen, refresh or copy it.
+    private async Task HandOverActiveImageAsync(PipeChannel channel, Process host, int generation)
+    {
+        PreviewOpenHandle? open;
+        try
+        {
+            open = _active.HandOver(source => WindowsHandleTransfer.DuplicateFileToProcess(source, host.SafeHandle));
+        }
+        catch (Exception ex)
+        {
+            DiagLog.Write("App", "shown image could not be handed to the new host: " + ex.Message);
+            return;
+        }
+        if (open is null)
+            return;
+
+        DiagLog.Write("App", $"handing the shown image to the new host; request={open.RequestId}; gen={generation}");
+        Task sendTask = SendOpenHandleAsync(channel, generation, open);
+        RegisterHandleOpenSend(open.RequestId, sendTask);
+        await sendTask;
+        if (generation == _generation)
+            _ui.TryEnqueue(() => ImageHandedOver?.Invoke(open.RequestId));
     }
 
     public async Task EnsureStartedAsync(CancellationToken cancellationToken = default)
@@ -243,6 +268,7 @@ internal sealed class RasterHostSupervisor : IImageRefreshHost, IImagePrefetchHo
                 ReceiveSurface(surface);
                 break;
             case PreviewReady ready:
+                _active.MarkShown(ready.RequestId);
                 _pending.TryComplete(ready.RequestId, ready);
                 break;
             case PreviewImageWaveform waveform:
@@ -358,11 +384,7 @@ internal sealed class RasterHostSupervisor : IImageRefreshHost, IImagePrefetchHo
         if (recycleHostOnCancel)
             _cloudOriginRequests[requestId] = 0;
         _ = StopOnTimeoutAsync(completion, requestId);
-        lock (_stateLock)
-        {
-            _activeRequestId = requestId;
-            _activePath = path;
-        }
+        _active.Begin(requestId, path);
         _ = SendOpenAsync(
             requestId,
             path,
@@ -387,12 +409,17 @@ internal sealed class RasterHostSupervisor : IImageRefreshHost, IImagePrefetchHo
         int generation = _generation;
         var (requestId, completion) = _pending.Begin(PreviewTimeout);
         long hostHandle;
+        Microsoft.Win32.SafeHandles.SafeFileHandle? shownSource = null;
         try
         {
+            shownSource = probe.Kind.Equals("image", StringComparison.OrdinalIgnoreCase)
+                ? WindowsHandleTransfer.ShareFile(pinnedHandle)
+                : null;
             hostHandle = WindowsHandleTransfer.DuplicateFileToProcess(pinnedHandle, host.SafeHandle);
         }
         catch
         {
+            shownSource?.Dispose();
             _pending.Cancel(requestId);
             throw;
         }
@@ -401,49 +428,32 @@ internal sealed class RasterHostSupervisor : IImageRefreshHost, IImagePrefetchHo
             pinnedHandle.Dispose();
         }
         _ = StopOnTimeoutAsync(completion, requestId);
-        lock (_stateLock)
+        var open = new PreviewOpenHandle(requestId, hostHandle, probe.Size, path, probe)
         {
-            _activeRequestId = requestId;
-            _activePath = path;
-        }
-        Task sendTask = SendOpenHandleAsync(
-            channel,
-            generation,
-            requestId,
-            hostHandle,
-            probe.Size,
-            path,
-            probe,
-            targetWidth,
-            targetHeight,
-            prepareAnimation);
+            TargetWidth = targetWidth,
+            TargetHeight = targetHeight,
+            PrepareAnimation = prepareAnimation,
+            HdrDisplayEnabled = HdrDisplayEnabled,
+        };
+        _active.Begin(open, shownSource);
+        Task sendTask = SendOpenHandleAsync(channel, generation, open);
         RegisterHandleOpenSend(requestId, sendTask);
         return (requestId, completion);
     }
 
-    private async Task SendOpenHandleAsync(
-        PipeChannel channel,
-        int generation,
-        string requestId, long sourceHandle, long sourceLength, string logicalPath, FileProbe probe,
-        uint targetWidth, uint targetHeight, bool prepareAnimation)
+    private async Task SendOpenHandleAsync(PipeChannel channel, int generation, PreviewOpenHandle open)
     {
         try
         {
-            await channel.SendAsync(new PreviewOpenHandle(
-                requestId, sourceHandle, sourceLength, logicalPath, probe)
-            {
-                TargetWidth = targetWidth,
-                TargetHeight = targetHeight,
-                PrepareAnimation = prepareAnimation,
-                HdrDisplayEnabled = HdrDisplayEnabled,
-            });
+            await channel.SendAsync(open);
         }
         catch (Exception ex)
         {
-            DiagLog.Write("App", $"RasterHost HANDLE send failed request={requestId}: {ex}");
-            _pending.TryComplete(requestId, PreviewError.InternalFailure(requestId, "send-handle", probe.Extension));
+            DiagLog.Write("App", $"RasterHost HANDLE send failed request={open.RequestId}: {ex}");
+            _pending.TryComplete(
+                open.RequestId, PreviewError.InternalFailure(open.RequestId, "send-handle", open.Probe.Extension));
             if (generation == _generation)
-                RecycleHost(requestId, "handle preview request could not be delivered");
+                RecycleHost(open.RequestId, "handle preview request could not be delivered");
         }
     }
 
@@ -923,14 +933,7 @@ internal sealed class RasterHostSupervisor : IImageRefreshHost, IImagePrefetchHo
         PipeChannel? channel = _channel;
         int generation = _generation;
         RemovePendingCloudPages(requestId);
-        lock (_stateLock)
-        {
-            if (_activeRequestId == requestId)
-            {
-                _activeRequestId = null;
-                _activePath = null;
-            }
-        }
+        _active.End(requestId);
         try
         {
             if (_handleOpenSends.TryGetValue(requestId, out Task? openSend))
@@ -970,7 +973,7 @@ internal sealed class RasterHostSupervisor : IImageRefreshHost, IImagePrefetchHo
         {
             exitCode = "unavailable";
         }
-        (string? requestId, string? path) = GetRestartContext();
+        (string? requestId, string? path) = _active.Current;
         DiagLog.Write(
             "App",
             $"host exited gen={gen}; pid={TryGetProcessId(exitedHost)}; exitCode={exitCode}; request={requestId}; scheduling restart");
@@ -1025,25 +1028,20 @@ internal sealed class RasterHostSupervisor : IImageRefreshHost, IImagePrefetchHo
         }
     }
 
-    private (string? RequestId, string? Path) GetRestartContext()
-    {
-        lock (_stateLock)
-            return (_activeRequestId, _activePath);
-    }
-
     private bool IsRestartContextCurrent(int gen, string? requestId, string? path)
     {
         if (_stopping || gen != _generation || requestId is null || path is null)
             return false;
 
-        lock (_stateLock)
-            return _activeRequestId == requestId && string.Equals(_activePath, path, StringComparison.OrdinalIgnoreCase);
+        (string? activeId, string? activePath) = _active.Current;
+        return activeId == requestId && string.Equals(activePath, path, StringComparison.OrdinalIgnoreCase);
     }
 
     public void Stop()
     {
         DiagLog.Write("App", "host stop");
         _stopping = true;
+        _active.Clear();
         ++_generation;
         _handleOpenSends.Clear();
         ClearCloudRequestState();
@@ -1071,14 +1069,7 @@ internal sealed class RasterHostSupervisor : IImageRefreshHost, IImagePrefetchHo
     private void RecycleHost(string requestId, string reason)
     {
         DiagLog.Write("App", $"recycling RasterHost: request={requestId}; reason={reason}");
-        lock (_stateLock)
-        {
-            if (_activeRequestId == requestId)
-            {
-                _activeRequestId = null;
-                _activePath = null;
-            }
-        }
+        _active.End(requestId);
         ++_generation;
         _handleOpenSends.Clear();
         ClearCloudRequestState();
@@ -1088,6 +1079,12 @@ internal sealed class RasterHostSupervisor : IImageRefreshHost, IImagePrefetchHo
         try { _server?.Dispose(); } catch { }
         _server = null;
         TryKillHost();
+
+        // Optional work can notice a lost host before its exit is reported, and the new generation
+        // makes that report stale. The preview on screen still needs a host.
+        (string? activeId, string? activePath) = _active.Current;
+        if (activeId is not null)
+            _ = RestartAsync(_generation, activeId, activePath);
     }
 
     private void RemoveCloudRequestState(string requestId)

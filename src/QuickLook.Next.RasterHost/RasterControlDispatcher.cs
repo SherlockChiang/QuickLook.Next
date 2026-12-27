@@ -55,7 +55,8 @@ internal sealed class RasterControlDispatcher(
                 if (!IsValidRequestId(open.RequestId)
                     || open.SourceLength is not (>= 0 and <= 256L * 1024 * 1024)
                     || !IsValidHandleInput(open.LogicalPath, open.SourceLength, open.Probe)
-                    || !IsValidTargetSize(open.TargetWidth, open.TargetHeight))
+                    || !IsValidTargetSize(open.TargetWidth, open.TargetHeight)
+                    || (open.RetainOnly && !NativeImageDecoder.UsesHandleInput(open.LogicalPath, open.Probe)))
                 {
                     sourceHandle.Dispose();
                     if (IsValidRequestId(open.RequestId))
@@ -64,7 +65,7 @@ internal sealed class RasterControlDispatcher(
                 }
                 await BeginAsync(new RasterOpen(
                     open.RequestId, open.LogicalPath, open.Probe, open.TargetWidth, open.TargetHeight,
-                    open.PrepareAnimation, open.HdrDisplayEnabled), sourceHandle, open.SourceLength);
+                    open.PrepareAnimation, open.HdrDisplayEnabled, open.RetainOnly), sourceHandle, open.SourceLength);
                 break;
 
             case PreviewAnimationFramesOpen animation when IsValidRequestId(animation.RequestId)

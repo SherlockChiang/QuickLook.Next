@@ -10,7 +10,8 @@ internal sealed record RasterOpen(
     uint TargetWidth,
     uint TargetHeight,
     bool PrepareAnimation,
-    bool HdrDisplayEnabled = false);
+    bool HdrDisplayEnabled = false,
+    bool RetainOnly = false);
 
 // The control loop serializes Begin and Close with surface publication. Workers may
 // attach a retained input or finish concurrently. Compare the actual open, not just

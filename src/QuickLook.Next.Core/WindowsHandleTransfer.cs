@@ -91,6 +91,13 @@ public static class WindowsHandleTransfer
         return duplicate.ToInt64();
     }
 
+    /// <summary>A second owner of the same file object, without opening the file again.</summary>
+    public static SafeFileHandle ShareFile(SafeFileHandle source)
+    {
+        using var self = System.Diagnostics.Process.GetCurrentProcess();
+        return new SafeFileHandle((nint)DuplicateFileToProcess(source, self.SafeHandle), ownsHandle: true);
+    }
+
     public static SafeFileHandle ReopenTransitionalReadOnlyFile(SafeFileHandle source, long expectedLength)
         => ReopenReadOnlyFile(source, expectedLength, FileShareRead | FileShareWrite | FileShareDelete);
 

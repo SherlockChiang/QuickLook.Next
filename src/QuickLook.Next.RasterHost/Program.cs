@@ -214,6 +214,14 @@ void StartOpen(RasterOpen open, SafeFileHandle? sourceHandle, long sourceLength)
         TrackTerminalWorker(pdfPages.CloseDocumentAsync(previousRequestId));
     }
     idleTrimmer.SetPreviewActive(true);
+    if (open.RetainOnly && sourceHandle is not null)
+    {
+        // The App already shows this image. Take the file before the next message, which may need it.
+        if (!sessions.TryActivate(open, RetainImage(open, sourceHandle, sourceLength)))
+            sourceHandle.Dispose();
+        sessions.FinishOpen(open);
+        return;
+    }
     Task worker = Task.Run(async () =>
     {
         try
@@ -238,16 +246,7 @@ void StartOpen(RasterOpen open, SafeFileHandle? sourceHandle, long sourceLength)
                     }
                     if (NativeImageDecoder.UsesHandleInput(open.Path, open.Probe))
                     {
-                        var retainedSource = new RasterPreviewSession(
-                            sourceHandle,
-                            sourceLength,
-                            Path.GetFileName(open.Path),
-                            NativeImageDecoder.SupportsHandleAnimation(open.Path, open.Probe)
-                                ? RetainedRasterOperations.StaticImage
-                                    | RetainedRasterOperations.Animation
-                                    | RetainedRasterOperations.Metadata
-                                : RetainedRasterOperations.StaticImage
-                                    | RetainedRasterOperations.Metadata);
+                        RasterPreviewSession retainedSource = RetainImage(open, sourceHandle, sourceLength);
                         sourceHandle = null;
                         if (!sessions.TryActivate(open, retainedSource))
                         {
@@ -327,6 +326,18 @@ void StartOpen(RasterOpen open, SafeFileHandle? sourceHandle, long sourceLength)
     });
     TrackTerminalWorker(worker);
 }
+
+static RasterPreviewSession RetainImage(RasterOpen open, SafeFileHandle sourceHandle, long sourceLength)
+    => new RasterPreviewSession(
+        sourceHandle,
+        sourceLength,
+        Path.GetFileName(open.Path),
+        NativeImageDecoder.SupportsHandleAnimation(open.Path, open.Probe)
+            ? RetainedRasterOperations.StaticImage
+                | RetainedRasterOperations.Animation
+                | RetainedRasterOperations.Metadata
+            : RetainedRasterOperations.StaticImage
+                | RetainedRasterOperations.Metadata);
 
 static bool IsPdf(QuickLook.Next.Contracts.FileProbe probe)
     => probe.Kind.Equals("pdf", StringComparison.OrdinalIgnoreCase)

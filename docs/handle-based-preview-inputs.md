@@ -75,6 +75,14 @@ request that is already in progress.
    replacement, or disconnect while an already-acquired lease remains independently valid. SVG
    cancellation is observed between decode stages; `usvg` parsing and `resvg` rendering are not
    cooperatively interruptible, so these bounds do not provide a hard CPU-time cutoff.
+- While a local image is shown, the App keeps a second owner of its pinned file object
+  (`RasterActivePreview`). If RasterHost ends and is started again, the App duplicates that object
+  into the new host with `PreviewOpenHandle` and `RetainOnly`: the host retains the source under the
+  same request ID, decodes nothing and sends no reply, so sharpening, HDR refresh and copying work
+  again while the picture on screen stays. The logical path is never reopened. This happens only
+  after `PreviewReady` and once per preview, because the image itself may be what ended the host;
+  after a second loss the picture stays as it is until it is opened again. Compatibility opens by
+  path and PDF documents are not handed over.
 - GIF, animated WebP, and APNG follow-ups resolve the parent preview ID to that retained source,
   acquire a separate animation lease, and call the capability-gated
   `ql_decode_animation_frames_handle`. The legacy `ql_decode_gif_frames_handle` export and bit 10

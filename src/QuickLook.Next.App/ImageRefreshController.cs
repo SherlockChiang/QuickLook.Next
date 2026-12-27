@@ -38,6 +38,13 @@ internal sealed class ImageRefreshController(
         _pending.Clear();
     }
 
+    /// <summary>A new host took over this image: ask again for what the lost one did not deliver.</summary>
+    public Task OnHostReplacedAsync(string requestId)
+    {
+        _state.OnHostReplaced(requestId);
+        return Task.WhenAll(ScheduleDisplayAsync(), ScheduleZoomAsync());
+    }
+
     public Task ScheduleDisplayAsync() => ScheduleAsync(Trigger.Display);
 
     public Task ScheduleZoomAsync() => ScheduleAsync(Trigger.Zoom);

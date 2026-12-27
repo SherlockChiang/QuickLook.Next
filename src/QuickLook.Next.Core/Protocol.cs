@@ -118,6 +118,11 @@ public sealed record PreviewOpenHandle(
     public bool PrepareAnimation { get; init; }
     /// <summary>True when the App window is currently on an HDR-capable display.</summary>
     public bool HdrDisplayEnabled { get; init; }
+    /// <summary>
+    /// RasterHost images only: the App still shows this request from a host that ended. Keep the file
+    /// for later requests, decode nothing now, and send no reply on success.
+    /// </summary>
+    public bool RetainOnly { get; init; }
 }
 
 /// <summary>
