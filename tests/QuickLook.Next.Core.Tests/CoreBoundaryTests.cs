@@ -536,6 +536,7 @@ public sealed class CoreBoundaryTests : IDisposable
     [InlineData("data.sqlite3-shm", "database")]
     [InlineData("dump.mdmp", "dump")]
     [InlineData("library.so", "elf")]
+    [InlineData("camera.M2TS", "video")]
     public void Metadata_probe_preserves_registered_native_kinds(string path, string expectedKind)
         => Assert.Equal(expectedKind, FallbackFileProbe.CreateMetadataOnlyProbe(path).Kind);
 
@@ -562,6 +563,21 @@ public sealed class CoreBoundaryTests : IDisposable
     {
         Assert.True(PreviewReadyJson.TryParse("request", json, out PreviewReady? ready, out string? error), error);
         Assert.Equal((width, height), (ready!.SourceWidth, ready.SourceHeight));
+    }
+
+    [Theory]
+    [InlineData("29.97", 29.97)]
+    [InlineData("0", 0)]
+    [InlineData("-25", 0)]
+    [InlineData("1e9", 0)]
+    [InlineData("1e999", 0)]
+    [InlineData("null", 0)]
+    [InlineData("\"25\"", 0)]
+    public void Preview_media_json_carries_a_bounded_frame_rate(string value, double expected)
+    {
+        string json = $$"""{"kind":"video","title":"a.mkv","text":"Name: a.mkv","frameRate":{{value}}}""";
+        Assert.True(PreviewReadyJson.TryParse("request", json, out PreviewReady? ready, out string? error), error);
+        Assert.Equal(expected, ready!.FrameRate);
     }
 
     [Fact]

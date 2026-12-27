@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::fs;
-use std::io::Read;
+use std::io::{Read, Seek, SeekFrom};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -80,6 +80,10 @@ pub(crate) fn probe_path_json(path: &str) -> Option<String> {
 
     let kind = if meta.is_dir() {
         "folder"
+    } else if may_be_transport_stream(&ext)
+        && fs::File::open(path).is_ok_and(|mut file| is_transport_stream(&mut file))
+    {
+        "video"
     } else {
         classify(file_name, &ext, magic, size == 0)
     };
@@ -138,7 +142,11 @@ pub(crate) fn probe_reader_json(
     let mut prefix = [0u8; 64];
     let read = file.read(&mut prefix).map_err(|_| crate::QL_ERROR_IO)?;
     let magic = &prefix[..read];
-    let kind = classify(logical_name, &ext, magic, size == 0);
+    let kind = if may_be_transport_stream(&ext) && is_transport_stream(file) {
+        "video"
+    } else {
+        classify(logical_name, &ext, magic, size == 0)
+    };
     let magic_hex: String = magic.iter().map(|value| format!("{value:02X}")).collect();
     let animation = if kind == "image" {
         probe_image_animation_reader(file, logical_name, size).unwrap_or_default()
@@ -160,6 +168,30 @@ pub(crate) fn probe_reader_json(
         modified_unix,
         is_animated
     ))
+}
+
+/// Cameras name their recordings like TypeScript modules, so the extension alone does not decide.
+fn may_be_transport_stream(ext: &str) -> bool {
+    matches!(ext, ".ts" | ".mts" | ".m2ts")
+}
+
+/// Whether the file starts with MPEG transport packets, which cameras store with four bytes more each.
+fn is_transport_stream<R: Read + Seek>(file: &mut R) -> bool {
+    const SYNC_BYTE: u8 = 0x47;
+    const PACKETS: usize = 4;
+    const LAYOUTS: [(usize, usize); 2] = [(0, 188), (4, 192)];
+    let mut start = Vec::with_capacity(192 * PACKETS);
+    if file.seek(SeekFrom::Start(0)).is_err()
+        || file
+            .take((192 * PACKETS) as u64)
+            .read_to_end(&mut start)
+            .is_err()
+    {
+        return false;
+    }
+    LAYOUTS.iter().any(|&(first, spacing)| {
+        (0..PACKETS).all(|packet| start.get(first + packet * spacing) == Some(&SYNC_BYTE))
+    })
 }
 
 /// Coarse type classification. Container formats are recognized by extension first (e.g. .docx is

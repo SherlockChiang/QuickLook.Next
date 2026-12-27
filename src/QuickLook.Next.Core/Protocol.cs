@@ -304,6 +304,12 @@ public sealed record PreviewReady(
     public string? MediaPath { get; init; }
     /// <summary>The media file has sound but no picture, so its waveform is shown instead.</summary>
     public bool ShowsWaveform { get; init; }
+    /// <summary>Length of a media file in seconds; zero when unknown.</summary>
+    public double DurationSeconds { get; init; }
+    /// <summary>Frames per second of a video; zero when unknown.</summary>
+    public double FrameRate { get; init; }
+    /// <summary>Codecs of a media file, as the user knows them.</summary>
+    public string? CodecText { get; init; }
     public PreviewListing? Listing { get; init; }
     public PreviewTable? Table { get; init; }
     public PreviewMarkdown? Markdown { get; init; }

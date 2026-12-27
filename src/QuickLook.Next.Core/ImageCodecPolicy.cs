@@ -9,6 +9,7 @@ public static class PreviewErrorCodes
     public const string SurfaceFailed = "preview.surface.failed";
     public const string ImageCodecRequired = "image.codec.required";
     public const string ImageDecodeFailed = "image.decode.failed";
+    public const string MediaUnsupported = "media.playback.unsupported";
 }
 
 public static class ImageCodecPolicy

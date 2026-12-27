@@ -13,6 +13,7 @@ struct Summary {
     height: u64,
     audio_channels: u64,
     sample_rate: Option<f64>,
+    frame_nanoseconds: u64,
     tracks: u32,
 }
 
@@ -70,6 +71,15 @@ pub(super) fn video_size(bytes: &[u8]) -> Option<(u32, u32)> {
     let summary = parse_summary(bytes)?;
     let edge = |value: u64| u16::try_from(value).ok().filter(|edge| *edge > 0);
     Some((edge(summary.width)?.into(), edge(summary.height)?.into()))
+}
+
+/// Frames per second of the main video track, where the file states how long a frame lasts.
+pub(super) fn frame_rate(bytes: &[u8]) -> Option<f64> {
+    let nanoseconds = parse_summary(bytes)?.frame_nanoseconds;
+    // One frame per second up to a thousand of them.
+    (1_000_000..=1_000_000_000)
+        .contains(&nanoseconds)
+        .then(|| 1_000_000_000.0 / nanoseconds as f64)
 }
 
 fn parse_summary(bytes: &[u8]) -> Option<Summary> {
@@ -158,6 +168,7 @@ fn parse_track_entry(bytes: &[u8], mut offset: usize, end: usize, summary: &mut 
     let mut height = 0u64;
     let mut channels = 0u64;
     let mut sample_rate = None;
+    let mut frame_nanoseconds = 0u64;
     while offset < end {
         let Some((id, id_next)) = read_id(bytes, offset) else {
             break;
@@ -167,6 +178,9 @@ fn parse_track_entry(bytes: &[u8], mut offset: usize, end: usize, summary: &mut 
         };
         let payload_end = payload.saturating_add(size).min(end).min(bytes.len());
         match id {
+            0x23E383 => {
+                frame_nanoseconds = read_uint(bytes.get(payload..payload_end).unwrap_or_default())
+            }
             0x83 => track_type = read_uint(bytes.get(payload..payload_end).unwrap_or_default()),
             0x86 => codec = read_string(bytes.get(payload..payload_end).unwrap_or_default()),
             0xE0 => (width, height) = parse_video(bytes, payload, payload_end),
@@ -183,6 +197,7 @@ fn parse_track_entry(bytes: &[u8], mut offset: usize, end: usize, summary: &mut 
             if summary.width == 0 {
                 summary.width = width;
                 summary.height = height;
+                summary.frame_nanoseconds = frame_nanoseconds;
             }
         }
         2 => {
@@ -287,7 +302,7 @@ fn read_string(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::super::container_name;
-    use super::{append_metadata, parse_summary, video_size};
+    use super::{append_metadata, frame_rate, parse_summary, video_size};
 
     #[test]
     fn media_info_reads_mkv_info_and_tracks() {
@@ -305,6 +320,7 @@ mod tests {
             [
                 ebml(&[0x83], vec![1]),
                 ebml(&[0x86], b"V_MPEG4".to_vec()),
+                ebml(&[0x23, 0xE3, 0x83], vec![0x02, 0x7B, 0xC8, 0x6B]),
                 ebml(
                     &[0xE0],
                     [
@@ -351,6 +367,7 @@ mod tests {
         assert_eq!(summary.width, 1920);
         assert_eq!(summary.height, 1080);
         assert_eq!(video_size(&bytes), Some((1920, 1080)));
+        assert_eq!(frame_rate(&bytes).map(|rate| rate.round()), Some(24.0));
         assert_eq!(summary.video_codec, "V_MPEG4");
         assert_eq!(summary.audio_codec, "A_OPUS");
         assert_eq!(summary.audio_channels, 2);
@@ -358,6 +375,39 @@ mod tests {
         assert!(text.contains("Duration: 1:30"));
         assert!(text.contains("Audio codec: Opus"));
         assert!(text.contains("Writing app: QuickLook Writer"));
+    }
+
+    #[test]
+    fn frame_rate_ignores_a_missing_or_absurd_frame_length() {
+        let track = |frame: Option<Vec<u8>>| {
+            let frame = frame.map(|value| ebml(&[0x23, 0xE3, 0x83], value));
+            let size = [
+                ebml(&[0xB0], vec![0x07, 0x80]),
+                ebml(&[0xBA], vec![0x04, 0x38]),
+            ]
+            .concat();
+            let entry = [
+                ebml(&[0x83], vec![1]),
+                frame.unwrap_or_default(),
+                ebml(&[0xE0], size),
+            ]
+            .concat();
+            let tracks = ebml(&[0x16, 0x54, 0xAE, 0x6B], ebml(&[0xAE], entry));
+            [
+                ebml(&[0x1A, 0x45, 0xDF, 0xA3], Vec::new()),
+                ebml(&[0x18, 0x53, 0x80, 0x67], tracks),
+            ]
+            .concat()
+        };
+
+        assert_eq!(
+            frame_rate(&track(Some(20_000_000u32.to_be_bytes().to_vec()))),
+            Some(50.0)
+        );
+        assert_eq!(frame_rate(&track(None)), None);
+        assert_eq!(frame_rate(&track(Some(vec![0]))), None);
+        assert_eq!(frame_rate(&track(Some(vec![1]))), None);
+        assert_eq!(frame_rate(&track(Some(vec![0xFF; 8]))), None);
     }
 
     #[test]

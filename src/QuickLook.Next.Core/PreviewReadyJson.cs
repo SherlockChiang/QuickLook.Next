@@ -21,6 +21,7 @@ public static class PreviewReadyJson
             {
                 SourceWidth = PixelEdge(root, "sourceWidth"),
                 SourceHeight = PixelEdge(root, "sourceHeight"),
+                FrameRate = FrameRate(root),
             };
 
             if (root.TryGetProperty("table", out var table))
@@ -67,5 +68,11 @@ public static class PreviewReadyJson
     private static int PixelEdge(JsonElement root, string name)
         => root.TryGetProperty(name, out var value) && value.TryGetInt32(out int edge) && edge is > 0 and <= 65_535
             ? edge
+            : 0;
+
+    private static double FrameRate(JsonElement root)
+        => root.TryGetProperty("frameRate", out var value) && value.ValueKind == JsonValueKind.Number
+            && value.TryGetDouble(out double rate) && rate is > 0 and <= 1_000
+            ? rate
             : 0;
 }

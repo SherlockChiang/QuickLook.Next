@@ -102,6 +102,7 @@ public static class FallbackFileProbe
         [".mpg"] = "video",
         [".mpeg"] = "video",
         [".3gp"] = "video",
+        [".m2ts"] = "video",
         [".mp3"] = "audio",
         [".wav"] = "audio",
         [".flac"] = "audio",

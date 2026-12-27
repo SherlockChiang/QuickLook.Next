@@ -2,7 +2,7 @@ use std::fs;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use super::{classify, probe_path_json};
+use super::{classify, probe_path_json, probe_reader_json};
 use crate::{preview, rar_listing};
 
 static PROBE_TEST_SEQUENCE: AtomicU64 = AtomicU64::new(0);
@@ -145,4 +145,35 @@ fn probe_cache_invalidates_when_file_changes_within_one_second() {
 
     assert!(second.contains("\"kind\":\"binary\""));
     assert!(second.contains("\"size\":5"));
+}
+
+#[test]
+fn camera_recordings_and_typescript_share_extensions_but_not_a_kind() {
+    let packets = |first: usize, spacing: usize, count: usize| -> Vec<u8> {
+        let packet = [vec![0x47], vec![b'x'; spacing - 1]].concat();
+        [vec![b'x'; first], packet.repeat(count)].concat()
+    };
+    let script = b"Generator.create({ name: 'value' });\n".repeat(40);
+    for (extension, bytes, kind) in [
+        ("mts", packets(0, 188, 5), "video"),
+        ("m2ts", packets(4, 192, 5), "video"),
+        ("ts", packets(0, 188, 5), "video"),
+        ("ts", script, "text"),
+        ("ts", packets(0, 188, 2), "text"),
+        ("ts", Vec::new(), "text"),
+        ("dat", packets(0, 188, 5), "text"),
+    ] {
+        let path = temp_probe_path(extension);
+        fs::write(&path, &bytes).expect("write sample");
+        let name = path.to_str().unwrap();
+        let from_path = probe_path_json(name).expect("probe path");
+        let mut file = fs::File::open(&path).expect("open sample");
+        let from_handle = probe_reader_json(&mut file, name, bytes.len() as u64, 0);
+        drop(file);
+        let _ = fs::remove_file(&path);
+        for json in [from_path, from_handle.expect("probe handle")] {
+            let expected = format!("\"kind\":\"{kind}\"");
+            assert!(json.contains(&expected), "{extension}: {json}");
+        }
+    }
 }

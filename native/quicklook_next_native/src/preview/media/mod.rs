@@ -23,11 +23,12 @@ pub(super) fn render_media_info(path: &str, kind: &str, size: i64, modified_unix
     audio::append_ogg_metadata(&mut text, &bytes);
     id3::append_metadata(&mut text, &bytes);
     let json = generic_info_json(path, kind, size, modified_unix, Some(text));
-    with_video_size(json, video_size(path, &bytes))
+    with_video_facts(json, video_size(path, &bytes), matroska::frame_rate(&bytes))
 }
 
-/// Adds the size at which the main video track is meant to be shown, after its rotation.
-fn with_video_size(json: String, size: Option<(u32, u32)>) -> String {
+/// Adds the size at which the main video track is meant to be shown, after its rotation, and the
+/// frame rate of a file whose player would report a wrong one.
+fn with_video_facts(json: String, size: Option<(u32, u32)>, frame_rate: Option<f64>) -> String {
     let Some((width, height)) = size else {
         return json;
     };
@@ -36,6 +37,9 @@ fn with_video_size(json: String, size: Option<(u32, u32)>) -> String {
     };
     ready.insert("sourceWidth".to_string(), width.into());
     ready.insert("sourceHeight".to_string(), height.into());
+    if let Some(frame_rate) = frame_rate {
+        ready.insert("frameRate".to_string(), frame_rate.into());
+    }
     to_json(&ready)
 }
 
@@ -82,6 +86,7 @@ fn container_name(path: &str, bytes: &[u8]) -> &'static str {
         "webm" => "WebM",
         "mov" => "QuickTime",
         "wmv" => "Windows Media",
+        "ts" | "mts" | "m2ts" => "MPEG-TS",
         _ => "media",
     }
 }
