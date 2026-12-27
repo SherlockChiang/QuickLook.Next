@@ -8,9 +8,7 @@ using Windows.Foundation;
 namespace QuickLook.Next.App;
 
 /// <summary>
-/// Takes the timeline and the buttons off a playing video, and brings them back for the pointer and the keys.
-/// The player could do this itself, but it leaves them on screen for good once one of them has the focus,
-/// and shows them again for every file.
+/// Takes the bar off a playing video, and brings it back for the pointer and the keys.
 /// </summary>
 internal sealed class MediaControlsFader
 {
@@ -19,20 +17,22 @@ internal sealed class MediaControlsFader
     private static readonly TimeSpan CheckInterval = TimeSpan.FromMilliseconds(200);
 
     private readonly Grid _panel;
-    private readonly MediaSlot[] _slots;
+    private readonly MediaTransportBar _bar;
     private readonly Func<object?, bool> _isPicture;
     private readonly DispatcherQueueTimer _timer;
     private MediaSlot? _slot;
     private NativePoint _lastPointer;
+    private object? _passedFocus;
     private long _hidesAt;
     private bool _pointerDown;
     private bool _isShown = true;
 
     /// <param name="isPicture">Tells the picture from the controls on top of it.</param>
-    public MediaControlsFader(Grid panel, MediaSlot[] slots, Func<object?, bool> isPicture)
+    public MediaControlsFader(
+        Grid panel, MediaTransportBar bar, IEnumerable<MediaSlot> slots, Func<object?, bool> isPicture)
     {
         _panel = panel;
-        _slots = slots;
+        _bar = bar;
         _isPicture = isPicture;
         _timer = panel.DispatcherQueue.CreateTimer();
         _timer.Interval = CheckInterval;
@@ -42,28 +42,41 @@ internal sealed class MediaControlsFader
         panel.AddHandler(UIElement.PointerReleasedEvent, new PointerEventHandler(OnPointerReleased), handledEventsToo: true);
         panel.AddHandler(UIElement.PointerCaptureLostEvent, new PointerEventHandler(OnPointerReleased), handledEventsToo: true);
         panel.PointerExited += OnPointerExited;
+        bar.GotFocus += (_, _) => Wake();
+        FocusManager.GotFocus += (_, _) => _passedFocus = null;
         foreach (MediaSlot slot in slots)
-        {
             slot.PlaybackChanged += OnPlaybackChanged;
-            slot.Controls.GotFocus += (_, _) => Wake();
-        }
     }
 
     /// <summary>
-    /// Turns to the file that is now shown, or to none. What follows a video whose controls were out of
-    /// the way starts without them too.
+    /// Turns to the file that is now shown. What follows a video whose bar was out of the way starts
+    /// without it too.
     /// </summary>
-    public void Follow(MediaSlot? slot, bool continues = false)
+    public void Follow(MediaSlot slot, bool continues)
     {
         _slot = slot;
         _pointerDown = false;
-        if (slot is null)
-            _timer.Stop();
-        else if (!continues || _isShown || !slot.ShowsPicture)
+        _bar.Follow(slot);
+        if (!continues || _isShown || !slot.ShowsPicture)
             Wake();
     }
 
-    /// <summary>Shows the controls until nothing happened for a while.</summary>
+    /// <summary>The bar stays as it is while the last picture waits for the next one.</summary>
+    public void Hold()
+    {
+        _slot = null;
+        _timer.Stop();
+        _bar.Freeze();
+    }
+
+    public void Close()
+    {
+        _slot = null;
+        _timer.Stop();
+        _bar.Close();
+    }
+
+    /// <summary>Shows the bar until nothing happened for a while.</summary>
     public void Wake()
     {
         if (_slot is null)
@@ -83,22 +96,20 @@ internal sealed class MediaControlsFader
             _timer.Stop();
             return;
         }
-        if (MediaPlaybackPolicy.KeepsControls(slot.ShowsPicture, _pointerDown, HasKeyboardFocus(), HasOpenMenu()))
+        if (MediaPlaybackPolicy.KeepsControls(slot.ShowsPicture, _pointerDown, IsKeyboardInBar(), HasOpenMenu()))
             HideAfter(IdleDelay);
         if (Environment.TickCount64 >= _hidesAt)
             Show(false);
-        else
-            slot.Controls.KeepTimelineMoving();
     }
 
-    /// <summary>Both players look the same, so that nothing moves when one replaces the other.</summary>
     private void Show(bool show)
     {
         if (!show)
             _timer.Stop();
+        if (_isShown == show)
+            return;
         _isShown = show;
-        foreach (MediaSlot slot in _slots)
-            slot.Controls.ShowBar(show);
+        _bar.Show(show);
     }
 
     private void OnPlaybackChanged(MediaSlot slot)
@@ -127,6 +138,7 @@ internal sealed class MediaControlsFader
     private void OnPointerPressed(object sender, PointerRoutedEventArgs e)
     {
         _pointerDown = true;
+        _passedFocus = FocusManager.GetFocusedElement(_panel.XamlRoot);
         Wake();
     }
 
@@ -145,10 +157,17 @@ internal sealed class MediaControlsFader
             HideAfter(LeaveDelay);
     }
 
+    /// <summary>
+    /// Whether an element was reached with Tab. A button keeps that state when it is clicked afterwards,
+    /// although the mouse is in use by then.
+    /// </summary>
+    public bool HasKeyboardFocus(object? element)
+        => element is Control { FocusState: FocusState.Keyboard } && !ReferenceEquals(element, _passedFocus);
+
     /// <summary>Someone who moves through the buttons with Tab has to see where they are.</summary>
-    private bool HasKeyboardFocus()
-        => FocusManager.GetFocusedElement(_panel.XamlRoot) is Control { FocusState: FocusState.Keyboard } focused
-            && !_isPicture(focused);
+    private bool IsKeyboardInBar()
+        => FocusManager.GetFocusedElement(_panel.XamlRoot) is { } focused
+            && HasKeyboardFocus(focused) && !_isPicture(focused);
 
     private bool HasOpenMenu()
         => VisualTreeHelper.GetOpenPopupsForXamlRoot(_panel.XamlRoot).Any(popup => popup.Child is not ToolTip);

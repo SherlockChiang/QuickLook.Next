@@ -60,13 +60,13 @@ internal sealed class PreviewKeyboardRouter(
         }
     }
 
-    // Tunnelled, because the player's own controls would otherwise take the arrows. Space belongs to a button only
+    // Tunnelled, because the timeline would otherwise take the arrows. Space belongs to a button only
     // when it was reached with Tab: after a click it pauses, wherever the click was.
     private bool TryHandleMediaKey(VirtualKey key, bool repeat, object? focusedElement)
     {
         if (!isPreviewActiveForClose() || dialogs.IsOpen || IsVirtualKeyDown(VirtualKey.Menu))
             return false;
-        if (key == VirtualKey.Space && focusedElement is ButtonBase { FocusState: FocusState.Keyboard })
+        if (key == VirtualKey.Space && focusedElement is ButtonBase && mediaPresenter.HasKeyboardFocus(focusedElement))
             return false;
         return mediaPresenter.TryHandleKey(
             key, IsVirtualKeyDown(VirtualKey.Control), IsVirtualKeyDown(VirtualKey.Shift), repeat);

@@ -1,0 +1,253 @@
+<UserControl
+    x:Class="QuickLook.Next.App.MediaTransportBar"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    IsTabStop="False"
+    SizeChanged="OnSizeChanged">
+    <UserControl.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.ThemeDictionaries>
+                <ResourceDictionary x:Key="Light">
+                    <SolidColorBrush x:Key="MediaBarSurfaceBrush" Color="#F2FFFFFF" />
+                    <SolidColorBrush x:Key="MediaBarBorderBrush" Color="#18000000" />
+                    <SolidColorBrush x:Key="MediaBarTrackBrush" Color="#33000000" />
+                    <SolidColorBrush x:Key="MediaBarThumbBrush" Color="#FF1F1F1F" />
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="Dark">
+                    <SolidColorBrush x:Key="MediaBarSurfaceBrush" Color="#D91C1C1C" />
+                    <SolidColorBrush x:Key="MediaBarBorderBrush" Color="#26FFFFFF" />
+                    <SolidColorBrush x:Key="MediaBarTrackBrush" Color="#40FFFFFF" />
+                    <SolidColorBrush x:Key="MediaBarThumbBrush" Color="#FFFFFFFF" />
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="HighContrast">
+                    <SolidColorBrush x:Key="MediaBarSurfaceBrush" Color="{ThemeResource SystemColorWindowColor}" />
+                    <SolidColorBrush x:Key="MediaBarBorderBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+                    <SolidColorBrush x:Key="MediaBarTrackBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+                    <SolidColorBrush x:Key="MediaBarThumbBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+                </ResourceDictionary>
+            </ResourceDictionary.ThemeDictionaries>
+            <Style x:Key="MediaBarButtonStyle" TargetType="Button" BasedOn="{StaticResource DefaultButtonStyle}">
+                <Setter Property="Width" Value="36" />
+                <Setter Property="Height" Value="36" />
+                <Setter Property="Padding" Value="0" />
+                <Setter Property="CornerRadius" Value="8" />
+                <Setter Property="Background" Value="Transparent" />
+                <Setter Property="BorderThickness" Value="0" />
+            </Style>
+            <Style x:Key="MediaBarToggleStyle" TargetType="ToggleButton" BasedOn="{StaticResource DefaultToggleButtonStyle}">
+                <Setter Property="Width" Value="36" />
+                <Setter Property="Height" Value="36" />
+                <Setter Property="Padding" Value="0" />
+                <Setter Property="CornerRadius" Value="8" />
+                <Setter Property="Background" Value="Transparent" />
+                <Setter Property="BorderThickness" Value="0" />
+            </Style>
+            <Style x:Key="MediaBarTimeStyle" TargetType="TextBlock">
+                <Setter Property="VerticalAlignment" Value="Center" />
+                <Setter Property="TextAlignment" Value="Center" />
+                <Setter Property="FontSize" Value="12" />
+                <Setter Property="Typography.NumeralAlignment" Value="Tabular" />
+            </Style>
+            <!-- A thin line that grows under the pointer. The parts are those that the slider looks for. -->
+            <Style x:Key="MediaBarSliderStyle" TargetType="Slider">
+                <Setter Property="ManipulationMode" Value="None" />
+                <Setter Property="UseSystemFocusVisuals" Value="True" />
+                <Setter Property="FocusVisualMargin" Value="-6,0" />
+                <Setter Property="CornerRadius" Value="4" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="Slider">
+                            <Grid x:Name="SliderContainer" Background="Transparent">
+                                <Grid x:Name="HorizontalTemplate" Height="32">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <Rectangle x:Name="HorizontalTrackRect"
+                                               Grid.ColumnSpan="3"
+                                               Height="4"
+                                               RadiusX="2"
+                                               RadiusY="2"
+                                               VerticalAlignment="Center"
+                                               RenderTransformOrigin="0.5,0.5"
+                                               Fill="{ThemeResource MediaBarTrackBrush}">
+                                        <Rectangle.RenderTransform>
+                                            <ScaleTransform x:Name="TrackScale" />
+                                        </Rectangle.RenderTransform>
+                                    </Rectangle>
+                                    <Rectangle x:Name="HorizontalDecreaseRect"
+                                               Height="4"
+                                               RadiusX="2"
+                                               RadiusY="2"
+                                               VerticalAlignment="Center"
+                                               RenderTransformOrigin="0.5,0.5"
+                                               Fill="{ThemeResource AccentFillColorDefaultBrush}">
+                                        <Rectangle.RenderTransform>
+                                            <ScaleTransform x:Name="ValueScale" />
+                                        </Rectangle.RenderTransform>
+                                    </Rectangle>
+                                    <Thumb x:Name="HorizontalThumb"
+                                           Grid.Column="1"
+                                           Width="14"
+                                           Height="14"
+                                           VerticalAlignment="Center"
+                                           RenderTransformOrigin="0.5,0.5"
+                                           DataContext="{TemplateBinding Value}"
+                                           AutomationProperties.AccessibilityView="Raw">
+                                        <Thumb.Template>
+                                            <ControlTemplate TargetType="Thumb">
+                                                <Ellipse Fill="{ThemeResource MediaBarThumbBrush}" />
+                                            </ControlTemplate>
+                                        </Thumb.Template>
+                                        <Thumb.RenderTransform>
+                                            <ScaleTransform x:Name="ThumbScale" ScaleX="0.6" ScaleY="0.6" />
+                                        </Thumb.RenderTransform>
+                                    </Thumb>
+                                </Grid>
+                                <VisualStateManager.VisualStateGroups>
+                                    <VisualStateGroup x:Name="CommonStates">
+                                        <VisualStateGroup.Transitions>
+                                            <VisualTransition GeneratedDuration="0:0:0.12" />
+                                        </VisualStateGroup.Transitions>
+                                        <VisualState x:Name="Normal" />
+                                        <VisualState x:Name="PointerOver">
+                                            <Storyboard>
+                                                <DoubleAnimation Storyboard.TargetName="TrackScale" Storyboard.TargetProperty="ScaleY" To="1.75" Duration="0" />
+                                                <DoubleAnimation Storyboard.TargetName="ValueScale" Storyboard.TargetProperty="ScaleY" To="1.75" Duration="0" />
+                                                <DoubleAnimation Storyboard.TargetName="ThumbScale" Storyboard.TargetProperty="ScaleX" To="1" Duration="0" />
+                                                <DoubleAnimation Storyboard.TargetName="ThumbScale" Storyboard.TargetProperty="ScaleY" To="1" Duration="0" />
+                                            </Storyboard>
+                                        </VisualState>
+                                        <VisualState x:Name="Pressed">
+                                            <Storyboard>
+                                                <DoubleAnimation Storyboard.TargetName="TrackScale" Storyboard.TargetProperty="ScaleY" To="1.75" Duration="0" />
+                                                <DoubleAnimation Storyboard.TargetName="ValueScale" Storyboard.TargetProperty="ScaleY" To="1.75" Duration="0" />
+                                                <DoubleAnimation Storyboard.TargetName="ThumbScale" Storyboard.TargetProperty="ScaleX" To="1.15" Duration="0" />
+                                                <DoubleAnimation Storyboard.TargetName="ThumbScale" Storyboard.TargetProperty="ScaleY" To="1.15" Duration="0" />
+                                            </Storyboard>
+                                        </VisualState>
+                                        <VisualState x:Name="Disabled">
+                                            <Storyboard>
+                                                <DoubleAnimation Storyboard.TargetName="HorizontalThumb" Storyboard.TargetProperty="Opacity" To="0" Duration="0" />
+                                            </Storyboard>
+                                        </VisualState>
+                                    </VisualStateGroup>
+                                </VisualStateManager.VisualStateGroups>
+                            </Grid>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+        </ResourceDictionary>
+    </UserControl.Resources>
+    <Border x:Name="Surface"
+            Height="48"
+            MaxWidth="760"
+            Padding="6,0"
+            CornerRadius="12"
+            Background="{ThemeResource MediaBarSurfaceBrush}"
+            BorderBrush="{ThemeResource MediaBarBorderBrush}"
+            BorderThickness="1">
+        <Border.OpacityTransition>
+            <ScalarTransition Duration="0:0:0.25" />
+        </Border.OpacityTransition>
+        <Grid ColumnSpacing="2">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <Button x:Name="PlayButton" Style="{StaticResource MediaBarButtonStyle}" Click="OnPlayClick">
+                <FontIcon x:Name="PlayIcon" FontSize="16" Glyph="&#xF5B0;" />
+            </Button>
+            <TextBlock x:Name="PositionText"
+                       Grid.Column="1"
+                       Margin="4,0,0,0"
+                       Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+                       Style="{StaticResource MediaBarTimeStyle}" />
+            <Slider x:Name="Timeline"
+                    Grid.Column="2"
+                    Margin="10,0"
+                    VerticalAlignment="Center"
+                    Style="{StaticResource MediaBarSliderStyle}"
+                    StepFrequency="0.01"
+                    SmallChange="5"
+                    LargeChange="30"
+                    ValueChanged="OnTimelineChanged" />
+            <ProgressBar x:Name="BusyBar"
+                         Grid.Column="2"
+                         Margin="10,0"
+                         VerticalAlignment="Center"
+                         IsHitTestVisible="False"
+                         IsIndeterminate="False"
+                         Visibility="Collapsed" />
+            <TextBlock x:Name="DurationText"
+                       Grid.Column="3"
+                       Margin="0,0,4,0"
+                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                       Style="{StaticResource MediaBarTimeStyle}"
+                       SizeChanged="OnDurationSizeChanged" />
+            <Button x:Name="SpeedButton"
+                    Grid.Column="4"
+                    Width="44"
+                    FontSize="12"
+                    FontWeight="SemiBold"
+                    Style="{StaticResource MediaBarButtonStyle}">
+                <Button.Flyout>
+                    <MenuFlyout x:Name="SpeedMenu" Placement="Top" Opening="OnSpeedMenuOpening" />
+                </Button.Flyout>
+            </Button>
+            <ToggleButton x:Name="RepeatButton"
+                          Grid.Column="5"
+                          Style="{StaticResource MediaBarToggleStyle}"
+                          Click="OnRepeatClick">
+                <FontIcon FontSize="16" Glyph="&#xE8ED;" />
+            </ToggleButton>
+            <Button x:Name="VolumeButton" Grid.Column="6" Style="{StaticResource MediaBarButtonStyle}">
+                <FontIcon x:Name="VolumeIcon" FontSize="16" Glyph="&#xE995;" />
+                <Button.Flyout>
+                    <Flyout Placement="Top" Opening="OnVolumeOpening">
+                        <Flyout.FlyoutPresenterStyle>
+                            <Style TargetType="FlyoutPresenter">
+                                <Setter Property="Padding" Value="8,4" />
+                                <Setter Property="MinHeight" Value="0" />
+                                <Setter Property="CornerRadius" Value="12" />
+                            </Style>
+                        </Flyout.FlyoutPresenterStyle>
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <ToggleButton x:Name="MuteButton" Style="{StaticResource MediaBarToggleStyle}" Click="OnMuteClick">
+                                <FontIcon FontSize="16" Glyph="&#xE74F;" />
+                            </ToggleButton>
+                            <Slider x:Name="VolumeSlider"
+                                    Width="140"
+                                    VerticalAlignment="Center"
+                                    Style="{StaticResource MediaBarSliderStyle}"
+                                    IsThumbToolTipEnabled="False"
+                                    ValueChanged="OnVolumeSliderChanged" />
+                            <TextBlock x:Name="VolumeText"
+                                       Width="32"
+                                       Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+                                       Style="{StaticResource MediaBarTimeStyle}" />
+                        </StackPanel>
+                    </Flyout>
+                </Button.Flyout>
+            </Button>
+            <Button x:Name="MoreButton" Grid.Column="7" Style="{StaticResource MediaBarButtonStyle}">
+                <FontIcon FontSize="16" Glyph="&#xE712;" />
+                <Button.Flyout>
+                    <MenuFlyout x:Name="MoreMenu" Placement="Top" Opening="OnMoreMenuOpening" />
+                </Button.Flyout>
+            </Button>
+            <Button x:Name="FullscreenButton" Grid.Column="8" Style="{StaticResource MediaBarButtonStyle}" Click="OnFullscreenClick">
+                <FontIcon x:Name="FullscreenIcon" FontSize="16" Glyph="&#xE740;" />
+            </Button>
+        </Grid>
+    </Border>
+</UserControl>

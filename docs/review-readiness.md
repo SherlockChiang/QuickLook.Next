@@ -74,8 +74,19 @@ A video that Windows cannot decode ends in the stable code `media.playback.unsup
 name of its codec, and a video whose sound cannot be decoded plays with a notice. The header shows
 length, frame rate and codecs. Rust recognizes transport streams (`.ts`, `.mts`, `.m2ts`) by their
 sync bytes, so TypeScript files stay text, and reads the frame rate of Matroska files, for which
-Windows reports half. The App fades the player's controls itself, steps by single frames and shows
-a video in full screen.
+Windows reports half. The App steps by single frames and shows a video in full screen.
+
+`MediaTransportBar` replaces the controls that XAML adds to a player. One bar serves both players, so it
+stays in place while videos change, and `MediaControlsFader` takes it off a playing video. A drag of the
+timeline pauses the video until it ends, and the bar offers speed, repeat, volume, audio tracks and
+subtitles. The players are created without the XAML controls, so nothing of those is loaded any more.
+Space plays and pauses; Esc closes.
+
+Known issue: with Intel driver 32.0.101.8243 (Arc graphics, October 2025) the process ends about once in 40
+openings of a 4K video. The driver calls `abort` below `msvproc.dll`, the video processor of Media
+Foundation. The single-player App before `3910efb` ends the same way, and so does a window with nothing but
+a `MediaPlayerElement` (5 of 9 processes with 24 openings each). Switching between 1080p videos did not
+(0 of 7). A newer driver has not been tried, and the probes ran on a desktop that is not displayed.
 
 The probes ran with generated videos on one computer. Pointer input, real camera recordings and
 slow network drives have not been tried; the open rows are in the

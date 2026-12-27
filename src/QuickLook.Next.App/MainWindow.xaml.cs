@@ -193,7 +193,7 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
             new(PdfSearchBar, PdfSearchBox, PdfSearchCountText, PdfSearchPreviousButton, PdfSearchNextButton),
             PdfSearchProgressRing, PdfSearchStatusText, PdfCopyPageTextButton);
         _mediaPresenter = new MediaPreviewPresenter(
-            MediaPreviewPanel, AudioWaveform, _hosts.Raster, ShowStatus, _layout.ToggleFullscreen);
+            MediaPreviewPanel, MediaBar, AudioWaveform, _hosts.Raster, ShowStatus, _layout.ToggleFullscreen);
         _contentLoader = new PreviewContentLoader(_native, _mediaPresenter.PrepareAsync);
         _listingPresenter = CreateListingPreviewPresenter(folderCache, childResources);
 

@@ -113,13 +113,16 @@ session's focus policy. A replacement error or an Explorer switch invalidates th
   resolve from `PreviewSession.ActivePath`; one lookup per preview generation is in flight.
 - The wheel reaches a PDF through XAML or, while the top-level HWND owns focus, through the window
   subclass. `PdfViewInput` handles both, so that zoom steps and the point under the pointer agree.
-- Media keys tunnel at `RootGrid.PreviewKeyDown`, because the player's sliders and buttons would
-  otherwise take the arrows. A click on the picture toggles playback; the player's own controls are
+- Media keys tunnel at `RootGrid.PreviewKeyDown`, because the sliders and buttons of
+  `MediaTransportBar` would otherwise take the arrows. A click on the picture toggles playback; the bar is
   excluded by walking up from the click's source. A double click undoes that toggle and switches full
   screen, as F11 does.
-- `MediaControlsFader` takes the timeline and buttons off a playing video after 2.5 seconds without
-  input. They stay while a button has keyboard focus, a pointer is held down or a menu is open, and
-  come back when one of them gets the focus, so Tab never moves through hidden buttons.
+- `MediaControlsFader` takes the bar off a playing video after 2.5 seconds without input. It stays
+  while a button has keyboard focus, a pointer is held down or a menu is open, and comes back when one
+  of its buttons gets the focus, so Tab never moves through hidden buttons.
+- Space belongs to a button of the bar only if Tab led there. XAML keeps that focus state when the same
+  button is clicked afterwards, so the fader remembers the click (`HasKeyboardFocus`) and Space goes back
+  to playing and pausing.
 - Esc first leaves a video's full screen (`MediaPreviewPresenter.TryLeaveFullscreen`), and closes the
   preview only from the window. Other previews close at once, as before.
 - Preview-owned sibling navigation follows the source Shell view's display order (its sort,

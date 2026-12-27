@@ -2,7 +2,6 @@ using Microsoft.UI;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using QuickLook.Next.Core;
@@ -17,7 +16,7 @@ namespace QuickLook.Next.App;
 /// </summary>
 internal sealed class MediaPreviewPresenter
 {
-    // A file that needs longer, such as one on a slow share, is left to the player and its progress bar.
+    // A file that needs longer, such as one on a slow share, is shown while it still opens; the bar tells so.
     private static readonly TimeSpan PrepareLimit = TimeSpan.FromSeconds(2);
     // After this the picture of the last file would look like an answer, so the loading view takes over.
     private static readonly TimeSpan HoldLimit = TimeSpan.FromMilliseconds(700);
@@ -31,6 +30,7 @@ internal sealed class MediaPreviewPresenter
     private readonly Action<string?> _showStatus;
     private readonly Action _toggleFullscreen;
     private readonly AudioWaveformPresenter _waveform;
+    private readonly MediaTransportBar _bar;
     private readonly MediaControlsFader _controls;
     private readonly DispatcherQueueTimer _holdTimer;
     private readonly DispatcherQueueTimer _coveredTimer;
@@ -50,6 +50,7 @@ internal sealed class MediaPreviewPresenter
 
     public MediaPreviewPresenter(
         Grid panel,
+        MediaTransportBar bar,
         AudioWaveformView waveform,
         RasterHostSupervisor rasterHost,
         Action<string?> showStatus,
@@ -66,9 +67,11 @@ internal sealed class MediaPreviewPresenter
         {
             slot.Opened += OnOpened;
             slot.Failed += OnFailed;
-            slot.Controls.FullscreenRequested += toggleFullscreen;
         }
-        _controls = new MediaControlsFader(panel, _slots, IsPicture);
+        _bar = bar;
+        bar.FullscreenRequested += toggleFullscreen;
+        panel.ActualThemeChanged += (_, _) => bar.RefreshTheme();
+        _controls = new MediaControlsFader(panel, bar, _slots, IsPicture);
         panel.AddHandler(UIElement.TappedEvent, new TappedEventHandler(OnTapped), handledEventsToo: true);
         panel.AddHandler(UIElement.DoubleTappedEvent, new DoubleTappedEventHandler(OnDoubleTapped), handledEventsToo: true);
         _holdTimer = CreateTimer(HoldLimit, EndHold);
@@ -97,7 +100,7 @@ internal sealed class MediaPreviewPresenter
         _prepared = null;
         if (_shown is not { ShowsPicture: true } shown || _panel.Visibility != Visibility.Visible)
             return false;
-        _controls.Follow(null);
+        _controls.Hold();
         shown.Player.Pause();
         LeaveShown();
         IsHolding = true;
@@ -174,7 +177,7 @@ internal sealed class MediaPreviewPresenter
     {
         LeaveShown();
         StopHolding();
-        _controls.Follow(null);
+        _controls.Close();
         _shown = null;
         _covered = null;
         _prepared = null;
@@ -223,10 +226,10 @@ internal sealed class MediaPreviewPresenter
                 return true;
             case MediaKeyCommand.ToggleMute:
                 shown.Player.IsMuted = !shown.Player.IsMuted;
-                _controls.Wake();
+                ShowChange();
                 return true;
             case MediaKeyCommand.TogglePlayback:
-                TogglePlayback(shown);
+                shown.TogglePlayback();
                 return true;
             default:
                 return false;
@@ -237,57 +240,53 @@ internal sealed class MediaPreviewPresenter
     {
         slot.Open(path, isVideo);
         slot.Player.IsLoopingEnabled = _repeats;
-        slot.Controls.ShowRepeats(_repeats);
+    }
+
+    /// <summary>The bar is told what a key did, and comes back to show it.</summary>
+    private void ShowChange()
+    {
+        _bar.Refresh();
+        _controls.Wake();
     }
 
     private void Seek(MediaSlot shown, int seconds)
     {
-        MediaPlaybackSession session = shown.Player.PlaybackSession;
-        if (!session.CanSeek || session.NaturalDuration <= TimeSpan.Zero)
+        if (!shown.CanSeek || shown.Duration <= TimeSpan.Zero)
             return;
         // Position already reads back as the last target, so the steps of a held key add up.
-        session.Position = MediaPlaybackPolicy.SeekTarget(session.Position, session.NaturalDuration, seconds);
-        _controls.Wake();
+        shown.SeekTo(MediaPlaybackPolicy.SeekTarget(shown.Position, shown.Duration, seconds));
+        ShowChange();
     }
 
     private void StepFrame(MediaSlot shown, int direction)
     {
         if (!shown.ShowsPicture)
             return;
-        MediaPlaybackSession session = shown.Player.PlaybackSession;
         // The player's own step back goes 1/24 s, whatever the video's rate is.
         if (direction > 0)
             shown.Player.StepForwardOneFrame();
-        else if (_ready is { FrameRate: > 0 } ready && session.CanSeek)
+        else if (_ready is { FrameRate: > 0 } ready && shown.CanSeek)
         {
             shown.Player.Pause();
-            session.Position = MediaPlaybackPolicy.PreviousFrame(session.Position, ready.FrameRate);
+            shown.SeekTo(MediaPlaybackPolicy.PreviousFrame(shown.Position, ready.FrameRate));
         }
         else
             shown.Player.StepBackwardOneFrame();
-        _controls.Wake();
+        ShowChange();
     }
 
     private void ChangeRate(MediaSlot shown, int steps)
     {
-        MediaPlaybackSession session = shown.Player.PlaybackSession;
-        double rate = MediaPlaybackPolicy.NextRate(session.PlaybackRate, steps);
-        session.PlaybackRate = rate;
+        double rate = MediaPlaybackPolicy.NextRate(shown.Rate, steps);
+        shown.Rate = rate;
+        _bar.Refresh();
         _showStatus(UiStrings.Format(UiStrings.Get("PlaybackSpeedFormat"), rate.ToString("0.##")));
-    }
-
-    private static void TogglePlayback(MediaSlot shown)
-    {
-        if (shown.Player.PlaybackSession.PlaybackState == MediaPlaybackState.Playing)
-            shown.Player.Pause();
-        else
-            shown.Player.Play();
     }
 
     private void OnTapped(object sender, TappedRoutedEventArgs e)
     {
         if (IsActive && IsPicture(e.OriginalSource))
-            TogglePlayback(_shown!);
+            _shown!.TogglePlayback();
     }
 
     // The first click of a double click already toggled playback; undo it.
@@ -295,20 +294,21 @@ internal sealed class MediaPreviewPresenter
     {
         if (!IsActive || !IsPicture(e.OriginalSource))
             return;
-        TogglePlayback(_shown!);
-        if (_shown!.ShowsPicture)
+        _shown!.TogglePlayback();
+        if (_shown.ShowsPicture)
             _toggleFullscreen();
     }
 
-    /// <summary>Whether a click landed on the picture and not on the player's own controls.</summary>
+    public bool HasKeyboardFocus(object? element) => _controls.HasKeyboardFocus(element);
+
+    /// <summary>Whether a click landed on the picture and not on the bar.</summary>
     private bool IsPicture(object? source)
     {
         for (var element = source as DependencyObject;
              element is not null && !ReferenceEquals(element, _panel);
              element = VisualTreeHelper.GetParent(element))
         {
-            if (element is ButtonBase or RangeBase or CommandBar
-                or FrameworkElement { Name: VideoTransportControls.BarName })
+            if (element is MediaTransportBar)
                 return false;
         }
         return true;
@@ -320,7 +320,7 @@ internal sealed class MediaPreviewPresenter
             return;
         _ready = facts.ApplyTo(ready, UiStrings.Get("MediaSilentCodecFormat"));
         ShowFullscreenState();
-        _controls.Wake();
+        ShowChange();
         ReportMissingSound(slot);
         DetailsKnown?.Invoke(_ready);
     }
@@ -350,7 +350,7 @@ internal sealed class MediaPreviewPresenter
         bool fills = _isFullscreen && shown.ShowsPicture;
         _panel.Margin = fills ? default : _panelMargin;
         _panel.Background = fills ? new SolidColorBrush(Colors.Black) : null;
-        shown.Controls.ShowFullscreen(available: shown.ShowsPicture, active: _isFullscreen);
+        _bar.ShowFullscreen(_isFullscreen);
     }
 
     private void CloseCovered()
@@ -364,6 +364,7 @@ internal sealed class MediaPreviewPresenter
         if (!IsHolding)
             return;
         StopHolding();
+        _controls.Close();
         _shown?.Close();
         _shown = null;
         _ready = null;

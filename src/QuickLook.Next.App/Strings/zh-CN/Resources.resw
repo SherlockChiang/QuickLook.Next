@@ -508,6 +508,19 @@
   <data name="MediaFrameRateFormat" xml:space="preserve"><value>{0} 帧/秒</value></data>
   <data name="FullscreenLabel" xml:space="preserve"><value>全屏 (F11)</value></data>
   <data name="ExitFullscreenLabel" xml:space="preserve"><value>退出全屏 (F11)</value></data>
+  <data name="MediaPlayLabel" xml:space="preserve"><value>播放 (空格)</value></data>
+  <data name="MediaPauseLabel" xml:space="preserve"><value>暂停 (空格)</value></data>
+  <data name="MediaPositionLabel" xml:space="preserve"><value>播放位置</value></data>
+  <data name="MediaSpeedLabel" xml:space="preserve"><value>播放速度</value></data>
+  <data name="MediaRepeatLabel" xml:space="preserve"><value>循环播放</value></data>
+  <data name="MediaVolumeLabel" xml:space="preserve"><value>音量</value></data>
+  <data name="MediaMuteLabel" xml:space="preserve"><value>静音 (M)</value></data>
+  <data name="MediaMoreLabel" xml:space="preserve"><value>更多选项</value></data>
+  <data name="MediaFillLabel" xml:space="preserve"><value>填满窗口（裁切画面）</value></data>
+  <data name="MediaAudioTrackLabel" xml:space="preserve"><value>音轨</value></data>
+  <data name="MediaSubtitlesLabel" xml:space="preserve"><value>字幕</value></data>
+  <data name="MediaSubtitlesOff" xml:space="preserve"><value>关闭</value></data>
+  <data name="MediaTrackFormat" xml:space="preserve"><value>轨道 {0}</value></data>
   <data name="CopyDetailText.Text" xml:space="preserve"><value>复制</value></data>
   <data name="CopyAllDetailsText.Text" xml:space="preserve"><value>全部复制</value></data>
   <data name="CopyDetailFormat" xml:space="preserve"><value>复制{0}</value></data>

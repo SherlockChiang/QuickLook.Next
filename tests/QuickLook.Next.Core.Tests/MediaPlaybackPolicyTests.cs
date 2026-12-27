@@ -20,7 +20,7 @@ public sealed class MediaPlaybackPolicyTests
     [InlineData(0x20, false, false, MediaKeyCommand.TogglePlayback, 0)]
     [InlineData(0x20, true, false, MediaKeyCommand.None, 0)]
     [InlineData(0x20, false, true, MediaKeyCommand.None, 0)]
-    // Up and Down still switch files, and Space still closes.
+    // Up and Down still switch files.
     [InlineData(0x26, false, false, MediaKeyCommand.None, 0)]
     [InlineData(0x28, false, false, MediaKeyCommand.None, 0)]
     [InlineData(0x27, true, false, MediaKeyCommand.None, 0)]
@@ -128,11 +128,57 @@ public sealed class MediaPlaybackPolicyTests
     [InlineData(1, -1, 0.75)]
     [InlineData(2, 1, 2)]
     [InlineData(0.5, -1, 0.5)]
-    // The player's own menu also offers a quarter of the speed.
+    // A speed that is not listed.
     [InlineData(0.25, 1, 0.5)]
     [InlineData(0.25, -1, 0.25)]
     public void Speed_moves_one_step(double current, int steps, double expected)
         => Assert.Equal(expected, MediaPlaybackPolicy.NextRate(current, steps));
+
+    [Theory]
+    [InlineData(0, 20, "0:00")]
+    [InlineData(65.9, 600, "1:05")]
+    [InlineData(-1, 20, "0:00")]
+    // Every moment of a long file is written with hours, so that the text keeps its form.
+    [InlineData(65, 3600, "0:01:05")]
+    [InlineData(3725, 7200, "1:02:05")]
+    [InlineData(100_000, 100_000, "27:46:40")]
+    // The position can run a little past the length that the file states.
+    [InlineData(3600, 3599, "1:00:00")]
+    public void Moments_are_written_in_minutes_until_they_need_hours(double seconds, double duration, string expected)
+        => Assert.Equal(expected, MediaPlaybackPolicy.FormatTime(
+            TimeSpan.FromSeconds(seconds), TimeSpan.FromSeconds(duration)));
+
+    [Fact]
+    public void The_loudspeaker_shows_the_volume()
+    {
+        string[] icons =
+        [
+            MediaPlaybackPolicy.VolumeGlyph(1, isMuted: true),
+            .. new[] { 0, 0.2, 0.5, 1 }.Select(volume => MediaPlaybackPolicy.VolumeGlyph(volume, isMuted: false)),
+        ];
+        Assert.Equal(icons.Length, icons.Distinct().Count());
+        Assert.Equal(icons[0], MediaPlaybackPolicy.VolumeGlyph(0, isMuted: true));
+    }
+
+    [Theory]
+    [InlineData(null, null, "Track 2")]
+    [InlineData("  ", "und", "Track 2")]
+    [InlineData("Commentary", "", "Commentary")]
+    // Not a language that .NET knows, so it is shown as it is.
+    [InlineData(null, "not a language", "not a language")]
+    [InlineData("Two\r\n\tlines", null, "Two lines")]
+    public void A_track_has_its_own_name_or_a_number(string? label, string? language, string expected)
+        => Assert.Equal(expected, MediaPlaybackPolicy.TrackName(label, language, 1, "Track {0}"));
+
+    [Fact]
+    public void A_track_names_its_language_once_and_never_widens_the_menu()
+    {
+        string english = System.Globalization.CultureInfo.GetCultureInfo("en").DisplayName;
+        Assert.Equal(english, MediaPlaybackPolicy.TrackName(null, "en", 0, "{0}"));
+        Assert.Equal(english, MediaPlaybackPolicy.TrackName(english, "en", 0, "{0}"));
+        Assert.Equal($"Commentary ({english})", MediaPlaybackPolicy.TrackName("Commentary", "en", 0, "{0}"));
+        Assert.Equal(new string('x', 60) + "…", MediaPlaybackPolicy.TrackName(new string('x', 5000), null, 0, "{0}"));
+    }
 
     [Theory]
     [InlineData(0.4, 0.4)]

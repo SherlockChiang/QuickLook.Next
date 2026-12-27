@@ -772,42 +772,31 @@
                 <MediaPlayerElement x:Name="MediaPreviewElement"
                                     x:Uid="MediaPreviewElement"
                                     Visibility="Collapsed"
-                                    AreTransportControlsEnabled="True"
+                                    AreTransportControlsEnabled="False"
                                     AutoPlay="True"
                                     Background="Transparent"
                                     HorizontalAlignment="Stretch"
                                     VerticalAlignment="Stretch"
-                                    AutomationProperties.Name="Media preview player">
-                    <MediaPlayerElement.TransportControls>
-                        <local:VideoTransportControls IsPlaybackRateButtonVisible="True"
-                                                      IsPlaybackRateEnabled="True"
-                                                      IsRepeatButtonVisible="True"
-                                                      IsRepeatEnabled="True"
-                                                      ShowAndHideAutomatically="False" />
-                    </MediaPlayerElement.TransportControls>
-                </MediaPlayerElement>
+                                    AutomationProperties.Name="Media preview player" />
                 <MediaPlayerElement x:Name="NextMediaPreviewElement"
                                     x:Uid="MediaPreviewElement"
                                     Visibility="Collapsed"
-                                    AreTransportControlsEnabled="True"
+                                    AreTransportControlsEnabled="False"
                                     AutoPlay="True"
                                     Background="Transparent"
                                     HorizontalAlignment="Stretch"
                                     VerticalAlignment="Stretch"
-                                    AutomationProperties.Name="Media preview player">
-                    <MediaPlayerElement.TransportControls>
-                        <local:VideoTransportControls IsPlaybackRateButtonVisible="True"
-                                                      IsPlaybackRateEnabled="True"
-                                                      IsRepeatButtonVisible="True"
-                                                      IsRepeatEnabled="True"
-                                                      ShowAndHideAutomatically="False" />
-                    </MediaPlayerElement.TransportControls>
-                </MediaPlayerElement>
+                                    AutomationProperties.Name="Media preview player" />
+                <local:MediaTransportBar x:Name="MediaBar"
+                                         Visibility="Collapsed"
+                                         Canvas.ZIndex="2"
+                                         Margin="16"
+                                         VerticalAlignment="Bottom" />
             </Grid>
-            <!-- As wide as the player's slider and right above it, so both show the same position. -->
+            <!-- Right above the bar, with the playing moment in its middle. -->
             <local:AudioWaveformView x:Name="AudioWaveform"
                                      Visibility="Collapsed"
-                                     Margin="34,8,34,140"
+                                     Margin="34,8,34,100"
                                      MaxWidth="704"
                                      MaxHeight="200" />
             <!-- In a narrow window the rail opens over the filmstrip. -->

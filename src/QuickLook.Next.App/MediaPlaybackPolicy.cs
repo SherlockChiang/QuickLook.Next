@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace QuickLook.Next.App;
 
 internal enum MediaKeyCommand
@@ -13,12 +15,14 @@ internal enum MediaKeyCommand
 /// <summary>Keys and limits for the media preview, independent of the player.</summary>
 internal static class MediaPlaybackPolicy
 {
-    private static readonly double[] Rates = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
+    public static readonly IReadOnlyList<double> Rates = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
     private static readonly TimeSpan FirstPictureDelay = TimeSpan.FromMilliseconds(30);
-    // The player's own buttons need about this much room.
+    // The timeline and its buttons need about this much room.
     private const double MinVideoWidth = 480;
     private const double MinVideoHeight = 270;
     private const double AspectTolerance = 0.02;
+    // It is read from the file, and a menu is as wide as its longest line.
+    private const int MaxTrackNameLength = 60;
     private const int Space = 0x20;
     private const int Left = 0x25;
     private const int Right = 0x27;
@@ -82,7 +86,7 @@ internal static class MediaPlaybackPolicy
         return TimeSpan.FromSeconds(Math.Max(0, current - 0.5) / frameRate);
     }
 
-    /// <summary>The next listed speed, also from one that the player's own menu offers.</summary>
+    /// <summary>The next listed speed, also from one between them.</summary>
     public static double NextRate(double current, int steps)
         => steps < 0
             ? Rates.LastOrDefault(rate => rate < current - 0.01, Math.Min(current, Rates[0]))
@@ -114,6 +118,43 @@ internal static class MediaPlaybackPolicy
             && naturalHeight is > 0 and <= 65_535
             && (knownWidth <= 0 || knownHeight <= 0
                 || Math.Abs((double)naturalWidth / naturalHeight * knownHeight / knownWidth - 1) > AspectTolerance);
+
+    /// <summary>A moment, with hours once the file is that long.</summary>
+    public static string FormatTime(TimeSpan time, TimeSpan duration)
+    {
+        if (time < TimeSpan.Zero)
+            time = TimeSpan.Zero;
+        return time.TotalHours >= 1 || duration.TotalHours >= 1
+            ? $"{(int)time.TotalHours}:{time:mm\\:ss}"
+            : time.ToString("m\\:ss", CultureInfo.InvariantCulture);
+    }
+
+    /// <summary>A loudspeaker with as many waves as the sound is loud.</summary>
+    public static string VolumeGlyph(double volume, bool isMuted)
+        => isMuted ? "\uE74F" : volume switch
+        {
+            <= 0 => "\uE992",
+            < 0.34 => "\uE993",
+            < 0.67 => "\uE994",
+            _ => "\uE995",
+        };
+
+    /// <summary>What a sound or subtitle track is called: its own name, its language or its number.</summary>
+    public static string TrackName(string? label, string? language, int index, string numberFormat)
+    {
+        string spoken = "";
+        if (!string.IsNullOrWhiteSpace(language) && !language.Equals("und", StringComparison.OrdinalIgnoreCase))
+        {
+            try { spoken = CultureInfo.GetCultureInfo(language, predefinedOnly: true).DisplayName; }
+            catch (CultureNotFoundException) { spoken = language; }
+        }
+        string own = string.Join(' ', (label ?? "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+        if (own.Length == 0)
+            own = spoken.Length > 0 ? spoken : string.Format(CultureInfo.CurrentCulture, numberFormat, index + 1);
+        else if (spoken.Length > 0 && !own.Contains(spoken, StringComparison.CurrentCultureIgnoreCase))
+            own = $"{own} ({spoken})";
+        return own.Length <= MaxTrackNameLength ? own : own[..MaxTrackNameLength] + "…";
+    }
 
     public static double NormalizeVolume(double volume)
         => double.IsFinite(volume) ? Math.Clamp(volume, 0, 1) : 1;

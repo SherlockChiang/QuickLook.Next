@@ -40,15 +40,18 @@ internal sealed class MediaSlot
     public event Action<MediaSlot>? Opened;
     public event Action<MediaSlot>? Failed;
     public event Action<MediaSlot>? PlaybackChanged;
+    public event Action<MediaSlot>? PositionChanged;
 
     public MediaSlot(MediaPlayerElement element)
     {
         _element = element;
         _dispatcher = element.DispatcherQueue;
+        // Without its own controls the element would create the player only for the first file.
+        if (element.MediaPlayer is null)
+            element.SetMediaPlayer(new MediaPlayer { AutoPlay = true });
     }
 
     public MediaPlayerElement Element => _element;
-    public VideoTransportControls Controls => (VideoTransportControls)_element.TransportControls;
     public string? Path => _file?.Path;
     public MediaFacts? Facts => _file?.Facts;
     public PreviewFailure Failure { get; private set; }
@@ -57,6 +60,20 @@ internal sealed class MediaSlot
     public bool ShowsPicture => Facts is { Width: > 0, LacksVideoDecoder: false };
     public bool IsPlaying => PlaybackState == MediaPlaybackState.Playing;
     public bool IsPaused => PlaybackState == MediaPlaybackState.Paused;
+    /// <summary>Whether the player waits for the file.</summary>
+    public bool IsBusy => PlaybackState is MediaPlaybackState.Opening or MediaPlaybackState.Buffering;
+    /// <summary>Reads back as the last target right after a seek.</summary>
+    public TimeSpan Position => ReadSession(session => session.Position, TimeSpan.Zero);
+    public TimeSpan Duration => _file is null ? TimeSpan.Zero : ReadSession(session => session.NaturalDuration, TimeSpan.Zero);
+    public bool CanSeek => _file is not null && ReadSession(session => session.CanSeek, false);
+    public MediaPlaybackItem? Item => _file?.Item;
+    public MediaPlaybackAudioTrackList? AudioTracks => _file is { Facts: not null } file ? file.Item.AudioTracks : null;
+    /// <summary>The places of the tracks that Windows can draw over the picture.</summary>
+    public IReadOnlyList<int> Subtitles => _file is { Facts: not null } file
+        ? [.. Enumerable.Range(0, file.Item.TimedMetadataTracks.Count).Where(index =>
+            file.Item.TimedMetadataTracks[index].TimedMetadataKind
+                is TimedMetadataKind.Caption or TimedMetadataKind.Subtitle or TimedMetadataKind.ImageSubtitle)]
+        : [];
     /// <summary>Ends with the first picture on screen, or with false when there will be none.</summary>
     public Task<bool> Started => _file?.Started.Task ?? Task.FromResult(false);
 
@@ -76,10 +93,27 @@ internal sealed class MediaSlot
                         Post(file => LogPhase(file, "playing"));
                     Post(_ => PlaybackChanged?.Invoke(this));
                 };
+                player.PlaybackSession.PositionChanged += (_, _) => Post(_ => PositionChanged?.Invoke(this));
             }
             return player;
         }
     }
+
+    public double Rate
+    {
+        get => ReadSession(session => session.PlaybackRate, 1.0);
+        set => Player.PlaybackSession.PlaybackRate = value;
+    }
+
+    public void TogglePlayback()
+    {
+        if (IsPlaying)
+            Player.Pause();
+        else
+            Player.Play();
+    }
+
+    public void SeekTo(TimeSpan position) => Player.PlaybackSession.Position = position;
 
     public void Open(string path, bool isVideo)
     {

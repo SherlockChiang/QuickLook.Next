@@ -3,7 +3,7 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     IsTabStop="False">
-    <!-- The player's own slider below offers the same to keyboards and screen readers. -->
+    <!-- The timeline of the bar below offers the same to keyboards and screen readers. -->
     <Grid x:Name="Surface"
           Background="Transparent"
           AutomationProperties.AccessibilityView="Raw"
