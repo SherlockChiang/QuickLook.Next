@@ -284,12 +284,14 @@
                           Margin="14,0,14,14"
                           HorizontalScrollBarVisibility="Auto"
                           VerticalScrollBarVisibility="Auto"
+                          ZoomMode="Enabled"
                           Background="{ThemeResource PreviewSurfaceBrush}"
                           BorderBrush="{ThemeResource PreviewSurfaceBorderBrush}"
                           BorderThickness="1"
                           CornerRadius="8"
                           AutomationProperties.Name="PDF preview pages">
                 <StackPanel x:Name="PdfPagesPanel"
+                            Background="Transparent"
                             HorizontalAlignment="Center"
                             Padding="0,16,0,16"
                             Spacing="16" />
@@ -359,30 +361,56 @@
                     CornerRadius="8"
                     AutomationProperties.Name="Page navigation">
                 <StackPanel Orientation="Horizontal" Spacing="6">
-                    <Button x:Name="PreviousPageButton"
-                            x:Uid="PreviousPageButton"
-                            Click="OnPreviousPageClick"
-                            Style="{StaticResource PreviewIconButtonStyle}"
-                            AutomationProperties.Name="Previous page">
-                        <FontIcon Glyph="&#xE76B;" FontSize="14" />
-                    </Button>
-                    <TextBlock x:Name="PageIndicatorText"
-                               x:Uid="PageIndicatorText"
-                               MinWidth="62"
-                               VerticalAlignment="Center"
-                               TextAlignment="Center"
-                               FontSize="12"
-                               FontWeight="SemiBold"
-                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                               AutomationProperties.Name="Current page"
-                               AutomationProperties.LiveSetting="Polite" />
-                    <Button x:Name="NextPageButton"
-                            x:Uid="NextPageButton"
-                            Click="OnNextPageClick"
-                            Style="{StaticResource PreviewIconButtonStyle}"
-                            AutomationProperties.Name="Next page">
-                        <FontIcon Glyph="&#xE76C;" FontSize="14" />
-                    </Button>
+                    <StackPanel x:Name="PageTurnGroup" Orientation="Horizontal" Spacing="6">
+                        <Button x:Name="PreviousPageButton"
+                                x:Uid="PreviousPageButton"
+                                Click="OnPreviousPageClick"
+                                Style="{StaticResource PreviewIconButtonStyle}"
+                                AutomationProperties.Name="Previous page">
+                            <FontIcon Glyph="&#xE76B;" FontSize="14" />
+                        </Button>
+                        <TextBlock x:Name="PageIndicatorText"
+                                   x:Uid="PageIndicatorText"
+                                   MinWidth="62"
+                                   VerticalAlignment="Center"
+                                   TextAlignment="Center"
+                                   FontSize="12"
+                                   FontWeight="SemiBold"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                   AutomationProperties.Name="Current page"
+                                   AutomationProperties.LiveSetting="Polite" />
+                        <Button x:Name="NextPageButton"
+                                x:Uid="NextPageButton"
+                                Click="OnNextPageClick"
+                                Style="{StaticResource PreviewIconButtonStyle}"
+                                AutomationProperties.Name="Next page">
+                            <FontIcon Glyph="&#xE76C;" FontSize="14" />
+                        </Button>
+                    </StackPanel>
+                    <StackPanel x:Name="PageZoomGroup" Visibility="Collapsed" Orientation="Horizontal" Spacing="2">
+                        <Button x:Uid="ZoomOutButton"
+                                Click="OnPageZoomOutClick"
+                                Style="{StaticResource PreviewIconButtonStyle}"
+                                AutomationProperties.Name="Zoom out">
+                            <FontIcon Glyph="&#xE71F;" FontSize="14" />
+                        </Button>
+                        <Button x:Name="PageZoomResetButton"
+                                x:Uid="PageZoomResetButton"
+                                Click="OnPageZoomResetClick"
+                                Width="Auto"
+                                MinWidth="64"
+                                Padding="8,0"
+                                FontSize="12"
+                                FontWeight="SemiBold"
+                                Style="{StaticResource PreviewIconButtonStyle}"
+                                AutomationProperties.Name="Fit pages to the window" />
+                        <Button x:Uid="ZoomInButton"
+                                Click="OnPageZoomInClick"
+                                Style="{StaticResource PreviewIconButtonStyle}"
+                                AutomationProperties.Name="Zoom in">
+                            <FontIcon Glyph="&#xE8A3;" FontSize="14" />
+                        </Button>
+                    </StackPanel>
                 </StackPanel>
             </Border>
             <Border x:Name="PdfSearchBar"

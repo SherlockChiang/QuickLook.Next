@@ -135,6 +135,12 @@
              Link="AppModel\OfficePageSource.cs" />
     <Compile Include="..\..\src\QuickLook.Next.App\PageStack.cs"
              Link="AppModel\PageStack.cs" />
+    <Compile Include="..\..\src\QuickLook.Next.App\PageZoom.cs"
+             Link="AppModel\PageZoom.cs" />
+    <Compile Include="..\..\src\QuickLook.Next.App\PdfPageLayout.cs"
+             Link="AppModel\PdfPageLayout.cs" />
+    <Compile Include="..\..\src\QuickLook.Next.App\PdfPageRaster.cs"
+             Link="AppModel\PdfPageRaster.cs" />
     <Compile Include="..\..\src\QuickLook.Next.App\PageTurnTarget.cs"
              Link="AppModel\PageTurnTarget.cs" />
   </ItemGroup>

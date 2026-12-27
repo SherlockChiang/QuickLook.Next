@@ -599,6 +599,14 @@ The shared bounded-reader helpers now live in `preview/bounded.rs`. Its
   dispatcher, generations reject stale results, and RasterHost cancels older
   in-flight generations for the same request/page before starting a newer one;
   continue improving coalescing without returning to unbounded GPU retention.
+- PDF pages are laid out by their own sizes (`PdfPageLayout`). RasterHost reports up to 20,000 of them
+  with `PreviewReady`, within 200 ms and only when they differ; the App treats them as untrusted. Pages are
+  requested at the pixels they cover on the display, including the reader's zoom, and are drawn
+  again 120 ms after zooming or resizing has stopped, while the previous picture stays. One page has at
+  most 12 megapixels (`PdfRenderBudget`), all pages drawn ahead share 28 (`PdfPageRaster`). The host
+  holds every page twice (flip-model swap chain) and has a 1 GiB job limit: zooming a 200-page A4 document
+  to the maximum peaked at about 720 MB. Beyond the page limit, deep zoom shows an enlarged picture;
+  drawing only the visible region would lift that.
 - Continue Shell icon coverage for virtual archive entries if a stable file type
   icon can be resolved without pretending the virtual item is a real path.
 - Existing bounded MP4/media summaries, Outlook MSG property streams, and SQLite schema/row

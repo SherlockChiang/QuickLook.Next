@@ -628,7 +628,7 @@ Require-Pattern $pdfSession 'DiskCacheTouches\.Writer\.TryWrite\(path\)' `
 $inputHook = Join-Path $Root "src/QuickLook.Next.App/PreviewKeyboardHook.cs"
 Require-Pattern $inputHook 'WM_MOUSEWHEEL\s*=\s*0x020A' `
     "Image wheel zoom must retain its HWND fallback for Composition surfaces."
-Require-Pattern $inputHook '_onMouseWheel\(delta,\s*point\.X,\s*point\.Y\)' `
+Require-Pattern $inputHook '_onMouseWheel\(delta,\s*point\.X,\s*point\.Y,\s*controlDown\)' `
     "The HWND wheel hook must dispatch client coordinates to image presenters."
 $textPreviewPresenter = Join-Path $Root "src/QuickLook.Next.App/TextPreviewPresenter.cs"
 Require-Pattern $textPreviewPresenter 'private bool _showLineNumbers;' `

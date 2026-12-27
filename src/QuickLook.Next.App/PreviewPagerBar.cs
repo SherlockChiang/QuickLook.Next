@@ -1,10 +1,18 @@
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 
 namespace QuickLook.Next.App;
 
 /// <summary>The page bar above PDF, Word and PowerPoint previews. The open preview owns it.</summary>
-internal sealed class PreviewPagerBar(Border bar, Button previousButton, Button nextButton, TextBlock pageIndicator)
+internal sealed class PreviewPagerBar(
+    Border bar,
+    FrameworkElement turnGroup,
+    Button previousButton,
+    Button nextButton,
+    TextBlock pageIndicator,
+    FrameworkElement zoomGroup,
+    Button zoomResetButton)
 {
     private const double MinIndicatorWidth = 62;
     private const double IndicatorCharacterWidth = 7;
@@ -21,6 +29,22 @@ internal sealed class PreviewPagerBar(Border bar, Button previousButton, Button 
         set => bar.Visibility = value ? Visibility.Visible : Visibility.Collapsed;
     }
 
+    /// <summary>Whether the pages can be zoomed.</summary>
+    public bool ShowsZoom
+    {
+        set => zoomGroup.Visibility = value ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    /// <summary>Shows how large the page is compared with its printed size, or that it fits the window.</summary>
+    public void UpdateZoom(double? scale)
+    {
+        string text = scale is { } value ? $"{value * 100:0}%" : UiStrings.FitZoom;
+        if (zoomResetButton.Content as string == text)
+            return;
+        zoomResetButton.Content = text;
+        AutomationProperties.SetItemStatus(zoomResetButton, text);
+    }
+
     /// <summary>Shows a page, counted from zero, and which way there are more.</summary>
     public void Update(int currentPage, int pageCount, bool totalIsEstimate = false)
     {
@@ -35,6 +59,7 @@ internal sealed class PreviewPagerBar(Border bar, Button previousButton, Button 
         // Setting the same text again would announce it again.
         if (pageIndicator.Text != text)
             pageIndicator.Text = text;
+        turnGroup.Visibility = pageCount > 1 ? Visibility.Visible : Visibility.Collapsed;
         previousButton.IsEnabled = pageCount > 1 && currentPage > 0;
         nextButton.IsEnabled = pageCount > 1 && currentPage < pageCount - 1;
     }

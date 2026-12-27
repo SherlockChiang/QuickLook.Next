@@ -63,6 +63,8 @@ The installer contains a signed MSIX and its project development certificate. Wi
 | Play or pause, mute | `P` or a click on the picture, `M` |
 | Change playback speed | `[` / `]` |
 | Move between PDF pages | `Left` / `Up` / `Page Up` and `Right` / `Down` / `Page Down` |
+| Zoom a PDF | `Ctrl` + mouse wheel, `Ctrl` + `+` / `-`, or pinch; `Ctrl+0` fits the window again |
+| Move a zoomed PDF | Drag the page, `Shift` + arrow keys, or `Shift` + mouse wheel sideways |
 
 Space keeps its normal behavior when focus is inside a text field, button, list item, toggle, or slider. Closing a preview hides the window; Lumpeek remains available from the system tray.
 
@@ -71,7 +73,7 @@ Space keeps its normal behavior when focus is inside a text field, button, list 
 | Category | Preview experience |
 | --- | --- |
 | Images | JPEG, PNG, APNG, GIF, WebP, BMP, and TIFF; system-codec fallback for formats such as HEIC and AVIF; the embedded preview of camera RAW files (CR2, CR3, NEF, ARW, DNG, RAF, ORF, RW2, PEF) |
-| PDF and Office | Virtualized PDF pages and approximate DOCX, XLSX, and PPTX previews |
+| PDF and Office | Zoomable PDF pages of any size, and approximate DOCX, XLSX, and PPTX previews |
 | Text and data | Plain text, source code, configuration files, Markdown, CSV, TSV, and SQLite table sheets |
 | Archives and packages | Bounded listings, metadata summaries, package icons, and safe nested-entry previews for supported containers |
 | Audio and video | Formats supported by Windows Media Foundation, with lightweight container and codec metadata; audio shows a waveform that runs along with playback, click or drag it to seek |

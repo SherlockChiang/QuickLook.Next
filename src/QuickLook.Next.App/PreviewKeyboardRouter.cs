@@ -20,6 +20,7 @@ internal sealed class PreviewKeyboardRouter(
     Func<bool> isPreviewActiveForClose,
     Func<bool> isImagePreviewActive,
     Func<IPagedPreview?> activePages,
+    Func<VirtualKey, bool, bool, bool> zoomPages,
     ListingPreviewPresenter listingPresenter,
     MediaPreviewPresenter mediaPresenter,
     Action queueCloseIntent,
@@ -157,7 +158,8 @@ internal sealed class PreviewKeyboardRouter(
             return;
         }
 
-        if (imageInput.TryHandleKey(e.Key, controlDown, shiftDown, e.KeyStatus.WasKeyDown))
+        if (imageInput.TryHandleKey(e.Key, controlDown, shiftDown, e.KeyStatus.WasKeyDown)
+            || (isPreviewActiveForClose() && !dialogs.IsOpen && zoomPages(e.Key, controlDown, shiftDown)))
             e.Handled = true;
     }
 
@@ -180,7 +182,8 @@ internal sealed class PreviewKeyboardRouter(
     public bool TryHandleWindowKey(VirtualKey key, bool controlDown, bool shiftDown, bool repeat)
         => (isPreviewActiveForClose() && !dialogs.IsOpen && mediaPresenter.TryHandleKey(key, controlDown, shiftDown, repeat))
             || TryHandleNavigation(key, controlDown || shiftDown)
-            || (isPreviewActiveForClose() && !dialogs.IsOpen && imageInput.TryHandleKey(key, controlDown, shiftDown, repeat));
+            || (isPreviewActiveForClose() && !dialogs.IsOpen
+                && (imageInput.TryHandleKey(key, controlDown, shiftDown, repeat) || zoomPages(key, controlDown, shiftDown)));
 
     public bool TryHandleNavigation(VirtualKey key, bool modifierDown)
     {

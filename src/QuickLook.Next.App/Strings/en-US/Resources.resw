@@ -305,6 +305,7 @@
   <data name="AnimatedImagePreviewRoot.AutomationProperties.Name" xml:space="preserve"><value>Animated image preview</value></data>
   <data name="AnimatedImagePreviewRoot.AutomationProperties.HelpText" xml:space="preserve"><value>Use the mouse wheel to zoom, drag to pan, or hold Shift and press an arrow key to pan.</value></data>
   <data name="PdfScrollViewer.AutomationProperties.Name" xml:space="preserve"><value>PDF preview pages</value></data>
+  <data name="PageZoomResetButton.AutomationProperties.Name" xml:space="preserve"><value>Fit pages to the window</value></data>
   <data name="PagerBar.AutomationProperties.Name" xml:space="preserve"><value>Page navigation</value></data>
   <data name="MarkdownOutlinePanel.AutomationProperties.Name" xml:space="preserve"><value>Markdown headings</value></data>
   <data name="TextPreviewContainer.AutomationProperties.Name" xml:space="preserve"><value>Text preview</value></data>

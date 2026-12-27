@@ -41,6 +41,7 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
     private readonly ExifPreviewPresenter _exifPresenter;
     private readonly PreviewPagerBar _pagerBar;
     private readonly PdfPreviewPresenter _pdfPresenter;
+    private readonly PdfViewInput _pdfInput;
     private readonly OfficePreviewPresenter _officePresenter;
     private readonly MediaPreviewPresenter _mediaPresenter;
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _statusTimer;
@@ -179,8 +180,10 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
             path => _navigation.OpenWindowAsync(path));
         _exifPresenter = CreateExifPreviewPresenter();
 
-        _pagerBar = new PreviewPagerBar(PagerBar, PreviousPageButton, NextPageButton, PageIndicatorText);
+        _pagerBar = new PreviewPagerBar(
+            PagerBar, PageTurnGroup, PreviousPageButton, NextPageButton, PageIndicatorText, PageZoomGroup, PageZoomResetButton);
         _pdfPresenter = CreatePdfPreviewPresenter();
+        _pdfInput = new PdfViewInput(PdfScrollViewer, PdfPagesPanel, _pdfPresenter);
         _officePresenter = CreateOfficePreviewPresenter(childResources);
         _revealView = new PreviewRevealView(
             _previewSession, _appearance, PreviewContentHost, ErrorPanel, ErrorText, LoadingRing, StatusText);
@@ -230,7 +233,7 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
                 _search.PdfPreviewVisible,
                 _currentProbe?.Kind,
                 ShellNavigationController.IsImagePath(_previewSession.ActivePath)),
-            GetActivePages, _listingPresenter, _mediaPresenter, _navigation.QueueCloseIntent, ListingPanel);
+            GetActivePages, _pdfPresenter.TryHandleKey, _listingPresenter, _mediaPresenter, _navigation.QueueCloseIntent, ListingPanel);
         _shutdown = new PreviewShutdown(_lifetimeCts, _navigation.StopAsync, new PreviewCleanup(
             _previewDisplayTracker.Stop, _hdrDisplayCapability.Dispose,
             () => _uiWatchdog?.Dispose(), () => _trayShell?.RemoveTrayIcon(),
@@ -473,7 +476,8 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
             _keyboard.CloseFromKeyboard,
             _keyboard.TryHandleWindowEscape,
             _keyboard.TryHandleWindowKey,
-            _imageInput.OnWindowMouseWheel);
+            (delta, x, y, controlDown) => _imageInput.OnWindowMouseWheel(delta, x, y)
+                || (controlDown && _pdfInput.ZoomFromWindow(delta, x, y)));
         PreviewRoot.SizeChanged += OnRootSizeChanged;
         AnimatedImagePreviewRoot.SizeChanged += OnAnimatedImageRootSizeChanged;
         PreviewContentHost.SizeChanged += OnPreviewContentHostSizeChanged;
@@ -573,7 +577,13 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
 
     bool IPreviewNavigationTarget.IsVisible => _reveal.IsVisible;
     bool IPreviewNavigationTarget.IsActiveForClose => _reveal.IsActiveForClose;
-    void IPreviewNavigationTarget.ZoomBy(double factor) => _imageInput.Active?.ZoomBy(factor);
+    void IPreviewNavigationTarget.ZoomBy(double factor)
+    {
+        if (_imageInput.Active is { } image)
+            image.ZoomBy(factor);
+        else
+            _pdfPresenter.ZoomBy(factor);
+    }
     void IPreviewNavigationTarget.ToggleFullscreen() => _layout.ToggleFullscreen();
 
     void IPreviewNavigationTarget.FollowExplorer(nint window, nint view, bool usePrimaryFallback)
@@ -650,6 +660,7 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
         RefreshHdrDisplayCapability();
         _rasterPresenter?.UpdateLayout();
         _animatedImagePresenter?.ScheduleLayoutUpdate();
+        _pdfPresenter.FollowDisplay();
         _infoRail.ApplyLayout();
     }
 
@@ -752,6 +763,9 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
 
     private void OnImageZoomOutClick(object sender, RoutedEventArgs e) => _imageInput.Active?.ZoomBy(1.0 / 1.15);
     private void OnImageZoomInClick(object sender, RoutedEventArgs e) => _imageInput.Active?.ZoomBy(1.15);
+    private void OnPageZoomOutClick(object sender, RoutedEventArgs e) => _pdfPresenter.ZoomBy(1 / PageZoom.Step);
+    private void OnPageZoomInClick(object sender, RoutedEventArgs e) => _pdfPresenter.ZoomBy(PageZoom.Step);
+    private void OnPageZoomResetClick(object sender, RoutedEventArgs e) => _pdfPresenter.ResetZoom();
     private void OnImageZoomFitClick(object sender, RoutedEventArgs e)
     {
         if (_imageInput.Active is { } active)

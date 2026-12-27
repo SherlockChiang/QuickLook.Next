@@ -1,6 +1,5 @@
 using System.Numerics;
 using Microsoft.UI.Composition;
-using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Automation.Peers;
@@ -9,6 +8,10 @@ using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Media;
 using QuickLook.Next.Contracts;
 using QuickLook.Next.Core;
+using Windows.System;
+using DispatcherQueue = Microsoft.UI.Dispatching.DispatcherQueue;
+using DispatcherQueuePriority = Microsoft.UI.Dispatching.DispatcherQueuePriority;
+using DispatcherQueueTimer = Microsoft.UI.Dispatching.DispatcherQueueTimer;
 
 namespace QuickLook.Next.App;
 
@@ -31,6 +34,17 @@ internal sealed class PdfPreviewPresenter : IPagedPreview
 
     private const double PageSpacing = 16;
     private const double PagePanelTopPadding = 16;
+    // The rounded border of the viewer, and a little room beside pages that fill it.
+    private const double ViewerBorder = 2;
+    private const double ViewerSideRoom = 4;
+    private const double MinViewerWidth = 160;
+    private const double WindowSizeTolerance = 12;
+    // The title bar, and the margin and border of the viewer.
+    private const double WindowChromeHeight = 52 + PreviewWindowBounds.ContentMargin + ViewerBorder;
+    private const double PanStep = 48;
+    private const VirtualKey OemPlus = (VirtualKey)0xBB;
+    private const VirtualKey OemMinus = (VirtualKey)0xBD;
+    private static readonly TimeSpan SharpenDelay = TimeSpan.FromMilliseconds(120);
     private const int OffscreenSurfaceCachePages = 5;
     private const int MaxActivePageHosts = 64;
     private const int PageHostOverscan = 4;
@@ -47,6 +61,8 @@ internal sealed class PdfPreviewPresenter : IPagedPreview
     private readonly Func<Compositor?> _compositorProvider;
     private readonly Func<RasterHostSupervisor?> _supervisorProvider;
     private readonly PdfViewportUpdateScheduler _viewportUpdates;
+    private readonly DispatcherQueueTimer _sharpenTimer;
+    private readonly PdfPageLayout _layout = new(PageSpacing);
 
     private readonly Dictionary<int, Border> _pageHosts = new();
     private readonly HashSet<int> _requestedPages = new();
@@ -54,17 +70,28 @@ internal sealed class PdfPreviewPresenter : IPagedPreview
     private readonly Dictionary<int, long> _pageGenerations = new();
     private readonly Dictionary<int, long> _pageLastTouched = new();
     private readonly HashSet<int> _failedPages = new();
+    private readonly Dictionary<int, (int Width, int Height)> _requestedSizes = new();
+    private readonly Dictionary<int, ShownPage> _shownPages = new();
     private readonly PageTurnTarget _turn = new();
 
+    // The picture on a page. It stays until the page has been drawn again for another size.
+    private readonly record struct ShownPage(long Generation, uint Width, uint Height);
+
     private string? _requestId;
-    private double _scale = 1.0;
     private long _touchTick;
     private int _currentPageIndex;
     private int _pageCount;
-    private double[] _pageDisplayWidths = [];
-    private double[] _pageDisplayHeights = [];
-    private double[] _pageTopOffsets = [];
+    private Border? _topSpacer;
+    private Border? _bottomSpacer;
+    private int _firstHostedPage;
+    private int _lastHostedPage;
     private double _lastScrollOffset;
+    private double _zoom = PageZoom.Fit;
+    private double? _zoomTarget;
+    private bool _isViewMoving;
+    private bool _isResizing;
+    private bool _startAtTop;
+    private double? _awaitedWidth;
     private int _renderVersion;
     private long _nextPageGeneration;
 
@@ -89,14 +116,31 @@ internal sealed class PdfPreviewPresenter : IPagedPreview
         _viewportUpdates = new PdfViewportUpdateScheduler(
             callback => _dispatcherQueue.TryEnqueue(DispatcherQueuePriority.Normal, () => callback()),
             RequestVisiblePages);
+        _sharpenTimer = dispatcherQueue.CreateTimer();
+        _sharpenTimer.Interval = SharpenDelay;
+        _sharpenTimer.IsRepeating = false;
+        _sharpenTimer.Tick += (_, _) =>
+        {
+            _isResizing = false;
+            QueueVisiblePageRequest();
+        };
         _pagesPanel.Spacing = 0;
+        _scrollViewer.MinZoomFactor = (float)PageZoom.Min;
+        _scrollViewer.MaxZoomFactor = (float)PageZoom.Max;
         _scrollViewer.ViewChanged += (_, args) =>
         {
             _turn.OnViewChanged(args.IsIntermediate);
             QueueVisiblePageRequest();
+            _isViewMoving = args.IsIntermediate;
+            FollowZoom();
         };
         _scrollViewer.SizeChanged += (_, _) => QueueVisiblePageRequest();
     }
+
+    private double PixelsPerDip => _scrollViewer.XamlRoot?.RasterizationScale is > 0 and var scale ? scale : 1;
+    // The viewer still reports the previous file's position until its next layout.
+    private double ScrollOffset => _startAtTop ? 0 : _scrollViewer.VerticalOffset;
+    private double Zoom => _startAtTop ? PageZoom.Fit : _scrollViewer.ZoomFactor;
 
     public PreviewRenderResult Render(string requestId, PreviewReady ready, (double Width, double Height) maxContent)
     {
@@ -110,10 +154,7 @@ internal sealed class PdfPreviewPresenter : IPagedPreview
         {
             // Host responses are untrusted; Windows.Data.Pdf normally rejects zero-page inputs
             // before RasterHost can publish a ready result, but the App must not invent page one.
-            _pageDisplayWidths = [];
-            _pageDisplayHeights = [];
-            _pageTopOffsets = [];
-            _scrollViewer.ChangeView(null, 0, null, disableAnimation: true);
+            _scrollViewer.ChangeView(0, 0, (float)PageZoom.Fit, disableAnimation: true);
             _pager.IsVisible = false;
             UpdatePager();
             UpdateDocumentState();
@@ -125,55 +166,41 @@ internal sealed class PdfPreviewPresenter : IPagedPreview
 
         double pageWidth = Math.Max(1, ready.PageWidth > 0 ? ready.PageWidth : ready.PreferredWidth);
         double pageHeight = Math.Max(1, ready.PageHeight > 0 ? ready.PageHeight : ready.PreferredHeight);
-        PdfPageGeometry[]? geometries = ready.PdfPageGeometries;
-        bool hasPageGeometries = geometries is { Length: > 0 }
-            && geometries.Length == _pageCount
-            && geometries.All(geometry => double.IsFinite(geometry.Width)
-                && double.IsFinite(geometry.Height)
-                && geometry.Width > 0
-                && geometry.Height > 0);
-        if (hasPageGeometries)
-        {
-            pageWidth = geometries![0].Width;
-            pageHeight = geometries[0].Height;
-        }
         double targetPageWidth = Math.Max(320, maxContent.Width - 32);
-        _scale = Math.Clamp(
-            targetPageWidth / pageWidth,
-            0.25,
-            1.6);
-        _pageDisplayWidths = new double[_pageCount];
-        _pageDisplayHeights = new double[_pageCount];
-        _pageTopOffsets = new double[_pageCount];
-        for (int pageIndex = 0; pageIndex < _pageCount; pageIndex++)
-        {
-            PdfPageGeometry geometry = hasPageGeometries ? geometries![pageIndex] : new(pageWidth, pageHeight);
-            _pageDisplayWidths[pageIndex] = Math.Round(geometry.Width * _scale);
-            _pageDisplayHeights[pageIndex] = Math.Round(geometry.Height * _scale);
-            if (pageIndex > 0)
-                _pageTopOffsets[pageIndex] = _pageTopOffsets[pageIndex - 1] + _pageDisplayHeights[pageIndex - 1] + PageSpacing;
-        }
+        _layout.Reset(_pageCount, pageWidth, pageHeight, ready.PdfPageGeometries);
+        _layout.Arrange(targetPageWidth, maxContent.Height - WindowChromeHeight, PixelsPerDip);
+        _pagesPanel.Width = _layout.ContentWidth;
         UpdatePageHosts(0, Math.Min(_pageCount - 1, MaxActivePageHosts - 1));
 
-        _scrollViewer.ChangeView(null, 0, null, disableAnimation: true);
-        _pager.IsVisible = _pageCount > 1;
+        _startAtTop = true;
+        _scrollViewer.ChangeView(0, 0, (float)PageZoom.Fit, disableAnimation: true);
+        _pager.IsVisible = true;
+        _pager.ShowsZoom = true;
         UpdatePager();
         UpdateDocumentState();
+        var result = new PreviewRenderResult(
+            UiStrings.BuildPreviewStatus(ready.Kind, ready.Title),
+            Math.Min(maxContent.Width, _layout.Width(0) + 64),
+            Math.Min(maxContent.Height, _layout.Height(0) + 96));
+        _awaitedWidth = result.Width;
+        QueueVisiblePageRequest();
+        // A full-screen window keeps its size.
         Task.Delay(100).ContinueWith(_ => _dispatcherQueue.TryEnqueue(() =>
         {
-            if (version == _renderVersion)
-                RequestVisiblePages();
+            if (version != _renderVersion)
+                return;
+            _awaitedWidth = null;
+            RequestVisiblePages();
         }));
-        return new PreviewRenderResult(
-            UiStrings.BuildPreviewStatus(ready.Kind, ready.Title),
-            Math.Min(maxContent.Width, _pageDisplayWidths[0] + 64),
-            Math.Min(maxContent.Height, _pageDisplayHeights[0] + 96));
+        return result;
     }
 
     public bool AttachSurface(PreviewSurface surface, out string? error)
     {
         error = null;
         if (!PreviewSurfaceFormats.IsKnown(surface.Format)
+            || surface.Width == 0
+            || surface.Height == 0
             || (surface.IsHdr is { } declaredHdr
                 && declaredHdr != PreviewSurfaceFormats.IsHdr(surface.Format)))
         {
@@ -215,14 +242,19 @@ internal sealed class PdfPreviewPresenter : IPagedPreview
         _failedPages.Remove(surface.PageIndex);
         ClearPageVisualState(pageHost);
         UpdateDocumentState();
+        CloseShownPage(surface.PageIndex);
 
         var brush = compositor.CreateSurfaceBrush(compSurface);
         brush.Stretch = CompositionStretch.Fill;
         var sprite = compositor.CreateSpriteVisual();
-        sprite.RelativeSizeAdjustment = Vector2.One;
+        sprite.Size = new Vector2(surface.Width, surface.Height);
         sprite.Brush = brush;
         ElementCompositionPreview.SetElementChildVisual(pageHost, sprite);
+        _shownPages[surface.PageIndex] = new(surface.PageGeneration, surface.Width, surface.Height);
+        PlaceSurface(surface.PageIndex);
         _dispatcherQueue.TryEnqueue(() => pageHost.InvalidateArrange());
+        // The view may have changed again while the page was drawn.
+        QueueVisiblePageRequest();
         return true;
     }
 
@@ -236,9 +268,19 @@ internal sealed class PdfPreviewPresenter : IPagedPreview
             || !_pageHosts.TryGetValue(error.PageIndex, out Border? pageHost))
             return false;
 
+        if (_shownPages.ContainsKey(error.PageIndex))
+        {
+            // Only a sharper picture is missing.
+            SetPageState(error.PageIndex, PdfPageState.Rendered);
+            return false;
+        }
+
         MarkPageFailed(pageHost, error.PageIndex, error.TimedOut);
         return true;
     }
+
+    /// <summary>The window moved to a display with another scale, or the scale of its display changed.</summary>
+    public void FollowDisplay() => QueueVisiblePageRequest();
 
     public void RequestVisiblePages()
     {
@@ -250,41 +292,235 @@ internal sealed class PdfPreviewPresenter : IPagedPreview
         if (_pageCount == 0)
             return;
 
-        int pageCount = _pageCount;
-        if (_pageDisplayHeights.Length != pageCount || _pageTopOffsets.Length != pageCount)
+        if (IsAwaitingWindow())
             return;
-
-        double viewportHeight = Math.Max(1, _scrollViewer.ViewportHeight);
-        double scrollOffset = _scrollViewer.VerticalOffset;
+        FollowViewer();
+        double zoom = Zoom;
+        double viewportHeight = Math.Max(1, _scrollViewer.ViewportHeight) / zoom;
+        double scrollOffset = ScrollOffset;
         bool scrollingDown = scrollOffset >= _lastScrollOffset;
         _lastScrollOffset = scrollOffset;
-        int firstVisible = FindPageAtOffset(scrollOffset - PagePanelTopPadding);
-        int lastVisible = FindPageAtOffset(scrollOffset + viewportHeight - PagePanelTopPadding);
-        int centered = FindPageAtOffset(scrollOffset + viewportHeight * 0.45 - PagePanelTopPadding);
+        double top = scrollOffset / zoom - PagePanelTopPadding;
+        int firstVisible = _layout.PageAt(top);
+        int lastVisible = _layout.PageAt(top + viewportHeight);
+        int centered = _layout.CurrentPage(top, viewportHeight);
         SetCurrentPage(_turn.Follow(scrollOffset, ScrollOffsetOf) ?? centered);
 
         int renderFirst = Math.Max(0, firstVisible - 1);
-        int renderLast = Math.Min(pageCount - 1, lastVisible + 2);
+        int renderLast = Math.Min(_pageCount - 1, lastVisible + 2);
         UpdatePageHosts(renderFirst, renderLast);
+        double pixelsPerUnit = zoom * PixelsPerDip;
+        long hiddenPixels = PdfPageRaster.HiddenPagePixels(
+            Enumerable.Range(firstVisible, lastVisible - firstVisible + 1).Sum(index =>
+            {
+                var size = PdfPageRaster.Target(_layout.Width(index), _layout.Height(index), pixelsPerUnit);
+                return (long)size.Width * size.Height;
+            }),
+            hiddenPages: renderLast - renderFirst - (lastVisible - firstVisible));
         foreach (int index in PrioritizePageRequests(renderFirst, renderLast, _currentPageIndex, scrollingDown))
         {
-            if (!_requestedPages.Contains(index))
-            {
-                long pageGeneration = checked(++_nextPageGeneration);
-                _pageGenerations[index] = pageGeneration;
-                _requestedPages.Add(index);
-                TouchPage(index);
-                SetPageState(index, PdfPageState.Requested);
-                _ = RenderPageAsync(supervisor, _requestId, index, pageGeneration, _scale);
-            }
-            else
-            {
-                TouchPage(index);
-            }
+            bool isVisible = index >= firstVisible && index <= lastVisible;
+            var size = PdfPageRaster.Target(
+                _layout.Width(index),
+                _layout.Height(index),
+                pixelsPerUnit,
+                isVisible ? PdfRenderBudget.MaxPixels : hiddenPixels);
+            if (!_requestedPages.Contains(index) || NeedsAnotherSize(index, size.Width, isVisible))
+                RequestPage(supervisor, _requestId, index, size);
+            TouchPage(index);
         }
 
+        if (!_isViewMoving && !_isResizing)
+        {
+            for (int index = firstVisible; index <= lastVisible; index++)
+                PlaceSurface(index);
+        }
         CancelFarPageRequests(renderFirst, renderLast);
         TrimSurfaceCache(renderFirst, renderLast);
+        FinishStartAtTop();
+    }
+
+    // While the size still changes, pages show the picture they have.
+    private bool NeedsAnotherSize(int pageIndex, int width, bool isVisible)
+        => !_isResizing
+            && _pageStates.TryGetValue(pageIndex, out PdfPageState state)
+            && state == PdfPageState.Rendered
+            && PdfPageRaster.NeedsRender(_requestedSizes[pageIndex].Width, width, isVisible);
+
+    private void RequestPage(
+        RasterHostSupervisor supervisor, string requestId, int pageIndex, (int Width, int Height) size)
+    {
+        long pageGeneration = checked(++_nextPageGeneration);
+        _pageGenerations[pageIndex] = pageGeneration;
+        _requestedPages.Add(pageIndex);
+        _requestedSizes[pageIndex] = size;
+        SetPageState(pageIndex, PdfPageState.Requested);
+        _ = RenderPageAsync(supervisor, requestId, pageIndex, pageGeneration, size.Width / _layout.PageWidth(pageIndex));
+    }
+
+    // A new file starts at its first page and fits the window, whatever the previous one was left at.
+    private void FinishStartAtTop()
+    {
+        if (!_startAtTop)
+            return;
+        _pagesPanel.UpdateLayout();
+        if (_scrollViewer.VerticalOffset > 0 || !PageZoom.IsFit(_scrollViewer.ZoomFactor))
+            _scrollViewer.ChangeView(0, 0, (float)PageZoom.Fit, disableAnimation: true);
+        else
+            _startAtTop = false;
+    }
+
+    // The window takes the size for a new file a moment later. Pages drawn before would be drawn twice.
+    private bool IsAwaitingWindow()
+    {
+        if (_awaitedWidth is not { } width)
+            return false;
+        _scrollViewer.UpdateLayout();
+        if (Math.Abs(_scrollViewer.ActualWidth - width) > WindowSizeTolerance)
+            return true;
+        _awaitedWidth = null;
+        return false;
+    }
+
+    // Pages keep fitting the window, with the same place of the document at the top of the view.
+    private void FollowViewer()
+    {
+        if (_scrollViewer.ActualWidth <= 0 || _scrollViewer.ActualHeight <= 0)
+            return;
+        double zoom = Zoom;
+        double top = ScrollOffset / zoom - PagePanelTopPadding;
+        int page = _layout.PageAt(top);
+        double within = (top - _layout.Top(page)) / _layout.Height(page);
+        if (!_layout.Arrange(
+            Math.Max(MinViewerWidth, _scrollViewer.ActualWidth - ViewerSideRoom),
+            _scrollViewer.ActualHeight - ViewerBorder,
+            PixelsPerDip))
+        {
+            return;
+        }
+
+        WaitToSharpen();
+        _pagesPanel.Width = _layout.ContentWidth;
+        foreach (var (pageIndex, host) in _pageHosts)
+        {
+            host.Width = _layout.Width(pageIndex);
+            host.Height = _layout.Height(pageIndex);
+            PlaceSurface(pageIndex);
+        }
+        SizeSpacers();
+        ShowZoom();
+        if (_startAtTop)
+            return;
+        _pagesPanel.UpdateLayout();
+        double place = _turn.Page is { } target
+            ? ScrollOffsetOf(target)
+            : Math.Max(0, (PagePanelTopPadding + _layout.Top(page) + within * _layout.Height(page)) * zoom);
+        _scrollViewer.ChangeView(null, place, null, disableAnimation: true);
+    }
+
+    private void FollowZoom()
+    {
+        if (!_isViewMoving)
+            _zoomTarget = null;
+        double zoom = Zoom;
+        if (zoom == _zoom)
+            return;
+        _zoom = zoom;
+        WaitToSharpen();
+        ShowZoom();
+    }
+
+    // Pages are drawn again only once the reader has stopped zooming or resizing the window.
+    private void WaitToSharpen()
+    {
+        _isResizing = true;
+        _sharpenTimer.Stop();
+        _sharpenTimer.Start();
+    }
+
+    private void ShowZoom()
+        => _pager.UpdateZoom(PageZoom.IsFit(_zoom) || _layout.Count == 0
+            ? null
+            : _layout.ScaleOf(_currentPageIndex) * _zoom);
+
+    /// <summary>Zooms around a point of the viewer, or around its middle.</summary>
+    public bool ZoomBy(double factor, Windows.Foundation.Point? point = null)
+        => ZoomTo(PageZoom.By(_zoomTarget ?? Zoom, factor), point);
+
+    public bool ResetZoom() => ZoomTo(PageZoom.Fit, null);
+
+    private bool ZoomTo(double target, Windows.Foundation.Point? point)
+    {
+        if (!IsVisible || _pageCount == 0)
+            return false;
+        _startAtTop = false;
+        _turn.Clear();
+        _zoomTarget = target;
+        double width = _scrollViewer.ViewportWidth;
+        double height = _scrollViewer.ViewportHeight;
+        double zoom = _scrollViewer.ZoomFactor;
+        var (x, y) = point is { } at ? (at.X, at.Y) : (width / 2, height / 2);
+        _scrollViewer.ChangeView(
+            PageZoom.Offset(_scrollViewer.HorizontalOffset, x, _layout.ContentWidth, width, zoom, target, isCentered: true),
+            PageZoom.Offset(_scrollViewer.VerticalOffset, y, 0, height, zoom, target, isCentered: false),
+            (float)target,
+            disableAnimation: false);
+        return true;
+    }
+
+    public bool TryHandleKey(VirtualKey key, bool controlDown, bool shiftDown)
+    {
+        if (!IsVisible)
+            return false;
+        if (controlDown)
+        {
+            return key switch
+            {
+                VirtualKey.Add or OemPlus => ZoomBy(PageZoom.Step),
+                VirtualKey.Subtract or OemMinus => ZoomBy(1 / PageZoom.Step),
+                VirtualKey.Number0 or VirtualKey.NumberPad0 => ResetZoom(),
+                _ => false,
+            };
+        }
+        return shiftDown && key switch
+        {
+            VirtualKey.Left => PanBy(-PanStep, 0),
+            VirtualKey.Right => PanBy(PanStep, 0),
+            VirtualKey.Up => PanBy(0, -PanStep),
+            VirtualKey.Down => PanBy(0, PanStep),
+            _ => false,
+        };
+    }
+
+    private bool PanBy(double x, double y)
+    {
+        _scrollViewer.ChangeView(
+            _scrollViewer.HorizontalOffset + x, _scrollViewer.VerticalOffset + y, null, disableAnimation: true);
+        return true;
+    }
+
+    // A shared surface always draws at its own size, so the visual is scaled to the page.
+    private void PlaceSurface(int pageIndex)
+    {
+        if (!_shownPages.TryGetValue(pageIndex, out ShownPage shown)
+            || !_pageHosts.TryGetValue(pageIndex, out Border? host)
+            || ElementCompositionPreview.GetElementChildVisual(host) is not SpriteVisual sprite)
+        {
+            return;
+        }
+
+        double pixelsPerDip = PixelsPerDip;
+        double pixelsPerUnit = pixelsPerDip * Zoom;
+        var (scale, x, y) = PdfPageRaster.Place(host.Width, host.Height, shown.Width, shown.Height, pixelsPerUnit);
+        if (!_isViewMoving && !_isResizing && !_startAtTop && host.IsLoaded)
+        {
+            // A zoomed page starts anywhere between two pixels, which would blur its text.
+            var corner = host.TransformToVisual(_scrollViewer).TransformPoint(new Windows.Foundation.Point(x, y));
+            x += PdfPageRaster.SnapToPixel(corner.X, pixelsPerDip, pixelsPerUnit);
+            y += PdfPageRaster.SnapToPixel(corner.Y, pixelsPerDip, pixelsPerUnit);
+        }
+        sprite.Scale = new Vector3((float)scale, (float)scale, 1);
+        sprite.Offset = new Vector3((float)x, (float)y, 0);
     }
 
     public bool GoToPreviousPage()
@@ -306,6 +542,8 @@ internal sealed class PdfPreviewPresenter : IPagedPreview
         foreach (int pageIndex in _requestedPages.ToArray())
             if (_pageGenerations.TryGetValue(pageIndex, out long pageGeneration))
                 _ = supervisor?.ClosePageAsync(requestId!, pageIndex, pageGeneration);
+        foreach (int pageIndex in _shownPages.Keys.ToArray())
+            CloseShownPage(pageIndex);
 
         foreach (var host in _pageHosts.Values)
             ClearPageVisualState(host);
@@ -315,20 +553,35 @@ internal sealed class PdfPreviewPresenter : IPagedPreview
         _pageStates.Clear();
         _pageGenerations.Clear();
         _pageLastTouched.Clear();
+        _requestedSizes.Clear();
+        _shownPages.Clear();
         _failedPages.Clear();
-        _touchTick = 0;
-        _turn.Clear();
         _currentPageIndex = 0;
         _pageCount = 0;
-        _pageDisplayWidths = [];
-        _pageDisplayHeights = [];
-        _pageTopOffsets = [];
-        _lastScrollOffset = 0;
+        _layout.Reset(0, 1, 1, null);
+        _topSpacer = _bottomSpacer = null;
+        ForgetView();
         _requestId = null;
         _renderVersion++;
         _pager.IsVisible = false;
+        _pager.ShowsZoom = false;
+        ShowZoom();
         UpdatePager();
         UpdateDocumentState();
+    }
+
+    private void ForgetView()
+    {
+        _sharpenTimer.Stop();
+        _turn.Clear();
+        _touchTick = 0;
+        _isResizing = false;
+        _isViewMoving = false;
+        _startAtTop = false;
+        _awaitedWidth = null;
+        _zoom = PageZoom.Fit;
+        _zoomTarget = null;
+        _lastScrollOffset = 0;
     }
 
     private bool ScrollToPage(int pageIndex)
@@ -336,6 +589,7 @@ internal sealed class PdfPreviewPresenter : IPagedPreview
         if (_pageCount == 0 || pageIndex < 0 || pageIndex >= _pageCount)
             return false;
 
+        _startAtTop = false;
         _turn.TurnTo(pageIndex);
         SetCurrentPage(pageIndex);
         _scrollViewer.ChangeView(null, ScrollOffsetOf(pageIndex), null, disableAnimation: false);
@@ -345,7 +599,7 @@ internal sealed class PdfPreviewPresenter : IPagedPreview
 
     // Brings a page to the top, as far as the document can be scrolled.
     private double ScrollOffsetOf(int pageIndex)
-        => Math.Min(PagePanelTopPadding + _pageTopOffsets[pageIndex], _scrollViewer.ScrollableHeight);
+        => Math.Min((PagePanelTopPadding + _layout.Top(pageIndex)) * Zoom, _scrollViewer.ScrollableHeight);
 
     private void QueueVisiblePageRequest()
     {
@@ -371,6 +625,7 @@ internal sealed class PdfPreviewPresenter : IPagedPreview
 
         _currentPageIndex = pageIndex;
         UpdatePager();
+        ShowZoom();
         CurrentPageChanged?.Invoke(pageIndex);
     }
 
@@ -419,8 +674,8 @@ internal sealed class PdfPreviewPresenter : IPagedPreview
 
             var host = new Border
             {
-                Width = _pageDisplayWidths[pageIndex],
-                Height = _pageDisplayHeights[pageIndex],
+                Width = _layout.Width(pageIndex),
+                Height = _layout.Height(pageIndex),
                 Margin = new Thickness(0, 0, 0, pageIndex < _pageCount - 1 ? PageSpacing : 0),
                 Background = PageBackground,
             };
@@ -432,34 +687,27 @@ internal sealed class PdfPreviewPresenter : IPagedPreview
             _pageHosts[pageIndex] = host;
         }
 
+        _firstHostedPage = first;
+        _lastHostedPage = last;
+        _topSpacer ??= new Border();
+        _bottomSpacer ??= new Border();
+        SizeSpacers();
         _pagesPanel.Children.Clear();
-        double topSpacerHeight = _pageTopOffsets[first];
-        if (topSpacerHeight > 0)
-            _pagesPanel.Children.Add(CreateSpacer(topSpacerHeight));
-
+        _pagesPanel.Children.Add(_topSpacer);
         for (int pageIndex = first; pageIndex <= last; pageIndex++)
             _pagesPanel.Children.Add(_pageHosts[pageIndex]);
-
-        double hostedEnd = _pageTopOffsets[last] + _pageDisplayHeights[last]
-            + (last < _pageCount - 1 ? PageSpacing : 0);
-        double bottomSpacerHeight = TotalContentHeight - hostedEnd;
-        if (bottomSpacerHeight > 0)
-            _pagesPanel.Children.Add(CreateSpacer(bottomSpacerHeight));
+        _pagesPanel.Children.Add(_bottomSpacer);
     }
 
-    private static Border CreateSpacer(double height)
-        => new() { Height = height };
-
-    private double TotalContentHeight => _pageCount == 0
-        ? 0
-        : _pageTopOffsets[^1] + _pageDisplayHeights[^1];
-
-    private int FindPageAtOffset(double offset)
+    // Stand in for the pages that do not exist as controls.
+    private void SizeSpacers()
     {
-        int index = Array.BinarySearch(_pageTopOffsets, Math.Max(0, offset));
-        if (index < 0)
-            index = ~index - 1;
-        return Math.Clamp(index, 0, _pageCount - 1);
+        if (_topSpacer is null || _bottomSpacer is null)
+            return;
+        double hostedEnd = _layout.Top(_lastHostedPage) + _layout.Height(_lastHostedPage)
+            + (_lastHostedPage < _pageCount - 1 ? PageSpacing : 0);
+        _topSpacer.Height = _layout.Top(_firstHostedPage);
+        _bottomSpacer.Height = Math.Max(0, _layout.TotalHeight - hostedEnd);
     }
 
     private void TrimSurfaceCache(int protectedFirst, int protectedLast)
@@ -469,11 +717,9 @@ internal sealed class PdfPreviewPresenter : IPagedPreview
 
         int protectedCount = Math.Max(0, protectedLast - protectedFirst + 1);
         int maxSurfaces = protectedCount + OffscreenSurfaceCachePages;
-        if (_requestedPages.Count <= maxSurfaces)
-            return;
-
-        int excess = _requestedPages.Count - maxSurfaces;
-        while (excess-- > 0)
+        while (_requestedPages.Count > maxSurfaces
+            || _requestedPages.Sum(index => (long)_requestedSizes[index].Width * _requestedSizes[index].Height)
+                > PdfPageRaster.MaxHeldPixels)
         {
             int oldestIndex = -1;
             long oldestTick = long.MaxValue;
@@ -521,7 +767,20 @@ internal sealed class PdfPreviewPresenter : IPagedPreview
 
         if (_requestId is not null && _pageGenerations.TryGetValue(pageIndex, out long pageGeneration))
             _ = _supervisorProvider()?.ClosePageAsync(_requestId, pageIndex, pageGeneration);
+        CloseShownPage(pageIndex);
         SetPageState(pageIndex, PdfPageState.Released);
+    }
+
+    // The page was drawn again or given up, so the host can free the picture it showed until now.
+    private void CloseShownPage(int pageIndex)
+    {
+        if (_shownPages.Remove(pageIndex, out ShownPage shown)
+            && _requestId is not null
+            && _pageGenerations.TryGetValue(pageIndex, out long pageGeneration)
+            && pageGeneration != shown.Generation)
+        {
+            _ = _supervisorProvider()?.ClosePageAsync(_requestId, pageIndex, shown.Generation);
+        }
     }
 
     private async Task RenderPageAsync(

@@ -573,6 +573,9 @@
   <data name="PdfScrollViewer.AutomationProperties.Name" xml:space="preserve">
     <value>PDF 預覽頁面</value>
   </data>
+  <data name="PageZoomResetButton.AutomationProperties.Name" xml:space="preserve">
+    <value>讓頁面符合視窗</value>
+  </data>
   <data name="PagerBar.AutomationProperties.Name" xml:space="preserve">
     <value>頁面導覽</value>
   </data>

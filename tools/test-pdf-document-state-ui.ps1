@@ -54,8 +54,10 @@ Require-Pattern $testProject 'PdfDocumentStatePolicy\.cs[\s\S]{0,100}?Link="AppM
 Require-Pattern $tests 'Pdf_document_state_policy_distinguishes_empty_partial_and_failed_results[\s\S]{0,1000}?Pdf_document_state_policy_bounds_untrusted_counts' `
     "PDF document-state tests must cover semantic states and hostile counts."
 
-Require-Pattern $presenter '_pageCount\s*=\s*Math\.Max\(0,\s*ready\.PageCount\)[\s\S]{0,520}?_pageCount\s*==\s*0[\s\S]{0,420}?_pageDisplayWidths\s*=\s*\[\][\s\S]{0,360}?UpdateDocumentState\(\)[\s\S]{0,220}?PdfDocumentEmptyStatus' `
+Require-Pattern $presenter '_pageCount\s*=\s*Math\.Max\(0,\s*ready\.PageCount\)[\s\S]{0,520}?_pageCount\s*==\s*0[\s\S]{0,420}?_pager\.IsVisible\s*=\s*false[\s\S]{0,360}?UpdateDocumentState\(\)[\s\S]{0,220}?PdfDocumentEmptyStatus' `
     "A defensive zero-page host result must render an explicit empty state without fabricating page one."
+Require-Pattern $presenter 'Render\(string requestId, PreviewReady ready[^)]*\) maxContent\)\s*\{\s*Clear\(\);[\s\S]*public\s+void\s+Clear\(\)[\s\S]{0,1200}?_layout\.Reset\(0,' `
+    "Every PDF must start without the page layout of the previous one, also when it turns out empty."
 if ($presenter -match '_pageCount\s*=\s*Math\.Max\(1,\s*ready\.PageCount\)') {
     Add-Failure "PdfPreviewPresenter must not coerce an empty document into one synthetic page."
 }

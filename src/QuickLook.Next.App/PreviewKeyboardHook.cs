@@ -13,6 +13,7 @@ internal sealed class PreviewKeyboardHook : IDisposable
     private const uint WM_SYSKEYDOWN = 0x0104;
     private const uint WM_SYSKEYUP = 0x0105;
     private const uint WM_MOUSEWHEEL = 0x020A;
+    private const int MK_CONTROL = 0x0008;
     private const int VK_SPACE = 0x20;
     private const int VK_ESCAPE = 0x1B;
     private const int VK_SHIFT = 0x10;
@@ -24,7 +25,7 @@ internal sealed class PreviewKeyboardHook : IDisposable
     private readonly Action _onSpace;
     private readonly Func<bool> _onEscape;
     private readonly Func<VirtualKey, bool, bool, bool, bool> _onKey;
-    private readonly Func<int, int, int, bool> _onMouseWheel;
+    private readonly Func<int, int, int, bool, bool> _onMouseWheel;
     private readonly SUBCLASSPROC _subclassProc;
     private readonly nuint _subclassId;
     private bool _installed;
@@ -38,7 +39,7 @@ internal sealed class PreviewKeyboardHook : IDisposable
         Action onSpace,
         Func<bool> onEscape,
         Func<VirtualKey, bool, bool, bool, bool> onKey,
-        Func<int, int, int, bool> onMouseWheel)
+        Func<int, int, int, bool, bool> onMouseWheel)
     {
         _hwnd = hwnd;
         _shouldHandleSpace = shouldHandleSpace;
@@ -98,7 +99,8 @@ internal sealed class PreviewKeyboardHook : IDisposable
                 X = unchecked((short)(lParam.ToInt64() & 0xFFFF)),
                 Y = unchecked((short)((lParam.ToInt64() >> 16) & 0xFFFF)),
             };
-            if (delta != 0 && ScreenToClient(hwnd, ref point) && _onMouseWheel(delta, point.X, point.Y))
+            bool controlDown = (wParam.ToInt64() & MK_CONTROL) != 0;
+            if (delta != 0 && ScreenToClient(hwnd, ref point) && _onMouseWheel(delta, point.X, point.Y, controlDown))
                 return 0;
         }
 
