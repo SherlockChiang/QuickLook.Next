@@ -15,6 +15,7 @@ internal sealed partial class FileCommandBar : UserControl
     private PreviewImageInput? _images;
     private ImageCompareController? _compare;
     private MediaPreviewPresenter? _media;
+    private readonly string _copyImageText;
     private Action? _copyImage;
     private Action<bool>? _keepView;
     private PreviewDialogs? _dialogs;
@@ -30,6 +31,7 @@ internal sealed partial class FileCommandBar : UserControl
     public FileCommandBar()
     {
         InitializeComponent();
+        _copyImageText = CopyImageItem.Text;
         string more = UiStrings.Get("FileCommandsMore");
         AutomationProperties.SetName(MoreButton, more);
         ToolTipService.SetToolTip(MoreButton, more);
@@ -112,8 +114,10 @@ internal sealed partial class FileCommandBar : UserControl
         _focusBefore = FocusManager.GetFocusedElement(XamlRoot);
         static void Show(UIElement item, bool show) => item.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
         bool image = _images!.Active is not null;
-        foreach (UIElement item in (ReadOnlySpan<UIElement>)[CopyImageItem, ImageSeparator, RotateRightItem, RotateLeftItem, KeepViewItem])
+        foreach (UIElement item in (ReadOnlySpan<UIElement>)[CopyImageItem, SelectRegionItem, ImageSeparator, RotateRightItem, RotateLeftItem, KeepViewItem])
             Show(item, image);
+        CopyImageItem.Text = _images.Selection!.HasArea ? UiStrings.Get("CopyImageRegion") : _copyImageText;
+        SelectRegionItem.IsChecked = _images.Selection.IsActive;
         Show(CompareItem, image && _compare!.IsAvailable);
         CompareItem.IsChecked = _compare!.IsActive;
         Show(CopyFrameItem, _media!.CanCopyFrame);
@@ -177,6 +181,7 @@ internal sealed partial class FileCommandBar : UserControl
     private void OnOpenWithClick(object sender, RoutedEventArgs e) => _ = _files!.OpenAsync(_path, chooseApp: true);
     private void OnRevealClick(object sender, RoutedEventArgs e) => _ = _files!.RevealAsync(_path);
     private void OnCopyImageClick(object sender, RoutedEventArgs e) => _copyImage!();
+    private void OnSelectRegionClick(object sender, RoutedEventArgs e) => _images!.Selection!.Toggle();
     private void OnCopyFrameClick(object sender, RoutedEventArgs e) => _media!.TryCopyFrame();
     private void OnCopyFileClick(object sender, RoutedEventArgs e) => _ = _files!.CopyAsync();
     private void OnCopyPathClick(object sender, RoutedEventArgs e) => _files!.CopyPath();

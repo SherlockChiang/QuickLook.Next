@@ -291,7 +291,8 @@ internal sealed class PreviewKeyboardRouter(
     {
         if (pager.TryDismissJump())
             return true;
-        if (isPreviewActiveForClose() && !dialogs.IsOpen && (mediaPresenter.TryLeaveFullscreen() || compare.TryEnd()))
+        if (isPreviewActiveForClose() && !dialogs.IsOpen && (mediaPresenter.TryLeaveFullscreen()
+                || imageInput.Selection?.TryEnd() == true || compare.TryEnd()))
             return true;
         switch (PreviewKeyboardPolicy.ResolveEscape(
             isPreviewActiveForClose(),

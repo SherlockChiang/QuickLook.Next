@@ -1,0 +1,65 @@
+<UserControl
+    x:Class="QuickLook.Next.App.ImageSelectionLayer"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    HorizontalAlignment="Left"
+    VerticalAlignment="Top"
+    IsTabStop="False"
+    Visibility="Collapsed">
+    <!-- The background takes the mouse from the image below. -->
+    <Canvas Background="Transparent">
+        <Path Fill="#66000000" IsHitTestVisible="False">
+            <Path.Data>
+                <GeometryGroup FillRule="EvenOdd">
+                    <RectangleGeometry x:Name="Whole" />
+                    <RectangleGeometry x:Name="Hole" />
+                </GeometryGroup>
+            </Path.Data>
+        </Path>
+        <!-- White on black is visible on every picture. -->
+        <Border x:Name="Frame" IsHitTestVisible="False" BorderBrush="Black" BorderThickness="1" Padding="0">
+            <Border BorderBrush="White" BorderThickness="1" />
+        </Border>
+        <Canvas x:Name="Grips" IsHitTestVisible="False">
+            <Rectangle Width="9" Height="9" Fill="White" Stroke="Black" />
+            <Rectangle Width="9" Height="9" Fill="White" Stroke="Black" />
+            <Rectangle Width="9" Height="9" Fill="White" Stroke="Black" />
+            <Rectangle Width="9" Height="9" Fill="White" Stroke="Black" />
+            <Rectangle Width="9" Height="9" Fill="White" Stroke="Black" />
+            <Rectangle Width="9" Height="9" Fill="White" Stroke="Black" />
+            <Rectangle Width="9" Height="9" Fill="White" Stroke="Black" />
+            <Rectangle Width="9" Height="9" Fill="White" Stroke="Black" />
+        </Canvas>
+        <Border x:Name="Bar"
+                Padding="10,3,4,3"
+                CornerRadius="8"
+                Background="{ThemeResource SolidBackgroundFillColorTertiaryBrush}"
+                BorderBrush="{ThemeResource SurfaceStrokeColorDefaultBrush}"
+                BorderThickness="1">
+            <StackPanel Orientation="Horizontal" Spacing="4">
+                <TextBlock x:Name="Info"
+                           Margin="0,0,4,0"
+                           VerticalAlignment="Center"
+                           FontSize="12"
+                           Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                <!-- A click leaves the focus alone, so the keys of the preview still work afterwards. -->
+                <Button x:Name="CopyButton"
+                        Height="28"
+                        Padding="8,0"
+                        AllowFocusOnInteraction="False"
+                        Style="{ThemeResource SubtleButtonStyle}"
+                        Click="OnCopyClick">
+                    <FontIcon Glyph="&#xE8C8;" FontSize="14" />
+                </Button>
+                <Button x:Name="CancelButton"
+                        Height="28"
+                        Padding="8,0"
+                        AllowFocusOnInteraction="False"
+                        Style="{ThemeResource SubtleButtonStyle}"
+                        Click="OnCancelClick">
+                    <FontIcon Glyph="&#xE711;" FontSize="12" />
+                </Button>
+            </StackPanel>
+        </Border>
+    </Canvas>
+</UserControl>

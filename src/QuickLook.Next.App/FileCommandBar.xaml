@@ -34,6 +34,9 @@
                     <MenuFlyoutItem x:Name="CopyImageItem" x:Uid="CopyImageText" Text="Copy image" KeyboardAcceleratorTextOverride="Ctrl+C" Click="OnCopyImageClick">
                         <MenuFlyoutItem.Icon><FontIcon Glyph="&#xEB9F;" /></MenuFlyoutItem.Icon>
                     </MenuFlyoutItem>
+                    <ToggleMenuFlyoutItem x:Name="SelectRegionItem" x:Uid="SelectImageRegionText" Text="Select an area to copy" KeyboardAcceleratorTextOverride="S" Click="OnSelectRegionClick">
+                        <ToggleMenuFlyoutItem.Icon><FontIcon Glyph="&#xE7A8;" /></ToggleMenuFlyoutItem.Icon>
+                    </ToggleMenuFlyoutItem>
                     <MenuFlyoutItem x:Name="CopyFrameItem" KeyboardAcceleratorTextOverride="Ctrl+C" Click="OnCopyFrameClick">
                         <MenuFlyoutItem.Icon><FontIcon Glyph="&#xEB9F;" /></MenuFlyoutItem.Icon>
                     </MenuFlyoutItem>

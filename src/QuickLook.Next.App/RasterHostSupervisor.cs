@@ -836,11 +836,11 @@ internal sealed class RasterHostSupervisor : IImageRefreshHost, IImagePrefetchHo
     }
 
     /// <summary>
-    /// Reads the full-size pixels of the shown image on a worker thread. Null when RasterHost
+    /// Reads the full-size pixels of the shown image, or of a part of it, on a worker thread. Null when RasterHost
     /// cannot provide them; the preview itself is never affected.
     /// </summary>
     public async Task<T?> ReadImagePixelsAsync<T>(
-        string previewRequestId, ImagePixelsReader<T> read, CancellationToken cancellationToken)
+        string previewRequestId, ImageRegion? region, ImagePixelsReader<T> read, CancellationToken cancellationToken)
         where T : class
     {
         if (_channel is not { } channel || _host is not { } sourceHost)
@@ -849,10 +849,11 @@ internal sealed class RasterHostSupervisor : IImageRefreshHost, IImagePrefetchHo
         var (requestId, completion) = _pending.Begin(ImagePixelsTimeout);
         try
         {
-            await channel.SendAsync(new PreviewImagePixelsOpen(requestId, previewRequestId), cancellationToken);
+            await channel.SendAsync(new PreviewImagePixelsOpen(requestId, previewRequestId, region), cancellationToken);
             if (await completion.WaitAsync(cancellationToken) is not PreviewImagePixelsReady ready
                 || !string.Equals(ready.PreviewRequestId, previewRequestId, StringComparison.Ordinal)
                 || !ImageCopyBudget.IsValid(ready.Width, ready.Height)
+                || (region is not null && (ready.Width > region.Width || ready.Height > region.Height))
                 || sourceGeneration != _generation
                 || sourceHost.HasExited)
                 return null;

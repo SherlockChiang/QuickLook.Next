@@ -36,10 +36,15 @@ internal sealed class PreviewImageInput(
 
     public Action? CopyRequested { get; set; }
     public Action? CompareRequested { get; set; }
+    /// <summary>Selecting a part of the image. It takes the mouse from the image while it is on.</summary>
+    public ImageSelectionController? Selection { get; set; }
 
     public IImageInputTarget? Active
         => animated.HasImage && AnimatedImagePreviewRoot.Visibility == Visibility.Visible ? animated
             : raster.HasSurface && PreviewRoot.Visibility == Visibility.Visible ? raster : null;
+
+    public FrameworkElement? RootOf(ImageViewPresenter image)
+        => Array.Find(_images, entry => ReferenceEquals(entry.Image, image)).Root;
 
     public void Attach()
     {
@@ -59,7 +64,11 @@ internal sealed class PreviewImageInput(
 
     private void AttachTarget(FrameworkElement root, IImageInputTarget target)
     {
-        root.PointerPressed += (_, e) => target.OnPointerPressed(e);
+        root.PointerPressed += (_, e) =>
+        {
+            if (Selection?.TryPress(root, target, e) != true)
+                target.OnPointerPressed(e);
+        };
         root.PointerMoved += (_, e) => target.OnPointerMoved(e);
         root.PointerReleased += (_, e) => target.OnPointerReleased(e);
         root.PointerCanceled += (_, _) => target.OnPointerCaptureLost();
@@ -95,6 +104,13 @@ internal sealed class PreviewImageInput(
         {
             if (!repeat)
                 CompareRequested?.Invoke();
+            return true;
+        }
+
+        if (key == VirtualKey.S && !controlDown && !shiftDown)
+        {
+            if (!repeat)
+                Selection?.Toggle();
             return true;
         }
 

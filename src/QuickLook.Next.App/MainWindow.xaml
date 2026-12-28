@@ -200,6 +200,7 @@
                            AutomationProperties.Name="Animated image content" />
                 </Grid>
             </Border>
+            <local:ImageSelectionLayer x:Name="ImageSelection" />
             <ScrollViewer x:Name="PdfScrollViewer"
                           x:Uid="PdfScrollViewer"
                           Visibility="Collapsed"

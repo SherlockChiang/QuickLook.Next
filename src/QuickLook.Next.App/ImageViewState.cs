@@ -162,6 +162,22 @@ internal sealed class ImageViewState(double maxFitDipScale = double.PositiveInfi
         _panY = (0.5 - snapshot.CenterY) * ShownHeight * _scale / _dpi;
     }
 
+    /// <summary>A viewport point in pixels of the image as it is turned now; it may lie beside the image.</summary>
+    public (double X, double Y) ToImage(double x, double y)
+    {
+        ImageViewLayout layout = Layout();
+        return ((x - layout.Left) * ShownWidth / layout.Width, (y - layout.Top) * ShownHeight / layout.Height);
+    }
+
+    /// <summary>Where a part of the turned image is drawn.</summary>
+    public ImageViewLayout ToView(ImageArea area)
+    {
+        ImageViewLayout layout = Layout();
+        (double scaleX, double scaleY) = (layout.Width / ShownWidth, layout.Height / ShownHeight);
+        return new ImageViewLayout(
+            layout.Left + area.X * scaleX, layout.Top + area.Y * scaleY, area.Width * scaleX, area.Height * scaleY);
+    }
+
     /// <summary>The part of the unrotated source image inside the viewport, as fractions of its size.</summary>
     public (double Left, double Top, double Right, double Bottom) VisibleSource()
     {

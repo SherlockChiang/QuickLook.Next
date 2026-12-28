@@ -401,8 +401,16 @@ Require-Pattern $imageViewPresenter 'OnMouseWheel\(int delta, Windows\.Foundatio
     "Image wheel zoom must remain anchored at the pointer."
 Require-Pattern (Join-Path $Root "src/QuickLook.Next.Core/ImageRegion.cs") 'MaxPixels = 12L \* 1024 \* 1024;[\s\S]*MaxEdge = PreviewRasterBudget\.MaxEdge;[\s\S]*\(long\)Width \* Height <= MaxPixels[\s\S]*X <= ScaledWidth - Width' `
     "Sharp image regions must keep their pixel, edge and in-image bounds."
-Require-Pattern (Join-Path $Root "src/QuickLook.Next.RasterHost/SystemImageDecoder.cs") 'region is not null && !region\.Matches\(originalWidth, originalHeight\)[\s\S]*region is not null && !region\.Matches\(originalWidth, originalHeight\)' `
+Require-Pattern (Join-Path $Root "src/QuickLook.Next.RasterHost/SystemImageDecoder.cs") 'region is not null && !region\.Matches\(originalWidth, originalHeight\)[\s\S]*region is not null && !region\.Matches\(originalWidth, originalHeight, copy: fullSize\)' `
     "Both Windows decode paths must check a requested region against the real source size."
+Require-Pattern (Join-Path $Root "src/QuickLook.Next.Core/ImageRegion.cs") 'IsValidCopy\(\) => ImageCopyBudget\.IsValid\(Width, Height\) && IsInside\(\);' `
+    "A copied image region must keep the clipboard pixel budget and lie inside the image."
+Require-Pattern (Join-Path $Root "src/QuickLook.Next.RasterHost/RasterControlDispatcher.cs") 'case PreviewImagePixelsOpen copy when[^\r\n]*\r?\n\s*if \(copy\.Region\?\.IsValidCopy\(\) != false' `
+    "RasterHost must refuse an image copy whose region is out of bounds."
+Require-Pattern (Join-Path $Root "src/QuickLook.Next.RasterHost/ImageDecodePipeline.cs") '!region\.Matches\(whole\.OriginalWidth, whole\.OriginalHeight, copy: true\)[\s\S]*region\.CutFrom\(whole\.Bgra, whole\.Width, whole\.Height\)' `
+    "A region cut from a native decode must match the real source size."
+Require-Pattern (Join-Path $Root "src/QuickLook.Next.App/RasterHostSupervisor.cs") '!ImageCopyBudget\.IsValid\(ready\.Width, ready\.Height\)\s*\|\| \(region is not null && \(ready\.Width > region\.Width \|\| ready\.Height > region\.Height\)\)' `
+    "The App must not accept a copied region larger than the one it asked for."
 $animatedImagePresenter = Join-Path $Root "src/QuickLook.Next.App/AnimatedImagePreviewPresenter.cs"
 $animationPlaybackTimeline = Join-Path $Root "src/QuickLook.Next.Core/AnimationPlaybackTimeline.cs"
 $animationPlaybackTimelineTests = Join-Path $Root "tests/QuickLook.Next.Core.Tests/AnimationPlaybackTimelineTests.cs"

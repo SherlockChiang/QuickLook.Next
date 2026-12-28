@@ -650,6 +650,11 @@
   <data name="ImageCopied" xml:space="preserve"><value>Image copied</value></data>
   <data name="CopyImageFailed" xml:space="preserve"><value>Could not copy the image.</value></data>
   <data name="CopyImageText.Text" xml:space="preserve"><value>Copy image</value></data>
+  <data name="SelectImageRegionText.Text" xml:space="preserve"><value>Select an area to copy</value></data>
+  <data name="CopyImageRegion" xml:space="preserve"><value>Copy selection</value></data>
+  <data name="CancelImageRegion" xml:space="preserve"><value>Cancel selection</value></data>
+  <data name="ImageRegionHint" xml:space="preserve"><value>Drag over the area to copy. Esc cancels.</value></data>
+  <data name="ImageRegionCopiedFormat" xml:space="preserve"><value>Copied {0:N0} × {1:N0} pixels</value></data>
   <data name="RotateImageButton.AutomationProperties.Name" xml:space="preserve"><value>Rotate clockwise</value></data>
   <data name="RotateImageTooltip" xml:space="preserve"><value>Rotate clockwise (R), counterclockwise (Shift+R)</value></data>
   <data name="KeepImageViewText.Text" xml:space="preserve"><value>Keep zoom between images</value></data>

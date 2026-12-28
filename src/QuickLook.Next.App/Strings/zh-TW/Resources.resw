@@ -1078,6 +1078,11 @@
   <data name="ImageCopied" xml:space="preserve"><value>已複製影像</value></data>
   <data name="CopyImageFailed" xml:space="preserve"><value>無法複製影像。</value></data>
   <data name="CopyImageText.Text" xml:space="preserve"><value>複製影像</value></data>
+  <data name="SelectImageRegionText.Text" xml:space="preserve"><value>框選並複製</value></data>
+  <data name="CopyImageRegion" xml:space="preserve"><value>複製選取範圍</value></data>
+  <data name="CancelImageRegion" xml:space="preserve"><value>取消框選</value></data>
+  <data name="ImageRegionHint" xml:space="preserve"><value>拖曳滑鼠框選要複製的部分，按 Esc 取消</value></data>
+  <data name="ImageRegionCopiedFormat" xml:space="preserve"><value>已複製選取範圍：{0:N0} × {1:N0} 像素</value></data>
   <data name="RotateImageButton.AutomationProperties.Name" xml:space="preserve"><value>順時針旋轉</value></data>
   <data name="RotateImageTooltip" xml:space="preserve"><value>順時針旋轉 (R)，逆時針旋轉 (Shift+R)</value></data>
   <data name="KeepImageViewText.Text" xml:space="preserve"><value>切換影像時保持縮放</value></data>
