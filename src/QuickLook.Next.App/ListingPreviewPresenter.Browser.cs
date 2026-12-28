@@ -18,6 +18,7 @@ internal sealed partial class ListingPreviewPresenter : IListingView
     private ScrollViewer _details = null!;
     private ToggleButton _toggle = null!;
     private Button _back = null!;
+    private Button _forward = null!;
     private Func<PreviewListing, ListingRow, CancellationToken, Task<ImageSource?>> _loadTile = null!;
     private ListingLocation? _opening;
     private ListingRow? _openingRow;
@@ -29,7 +30,7 @@ internal sealed partial class ListingPreviewPresenter : IListingView
     public ListingHistory History { get; private set; } = null!;
     public bool InSubdirectory => _currentListing is not null && _currentPath.Length > 0;
 
-    public void AttachBrowser(ListingHistory history, Button back, ToggleButton toggle, GridView tiles, ScrollViewer details,
+    public void AttachBrowser(ListingHistory history, Button back, Button forward, ToggleButton toggle, GridView tiles, ScrollViewer details,
         Func<PreviewListing, ListingRow, CancellationToken, Task<ImageSource?>> loadTile, Action reveal)
     {
         _reveal = reveal;
@@ -37,6 +38,9 @@ internal sealed partial class ListingPreviewPresenter : IListingView
         history.Changed += UpdateBack;
         back.Click += (_, _) => _ = history.ReturnAsync();
         Label(back, "ListingBack");
+        _forward = forward;
+        forward.Click += (_, _) => _ = history.ForwardAsync();
+        Label(forward, "ListingForward");
         AutomationProperties.SetName(tiles, UiStrings.Get("ListingTiles"));
         toggle.Click += (_, _) =>
         {
@@ -47,7 +51,11 @@ internal sealed partial class ListingPreviewPresenter : IListingView
         _listView.ContainerContentChanging += OnContainerChanged;
     }
 
-    private void UpdateBack() => _back.Visibility = History.CanGoBack ? Visibility.Visible : Visibility.Collapsed;
+    private void UpdateBack()
+    {
+        _back.Visibility = History.CanGoBack ? Visibility.Visible : Visibility.Collapsed;
+        _forward.Visibility = History.CanGoForward ? Visibility.Visible : Visibility.Collapsed;
+    }
 
     private static void Label(FrameworkElement button, string key)
     {
@@ -99,8 +107,8 @@ internal sealed partial class ListingPreviewPresenter : IListingView
         Apply(Position());
     }
 
-    private static bool IsImage(ListingRow row)
-        => !row.IsFolder && !row.IsEncrypted && ShellNavigationController.IsImagePath(row.Name);
+    public ListingLocation? Capture()
+        => _currentListing is null ? null : new(Position(), [.. _parents], []);
 
     private async Task PreviewFileAsync(ListingRow row)
     {
@@ -113,8 +121,9 @@ internal sealed partial class ListingPreviewPresenter : IListingView
             return;
         }
         var location = new ListingLocation(Position() with { Selected = row.Path }, [.. _parents],
-            IsImage(row) ? [.. Active.Items.OfType<ListingRow>().Where(IsImage)
-                .Select(image => new ListingImage(image.Path, image.NativePath))] : []);
+            row.IsFolder ? [] : [.. Active.Items.OfType<ListingRow>()
+                .Where(item => !item.IsFolder && !item.IsEncrypted)
+                .Select(item => new ListingEntry(item.Path, item.NativePath, ShellNavigationController.IsImagePath(item.Name)))]);
         _openingRow = row;
         _opening = location;
         try { await _previewItem(_currentListing, row); }
@@ -141,21 +150,9 @@ internal sealed partial class ListingPreviewPresenter : IListingView
         }
     }
 
-    public Task OpenSelectedAsync(int direction)
-    {
-        if (_currentListing is null || Active.SelectedItem is not ListingRow row)
-            return Task.CompletedTask;
-        if (direction != 0)
-        {
-            var images = Active.Items.OfType<ListingRow>().Where(IsImage).ToArray();
-            int index = Array.IndexOf(images, row);
-            if (images.Length < 2 || index < 0)
-                return Task.CompletedTask;
-            Active.SelectedItem = row = images[(index + Math.Sign(direction) + images.Length) % images.Length];
-            Active.ScrollIntoView(row);
-        }
-        return PreviewOrNavigateAsync(row);
-    }
+    public Task OpenSelectedAsync()
+        => _currentListing is not null && Active.SelectedItem is ListingRow row
+            ? PreviewOrNavigateAsync(row) : Task.CompletedTask;
 
     public void Restore(ListingLocation location)
     {
@@ -188,6 +185,8 @@ internal sealed partial class ListingPreviewPresenter : IListingView
     {
         if (directory == _currentPath)
             return;
+        if (Capture() is { } location)
+            History.RememberDirectory(location);
         int index = _parents.FindLastIndex(p => p.Directory == directory);
         if (index >= 0)
         {

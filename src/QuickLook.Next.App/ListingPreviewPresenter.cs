@@ -324,6 +324,7 @@ internal sealed partial class ListingPreviewPresenter
 
     private async Task NavigateIntoFolderAsync(ListingRow row)
     {
+        History.Branch();
         if (_parents.Count == 64)
             _parents.RemoveAt(0);
         _parents.Add(Position() with { Selected = row.Path });

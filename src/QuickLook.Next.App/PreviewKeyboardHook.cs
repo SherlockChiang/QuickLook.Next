@@ -23,7 +23,7 @@ internal sealed class PreviewKeyboardHook : IDisposable
     private readonly nint _hwnd;
     private readonly Func<bool> _shouldHandleSpace;
     private readonly Action _onSpace;
-    public Func<bool, bool>? OnAltLeft { get; init; }
+    public Func<VirtualKey, bool, bool>? OnAltArrow { get; init; }
     private readonly Func<bool> _onEscape;
     private readonly Func<VirtualKey, bool, bool, bool, bool> _onKey;
     private readonly Func<int, int, int, bool, bool> _onMouseWheel;
@@ -87,8 +87,8 @@ internal sealed class PreviewKeyboardHook : IDisposable
                 return 0;
         }
 
-        if (msg == WM_SYSKEYDOWN && wParam == (int)VirtualKey.Left && KeyDown(VK_MENU)
-            && OnAltLeft?.Invoke(repeat) == true)
+        if (msg == WM_SYSKEYDOWN && (wParam == (int)VirtualKey.Left || wParam == (int)VirtualKey.Right) && KeyDown(VK_MENU)
+            && OnAltArrow?.Invoke((VirtualKey)(int)wParam, repeat) == true)
             return 0;
 
         if (msg == WM_KEYDOWN && GetFocus() == hwnd && !KeyDown(VK_MENU)

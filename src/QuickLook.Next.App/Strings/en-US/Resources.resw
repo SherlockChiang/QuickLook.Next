@@ -172,6 +172,7 @@
   <data name="ListingDetails" xml:space="preserve"><value>List view</value></data>
   <data name="PinPreviewWindow" xml:space="preserve"><value>Pin this preview on top and pause Explorer selection updates</value></data>
   <data name="UnpinPreviewWindow" xml:space="preserve"><value>Unpin this preview and resume following Explorer</value></data>
+  <data name="ListingForward" xml:space="preserve"><value>Forward (Alt+→)</value></data>
   <data name="PageIndicatorFormat" xml:space="preserve">
     <value>{0:N0} / {1:N0}</value>
   </data>

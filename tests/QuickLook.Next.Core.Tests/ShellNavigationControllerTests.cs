@@ -359,7 +359,7 @@ public sealed class ShellNavigationControllerTests
         Assert.True(navigation.CanBrowse);
 
         await history.OpenChildAsync(
-            new(new("", "", "size", true, false, "b", 0), [], [new("c", "c.png"), new("b", "b.png"), new("a", "a.png")]),
+            new(new("", "", "size", true, false, "b", 0), [], [new("c", "c.png", true), new("b", "b.png", true), new("a", "a.png", true)]),
             "b.png", null);
         Assert.Equal("a.png", await navigation.PeekImageAsync(1, CancellationToken.None));
         await navigation.NavigateAsync(1, imagesOnly: true);
@@ -378,7 +378,8 @@ public sealed class ShellNavigationControllerTests
         public bool InSubdirectory => false;
         public void Up() { }
         public void Restore(ListingLocation location) { }
-        public Task OpenSelectedAsync(int direction) => Task.CompletedTask;
+        public ListingLocation? Capture() => null;
+        public Task OpenSelectedAsync() => Task.CompletedTask;
         public void Reveal() { }
     }
 

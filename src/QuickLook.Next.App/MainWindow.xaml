@@ -1566,10 +1566,16 @@
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
-            <Button x:Name="ListingBack" Grid.Column="0" Style="{ThemeResource SubtleButtonStyle}"
-                    Visibility="Collapsed" MinWidth="36" Margin="0,0,6,0" AllowFocusOnInteraction="False">
-                <FontIcon Glyph="&#xE72B;" FontSize="16" />
-            </Button>
+            <StackPanel Grid.Column="0" Orientation="Horizontal">
+                <Button x:Name="ListingBack" Style="{ThemeResource SubtleButtonStyle}"
+                        Visibility="Collapsed" MinWidth="36" Margin="0,0,6,0" AllowFocusOnInteraction="False">
+                    <FontIcon Glyph="&#xE72B;" FontSize="16" />
+                </Button>
+                <Button x:Name="ListingForward" Style="{ThemeResource SubtleButtonStyle}"
+                        Visibility="Collapsed" MinWidth="36" Margin="0,0,6,0" AllowFocusOnInteraction="False">
+                    <FontIcon Glyph="&#xE72A;" FontSize="16" />
+                </Button>
+            </StackPanel>
             <Grid x:Name="TitleDragArea" Grid.Column="1"
                   Background="Transparent"
                   ColumnSpacing="12">

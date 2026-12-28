@@ -45,7 +45,7 @@ internal sealed class PreviewKeyboardRouter(
             || IsVirtualKeyDown(VirtualKey.Menu);
         // A desktop window only reports its focus for a given XamlRoot.
         object? focusedElement = FocusManager.GetFocusedElement(((UIElement)sender).XamlRoot);
-        if (TryListingBack(e.Key, e.KeyStatus.WasKeyDown, focusedElement)
+        if (TryListingHistory(e.Key, e.KeyStatus.WasKeyDown, focusedElement)
             || (!modifierDown && !dialogs.IsOpen && slideshow.TryKey(e.Key, e.KeyStatus.WasKeyDown))
             || TryNavigationShortcut(e.Key, IsVirtualKeyDown(VirtualKey.Control),
                 IsVirtualKeyDown(VirtualKey.Shift) || IsVirtualKeyDown(VirtualKey.Menu))
@@ -241,7 +241,7 @@ internal sealed class PreviewKeyboardRouter(
 
     /// <summary>Keys that arrive while only the window itself, and no control, has the focus.</summary>
     public bool TryHandleWindowKey(VirtualKey key, bool controlDown, bool shiftDown, bool repeat)
-        => TryListingBack(key, repeat, null)
+        => TryListingHistory(key, repeat, null)
             || (!controlDown && !shiftDown && !dialogs.IsOpen && slideshow.TryKey(key, repeat))
             || TryNavigationShortcut(key, controlDown, shiftDown)
             || (isPreviewActiveForClose() && !dialogs.IsOpen && mediaPresenter.TryHandleKey(key, controlDown, shiftDown, repeat))
@@ -250,13 +250,20 @@ internal sealed class PreviewKeyboardRouter(
                 && (imageInput.TryHandleKey(key, controlDown, shiftDown, repeat) || handlePdfKey(key, controlDown, shiftDown, repeat)))
             || TryHandleFileKey(key, controlDown, shiftDown, repeat);
 
-    public bool TryListingBack(VirtualKey key, bool repeat, object? focus)
+    public bool TryListingHistory(VirtualKey key, bool repeat, object? focus)
     {
-        if (!isPreviewActiveForClose() || dialogs.IsOpen || !listingPresenter.History.CanGoBack
+        if (!isPreviewActiveForClose() || dialogs.IsOpen
             || IsVirtualKeyDown(VirtualKey.Control) || IsVirtualKeyDown(VirtualKey.Shift))
             return false;
         bool alt = IsVirtualKeyDown(VirtualKey.Menu);
-        if (!(alt && key == VirtualKey.Left) && !(key == VirtualKey.Back && !alt && !IsEditor(focus)))
+        if (alt && key == VirtualKey.Right && listingPresenter.History.CanGoForward)
+        {
+            if (!repeat)
+                _ = listingPresenter.History.ForwardAsync();
+            return true;
+        }
+        if (!listingPresenter.History.CanGoBack
+            || (!(alt && key == VirtualKey.Left) && !(key == VirtualKey.Back && !alt && !IsEditor(focus))))
             return false;
         if (!repeat)
             _ = listingPresenter.History.ReturnAsync();
@@ -269,7 +276,7 @@ internal sealed class PreviewKeyboardRouter(
             return false;
         if (key == VirtualKey.G)
             return activePages() is not null && pager.TryOpenJump();
-        if (key is not (VirtualKey.PageUp or VirtualKey.PageDown) || !shellNavigation.BrowsingSelection)
+        if (key is not (VirtualKey.PageUp or VirtualKey.PageDown) || !(shellNavigation.BrowsingSelection || listingPresenter.History.OwnsSteps))
             return false;
         if (slideshow.TryKey(key, repeat: false))
             return true;

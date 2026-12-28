@@ -70,7 +70,8 @@ internal sealed class ShellNavigationController(
     {
         if (Listing is { OwnsSteps: true } listing)
         {
-            await (listing.Peek(delta) is { } file ? SelectListedAsync(listing, file) : listing.ReturnAsync(delta));
+            if (listing.Neighbor(delta, imagesOnly) is { } next)
+                await (next.File is { } file ? SelectListedAsync(listing, file) : listing.StepArchiveAsync(next));
             return;
         }
         if (!CanNavigate || _session.ActivePath is not { } currentPath)
@@ -137,7 +138,7 @@ internal sealed class ShellNavigationController(
     public async Task<string?> PeekImageAsync(int delta, CancellationToken token)
     {
         if (Listing is { OwnsSteps: true } listing)
-            return listing.Peek(delta);
+            return listing.Neighbor(delta, imagesOnly: true)?.File;
         if (!CanNavigate || _session.ActivePath is not { } currentPath)
             return null;
 

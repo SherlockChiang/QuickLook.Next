@@ -95,7 +95,7 @@ Use the title bar’s `…` menu or right-click the preview to open Windows Shar
 
 **Full-screen slideshow** — Select at least two local images, preview one of them and click Play beside the file count. Playback loops from the current image, skipping other file types and online-only images. Press Space to pause or resume, use Left and Right to change slides, and press Esc or F11 to return to the current image in the preview window. Move the pointer to show the controls and click the interval to cycle between 3, 5 (default) and 10 seconds.
 
-**Folders and archives** — Use the button beside the filter to switch between list and thumbnail views. Click Back or press `Alt+Left` to restore the previous filter, sort, selection and scroll position. `Backspace` also works outside text fields. Left and Right cycle through images in the filtered, sorted directory. For supported local archives, thumbnails are generated on demand for unencrypted images of up to 8 MiB. Other entries keep their type icons.
+**Folders and archives** — Use the button beside the filter to switch between list and thumbnail views. Click Back or press `Alt+Left` to restore the previous filter, sort, selection and scroll position. `Backspace` also works outside text fields. Left and Right cycle through images in the filtered, sorted directory. Use `Ctrl+PageUp` / `Ctrl+PageDown` to browse all file types in that order, skipping folders and encrypted entries. After going back, press `Alt+Right` or click Forward to revisit the child. For supported local archives, thumbnails are generated on demand for unencrypted images of up to 8 MiB. Other entries keep their type icons.
 
 ## Supported Content
 

@@ -279,7 +279,7 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
         _listingPresenter = CreateListingPreviewPresenter(folderCache, childResources);
         _listingPresenter.AttachBrowser(
             new ListingHistory(_previewSession, _listingPresenter, _navigation.OpenWindowAsync, () => _previewCoordinator.HasArchiveEntry),
-            ListingBack, ListingGridToggle, ListingTiles, ListingDetails,
+            ListingBack, ListingForward, ListingGridToggle, ListingTiles, ListingDetails,
             (listing, row, token) => childResources.LoadTileAsync(listing, row, _imageSidecarController, token),
             () => _contentView!.RevealPassedListing());
         _shellNavigation.Listing = _listingPresenter.History;
@@ -603,7 +603,7 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
             (delta, x, y, controlDown) => _imageInput.OnWindowMouseWheel(delta, x, y, controlDown)
                 || (controlDown && _pdfInput.ZoomFromWindow(delta, x, y)))
         {
-            OnAltLeft = repeat => _keyboard.TryListingBack(Windows.System.VirtualKey.Left, repeat, null),
+            OnAltArrow = (key, repeat) => _keyboard.TryListingHistory(key, repeat, null),
         };
         PreviewRoot.SizeChanged += OnRootSizeChanged;
         AnimatedImagePreviewRoot.SizeChanged += OnAnimatedImageRootSizeChanged;
