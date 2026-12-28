@@ -80,7 +80,9 @@ internal sealed class ImageTextScheduler(
             token.ThrowIfCancellationRequested();
             if (text?.IsValid() == false)
                 throw new InvalidDataException("the recognized text is out of bounds");
-            await send(new PreviewImageTextReady(open.RequestId, open.PreviewRequestId, text));
+            var reply = ImageTextReply.Fit(new PreviewImageTextReady(open.RequestId, open.PreviewRequestId, text), token);
+            token.ThrowIfCancellationRequested();
+            await send(reply);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {

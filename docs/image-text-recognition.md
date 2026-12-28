@@ -11,7 +11,9 @@ RasterHost reads the text (`preview.image.text.open`), because it already owns t
 the decoders, and because the recognizer then works on untrusted pixels outside the App. One request
 runs at a time and a newer one replaces it. The answer is structured text with positions, bounded to
 4,000 lines, 30,000 words and 200 characters a word, and is checked by the host before it is sent and
-by the App before it is used. The text itself is never written to a log.
+by the App before it is used. The response also has to fit the control pipe after JSON escaping.
+When any bound is reached the App labels the result as partial. Selecting a smaller area can
+recover more text. The text itself is never written to a log.
 
 ## Size
 

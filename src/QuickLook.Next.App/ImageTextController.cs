@@ -84,7 +84,7 @@ internal sealed class ImageTextController
         if (!IsActive)
             return false;
         if (_selector is { } selector)
-            Copy(selector.Text);
+            Copy(selector.Text, _text!.Truncated);
         return true;
     }
 
@@ -136,7 +136,7 @@ internal sealed class ImageTextController
         _layer.ShowLines(_selector.Boxes(selected: false), _selector.Text);
         ShowSelection();
         _announce(
-            _layer, UiStrings.Format(UiStrings.Get("ImageTextLinesFormat"), text.Lines.Count),
+            _layer, Describe(text),
             AutomationNotificationKind.ActionCompleted, AutomationNotificationProcessing.MostRecent);
     }
 
@@ -146,7 +146,7 @@ internal sealed class ImageTextController
         // Whoever changed or left the selection meanwhile does not expect the old text.
         if (!current || text is null || _input.Selection?.ToTextRegion() != region)
             return;
-        Copy(ImageTextMerger.Join(text.Lines));
+        Copy(ImageTextMerger.Join(text.Lines), text.Truncated);
         _input.Selection?.End();
     }
 
@@ -187,12 +187,12 @@ internal sealed class ImageTextController
         return (true, null);
     }
 
-    private void Copy(string text)
+    private void Copy(string text, bool truncated)
     {
         try
         {
             _setClipboard(text);
-            _showStatus(UiStrings.Format(UiStrings.Get("ImageTextCopiedFormat"), Count(text)));
+            _showStatus(UiStrings.Format(UiStrings.Get(truncated ? "ImageTextPartialCopiedFormat" : "ImageTextCopiedFormat"), Count(text)));
         }
         catch (Exception ex)
         {
@@ -200,6 +200,9 @@ internal sealed class ImageTextController
             _showStatus(UiStrings.Get("ImageTextFailed"));
         }
     }
+
+    private static string Describe(ImageText text) => UiStrings.Format(
+        UiStrings.Get(text.Truncated ? "ImageTextPartialFormat" : "ImageTextLinesFormat"), text.Lines.Count);
 
     private static int Count(string text) => text.Count(c => !char.IsWhiteSpace(c));
 
@@ -239,7 +242,7 @@ internal sealed class ImageTextController
             selector.Boxes(selected: true),
             selector.HasSelection
                 ? UiStrings.Format(UiStrings.Get("ImageTextSelectedFormat"), Count(selector.Text))
-                : UiStrings.Format(UiStrings.Get("ImageTextLinesFormat"), _text!.Lines.Count),
+                : Describe(_text!),
             UiStrings.Get(selector.HasSelection ? "CopySelectedImageText" : "CopyAllImageText"));
         Follow();
     }

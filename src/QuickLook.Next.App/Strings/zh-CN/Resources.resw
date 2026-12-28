@@ -154,6 +154,8 @@
   <data name="PageJumpEstimatedRange" xml:space="preserve"><value>当前可跳转 1–{0} 页 · 正在分页</value></data>
   <data name="PdfMatchLocation" xml:space="preserve"><value>第 {0} 页 · 本页第 {1} 处</value></data>
   <data name="ArchiveEntryPreviewFailed" xml:space="preserve"><value>无法解压此文件进行预览。</value></data>
+  <data name="ImageTextPartialFormat" xml:space="preserve"><value>仅显示部分文字（{0:N0} 行），可缩小选区重试</value></data>
+  <data name="ImageTextPartialCopiedFormat" xml:space="preserve"><value>识别结果不完整，已复制 {0:N0} 个字符</value></data>
   <data name="PageIndicatorFormat" xml:space="preserve"><value>{0:N0} / {1:N0}</value></data>
   <data name="PdfPageIndicatorPagedFormat" xml:space="preserve"><value>{0:N0} / {1:N0}（分页）</value></data>
   <data name="PageIndicatorEmpty" xml:space="preserve"><value>0 / 0</value></data>

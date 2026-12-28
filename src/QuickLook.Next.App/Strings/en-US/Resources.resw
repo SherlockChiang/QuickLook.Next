@@ -149,6 +149,8 @@
   <data name="PageJumpEstimatedRange" xml:space="preserve"><value>Available pages 1–{0} · Paginating</value></data>
   <data name="PdfMatchLocation" xml:space="preserve"><value>Page {0} · Match {1} on this page</value></data>
   <data name="ArchiveEntryPreviewFailed" xml:space="preserve"><value>Could not extract this file for preview.</value></data>
+  <data name="ImageTextPartialFormat" xml:space="preserve"><value>Partial text · {0:N0} lines · select a smaller area for more</value></data>
+  <data name="ImageTextPartialCopiedFormat" xml:space="preserve"><value>Copied {0:N0} characters from a partial result</value></data>
   <data name="PageIndicatorFormat" xml:space="preserve">
     <value>{0:N0} / {1:N0}</value>
   </data>

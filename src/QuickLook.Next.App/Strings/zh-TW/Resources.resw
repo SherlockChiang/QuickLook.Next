@@ -450,6 +450,8 @@
   <data name="PageJumpEstimatedRange" xml:space="preserve"><value>目前可跳至 1–{0} 頁 · 正在分頁</value></data>
   <data name="PdfMatchLocation" xml:space="preserve"><value>第 {0} 頁 · 本頁第 {1} 處</value></data>
   <data name="ArchiveEntryPreviewFailed" xml:space="preserve"><value>無法解壓縮此檔案以供預覽。</value></data>
+  <data name="ImageTextPartialFormat" xml:space="preserve"><value>僅顯示部分文字（{0:N0} 行），可縮小選取範圍重試</value></data>
+  <data name="ImageTextPartialCopiedFormat" xml:space="preserve"><value>辨識結果不完整，已複製 {0:N0} 個字元</value></data>
   <data name="PageIndicatorFormat" xml:space="preserve">
     <value>{0:N0} / {1:N0}</value>
   </data>

@@ -170,6 +170,42 @@ public sealed class ImageTextTests : IDisposable
         Assert.Equal("last", Assert.IsType<PreviewImageTextReady>(Assert.Single(_messages)).RequestId);
     }
 
+    [Theory]
+    [InlineData(3000, 10, 'X', 80)]
+    [InlineData(1, 30000, '文', 200)]
+    public async Task Valid_but_oversized_text_keeps_a_readable_prefix_that_fits_the_pipe(
+        int lineCount, int words, char letter, int length)
+    {
+        var word = new ImageTextWord(new string(letter, length), 500, 5, 1, 1);
+        var line = new ImageTextLine(0, Enumerable.Repeat(word, words).ToArray());
+        var text = new ImageText(1500, 30000, Enumerable.Repeat(line, lineCount).ToArray());
+        Assert.True(text.IsValid());
+        var scheduler = Create((_, _, _, _) => Task.FromResult<ImageText?>(text));
+        scheduler.Start(new PreviewImageTextOpen("request", "preview", Whole, 0), Lease());
+        await Task.WhenAll(_workers).WaitAsync(Timeout);
+        var reply = Assert.IsType<PreviewImageTextReady>(Assert.Single(_messages));
+        Assert.True(reply.Text!.Truncated);
+        Assert.True(reply.Text.IsValid());
+        Assert.Equal(word, reply.Text.Lines[0].Words[0]);
+        Assert.InRange(reply.Text.Lines.Sum(l => l.Words.Count), 1, lineCount * words - 1);
+        using var stream = new MemoryStream();
+        using var pipe = new PipeChannel(stream);
+        await pipe.SendAsync(reply);
+        stream.Position = 0;
+        var received = Assert.IsType<PreviewImageTextReady>(await pipe.ReceiveAsync());
+        Assert.True(received.Text!.Truncated);
+        Assert.Equal(reply.Text.Lines.Count, received.Text.Lines.Count);
+    }
+
+    [Fact]
+    public void Short_text_passes_without_truncation()
+    {
+        var text = new ImageText(100, 100, [new ImageTextLine(0, [new ImageTextWord("你好", 10, 10, 4, 4)])]);
+        var reply = new PreviewImageTextReady("read", "preview", text);
+        Assert.Same(reply, ImageTextReply.Fit(reply, default));
+        Assert.False(text.Truncated);
+    }
+
     [Fact]
     public async Task Failure_and_impossible_text_are_errors_of_the_request()
     {

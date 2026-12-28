@@ -6,6 +6,8 @@ namespace QuickLook.Next.Core;
 /// </summary>
 public sealed record ImageText(int Width, int Height, IReadOnlyList<ImageTextLine> Lines)
 {
+    public bool Truncated { get; init; }
+
     public const int MaxLines = 4_000;
     public const int MaxWords = 30_000;
     public const int MaxWordLength = 200;

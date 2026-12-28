@@ -39,12 +39,27 @@ internal static class ImageTextRecognizer
             });
 
         (int width, int height) = Shown(region, quarterTurns);
-        int words = 0;
-        return new ImageText(width, height, lines
-            .Take(ImageText.MaxLines)
-            .TakeWhile(line => (words += line.Words.Count) <= ImageText.MaxWords)
-            .Select(line => line with { Words = line.Words.Select(word => Bound(word, width, height)).ToList() })
-            .ToList());
+        int remaining = ImageText.MaxWords;
+        bool truncated = lines.Count > ImageText.MaxLines;
+        var bounded = new List<ImageTextLine>(Math.Min(lines.Count, ImageText.MaxLines));
+        foreach (ImageTextLine line in lines.Take(ImageText.MaxLines))
+        {
+            if (remaining == 0)
+            {
+                truncated = true;
+                break;
+            }
+            truncated |= line.Words.Count > remaining;
+            var words = new List<ImageTextWord>(Math.Min(line.Words.Count, remaining));
+            foreach (ImageTextWord word in line.Words.Take(remaining))
+            {
+                truncated |= word.Text.Length > ImageText.MaxWordLength;
+                words.Add(Bound(word, width, height));
+            }
+            remaining -= words.Count;
+            bounded.Add(line with { Words = words });
+        }
+        return new ImageText(width, height, bounded) { Truncated = truncated };
     }
 
     /// <summary>Reads each piece and moves what it owns to its place in the whole region.</summary>
@@ -138,7 +153,9 @@ internal static class ImageTextRecognizer
 
     private static ImageTextWord Bound(ImageTextWord word, int width, int height) => word with
     {
-        Text = word.Text.Length <= ImageText.MaxWordLength ? word.Text : word.Text[..ImageText.MaxWordLength],
+        Text = word.Text.Length <= ImageText.MaxWordLength ? word.Text
+            : word.Text[..(char.IsHighSurrogate(word.Text[ImageText.MaxWordLength - 1])
+                ? ImageText.MaxWordLength - 1 : ImageText.MaxWordLength)],
         X = Math.Round(Math.Clamp(word.X, 0, width), 1),
         Y = Math.Round(Math.Clamp(word.Y, 0, height), 1),
         Width = Math.Max(0.1, Math.Round(word.Width, 1)),
