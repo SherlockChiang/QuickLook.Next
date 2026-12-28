@@ -32,13 +32,14 @@ internal sealed class ImageViewState(double maxFitDipScale = double.PositiveInfi
     public double MaxFitDipScale { get; set; } = maxFitDipScale;
 
     private bool Sideways => (QuarterTurns & 1) != 0;
-    private double RotatedWidth => Sideways ? _sourceHeight : _sourceWidth;
-    private double RotatedHeight => Sideways ? _sourceWidth : _sourceHeight;
+    /// <summary>Source pixels along the edges of the image as it is turned now.</summary>
+    public double ShownWidth => Sideways ? _sourceHeight : _sourceWidth;
+    public double ShownHeight => Sideways ? _sourceWidth : _sourceHeight;
 
-    private double FitScale => HasImage
+    public double FitScale => HasImage
         ? Math.Min(
             MaxFitDipScale * _dpi,
-            Math.Min(_viewportWidth * _dpi / RotatedWidth, _viewportHeight * _dpi / RotatedHeight))
+            Math.Min(_viewportWidth * _dpi / ShownWidth, _viewportHeight * _dpi / ShownHeight))
         : 1;
 
     public void SetSource(double width, double height)
@@ -106,8 +107,8 @@ internal sealed class ImageViewState(double maxFitDipScale = double.PositiveInfi
     {
         get
         {
-            double maxPanX = Math.Max(0, (RotatedWidth * Scale / _dpi - _viewportWidth) / 2);
-            double maxPanY = Math.Max(0, (RotatedHeight * Scale / _dpi - _viewportHeight) / 2);
+            double maxPanX = Math.Max(0, (ShownWidth * Scale / _dpi - _viewportWidth) / 2);
+            double maxPanY = Math.Max(0, (ShownHeight * Scale / _dpi - _viewportHeight) / 2);
             return (Math.Clamp(_panX, -maxPanX, maxPanX), Math.Clamp(_panY, -maxPanY, maxPanY));
         }
     }
@@ -121,8 +122,8 @@ internal sealed class ImageViewState(double maxFitDipScale = double.PositiveInfi
     /// <summary>Current placement on whole physical pixels, so an unscaled image is never resampled.</summary>
     public ImageViewLayout Layout()
     {
-        double width = RotatedWidth * Scale / _dpi;
-        double height = RotatedHeight * Scale / _dpi;
+        double width = ShownWidth * Scale / _dpi;
+        double height = ShownHeight * Scale / _dpi;
         (double panX, double panY) = Pan;
         return new ImageViewLayout(
             Snap((_viewportWidth - width) / 2 + panX),
@@ -136,11 +137,20 @@ internal sealed class ImageViewState(double maxFitDipScale = double.PositiveInfi
     {
         if (!HasImage || IsFit)
             return null;
-        (double panX, double panY) = Pan;
-        return new ImageViewSnapshot(
-            _scale,
-            Math.Clamp(0.5 - panX * _dpi / (RotatedWidth * _scale), 0, 1),
-            Math.Clamp(0.5 - panY * _dpi / (RotatedHeight * _scale), 0, 1));
+        (double x, double y) = Center;
+        return new ImageViewSnapshot(_scale, x, y);
+    }
+
+    /// <summary>The point in the middle of the viewport, as fractions of the shown image.</summary>
+    public (double X, double Y) Center
+    {
+        get
+        {
+            (double panX, double panY) = Pan;
+            return (
+                Math.Clamp(0.5 - panX * _dpi / (ShownWidth * Scale), 0, 1),
+                Math.Clamp(0.5 - panY * _dpi / (ShownHeight * Scale), 0, 1));
+        }
     }
 
     public void Restore(ImageViewSnapshot snapshot)
@@ -148,8 +158,8 @@ internal sealed class ImageViewState(double maxFitDipScale = double.PositiveInfi
         if (!HasImage || !double.IsFinite(snapshot.Scale) || snapshot.Scale <= 0)
             return;
         SetScaleCore(snapshot.Scale);
-        _panX = (0.5 - snapshot.CenterX) * RotatedWidth * _scale / _dpi;
-        _panY = (0.5 - snapshot.CenterY) * RotatedHeight * _scale / _dpi;
+        _panX = (0.5 - snapshot.CenterX) * ShownWidth * _scale / _dpi;
+        _panY = (0.5 - snapshot.CenterY) * ShownHeight * _scale / _dpi;
     }
 
     /// <summary>The part of the unrotated source image inside the viewport, as fractions of its size.</summary>

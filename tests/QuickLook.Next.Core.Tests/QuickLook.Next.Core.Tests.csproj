@@ -109,6 +109,8 @@
              Link="AppModel\ShellNeighborResult.cs" />
     <Compile Include="..\..\src\QuickLook.Next.App\ImageViewState.cs"
              Link="ImageViewState.cs" />
+    <Compile Include="..\..\src\QuickLook.Next.App\ImageViewLink.cs"
+             Link="ImageViewLink.cs" />
     <Compile Include="..\..\src\QuickLook.Next.App\ImageDetailPolicy.cs"
              Link="ImageDetailPolicy.cs" />
     <Compile Include="..\..\src\QuickLook.Next.App\ImageDetailController.cs"
