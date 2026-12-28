@@ -726,4 +726,15 @@
   <data name="MediaInitialPause" xml:space="preserve"><value>Pause (P) · Space closes preview</value></data>
   <data name="MediaInitialPlay" xml:space="preserve"><value>Play (P) · Space closes preview</value></data>
   <data name="DropToPreview" xml:space="preserve"><value>Preview files</value></data>
+  <data name="PdfOutline" xml:space="preserve"><value>Table of contents</value></data>
+  <data name="PdfOutlineClose" xml:space="preserve"><value>Close the table of contents</value></data>
+  <data name="PdfOutlineExpand" xml:space="preserve"><value>Expand</value></data>
+  <data name="PdfOutlineCollapse" xml:space="preserve"><value>Collapse</value></data>
+  <data name="PdfOutlineNone" xml:space="preserve"><value>This PDF has no table of contents.</value></data>
+  <data name="PdfOutlineLimitFormat" xml:space="preserve"><value>Only the first {0:N0} entries are shown.</value></data>
+  <data name="PdfTextNone" xml:space="preserve"><value>There is no text to select here. The pages may be scanned images.</value></data>
+  <data name="PdfTextUnavailable" xml:space="preserve"><value>The text of this PDF could not be read.</value></data>
+  <data name="PdfTextCopying" xml:space="preserve"><value>Copying the text…</value></data>
+  <data name="PdfTextPartialCopiedFormat" xml:space="preserve"><value>Copied {0:N0} characters. The rest could not be copied.</value></data>
+  <data name="SelectAllText" xml:space="preserve"><value>Select all</value></data>
 </root>

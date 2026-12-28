@@ -214,11 +214,17 @@
                           BorderThickness="1"
                           CornerRadius="8"
                           AutomationProperties.Name="PDF preview pages">
-                <StackPanel x:Name="PdfPagesPanel"
-                            Background="Transparent"
-                            HorizontalAlignment="Center"
-                            Padding="0,16,0,16"
-                            Spacing="16" />
+                <local:PdfPagesView x:Name="PdfPagesView" HorizontalAlignment="Center">
+                    <StackPanel x:Name="PdfPagesPanel"
+                                Background="Transparent"
+                                HorizontalAlignment="Center"
+                                Padding="0,16,0,16"
+                                Spacing="16" />
+                    <!-- Above the pictures of the pages. A canvas takes no room, wherever the mark is. -->
+                    <Canvas IsHitTestVisible="False">
+                        <Path x:Name="PdfSelectionMark" Fill="{ThemeResource AccentFillColorDefaultBrush}" Opacity="0.45" />
+                    </Canvas>
+                </local:PdfPagesView>
             </ScrollViewer>
             <Border x:Name="PdfDocumentStatePanel"
                     Visibility="Collapsed"
@@ -329,7 +335,24 @@
                             <FontIcon Glyph="&#xE8A3;" FontSize="14" />
                         </Button>
                     </StackPanel>
+                    <ToggleButton x:Name="PdfOutlineButton"
+                                  Visibility="Collapsed"
+                                  AllowFocusOnInteraction="False"
+                                  Style="{StaticResource PreviewIconToggleButtonStyle}">
+                        <FontIcon Glyph="&#xE8FD;" FontSize="14" />
+                    </ToggleButton>
                 </StackPanel>
+            </Border>
+            <Border x:Name="PdfOutlinePanel"
+                    Visibility="Collapsed"
+                    HorizontalAlignment="Left"
+                    VerticalAlignment="Stretch"
+                    Margin="14,0,0,14"
+                    Background="{ThemeResource PreviewSurfaceBrush}"
+                    BorderBrush="{ThemeResource PreviewSurfaceBorderBrush}"
+                    BorderThickness="1"
+                    CornerRadius="8">
+                <local:PdfOutlineList x:Name="PdfOutline" />
             </Border>
             <Border x:Name="PdfSearchBar"
                     Visibility="Collapsed"

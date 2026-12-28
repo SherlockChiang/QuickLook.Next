@@ -618,7 +618,7 @@ foreach ($removedControl in @("TextFindPanel", "TextSearchButton", "TextWordWrap
     }
 }
 $pdfPresenter = Join-Path $Root "src/QuickLook.Next.App/PdfPreviewPresenter.cs"
-Require-Pattern $pdfPresenter 'targetPageWidth\s*=\s*Math\.Max\(320,\s*maxContent\.Width\s*-\s*32\)' `
+Require-Pattern $pdfPresenter 'targetPageWidth\s*=\s*Math\.Max\(320,\s*maxContent\.Width\s*-\s*32\s*-\s*SideRoom\)' `
     "PDF pages must fit the available preview width instead of a fixed partial-width target."
 Require-Pattern $pdfPresenter 'private static void DisposePageVisual\(Border host\)[\s\S]*GetElementChildVisual\(host\);[\s\S]*SetElementChildVisual\(host, null\);[\s\S]*oldSprite\.Brush[\s\S]*oldSprite\.Dispose\(\)' `
     "PDF composition visuals must be captured before detaching and disposed deterministically."

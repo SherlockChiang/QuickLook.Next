@@ -128,6 +128,7 @@ internal sealed class PreparedPreviewInput(
 {
     private SafeFileHandle? _handle = handle;
     private SafeFileHandle? _pdfText;
+    private SafeFileHandle? _pdfDocument;
     public string Path { get; } = path;
     public FileProbe Probe { get; } = probe;
     public long Length { get; } = length;
@@ -148,6 +149,7 @@ internal sealed class PreparedPreviewInput(
         try
         {
             _pdfText = WindowsHandleTransfer.ReopenReadOnlyFile(source, Length);
+            _pdfDocument = WindowsHandleTransfer.ReopenReadOnlyFile(source, Length);
         }
         catch (Exception ex) when (ex is IOException or InvalidOperationException or System.ComponentModel.Win32Exception)
         {
@@ -163,10 +165,20 @@ internal sealed class PreparedPreviewInput(
         _pdfText = null;
     }
 
+    public void TransferPdfDocumentSource(PdfDocumentSource document, int pageCount)
+    {
+        if (_pdfDocument is null)
+            return;
+        document.SetSource(_pdfDocument, Length, Path, pageCount);
+        _pdfDocument = null;
+    }
+
     public void Dispose()
     {
         _pdfText?.Dispose();
         _pdfText = null;
+        _pdfDocument?.Dispose();
+        _pdfDocument = null;
         Interlocked.Exchange(ref _handle, null)?.Dispose();
     }
 }

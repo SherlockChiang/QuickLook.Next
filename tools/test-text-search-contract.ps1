@@ -60,8 +60,14 @@ Require-Pattern $previewDialogs 'IsOpen\s*=\s*true;[\s\S]{0,200}dialog\.ShowAsyn
     'Modal dialog tracking must stay active while ContentDialog is open and always clear in finally.'
 Require-Pattern $keyboardPolicy 'ResolveEscape\([\s\S]{0,360}?if \(!previewActive \|\| modalDialogOpen\)[\s\S]{0,160}?CloseTextSearch[\s\S]{0,160}?ClosePdfSearch[\s\S]{0,120}?focusedEditor[\s\S]{0,120}?ClosePreview' `
     'The Escape policy must preserve modal, search, and focused editor ownership.'
-Require-Pattern $keyboardRouter 'public bool TryHandleWindowEscape\(\)[\s\S]{0,360}?PreviewKeyboardPolicy\.ResolveEscape\([\s\S]{0,260}?dialogs\.IsOpen[\s\S]{0,500}?TextBox or PasswordBox or AutoSuggestBox[\s\S]{0,300}?search\.CloseTextSearch\(\)[\s\S]{0,200}?search\.ClosePdfSearch\(\)[\s\S]{0,200}?CloseFromKeyboard\(\)' `
+Require-Pattern $keyboardRouter 'public bool TryHandleWindowEscape\(\)[\s\S]{0,480}?PreviewKeyboardPolicy\.ResolveEscape\([\s\S]{0,260}?dialogs\.IsOpen[\s\S]{0,500}?IsEditor\(FocusManager\.GetFocusedElement\(\)\)[\s\S]{0,300}?search\.CloseTextSearch\(\)[\s\S]{0,200}?search\.ClosePdfSearch\(\)[\s\S]{0,200}?CloseFromKeyboard\(\)' `
     'The window Escape fallback must preserve modal, search, and focused editor ownership.'
+Require-Pattern $keyboardRouter 'bool IsEditor\(object\? focusedElement\)\s*=>\s*focusedElement is TextBox or PasswordBox or AutoSuggestBox;' `
+    'Every kind of text box must count as an editor.'
+Require-Pattern $keyboardRouter '!search\.PdfSearchOpen && clearPdfSelection\(\)' `
+    'Escape must close an open PDF search before it clears the selected text.'
+Require-Pattern $keyboardRouter '!dialogs\.IsOpen && !IsVirtualKeyDown\(VirtualKey\.Menu\) && !IsEditor\(focusedElement\)\s*&& handlePdfKey\(' `
+    'Keys of the PDF text and table of contents must not be taken from text boxes, dialogs, or Alt.'
 
 if ($xaml.Length -gt 0) {
     Require-Pattern $xaml '<Border\s+[^>]*x:Name="TextSearchBar"[^>]*Grid\.Row="1"[^>]*Visibility="Collapsed"[^>]*>' `
@@ -97,7 +103,7 @@ if ($mainWindow.Length -gt 0 -and $keyboardRouter.Length -gt 0 -and $keyboardPol
             "Text search box changes must forward to PreviewSearchController."),
         @('OnTextSearchBoxKeyDown\([^\r\n]*\)\s*=>\s*_search\.OnTextSearchBoxKeyDown\(e,\s*PreviewKeyboardRouter\.IsVirtualKeyDown\(Windows\.System\.VirtualKey\.Shift\)\)',
             "Text search box keys must forward to PreviewSearchController."),
-        @('_reset = new PreviewCleanup\([\s\S]{0,130}_search\.ResetTextSearchUi, _search\.ResetPdfSearchUi, _contentView\.ResetUnlessHeld,[\s\S]*private void ResetPreview\(\)[\s\S]{0,200}_reset\.Run\(\)',
+        @('_reset = new PreviewCleanup\([\s\S]{0,190}_search\.ResetTextSearchUi, _search\.ResetPdfSearchUi, _contentView\.ResetUnlessHeld,[\s\S]*private void ResetPreview\(\)[\s\S]{0,200}_reset\.Run\(\)',
             "Preview reset must hide and clear text/PDF search before releasing presenter state.")
     )
     foreach ($requirement in $mainWindowRequirements) {

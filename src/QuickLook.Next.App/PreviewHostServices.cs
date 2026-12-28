@@ -9,7 +9,7 @@ namespace QuickLook.Next.App;
 internal sealed class PreviewHostServices(
     DispatcherQueue dispatcherQueue,
     PreviewCoordinator coordinator,
-    Func<(uint Width, uint Height)> getRasterTargetSize)
+    Func<(uint Width, uint Height)> getRasterTargetSize) : IPdfDocumentHost
 {
     private readonly object _parserLock = new();
     private ParserHostSupervisor? _parser;
@@ -107,6 +107,24 @@ internal sealed class PreviewHostServices(
             logicalPath,
             cancellationToken);
     }
+
+    async Task<PdfDocumentSession?> IPdfDocumentHost.OpenAsync(
+        SafeFileHandle source, long length, string logicalPath, CancellationToken cancellationToken)
+    {
+        await EnsureParserStartedAsync(cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
+        return await _parser!.OpenPdfDocumentAsync(source, length, logicalPath, cancellationToken);
+    }
+
+    Task<PdfPageText[]?> IPdfDocumentHost.ReadPagesAsync(
+        PdfDocumentSession document, int firstPage, int pageCount, CancellationToken cancellationToken)
+        => _parser!.GetPdfPagesAsync(document, firstPage, pageCount, cancellationToken);
+
+    bool IPdfDocumentHost.IsOpen(PdfDocumentSession document) => _parser?.IsPdfDocumentOpen(document) == true;
+
+    bool IPdfDocumentHost.IsRunning(PdfDocumentSession document) => _parser?.IsPdfHostRunning(document) == true;
+
+    void IPdfDocumentHost.Close(PdfDocumentSession document) => _parser?.ClosePdfDocument(document);
 
     public void SetBackgroundEfficiency(bool enabled)
     {

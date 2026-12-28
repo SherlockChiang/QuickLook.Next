@@ -145,6 +145,14 @@
              Link="AppModel\OfficeCoveragePolicy.cs" />
     <Compile Include="..\..\src\QuickLook.Next.App\OfficePageSource.cs"
              Link="AppModel\OfficePageSource.cs" />
+    <Compile Include="..\..\src\QuickLook.Next.App\PdfDocumentSource.cs"
+             Link="AppModel\PdfDocumentSource.cs" />
+    <Compile Include="..\..\src\QuickLook.Next.App\PdfOutlineTree.cs"
+             Link="AppModel\PdfOutlineTree.cs" />
+    <Compile Include="..\..\src\QuickLook.Next.App\PdfPageLines.cs"
+             Link="AppModel\PdfPageLines.cs" />
+    <Compile Include="..\..\src\QuickLook.Next.App\PdfTextSelector.cs"
+             Link="AppModel\PdfTextSelector.cs" />
     <Compile Include="..\..\src\QuickLook.Next.App\PageStack.cs"
              Link="AppModel\PageStack.cs" />
     <Compile Include="..\..\src\QuickLook.Next.App\PageZoom.cs"

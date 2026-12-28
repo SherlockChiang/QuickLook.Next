@@ -99,7 +99,7 @@ internal sealed partial class ImageTextLayer : UserControl
         ProtectedCursor = InputSystemCursor.Create(shape);
     }
 
-    private static PathGeometry ToGeometry(IEnumerable<(double X, double Y)[]> boxes)
+    internal static PathGeometry ToGeometry(IEnumerable<(double X, double Y)[]> boxes)
     {
         var geometry = new PathGeometry { FillRule = FillRule.Nonzero };
         foreach ((double X, double Y)[] corners in boxes)

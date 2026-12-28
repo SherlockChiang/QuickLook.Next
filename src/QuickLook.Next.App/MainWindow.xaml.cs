@@ -42,6 +42,8 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
     private readonly PreviewPagerBar _pagerBar;
     private readonly PdfPreviewPresenter _pdfPresenter;
     private readonly PdfViewInput _pdfInput;
+    private readonly PdfTextSelection _pdfText;
+    private readonly PdfOutlineController _pdfOutline;
     private readonly OfficePreviewPresenter _officePresenter;
     private readonly MediaPreviewPresenter _mediaPresenter;
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _statusTimer;
@@ -97,7 +99,8 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
             () => SelectedFiles.RowHeight);
         _hosts = new PreviewHostServices(DispatcherQueue, _previewCoordinator, _layout.GetRasterDecodeTargetSize);
         var pdfTextController = new PdfTextController(_hosts.LoadPdfTextDocumentAsync);
-        _presentation = new PreviewPresentationController(_previewCoordinator, pdfTextController);
+        var pdfDocument = new PdfDocumentSource(_hosts);
+        _presentation = new PreviewPresentationController(_previewCoordinator, pdfTextController, pdfDocument);
         _errors = new PreviewErrorController(_previewCoordinator);
         _dialogs = new PreviewDialogs(RootGrid);
         new PreviewFileDrop(_navigation, _previewSession, _dialogs).Attach(RootGrid);
@@ -194,7 +197,13 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
         _pagerBar = new PreviewPagerBar(
             PagerBar, PageTurnGroup, PreviousPageButton, NextPageButton, PageIndicatorText, PageZoomGroup, PageZoomResetButton);
         _pdfPresenter = CreatePdfPreviewPresenter();
-        _pdfInput = new PdfViewInput(PdfScrollViewer, PdfPagesPanel, _pdfPresenter);
+        _pdfText = new PdfTextSelection(
+            pdfDocument, _pdfPresenter, PdfScrollViewer, PdfPagesView, PdfSelectionMark, DispatcherQueue, ShowStatus);
+        _pdfInput = new PdfViewInput(PdfScrollViewer, PdfPagesPanel, _pdfPresenter, _pdfText);
+        _pdfOutline = new PdfOutlineController(
+            pdfDocument, _pdfPresenter, PdfOutline, PdfOutlinePanel, PdfOutlineButton,
+            PreviewContentHost, PdfScrollViewer, PagerBar, _pagerBar, ShowStatus);
+        PagerBar.PointerMoved += (_, _) => _pdfText.Prepare();
         _officePresenter = CreateOfficePreviewPresenter(childResources);
         _revealView = new PreviewRevealView(
             _previewSession, _appearance, PreviewContentHost, ErrorPanel, ErrorText, LoadingRing, StatusText);
@@ -228,7 +237,7 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
                 _ = _imageInput.Selection.CopyAsync();
         };
         FileCommands.Attach(
-            _files, _dialogs, _imageInput, _compare, _mediaPresenter, _imageInput.CopyRequested,
+            _files, _dialogs, _imageInput, _compare, _mediaPresenter, _pdfText, _imageInput.CopyRequested,
             keep => _rasterPresenter.KeepView = _animatedImagePresenter.KeepView = keep, AppTitleBar,
             PreviewContentHost, ListingPanel, [PreviewRoot, AnimatedImagePreviewRoot, ImageSelection, RecognizedText, PdfScrollViewer, OfficeScrollViewer,
                 TextPreviewContainer, TablePreviewContainer, MediaPreviewPanel, AudioWaveform]);
@@ -257,7 +266,7 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
         _errorPresenter = new PreviewErrorPresenter(
             _errors, _contentView.ShowError, ErrorText, ErrorActionsPanel, ErrorRetryButton, ErrorOpenFileButton);
         _reset = new PreviewCleanup(
-            _imageRefresh.Clear, _imageDetail.Clear, _cloudPreview.ResetCloudProgressUi,
+            _imageRefresh.Clear, _imageDetail.Clear, _cloudPreview.ResetCloudProgressUi, pdfDocument.Clear, _pdfText.End, _pdfOutline.End,
             _search.ResetTextSearchUi, _search.ResetPdfSearchUi, _contentView.ResetUnlessHeld,
             () => _compare.End(restoreWindow: false), _imageInput.Selection.End, _imageInput.Text.End, FileCommands.Dismiss, UpdateImageAnimationPlaybackButton);
         _keyboard = new PreviewKeyboardRouter(
@@ -273,7 +282,10 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
                 _search.PdfPreviewVisible,
                 _currentProbe?.Kind,
                 ShellNavigationController.IsImagePath(_previewSession.ActivePath)),
-            GetActivePages, _pdfPresenter.TryHandleKey, _listingPresenter, _mediaPresenter,
+            GetActivePages,
+            (key, control, shift, repeat) => _pdfText.TryHandleKey(key, control, shift, repeat)
+                || _pdfOutline.TryHandleKey(key, control, shift, repeat) || _pdfPresenter.TryHandleKey(key, control, shift),
+            _pdfText.TryClear, _listingPresenter, _mediaPresenter,
             command => (command == FileKeyCommand.Open && (_imageInput.Selection.TryAccept() || _imageInput.Text.TryCopy())) || FileCommands.TryRun(command), _navigation.QueueCloseIntent, ListingPanel, ErrorPanel);
         _shutdown = new PreviewShutdown(_lifetimeCts, _navigation.StopAsync, new PreviewCleanup(
             _previewDisplayTracker.Stop, _hdrDisplayCapability.Dispose,
@@ -372,6 +384,8 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
         LabelButton(PdfSearchNextButton, UiStrings.PdfSearchNextMatch);
         LabelButton(PdfCopyPageTextButton, UiStrings.PdfCopyPageText);
         LabelButton(PdfSearchCloseButton, UiStrings.PdfSearchClose);
+        AutomationProperties.SetName(PdfOutlineButton, UiStrings.Get("PdfOutline"));
+        ToolTipService.SetToolTip(PdfOutlineButton, UiStrings.Get("PdfOutline") + " (O)");
         ErrorCopyDiagnosticsText.Text = UiStrings.CopyDiagnostics;
         LabelButton(ErrorCopyDiagnosticsButton, UiStrings.CopyDiagnostics);
         ListingFilterBox.PlaceholderText = UiStrings.ListingFilterPlaceholder;
@@ -666,6 +680,7 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
         _rasterPresenter.ForgetKeptView();
         _animatedImagePresenter.ForgetKeptView();
         _infoRail.Reset();
+        _pdfOutline.Reset();
         _exifPresenter.ForgetScrollPosition();
     }
 

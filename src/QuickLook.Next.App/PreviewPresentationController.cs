@@ -12,7 +12,8 @@ internal interface IPreviewPresentationView
     void RenderAnimation(PreviewReady ready, string path, NativeAnimationFrames frames, long elapsed);
 }
 
-internal sealed class PreviewPresentationController(PreviewCoordinator coordinator, PdfTextController pdfText)
+internal sealed class PreviewPresentationController(
+    PreviewCoordinator coordinator, PdfTextController pdfText, PdfDocumentSource? pdfDocument = null)
 {
     public void Present(
         IPreviewPresentationView view,
@@ -49,7 +50,11 @@ internal sealed class PreviewPresentationController(PreviewCoordinator coordinat
     {
         bool raster = route == PreviewRoute.RasterHost;
         if (raster && ready.Kind == "pdf")
+        {
             input.TransferPdfTextSource(pdfText);
+            if (pdfDocument is not null)
+                input.TransferPdfDocumentSource(pdfDocument, ready.PageCount);
+        }
 
         return ready switch
         {

@@ -17,6 +17,9 @@ internal sealed class ParserHostSupervisor
     private static readonly TimeSpan PdfTextTimeout = TimeSpan.FromSeconds(8);
     private static readonly TimeSpan HostConnectTimeout = TimeSpan.FromSeconds(15);
     private static readonly TimeSpan ResourceTelemetryInterval = TimeSpan.FromMinutes(1);
+    // A large document takes a good part of the memory the host may use, so there is one at a time.
+    private readonly SemaphoreSlim _pdfGate = new(1, 1);
+    private volatile PdfDocumentSession? _openPdfDocument;
     private readonly string _hostExePath;
     private readonly PendingRequests _pending = new();
     private readonly ConcurrentDictionary<string, byte> _recycleOnCancel = new();
@@ -548,6 +551,24 @@ internal sealed class ParserHostSupervisor
         if (!Path.GetExtension(logicalPath).Equals(".pdf", StringComparison.OrdinalIgnoreCase))
             throw new ArgumentException("A PDF logical name is required.", nameof(logicalPath));
 
+        await _pdfGate.WaitAsync(cancellationToken);
+        try
+        {
+            CloseOpenPdfDocument();
+            return await ExtractPdfTextCoreAsync(sourceHandle, sourceLength, logicalPath, cancellationToken);
+        }
+        finally
+        {
+            _pdfGate.Release();
+        }
+    }
+
+    private async Task<PdfTextDocument?> ExtractPdfTextCoreAsync(
+        Microsoft.Win32.SafeHandles.SafeFileHandle sourceHandle,
+        long sourceLength,
+        string logicalPath,
+        CancellationToken cancellationToken)
+    {
         PipeChannel channel = _channel ?? throw new InvalidOperationException("ParserHost not connected");
         Process host = _host ?? throw new InvalidOperationException("ParserHost process is unavailable");
         int generation = _generation;
@@ -564,9 +585,10 @@ internal sealed class ParserHostSupervisor
             throw;
         }
 
-        Task sendTask = SendPdfTextOpenAsync(
+        Task sendTask = SendPdfOpenAsync(
             channel,
             generation,
+            requestId,
             new PdfTextOpenHandle(requestId, remoteHandle, sourceLength, logicalPath));
         RegisterHandleOpenSend(requestId, sendTask);
         try
@@ -589,10 +611,11 @@ internal sealed class ParserHostSupervisor
         }
     }
 
-    private async Task SendPdfTextOpenAsync(
+    private async Task SendPdfOpenAsync(
         PipeChannel channel,
         int generation,
-        PdfTextOpenHandle open)
+        string requestId,
+        ControlMessage open)
     {
         try
         {
@@ -600,11 +623,155 @@ internal sealed class ParserHostSupervisor
         }
         catch (Exception ex)
         {
-            DiagLog.Write("App", $"ParserHost PDF text HANDLE send failed request={open.RequestId}: {ex}");
-            _pending.TryComplete(open.RequestId, PreviewError.InternalFailure(open.RequestId, "send-pdf-text", ".pdf"));
+            DiagLog.Write("App", $"ParserHost PDF HANDLE send failed request={requestId}: {ex}");
+            _pending.TryComplete(requestId, PreviewError.InternalFailure(requestId, "send-pdf-text", ".pdf"));
             if (generation == _generation)
-                RecycleHost("PDF text HANDLE request could not be delivered");
+                RecycleHost("PDF HANDLE request could not be delivered");
         }
+    }
+
+    /// <summary>
+    /// Lets the host keep a PDF parsed until <see cref="ClosePdfDocument(PdfDocumentSession)"/>, or until the
+    /// text of a whole document is extracted. Null when it cannot read it.
+    /// </summary>
+    public async Task<PdfDocumentSession?> OpenPdfDocumentAsync(
+        Microsoft.Win32.SafeHandles.SafeFileHandle sourceHandle,
+        long sourceLength,
+        string logicalPath,
+        CancellationToken cancellationToken)
+    {
+        if (sourceLength is < 0 or > NativeAbi.MaxPdfTextInputBytes)
+            throw new ArgumentOutOfRangeException(nameof(sourceLength));
+        if (sourceHandle.IsInvalid || sourceHandle.IsClosed)
+            throw new ArgumentException("A valid pinned PDF handle is required.", nameof(sourceHandle));
+
+        await _pdfGate.WaitAsync(cancellationToken);
+        Task answered = Task.CompletedTask;
+        PdfDocumentSession? session = null;
+        string? requestId = null;
+        int generation = _generation;
+        try
+        {
+            CloseOpenPdfDocument();
+            PipeChannel channel = _channel ?? throw new InvalidOperationException("ParserHost not connected");
+            Process host = _host ?? throw new InvalidOperationException("ParserHost process is unavailable");
+            (requestId, Task<ControlMessage> completion) = _pending.Begin(PdfTextTimeout);
+            answered = completion;
+            _ = StopOnTimeoutAsync(completion, requestId);
+            long remoteHandle;
+            try
+            {
+                remoteHandle = WindowsHandleTransfer.DuplicateFileToProcess(sourceHandle, host.SafeHandle);
+            }
+            catch
+            {
+                _pending.Cancel(requestId);
+                throw;
+            }
+            // Once the host has the handle, only the message tells it to close it.
+            await SendPdfOpenAsync(
+                channel,
+                generation,
+                requestId,
+                new PdfDocumentOpenHandle(requestId, remoteHandle, sourceLength, logicalPath));
+            ControlMessage response = await completion.WaitAsync(cancellationToken);
+            if (response is PdfDocumentReady ready && generation == _generation)
+            {
+                if (PdfDocumentJson.IsValid(ready.Document))
+                {
+                    session = new PdfDocumentSession(requestId, generation, ready.Document);
+                    _openPdfDocument = session;
+                }
+                else
+                    RecycleHost("PDF document violated its bounded contract");
+            }
+            return session;
+        }
+        finally
+        {
+            // The host answers even then, so a file that never stops parsing still ends in a timeout.
+            if (session is null && requestId is not null)
+                ClosePdfDocument(requestId, generation);
+            ReleasePdfGate(answered);
+        }
+    }
+
+    /// <summary>
+    /// The text of some pages. There may be fewer than asked for, and none when the document was closed
+    /// before. Null when it cannot be read.
+    /// </summary>
+    public async Task<PdfPageText[]?> GetPdfPagesAsync(
+        PdfDocumentSession document,
+        int firstPage,
+        int pageCount,
+        CancellationToken cancellationToken)
+    {
+        if (!PdfDocumentJson.IsValidPageRequest(firstPage, pageCount))
+            throw new ArgumentOutOfRangeException(nameof(firstPage));
+        await _pdfGate.WaitAsync(cancellationToken);
+        Task answered = Task.CompletedTask;
+        try
+        {
+            if (!IsPdfDocumentOpen(document) || _channel is not { } channel)
+                return [];
+            var (requestId, completion) = _pending.Begin(PreviewTimeout);
+            answered = completion;
+            _ = StopOnTimeoutAsync(completion, requestId);
+            try
+            {
+                // The host answers whatever it was asked, also when nobody waits for that any more.
+                await channel.SendAsync(new PdfPagesOpen(requestId, document.RequestId, firstPage, pageCount));
+            }
+            catch
+            {
+                _pending.Cancel(requestId);
+                throw;
+            }
+            ControlMessage response = await completion.WaitAsync(cancellationToken);
+            if (response is not PdfPagesReady ready || document.Generation != _generation)
+                return null;
+            if (PdfDocumentJson.AreValid(ready.Pages, firstPage, pageCount))
+                return ready.Pages;
+            RecycleHost("PDF pages violated their bounded contract");
+            return null;
+        }
+        finally
+        {
+            ReleasePdfGate(answered);
+        }
+    }
+
+    // The host may still work on a request that nobody waits for any more.
+    private void ReleasePdfGate(Task answered)
+        => answered.ContinueWith(
+            _ => _pdfGate.Release(), CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+
+    public bool IsPdfDocumentOpen(PdfDocumentSession document)
+        => _openPdfDocument?.RequestId == document.RequestId && IsPdfHostRunning(document);
+
+    /// <summary>Whether the process that had a document still runs. The document may be closed.</summary>
+    public bool IsPdfHostRunning(PdfDocumentSession document)
+        => document.Generation == _generation && _host is { HasExited: false };
+
+    public void ClosePdfDocument(PdfDocumentSession document)
+    {
+        if (_openPdfDocument?.RequestId == document.RequestId)
+            _openPdfDocument = null;
+        ClosePdfDocument(document.RequestId, document.Generation);
+    }
+
+    private void CloseOpenPdfDocument()
+    {
+        if (_openPdfDocument is { } open)
+            ClosePdfDocument(open);
+    }
+
+    private async void ClosePdfDocument(string requestId, int generation)
+    {
+        if (_channel is not { } channel || generation != _generation)
+            return;
+        try { await channel.SendAsync(new PdfDocumentClose(requestId)); }
+        catch (Exception ex) when (ex is IOException or ObjectDisposedException or InvalidOperationException) { }
     }
 
     public async Task<NativeRasterImage?> ExtractOfficeImageAsync(
@@ -749,6 +916,12 @@ internal sealed class ParserHostSupervisor
                         _pending.TryComplete(ready.RequestId, ready);
                         break;
                     case PdfTextReady ready:
+                        _pending.TryComplete(ready.RequestId, ready);
+                        break;
+                    case PdfDocumentReady ready:
+                        _pending.TryComplete(ready.RequestId, ready);
+                        break;
+                    case PdfPagesReady ready:
                         _pending.TryComplete(ready.RequestId, ready);
                         break;
                 }

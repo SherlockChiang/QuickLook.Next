@@ -22,7 +22,8 @@ internal sealed class PreviewKeyboardRouter(
     Func<bool> isPreviewActiveForClose,
     Func<bool> isImagePreviewActive,
     Func<IPagedPreview?> activePages,
-    Func<VirtualKey, bool, bool, bool> zoomPages,
+    Func<VirtualKey, bool, bool, bool, bool> handlePdfKey,
+    Func<bool> clearPdfSelection,
     ListingPreviewPresenter listingPresenter,
     MediaPreviewPresenter mediaPresenter,
     Func<FileKeyCommand, bool> runFileCommand,
@@ -51,7 +52,7 @@ internal sealed class PreviewKeyboardRouter(
             e.Handled = true;
             return;
         }
-        bool focusedEditor = focusedElement is TextBox or PasswordBox or AutoSuggestBox;
+        bool focusedEditor = IsEditor(focusedElement);
         if (PreviewKeyboardPolicy.ShouldInterceptPreviewNavigation(
                 ToNavigationKey(e.Key),
                 isPreviewActiveForClose(),
@@ -190,7 +191,8 @@ internal sealed class PreviewKeyboardRouter(
         }
 
         if (imageInput.TryHandleKey(e.Key, controlDown, shiftDown, e.KeyStatus.WasKeyDown)
-            || (isPreviewActiveForClose() && !dialogs.IsOpen && zoomPages(e.Key, controlDown, shiftDown))
+            || (isPreviewActiveForClose() && !dialogs.IsOpen && !IsVirtualKeyDown(VirtualKey.Menu) && !IsEditor(focusedElement)
+                && handlePdfKey(e.Key, controlDown, shiftDown, e.KeyStatus.WasKeyDown))
             || (!IsVirtualKeyDown(VirtualKey.Menu) && !UsesFileKey(focusedElement, e.Key)
                 && TryHandleFileKey(e.Key, controlDown, shiftDown, e.KeyStatus.WasKeyDown)))
             e.Handled = true;
@@ -198,8 +200,10 @@ internal sealed class PreviewKeyboardRouter(
 
     // Text boxes edit with all of these keys. The others only answer Enter.
     private static bool UsesFileKey(object? focusedElement, VirtualKey key)
-        => focusedElement is TextBox or PasswordBox or AutoSuggestBox
+        => IsEditor(focusedElement)
             || (key == VirtualKey.Enter && focusedElement is ButtonBase or ComboBox or Microsoft.UI.Xaml.Documents.Hyperlink);
+
+    private static bool IsEditor(object? focusedElement) => focusedElement is TextBox or PasswordBox or AutoSuggestBox;
 
     private bool TryHandleFileKey(VirtualKey key, bool controlDown, bool shiftDown, bool repeat)
     {
@@ -231,7 +235,7 @@ internal sealed class PreviewKeyboardRouter(
             || (isPreviewActiveForClose() && !dialogs.IsOpen && mediaPresenter.TryHandleKey(key, controlDown, shiftDown, repeat))
             || TryHandleNavigation(key, controlDown || shiftDown)
             || (isPreviewActiveForClose() && !dialogs.IsOpen
-                && (imageInput.TryHandleKey(key, controlDown, shiftDown, repeat) || zoomPages(key, controlDown, shiftDown)))
+                && (imageInput.TryHandleKey(key, controlDown, shiftDown, repeat) || handlePdfKey(key, controlDown, shiftDown, repeat)))
             || TryHandleFileKey(key, controlDown, shiftDown, repeat);
 
     private bool TryNavigationShortcut(VirtualKey key, bool controlDown, bool otherModifier)
@@ -293,7 +297,8 @@ internal sealed class PreviewKeyboardRouter(
             return true;
         if (isPreviewActiveForClose() && !dialogs.IsOpen && (mediaPresenter.TryLeaveFullscreen()
                 || imageInput.Selection?.TryEnd() == true
-                || imageInput.Text?.TryEnd() == true || compare.TryEnd()))
+                || imageInput.Text?.TryEnd() == true || compare.TryEnd()
+                || (!search.PdfSearchOpen && clearPdfSelection())))
             return true;
         switch (PreviewKeyboardPolicy.ResolveEscape(
             isPreviewActiveForClose(),
@@ -302,7 +307,7 @@ internal sealed class PreviewKeyboardRouter(
             search.TextSearchOpen,
             search.PdfPreviewVisible,
             search.PdfSearchOpen,
-            FocusManager.GetFocusedElement() is TextBox or PasswordBox or AutoSuggestBox))
+            IsEditor(FocusManager.GetFocusedElement())))
         {
             case PreviewEscapeAction.CloseTextSearch:
                 search.CloseTextSearch();

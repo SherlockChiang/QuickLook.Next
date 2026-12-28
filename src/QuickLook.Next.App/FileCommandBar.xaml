@@ -40,6 +40,13 @@
                     <ToggleMenuFlyoutItem x:Name="RecognizeTextItem" x:Uid="RecognizeImageTextText" Text="Recognize text" KeyboardAcceleratorTextOverride="T" Click="OnRecognizeTextClick">
                         <ToggleMenuFlyoutItem.Icon><FontIcon Glyph="&#xE8D2;" /></ToggleMenuFlyoutItem.Icon>
                     </ToggleMenuFlyoutItem>
+                    <MenuFlyoutItem x:Name="CopyTextItem" KeyboardAcceleratorTextOverride="Ctrl+C" Click="OnCopyTextClick">
+                        <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8C8;" /></MenuFlyoutItem.Icon>
+                    </MenuFlyoutItem>
+                    <MenuFlyoutItem x:Name="SelectAllTextItem" KeyboardAcceleratorTextOverride="Ctrl+A" Click="OnSelectAllTextClick">
+                        <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8B3;" /></MenuFlyoutItem.Icon>
+                    </MenuFlyoutItem>
+                    <MenuFlyoutSeparator x:Name="TextSeparator" />
                     <MenuFlyoutItem x:Name="CopyFrameItem" KeyboardAcceleratorTextOverride="Ctrl+C" Click="OnCopyFrameClick">
                         <MenuFlyoutItem.Icon><FontIcon Glyph="&#xEB9F;" /></MenuFlyoutItem.Icon>
                     </MenuFlyoutItem>

@@ -557,7 +557,7 @@ if (Test-Path $parserSupervisor) {
     }
     $pdfTextExtractMethod = [regex]::Match(
         $parserSupervisorText,
-        'public\s+async\s+Task<PdfTextDocument\?>\s+ExtractPdfTextAsync\([\s\S]*?(?=\r?\n\s*private\s+async\s+Task\s+SendPdfTextOpenAsync)').Value
+        'public\s+async\s+Task<PdfTextDocument\?>\s+ExtractPdfTextAsync\([\s\S]*?(?=\r?\n\s*private\s+async\s+Task\s+SendPdfOpenAsync)').Value
     if ($parserSupervisorText -notmatch 'PdfTextTimeout\s*=\s*TimeSpan\.FromSeconds\(8\)' -or
         $pdfTextExtractMethod -notmatch '_pending\.Begin\(PdfTextTimeout\)' -or
         $pdfTextExtractMethod -notmatch 'DuplicateFileToProcess\(sourceHandle,\s*host\.SafeHandle\)' -or
@@ -568,6 +568,26 @@ if (Test-Path $parserSupervisor) {
         $pdfTextExtractMethod -notmatch 'finally[\s\S]*_pending\.Cancel\(requestId\)[\s\S]*PdfTextClose\(requestId\)[\s\S]*RecycleHost\("PDF text extraction canceled"\)' -or
         $parserSupervisorText -notmatch 'catch\s*\(TimeoutException\)[\s\S]{0,500}RecycleHost\(') {
         Add-Failure "Lazy PDF text extraction must duplicate the exact HANDLE, remain generation/deadline bound, and recycle on cancellation or timeout"
+    }
+    $pdfDocumentOpenMethod = [regex]::Match(
+        $parserSupervisorText,
+        'public\s+async\s+Task<PdfDocumentSession\?>\s+OpenPdfDocumentAsync\([\s\S]*?(?=\r?\n\s*///[^\r\n]*\r?\n\s*///\s+The text of some pages)').Value
+    $pdfPagesMethod = [regex]::Match(
+        $parserSupervisorText,
+        'GetPdfPagesAsync\([\s\S]*?(?=\r?\n\s*public\s+bool\s+IsPdfDocumentOpen)').Value
+    if ($pdfDocumentOpenMethod -notmatch '_pending\.Begin\(PdfTextTimeout\)[\s\S]*StopOnTimeoutAsync\(completion,\s*requestId\)[\s\S]*DuplicateFileToProcess\(sourceHandle,\s*host\.SafeHandle\)' -or
+        $pdfDocumentOpenMethod -notmatch 'new\s+PdfDocumentOpenHandle\(requestId,\s*remoteHandle,\s*sourceLength,\s*logicalPath\)' -or
+        $pdfDocumentOpenMethod -notmatch 'generation\s*==\s*_generation[\s\S]*PdfDocumentJson\.IsValid\(ready\.Document\)[\s\S]*RecycleHost\(' -or
+        $pdfDocumentOpenMethod -notmatch 'finally[\s\S]*session\s+is\s+null[\s\S]*ClosePdfDocument\(requestId,\s*generation\)' -or
+        $pdfPagesMethod -notmatch 'PdfDocumentJson\.IsValidPageRequest\(firstPage,\s*pageCount\)[\s\S]*_pending\.Begin\(PreviewTimeout\)[\s\S]*StopOnTimeoutAsync\(completion,\s*requestId\)' -or
+        $pdfPagesMethod -notmatch 'document\.Generation\s*!=\s*_generation[\s\S]*PdfDocumentJson\.AreValid\(ready\.Pages,\s*firstPage,\s*pageCount\)[\s\S]*RecycleHost\(') {
+        Add-Failure "Open PDF documents must use the exact HANDLE, remain generation/deadline bound, and recycle on answers outside their bounds"
+    }
+    if ($parserSupervisorText -notmatch 'SemaphoreSlim\s+_pdfGate\s*=\s*new\(1,\s*1\)' -or
+        $pdfTextExtractMethod -notmatch '_pdfGate\.WaitAsync\(cancellationToken\)[\s\S]*CloseOpenPdfDocument\(\)[\s\S]*ExtractPdfTextCoreAsync\([\s\S]*finally[\s\S]*_pdfGate\.Release\(\)' -or
+        $pdfDocumentOpenMethod -notmatch '_pdfGate\.WaitAsync\(cancellationToken\)[\s\S]*CloseOpenPdfDocument\(\)[\s\S]*ReleasePdfGate\(answered\)' -or
+        $pdfPagesMethod -notmatch '_pdfGate\.WaitAsync\(cancellationToken\)[\s\S]*ReleasePdfGate\(answered\)') {
+        Add-Failure "ParserHost must hold one parsed PDF at a time, because two may exceed its memory limit"
     }
     $heroExtractMethod = [regex]::Match(
         $parserSupervisorText,
@@ -2678,7 +2698,7 @@ if (Test-Path $mainWindowPath) {
         $navigationText -notmatch 'coordinator\.OpenAsync\(target, path, PreviewNavigationSource\.WindowNavigation, archiveEntry\)' -or
         $coordinatorText -notmatch 'using var input = await Task\.Run\(\(\) => inputs\.Prepare\(path, mayRequireHydration\), session\.Token\);\s*if \(!Session\.IsCurrent\(session\)\) return;' -or
         $inputText -notmatch 'TakeSource\(\)\s*=> Interlocked\.Exchange\(ref _handle, null\)' -or
-        $inputText -notmatch 'void Dispose\(\)\s*\{\s*_pdfText\?\.Dispose\(\);\s*_pdfText = null;\s*Interlocked\.Exchange\(ref _handle, null\)\?\.Dispose\(\);') {
+        $inputText -notmatch 'void Dispose\(\)\s*\{\s*_pdfText\?\.Dispose\(\);\s*_pdfText = null;\s*_pdfDocument\?\.Dispose\(\);\s*_pdfDocument = null;\s*Interlocked\.Exchange\(ref _handle, null\)\?\.Dispose\(\);') {
         Add-Failure "App preview routing must consume one authoritative early HANDLE probe and release any source not transferred to a host"
     }
     if ($coordinatorText -notmatch 'target\.BeginHost\(input, decision\)' -or

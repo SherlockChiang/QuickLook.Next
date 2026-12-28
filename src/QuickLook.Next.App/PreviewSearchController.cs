@@ -34,6 +34,7 @@ internal sealed class PreviewSearchController(
         Thickness inset = search.Margin;
         content.SizeChanged += ArrangeSearch;
         pager.SizeChanged += ArrangeSearch;
+        pager.RegisterPropertyChangedCallback(FrameworkElement.MarginProperty, (_, _) => Arrange());
         search.RegisterPropertyChangedCallback(UIElement.VisibilityProperty, (_, _) => Arrange());
 
         void ArrangeSearch(object sender, SizeChangedEventArgs args) => Arrange();

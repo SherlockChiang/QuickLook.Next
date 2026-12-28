@@ -148,7 +148,7 @@ if ($mainWindow.Length -gt 0 -and $keyboardRouter.Length -gt 0 -and $keyboardPol
 
     $presentation = Read-RequiredFile "src/QuickLook.Next.App/PreviewPresentationController.cs"
     Require-Pattern $presentation 'view\.Render\(Prepare\(input, ready, decision\.Route\), ready\);[\s\S]{0,120}view\.Reveal\(' "Rendering must use the prepared PDF source before revealing the document."
-    Require-Pattern $presentation 'bool raster = route == PreviewRoute\.RasterHost;\s*if \(raster && ready\.Kind == "pdf"\)\s*input\.TransferPdfTextSource\(pdfText\)' "Only a successful PDF preview may transfer the retained sidecar HANDLE to the text controller."
+    Require-Pattern $presentation 'bool raster = route == PreviewRoute\.RasterHost;\s*if \(raster && ready\.Kind == "pdf"\)\s*\{\s*input\.TransferPdfTextSource\(pdfText\);\s*if \(pdfDocument is not null\)\s*input\.TransferPdfDocumentSource\(pdfDocument, ready\.PageCount\);\s*\}' "Only a successful PDF preview may transfer the retained sidecar HANDLEs to the text and document controllers."
     $inputText = Read-RequiredFile "src/QuickLook.Next.App/PreviewInputPreparer.cs"
     $opener = Read-RequiredFile "src/QuickLook.Next.App/PreviewHostOpener.cs"
     Require-Pattern $inputText 'RetainPdfTextSource\(\)\s*\{\s*if \(!Probe\.Kind\.Equals\("pdf"[\s\S]{0,120}Length > NativeAbi\.MaxPdfTextInputBytes[\s\S]{0,180}source = _handle[\s\S]{0,200}_pdfText = WindowsHandleTransfer\.ReopenReadOnlyFile\(source, Length\)' "The PDF sidecar must reopen the exact size-limited pinned source."

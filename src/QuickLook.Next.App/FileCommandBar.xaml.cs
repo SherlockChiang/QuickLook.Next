@@ -15,6 +15,7 @@ internal sealed partial class FileCommandBar : UserControl
     private PreviewImageInput? _images;
     private ImageCompareController? _compare;
     private MediaPreviewPresenter? _media;
+    private PdfTextSelection? _pdfText;
     private readonly string _copyImageText;
     private Action? _copyImage;
     private Action<bool>? _keepView;
@@ -36,17 +37,19 @@ internal sealed partial class FileCommandBar : UserControl
         AutomationProperties.SetName(MoreButton, more);
         ToolTipService.SetToolTip(MoreButton, more);
         CopyFrameItem.Text = UiStrings.Get("CopyVideoFrame");
+        CopyTextItem.Text = UiStrings.Get("CopySelectedImageText");
+        SelectAllTextItem.Text = UiStrings.Get("SelectAllText");
     }
 
     /// <param name="content">Takes the focus after the menu if nothing had it before.</param>
     /// <param name="surfaces">Where a right click opens the same menu.</param>
     public void Attach(
         PreviewFileActions files, PreviewDialogs dialogs, PreviewImageInput images, ImageCompareController compare,
-        MediaPreviewPresenter media,
+        MediaPreviewPresenter media, PdfTextSelection pdfText,
         Action copyImage, Action<bool> keepView, FrameworkElement header, UIElement content, UIElement listing,
         UIElement[] surfaces)
     {
-        (_listing, _compare) = (listing, compare);
+        (_listing, _compare, _pdfText) = (listing, compare, pdfText);
         (_files, _dialogs, _images, _media, _copyImage, _keepView) = (files, dialogs, images, media, copyImage, keepView);
         _content = content;
         foreach (UIElement surface in surfaces)
@@ -125,6 +128,9 @@ internal sealed partial class FileCommandBar : UserControl
         Show(CompareItem, image && _compare!.IsAvailable);
         CompareItem.IsChecked = _compare!.IsActive;
         Show(CopyFrameItem, _media!.CanCopyFrame);
+        Show(CopyTextItem, _pdfText!.IsAvailable && _pdfText.HasSelection);
+        Show(SelectAllTextItem, _pdfText.IsAvailable);
+        Show(TextSeparator, _pdfText.IsAvailable);
         foreach (UIElement item in (ReadOnlySpan<UIElement>)[CopyFileItem, OpenWithItem, DeleteSeparator, DeleteItem])
             Show(item, _isFile);
         // Copying and deleting need the preview that belongs to the name in the title.
@@ -188,6 +194,8 @@ internal sealed partial class FileCommandBar : UserControl
     private void OnSelectRegionClick(object sender, RoutedEventArgs e) => _images!.Selection!.Toggle();
     private void OnRecognizeTextClick(object sender, RoutedEventArgs e) => _images!.Text!.Toggle();
     private void OnCopyFrameClick(object sender, RoutedEventArgs e) => _media!.TryCopyFrame();
+    private void OnCopyTextClick(object sender, RoutedEventArgs e) => _pdfText!.Copy();
+    private void OnSelectAllTextClick(object sender, RoutedEventArgs e) => _pdfText!.SelectAll();
     private void OnCopyFileClick(object sender, RoutedEventArgs e) => _ = _files!.CopyAsync();
     private void OnCopyPathClick(object sender, RoutedEventArgs e) => _files!.CopyPath();
     private void OnRotateRightClick(object sender, RoutedEventArgs e) => _images!.Active?.Rotate(1);

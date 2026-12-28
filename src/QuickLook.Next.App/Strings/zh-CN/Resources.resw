@@ -568,4 +568,15 @@
   <data name="MediaInitialPause" xml:space="preserve"><value>暂停 (P) · 空格关闭预览</value></data>
   <data name="MediaInitialPlay" xml:space="preserve"><value>播放 (P) · 空格关闭预览</value></data>
   <data name="DropToPreview" xml:space="preserve"><value>预览文件</value></data>
+  <data name="PdfOutline" xml:space="preserve"><value>目录</value></data>
+  <data name="PdfOutlineClose" xml:space="preserve"><value>关闭目录</value></data>
+  <data name="PdfOutlineExpand" xml:space="preserve"><value>展开</value></data>
+  <data name="PdfOutlineCollapse" xml:space="preserve"><value>收起</value></data>
+  <data name="PdfOutlineNone" xml:space="preserve"><value>这份 PDF 没有目录。</value></data>
+  <data name="PdfOutlineLimitFormat" xml:space="preserve"><value>只显示前 {0:N0} 个条目。</value></data>
+  <data name="PdfTextNone" xml:space="preserve"><value>这里没有可选的文字，页面可能是扫描图片。</value></data>
+  <data name="PdfTextUnavailable" xml:space="preserve"><value>无法读取这份 PDF 的文字。</value></data>
+  <data name="PdfTextCopying" xml:space="preserve"><value>正在复制文字…</value></data>
+  <data name="PdfTextPartialCopiedFormat" xml:space="preserve"><value>已复制 {0:N0} 个字符，其余未能复制</value></data>
+  <data name="SelectAllText" xml:space="preserve"><value>全选</value></data>
 </root>

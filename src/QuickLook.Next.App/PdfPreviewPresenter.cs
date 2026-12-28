@@ -19,6 +19,9 @@ internal sealed class PdfPreviewPresenter : IPagedPreview
 {
     public event Action<int>? CurrentPageChanged;
 
+    /// <summary>The pages in view, or the places and sizes of pages, may have changed.</summary>
+    public event Action? ViewUpdated;
+
     public bool IsVisible => _scrollViewer.Visibility == Visibility.Visible;
     public bool CanTurnPages => IsVisible;
     public void FocusContent()
@@ -48,6 +51,12 @@ internal sealed class PdfPreviewPresenter : IPagedPreview
     // The title bar, and the margin and border of the viewer.
     private const double WindowChromeHeight = 52 + PreviewWindowBounds.ContentMargin + ViewerBorder;
     private const double PanStep = 48;
+    // The render host measures pages in DIPs.
+    private const double UnitsPerPoint = 96 / 72.0;
+    // The pager bar covers the top of the view, so a place that was gone to is shown below it.
+    private const double PlaceMargin = 76;
+    private const double ReadingShare = 0.25;
+    private const double MaxAnimatedViews = 5;
     private const VirtualKey OemPlus = (VirtualKey)0xBB;
     private const VirtualKey OemMinus = (VirtualKey)0xBD;
     private static readonly TimeSpan SharpenDelay = TimeSpan.FromMilliseconds(120);
@@ -143,6 +152,17 @@ internal sealed class PdfPreviewPresenter : IPagedPreview
         _scrollViewer.SizeChanged += (_, _) => QueueVisiblePageRequest();
     }
 
+    public int PageCount => _pageCount;
+
+    /// <summary>The first and the last page in view. The last one is before the first when there is none.</summary>
+    public (int First, int Last) VisiblePages { get; private set; } = (0, -1);
+
+    /// <summary>How far the pages are scrolled.</summary>
+    public double Offset => ScrollOffset;
+
+    /// <summary>Width of the window that something beside the pages takes.</summary>
+    public double SideRoom { private get; set; }
+
     private double PixelsPerDip => _scrollViewer.XamlRoot?.RasterizationScale is > 0 and var scale ? scale : 1;
     // The viewer still reports the previous file's position until its next layout.
     private double ScrollOffset => _startAtTop ? 0 : _scrollViewer.VerticalOffset;
@@ -172,7 +192,7 @@ internal sealed class PdfPreviewPresenter : IPagedPreview
 
         double pageWidth = Math.Max(1, ready.PageWidth > 0 ? ready.PageWidth : ready.PreferredWidth);
         double pageHeight = Math.Max(1, ready.PageHeight > 0 ? ready.PageHeight : ready.PreferredHeight);
-        double targetPageWidth = Math.Max(320, maxContent.Width - 32);
+        double targetPageWidth = Math.Max(320, maxContent.Width - 32 - SideRoom);
         _layout.Reset(_pageCount, pageWidth, pageHeight, ready.PdfPageGeometries);
         _layout.Arrange(targetPageWidth, maxContent.Height - WindowChromeHeight, PixelsPerDip);
         _pagesPanel.Width = _layout.ContentWidth;
@@ -186,9 +206,9 @@ internal sealed class PdfPreviewPresenter : IPagedPreview
         UpdateDocumentState();
         var result = new PreviewRenderResult(
             UiStrings.BuildPreviewStatus(ready.Kind, ready.Title),
-            Math.Min(maxContent.Width, _layout.Width(0) + 64),
+            Math.Min(maxContent.Width, _layout.Width(0) + 64 + SideRoom),
             Math.Min(maxContent.Height, _layout.Height(0) + 96));
-        _awaitedWidth = result.Width;
+        _awaitedWidth = result.Width - SideRoom;
         QueueVisiblePageRequest();
         // A full-screen window keeps its size.
         Task.Delay(100).ContinueWith(_ => _dispatcherQueue.TryEnqueue(() =>
@@ -369,6 +389,8 @@ internal sealed class PdfPreviewPresenter : IPagedPreview
         CancelFarPageRequests(renderFirst, renderLast);
         TrimSurfaceCache(renderFirst, renderLast);
         FinishStartAtTop();
+        VisiblePages = (firstVisible, lastVisible);
+        ViewUpdated?.Invoke();
     }
 
     // While the size still changes, pages show the picture they have.
@@ -421,7 +443,9 @@ internal sealed class PdfPreviewPresenter : IPagedPreview
         double zoom = Zoom;
         double top = ScrollOffset / zoom - PagePanelTopPadding;
         int page = _layout.PageAt(top);
-        double within = (top - _layout.Top(page)) / _layout.Height(page);
+        // The room above the first page keeps its height.
+        double above = Math.Min(0, top);
+        double within = Math.Max(0, top - _layout.Top(page)) / _layout.Height(page);
         if (!_layout.Arrange(
             Math.Max(MinViewerWidth, _scrollViewer.ActualWidth - ViewerSideRoom),
             _scrollViewer.ActualHeight - ViewerBorder,
@@ -445,7 +469,7 @@ internal sealed class PdfPreviewPresenter : IPagedPreview
         _pagesPanel.UpdateLayout();
         double place = _turn.Page is { } target
             ? ScrollOffsetOf(target)
-            : Math.Max(0, (PagePanelTopPadding + _layout.Top(page) + within * _layout.Height(page)) * zoom);
+            : (PagePanelTopPadding + above + _layout.Top(page) + within * _layout.Height(page)) * zoom;
         _scrollViewer.ChangeView(null, place, null, disableAnimation: true);
     }
 
@@ -565,6 +589,53 @@ internal sealed class PdfPreviewPresenter : IPagedPreview
 
     public int CurrentPageIndex => _currentPageIndex;
 
+    /// <summary>The page at a height of the panel of pages. The gap below a page belongs to it.</summary>
+    public int PageAt(double y) => _layout.PageAt(y - PagePanelTopPadding);
+
+    /// <summary>Where a page is in the panel of pages, before the reader's zoom.</summary>
+    public Windows.Foundation.Rect PlaceOf(int pageIndex) => new(
+        (_layout.ContentWidth - _layout.Width(pageIndex)) / 2,
+        PagePanelTopPadding + _layout.Top(pageIndex),
+        _layout.Width(pageIndex),
+        _layout.Height(pageIndex));
+
+    /// <summary>
+    /// The page that is read, from the last title above the upper part of the view on, and how many points
+    /// that part reaches below the top of the page.
+    /// </summary>
+    public (int Page, double Top) ReadingPlace()
+    {
+        double down = Math.Max(PlaceMargin + 24, _scrollViewer.ViewportHeight * ReadingShare);
+        double offset = (ScrollOffset + down) / Zoom - PagePanelTopPadding;
+        int page = _layout.PageAt(offset);
+        return (page, (offset - _layout.Top(page)) / (_layout.ScaleOf(page) * UnitsPerPoint));
+    }
+
+    /// <summary>Scrolls to a place that is some points below the top of a page.</summary>
+    /// <returns>How far the pages will be scrolled then, or null when there is no such page.</returns>
+    public double? GoToPlace(int pageIndex, double top)
+    {
+        if (pageIndex < 0 || pageIndex >= _pageCount)
+            return null;
+        double within = Math.Clamp(top * UnitsPerPoint * _layout.ScaleOf(pageIndex), 0, _layout.Height(pageIndex));
+        double offset = within == 0
+            ? ScrollOffsetOf(pageIndex)
+            : Math.Clamp(
+                (PagePanelTopPadding + _layout.Top(pageIndex) + within) * Zoom - PlaceMargin,
+                0,
+                _scrollViewer.ScrollableHeight);
+        _startAtTop = false;
+        _turn.Clear();
+        ScrollTo(offset);
+        return offset;
+    }
+
+    // Scrolling through hundreds of pages would draw many of them before the one that is wanted.
+    private void ScrollTo(double offset)
+        => _scrollViewer.ChangeView(
+            null, offset, null,
+            disableAnimation: Math.Abs(offset - _scrollViewer.VerticalOffset) > MaxAnimatedViews * _scrollViewer.ViewportHeight);
+
     public void Clear()
     {
         _viewportUpdates.Reset();
@@ -589,6 +660,7 @@ internal sealed class PdfPreviewPresenter : IPagedPreview
         _failedPages.Clear();
         _currentPageIndex = 0;
         _pageCount = 0;
+        VisiblePages = (0, -1);
         _layout.Reset(0, 1, 1, null);
         _topSpacer = _bottomSpacer = null;
         ForgetView();
@@ -623,7 +695,7 @@ internal sealed class PdfPreviewPresenter : IPagedPreview
         _startAtTop = false;
         _turn.TurnTo(pageIndex);
         SetCurrentPage(pageIndex);
-        _scrollViewer.ChangeView(null, ScrollOffsetOf(pageIndex), null, disableAnimation: false);
+        ScrollTo(ScrollOffsetOf(pageIndex));
         RequestVisiblePages();
         return true;
     }

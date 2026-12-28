@@ -18,6 +18,11 @@ internal sealed class PreviewPagerBar(
     private const double IndicatorCharacterWidth = 7;
     // The bar's left margin, border and padding, and both buttons with their spacing.
     private const double ChromeWidth = 132;
+    private const double LeftMargin = 26;
+    // The zoom buttons with their spacing.
+    private const double ZoomWidth = 154;
+    private bool _showsZoom;
+    private double _room = double.PositiveInfinity;
 
     /// <summary>Where the bar ends, from the left edge of the preview.</summary>
     public double Right => ChromeWidth + pageIndicator.MinWidth;
@@ -41,8 +46,30 @@ internal sealed class PreviewPagerBar(
     /// <summary>Whether the pages can be zoomed.</summary>
     public bool ShowsZoom
     {
-        set => zoomGroup.Visibility = value ? Visibility.Visible : Visibility.Collapsed;
+        set
+        {
+            _showsZoom = value;
+            ArrangeZoom();
+        }
     }
+
+    /// <summary>
+    /// Room for turning pages and zooming. The zoom buttons give way first, as the wheel and the keys
+    /// zoom as well.
+    /// </summary>
+    public double Room
+    {
+        set
+        {
+            _room = value;
+            ArrangeZoom();
+        }
+    }
+
+    private void ArrangeZoom()
+        => zoomGroup.Visibility = _showsZoom && Right - LeftMargin + ZoomWidth <= _room
+            ? Visibility.Visible
+            : Visibility.Collapsed;
 
     /// <summary>Shows how large the page is compared with its printed size, or that it fits the window.</summary>
     public void UpdateZoom(double? scale)
@@ -65,6 +92,7 @@ internal sealed class PreviewPagerBar(
         pageIndicator.MinWidth = Math.Max(
             MinIndicatorWidth,
             UiStrings.Format(format, pageCount, pageCount).Length * IndicatorCharacterWidth);
+        ArrangeZoom();
         pageIndicator.Update(text, currentPage, pageCount, totalIsEstimate, navigate);
         turnGroup.Visibility = pageCount > 1 ? Visibility.Visible : Visibility.Collapsed;
         previousButton.IsEnabled = pageCount > 1 && currentPage > 0;
