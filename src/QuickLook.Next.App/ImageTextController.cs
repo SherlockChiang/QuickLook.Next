@@ -25,6 +25,7 @@ internal sealed class ImageTextController
     private readonly Action<FrameworkElement, string, AutomationNotificationKind, AutomationNotificationProcessing> _announce;
     private ImageViewPresenter? _image;
     private CancellationTokenSource? _reading;
+    private ImageTextRegion? _readingRegion;
     private ImageTextSelector? _selector;
     private ImageText? _text;
     private int _turns;
@@ -72,8 +73,8 @@ internal sealed class ImageTextController
             _showStatus(UiStrings.Get("ImageTextAnimation"));
         else if (_input.Active is not ImageViewPresenter image)
             return;
-        else if (_input.Selection?.ToTextRegion() is { } region)
-            _ = CopyRegionAsync(image, region);
+        else if (_input.Selection?.CaptureTextRegion() is { } region)
+            _ = CopyRegionAsync(region);
         else
             _ = ShowAsync(image);
     }
@@ -110,7 +111,7 @@ internal sealed class ImageTextController
         _reading?.Cancel();
         if (!IsActive)
             return;
-        (_image, _reading, _selector, _text, _pressed) = (null, null, null, null, null);
+        (_image, _reading, _readingRegion, _selector, _text, _pressed) = (null, null, null, null, null, null);
         _layer.Hide();
     }
 
@@ -140,18 +141,25 @@ internal sealed class ImageTextController
             AutomationNotificationKind.ActionCompleted, AutomationNotificationProcessing.MostRecent);
     }
 
-    private async Task CopyRegionAsync(ImageViewPresenter image, ImageRegion region)
+    // Cancel at the first change, even if a later edit or rotation restores the original rectangle.
+    public void CancelChangedRegion()
     {
-        (bool current, ImageText? text) = await ReadAsync(region, image.View.QuarterTurns);
-        // Whoever changed or left the selection meanwhile does not expect the old text.
-        if (!current || text is null || _input.Selection?.ToTextRegion() != region)
+        if (_readingRegion is { } region && _input.Selection?.CaptureTextRegion() != region)
+            _reading?.Cancel();
+    }
+
+    private async Task CopyRegionAsync(ImageTextRegion region)
+    {
+        (bool current, ImageText? text) = await ReadAsync(region.Region, region.QuarterTurns, region);
+        if (!current || text is null || _input.Selection?.CaptureTextRegion() != region)
             return;
         Copy(ImageTextMerger.Join(text.Lines), text.Truncated);
         _input.Selection?.End();
     }
 
     /// <returns>Whether anyone still waits for it, and the text unless there is none, which the user is told.</returns>
-    private async Task<(bool Current, ImageText? Text)> ReadAsync(ImageRegion region, int quarterTurns)
+    private async Task<(bool Current, ImageText? Text)> ReadAsync(
+        ImageRegion region, int quarterTurns, ImageTextRegion? selection = null)
     {
         _reading?.Cancel();
         if (_session.CurrentRequestId is not { } requestId)
@@ -159,7 +167,7 @@ internal sealed class ImageTextController
         int generation = _session.Generation;
         CancellationToken session = _session.Token;
         using var reading = CancellationTokenSource.CreateLinkedTokenSource(session, _lifetime);
-        _reading = reading;
+        (_reading, _readingRegion) = (reading, selection);
         string message = "ImageTextNone";
         ImageText? text = null;
         try
@@ -178,8 +186,10 @@ internal sealed class ImageTextController
         }
         bool latest = ReferenceEquals(_reading, reading);
         if (latest)
-            _reading = null;
+            (_reading, _readingRegion) = (null, null);
         if (!latest || reading.IsCancellationRequested || !_session.IsCurrent(generation, session))
+            return (false, null);
+        if (selection is not null && _input.Selection?.CaptureTextRegion() != selection)
             return (false, null);
         if (text is { Lines.Count: > 0 })
             return (true, text);

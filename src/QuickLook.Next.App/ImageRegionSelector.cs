@@ -18,6 +18,10 @@ internal readonly record struct ImageArea(int X, int Y, int Width, int Height)
     };
 }
 
+/// <summary>The exact source pixels, their reading direction and the selection that owns them.</summary>
+internal readonly record struct ImageTextRegion(
+    ImageRegionSelector Owner, ImageArea SourceArea, int QuarterTurns, ImageRegion Region);
+
 /// <summary>What a press takes hold of. Two sides together are a corner.</summary>
 [Flags]
 internal enum ImageRegionGrip
@@ -72,12 +76,13 @@ internal sealed class ImageRegionSelector(ImageViewState view)
     }
 
     /// <summary>What to decode to read its text, in pixels of the file.</summary>
-    public ImageRegion? ToTextRegion()
+    public ImageTextRegion? CaptureTextRegion()
     {
         if (_area is not { } area)
             return null;
         (int width, int height) = view.SourcePixels;
-        return ImageTextBudget.Region(width, height, area.X, area.Y, area.Width, area.Height);
+        return new ImageTextRegion(this, area, view.QuarterTurns,
+            ImageTextBudget.Region(width, height, area.X, area.Y, area.Width, area.Height));
     }
 
     public ImageRegionGrip HitTest(double x, double y)

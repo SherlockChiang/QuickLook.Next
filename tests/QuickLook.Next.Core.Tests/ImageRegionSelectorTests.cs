@@ -150,6 +150,38 @@ public sealed class ImageRegionSelectorTests
     }
 
     [Fact]
+    public void Region_text_follows_zoom_but_expires_on_rotation_even_if_the_source_crop_is_identical()
+    {
+        var (view, selector) = Create();
+        Drag(selector, 150, 140, 250, 180);
+        var read = selector.CaptureTextRegion()!.Value;
+        view.ZoomBy(3, 150, 140);
+        Assert.Equal(read, selector.CaptureTextRegion());
+        view.Rotate(1);
+        var turned = selector.CaptureTextRegion()!.Value;
+        Assert.Equal(read.Region, turned.Region);
+        Assert.NotEqual(read, turned);
+        Assert.Equal(1, turned.QuarterTurns);
+    }
+
+    [Fact]
+    public void Region_text_expires_on_move_clear_or_recreating_the_same_selection()
+    {
+        var (view, selector) = Create();
+        Drag(selector, 150, 140, 250, 180);
+        var original = selector.CaptureTextRegion()!.Value;
+        Drag(selector, 200, 160, 230, 180);
+        Assert.NotEqual(original, selector.CaptureTextRegion());
+        Drag(selector, 550, 300, 550, 300);
+        Assert.Null(selector.CaptureTextRegion());
+        var recreated = new ImageRegionSelector(view);
+        Drag(recreated, 150, 140, 250, 180);
+        var again = recreated.CaptureTextRegion()!.Value;
+        Assert.Equal(original.Region, again.Region);
+        Assert.NotEqual(original, again);
+    }
+
+    [Fact]
     public void Turning_the_image_ends_a_drag()
     {
         (ImageViewState view, ImageRegionSelector selector) = Create();

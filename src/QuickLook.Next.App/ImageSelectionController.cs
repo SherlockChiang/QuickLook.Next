@@ -50,7 +50,7 @@ internal sealed class ImageSelectionController
     public bool IsActive => _selector is not null;
     public bool HasArea => _selector?.HasArea == true;
 
-    public ImageRegion? ToTextRegion() => _selector?.ToTextRegion();
+    public ImageTextRegion? CaptureTextRegion() => _selector?.CaptureTextRegion();
 
     /// <summary>A drag that began on an image stays with it, although the layer now covers the image.</summary>
     public void AttachDrag(UIElement source)
@@ -121,6 +121,7 @@ internal sealed class ImageSelectionController
         if (!IsActive)
             return;
         (_selector, _image, _root, _captured) = (null, null, null, null);
+        _input.Text?.CancelChangedRegion();
         _layer.Hide();
         if (_paused && _animated.HasImage && _animated.IsPlaybackPaused)
         {
@@ -162,6 +163,7 @@ internal sealed class ImageSelectionController
             End();
             return;
         }
+        _input.Text?.CancelChangedRegion();
         _layer.Show(
             bounds, selector.Rect,
             selector.Area is { } area
