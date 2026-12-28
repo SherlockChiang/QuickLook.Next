@@ -128,6 +128,49 @@ public sealed class ImageTextTests : IDisposable
     }
 
     [Fact]
+    public async Task Slow_cancellation_blocks_the_next_read_and_superseded_waiters_release_their_handles()
+    {
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var calls = new ConcurrentQueue<int>();
+        var scheduler = Create(async (_, _, turns, _) =>
+        {
+            calls.Enqueue(turns);
+            if (turns == 0)
+            {
+                started.SetResult();
+                await finish.Task; // Simulate an in-flight decoder that cannot yet acknowledge cancellation.
+            }
+            return null;
+        });
+        var first = Lease();
+        var replaced = Lease();
+        var last = Lease();
+        scheduler.Start(new PreviewImageTextOpen("first", "preview", Whole, 0), first);
+        await started.Task.WaitAsync(Timeout);
+        try
+        {
+            Task active = Assert.Single(_workers);
+            scheduler.Start(new PreviewImageTextOpen("replaced", "preview", Whole, 1), replaced);
+            Task waiting = _workers.Single(task => task != active);
+            scheduler.Start(new PreviewImageTextOpen("last", "preview", Whole, 2), last);
+            await waiting.WaitAsync(Timeout);
+            Assert.True(replaced.Handle.IsClosed);
+            Assert.False(last.Handle.IsClosed);
+            Assert.Equal([0], calls.ToArray());
+        }
+        finally
+        {
+            finish.SetResult();
+            await Task.WhenAll(_workers).WaitAsync(Timeout);
+        }
+        Assert.Equal([0, 2], calls.ToArray());
+        Assert.True(first.Handle.IsClosed);
+        Assert.True(last.Handle.IsClosed);
+        Assert.Equal("last", Assert.IsType<PreviewImageTextReady>(Assert.Single(_messages)).RequestId);
+    }
+
+    [Fact]
     public async Task Failure_and_impossible_text_are_errors_of_the_request()
     {
         var scheduler = Create((_, _, _, _) => throw new InvalidDataException());
