@@ -30,7 +30,6 @@ internal sealed class PreviewKeyboardHook : IDisposable
     private readonly nuint _subclassId;
     private bool _installed;
     private bool _disposed;
-    private bool _spaceDownHandled;
     private bool _escapeDownHandled;
 
     public PreviewKeyboardHook(
@@ -104,23 +103,18 @@ internal sealed class PreviewKeyboardHook : IDisposable
                 return 0;
         }
 
-        if ((msg == WM_KEYUP || msg == WM_SYSKEYUP) && wParam == VK_SPACE)
-            _spaceDownHandled = false;
-
         if ((msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN || msg == WM_KEYUP || msg == WM_SYSKEYUP)
             && wParam == VK_SPACE
             && !ModifierKeyDown()
             && _shouldHandleSpace()
             && !FocusedControlUsesSpace())
         {
-            if (msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN)
+            // Only the message tells a new press from a held key: the release goes to Explorer
+            // when the press closes this window.
+            if ((msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN) && !repeat)
             {
-                if (!_spaceDownHandled)
-                {
-                    _spaceDownHandled = true;
-                    DiagLog.Write("App", "keyboard hook handled Space down");
-                    _onSpace();
-                }
+                DiagLog.Write("App", "keyboard hook handled Space down");
+                _onSpace();
             }
             return 0;
         }
