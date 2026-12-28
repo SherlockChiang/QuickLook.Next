@@ -142,7 +142,8 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
             });
         var childResources = new PreviewChildResourceLoader(
             _previewCoordinator, thumbnailScheduler, _hosts.EnsureParserStartedAsync,
-            () => _hosts.Parser, OpenListingChildAsync, ShowStatus);
+            () => _hosts.Parser, OpenListingChildAsync,
+            status => { if (_listingPresenter?.History.SkipsUnreadable != true) ShowStatus(status); });
         _previewDisplayTracker = new PreviewDisplayTracker(
             DispatcherQueue, _layout.GetAppWindow, () => _layout.IsFullscreen, OnPreviewDisplayChanged);
 

@@ -71,7 +71,7 @@ internal sealed class ShellNavigationController(
         if (Listing is { OwnsSteps: true } listing)
         {
             if (listing.Neighbor(delta, imagesOnly) is { } next)
-                await (next.File is { } file ? SelectListedAsync(listing, file) : listing.StepArchiveAsync(next));
+                await (next.File is { } file ? SelectListedAsync(listing, file) : listing.StepArchiveAsync(delta, imagesOnly));
             return;
         }
         if (!CanNavigate || _session.ActivePath is not { } currentPath)

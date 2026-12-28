@@ -26,6 +26,8 @@ internal sealed record ListingLocation(ListingPosition Position, ListingPosition
     }
 
     public ListingLocation WithoutEntries() => this with { Entries = [] };
+
+    public ListingLocation At(ListingEntry entry) => this with { Position = Position with { Selected = entry.Row } };
 }
 
 internal interface IListingView
@@ -51,6 +53,7 @@ internal sealed class ListingHistory(PreviewSession session, IListingView view,
     private sealed record ForwardStep(ListingLocation? Parent, ListingLocation? Destination);
     private readonly List<ForwardStep> _forward = [];
     private const int MaxDepth = 32;
+    private const int MaxUnreadable = 8;
     private readonly List<Frame> _parents = [];
     private int? _expectedGeneration;
     private int _epoch;
@@ -64,6 +67,9 @@ internal sealed class ListingHistory(PreviewSession session, IListingView view,
     /// <summary>The arrows move within the listing, also while it is opened again for the next file.</summary>
     public bool OwnsSteps => _returning || CanStep;
 
+    /// <summary>If the entry that opens now cannot be read, another one follows, so it needs no notice.</summary>
+    public bool SkipsUnreadable { get; private set; }
+
     /// <summary>The listing that opens now is not the destination and stays out of sight.</summary>
     public bool PassesThrough { get; private set; }
 
@@ -71,7 +77,7 @@ internal sealed class ListingHistory(PreviewSession session, IListingView view,
     {
         _epoch++;
         _expectedGeneration = null;
-        _returning = PassesThrough = false;
+        _returning = PassesThrough = SkipsUnreadable = false;
         _parents.Clear();
         _forward.Clear();
         Changed?.Invoke();
@@ -180,10 +186,7 @@ internal sealed class ListingHistory(PreviewSession session, IListingView view,
         if (frame.Location.Entries.FirstOrDefault(
                 image => string.Equals(image.File, path, StringComparison.OrdinalIgnoreCase)) is { } shown)
         {
-            _parents[^1] = frame with
-            {
-                Location = frame.Location with { Position = frame.Location.Position with { Selected = shown.Row } },
-            };
+            _parents[^1] = frame with { Location = frame.Location.At(shown) };
         }
         return NavigateAsync(path, null);
     }
@@ -199,13 +202,16 @@ internal sealed class ListingHistory(PreviewSession session, IListingView view,
 
     public Task ReturnAsync() => RestoreAsync(null);
 
-    public Task StepArchiveAsync(ListingEntry next) => RestoreAsync(next);
+    /// <summary>The next entry of the archive that can be read.</summary>
+    public Task StepArchiveAsync(int direction, bool imagesOnly)
+        => Neighbor(direction, imagesOnly) is null ? Task.CompletedTask
+            : RestoreAsync(location => location.Neighbor(direction, imagesOnly) is { } entry ? location.At(entry) : null);
 
-    private async Task RestoreAsync(ListingEntry? next)
+    private async Task RestoreAsync(Func<ListingLocation, ListingLocation?>? step)
     {
         if (_returning || !CanGoBack)
             return;
-        if (next is null && view.InSubdirectory)
+        if (step is null && view.InSubdirectory)
         {
             view.Up();
             return;
@@ -219,31 +225,39 @@ internal sealed class ListingHistory(PreviewSession session, IListingView view,
                 return;
             Frame[] chain = _parents.Skip(start).ToArray();
             _parents.RemoveRange(start, chain.Length);
-            if (next is null)
+            if (step is null)
                 Remember(new(chain[^1].Location.WithoutEntries(), view.Capture()));
             else
-            {
                 _forward.Clear();
-                var leaf = chain[^1].Location;
-                chain[^1] = chain[^1] with { Location = leaf with { Position = leaf.Position with { Selected = next.Row } } };
-            }
             var root = chain[0];
             session.SetSelection(root.Selection, root.Coverage);
             int expected = session.Generation + 1;
-            PassesThrough = chain.Length > 1 || next is not null;
+            PassesThrough = chain.Length > 1 || step is not null;
             await NavigateAsync(root.Path!, null);
             for (int index = 0; index < chain.Length; index++)
             {
                 if (epoch != _epoch || expected != session.Generation || session.ErrorContext is not null
                     || !session.TryBeginFileAction(out _))
                     return;
-                view.Restore(chain[index].Location);
-                Changed?.Invoke();
                 bool last = index == chain.Length - 1;
-                if (last && next is null)
+                var location = chain[index].Location;
+                var next = last ? step?.Invoke(location) : null;
+                view.Restore(next ?? location);
+                Changed?.Invoke();
+                if (last && step is null)
                     return;
-                PassesThrough = !last && (index + 1 < chain.Length - 1 || next is not null);
-                await view.OpenSelectedAsync();
+                PassesThrough = !last && (index + 1 < chain.Length - 1 || step is not null);
+                for (int skipped = 0; ; skipped++)
+                {
+                    // If nothing else can be read, this ends with the entry that was shown.
+                    var after = next is not null && next.Position.Selected != location.Position.Selected
+                        && skipped < MaxUnreadable ? step!(next) : null;
+                    SkipsUnreadable = after is not null;
+                    await view.OpenSelectedAsync();
+                    if (after is null || epoch != _epoch || expected != session.Generation)
+                        break;
+                    view.Restore(next = after);
+                }
                 if (epoch == _epoch && expected == session.Generation)
                 {
                     // The entry is gone or cannot be read, so this listing is as far as it goes.
@@ -264,7 +278,7 @@ internal sealed class ListingHistory(PreviewSession session, IListingView view,
         {
             if (epoch == _epoch)
             {
-                _returning = PassesThrough = false;
+                _returning = PassesThrough = SkipsUnreadable = false;
                 Changed?.Invoke();
             }
         }

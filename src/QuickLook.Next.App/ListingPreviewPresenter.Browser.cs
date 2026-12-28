@@ -122,7 +122,8 @@ internal sealed partial class ListingPreviewPresenter : IListingView
         }
         var location = new ListingLocation(Position() with { Selected = row.Path }, [.. _parents],
             row.IsFolder ? [] : [.. Active.Items.OfType<ListingRow>()
-                .Where(item => !item.IsFolder && !item.IsEncrypted)
+                .Where(item => !item.IsFolder && !item.IsEncrypted
+                    && (item.Size <= NativeAbi.MaxArchiveEntryOutputBytes || !string.IsNullOrWhiteSpace(item.NativePath)))
                 .Select(item => new ListingEntry(item.Path, item.NativePath, ShellNavigationController.IsImagePath(item.Name)))]);
         _openingRow = row;
         _opening = location;

@@ -37,7 +37,7 @@ public sealed class ListingHistoryTests
     [Fact]
     public async Task Forward_replays_the_logical_row_and_a_different_child_clears_it()
     {
-        var run = new Browser();
+        var run = new Browser { ReopensArchive = true };
         await run.Child("expired-temporary.zip");
         await run.History.ReturnAsync();
         Assert.True(run.History.CanGoForward);
@@ -69,9 +69,10 @@ public sealed class ListingHistoryTests
     {
         var run = new Browser();
         await run.Child("a.jpg");
-        await run.History.StepArchiveAsync(run.History.Neighbor(direction)!);
-        Assert.Equal(["a.jpg", "root.zip"], run.Opened);
-        Assert.Equal([direction > 0 ? "b.jpg" : "c.txt"], run.Steps);
+        await run.History.StepArchiveAsync(direction, imagesOnly: false);
+        string next = direction > 0 ? "b.jpg" : "c.txt";
+        Assert.Equal(["a.jpg", "root.zip", next], run.Opened);
+        Assert.Equal([next], run.Steps);
         // This listing is only on the way.
         Assert.Equal(["root.zip"], run.PassedThrough);
         Assert.False(run.History.PassesThrough);
@@ -80,12 +81,60 @@ public sealed class ListingHistoryTests
     [Fact]
     public async Task Listing_comes_up_when_the_next_entry_cannot_be_opened()
     {
-        var run = new Browser { EntryFails = true };
+        var run = new Browser { Unreadable = ["a.jpg", "b.jpg", "c.txt"] };
         await run.Child("a.jpg");
-        await run.History.StepArchiveAsync(run.History.Neighbor(1)!);
+        await run.History.StepArchiveAsync(1, imagesOnly: false);
+        Assert.Equal(["b.jpg", "c.txt", "a.jpg"], run.Steps);
+        // Only the last failure needs a notice.
+        Assert.Equal(["a.jpg"], run.Notices);
         Assert.Equal(1, run.Revealed);
         Assert.False(run.History.PassesThrough);
+        Assert.False(run.History.SkipsUnreadable);
         Assert.Equal("root.zip", run.Session.CurrentPath);
+        Assert.False(run.History.CanGoBack);
+    }
+
+    [Theory]
+    [InlineData(1, false, "b.jpg", "c.txt")]
+    [InlineData(-1, false, "c.txt", "b.jpg")]
+    [InlineData(1, true, "b.jpg", "a.jpg")]
+    public async Task A_step_passes_over_an_entry_that_cannot_be_read(int direction, bool imagesOnly, string unreadable, string shown)
+    {
+        var run = new Browser { Unreadable = [unreadable] };
+        await run.Child("a.jpg");
+        await run.History.StepArchiveAsync(direction, imagesOnly);
+        Assert.Equal([unreadable, shown], run.Steps);
+        Assert.Equal(shown, run.Session.CurrentPath);
+        Assert.Empty(run.Notices);
+        Assert.Equal(0, run.Revealed);
+        Assert.False(run.History.SkipsUnreadable);
+        // The keys go on from there, and the way back leads to that entry.
+        Assert.True(run.History.OwnsSteps);
+        await run.History.ReturnAsync();
+        Assert.Equal(shown, run.Restored[^1].Position.Selected);
+    }
+
+    [Fact]
+    public async Task A_step_gives_up_after_a_few_unreadable_entries()
+    {
+        var entries = Enumerable.Range(0, 50).Select(i => new ListingEntry($"{i}.jpg", null, true)).ToArray();
+        var run = new Browser { Unreadable = [.. entries.Skip(1).Select(entry => entry.Row)] };
+        await run.History.OpenChildAsync(Browser.Location.At(entries[0]) with { Entries = entries }, "0.jpg", null);
+        await run.History.StepArchiveAsync(1, imagesOnly: false);
+        Assert.Equal(9, run.Steps.Count);
+        Assert.Equal(["9.jpg"], run.Notices);
+        Assert.Equal(1, run.Revealed);
+    }
+
+    [Fact]
+    public async Task Another_preview_ends_the_search_for_a_readable_entry()
+    {
+        var run = new Browser { Unreadable = ["b.jpg"], SwitchOnFailure = true };
+        await run.Child("a.jpg");
+        await run.History.StepArchiveAsync(1, imagesOnly: false);
+        Assert.Equal(["b.jpg"], run.Steps);
+        Assert.Equal("unrelated.pdf", run.Session.CurrentPath);
+        Assert.Equal(0, run.Revealed);
         Assert.False(run.History.CanGoBack);
     }
 
@@ -116,14 +165,14 @@ public sealed class ListingHistoryTests
         var run = new Browser();
         await run.Child("photo.jpg");
         run.Delay = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        Task first = run.History.StepArchiveAsync(run.History.Neighbor(1)!);
+        Task first = run.History.StepArchiveAsync(1, imagesOnly: false);
         Assert.True(run.History.PassesThrough);
         Assert.True(run.History.OwnsSteps);
         Assert.Null(run.History.Neighbor(1)?.File);
         run.Delay.SetResult();
         await first;
         Assert.Equal(["b.jpg"], run.Steps);
-        Assert.False(run.History.OwnsSteps);
+        Assert.Equal("b.jpg", run.Session.CurrentPath);
     }
 
     [Fact]
@@ -141,7 +190,7 @@ public sealed class ListingHistoryTests
     [Fact]
     public async Task Reopening_nested_archive_replays_parent_row_instead_of_expired_temp_path()
     {
-        var run = new Browser();
+        var run = new Browser { ReopensArchive = true };
         await run.Child("old-temporary.zip");
         run.Temporary = true;
         await run.Child("photo.jpg");
@@ -160,7 +209,7 @@ public sealed class ListingHistoryTests
         var run = new Browser();
         await run.Child("photo.jpg");
         run.Delay = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        Task first = run.History.StepArchiveAsync(run.History.Neighbor(1)!);
+        Task first = run.History.StepArchiveAsync(1, imagesOnly: false);
         await run.History.ReturnAsync();
         run.Switch("unrelated.pdf");
         run.Delay.SetResult();
@@ -208,7 +257,11 @@ public sealed class ListingHistoryTests
         public List<string> Opened { get; } = [];
         public List<string> Steps { get; } = [];
         public List<string> PassedThrough { get; } = [];
-        public bool EntryFails { get; init; }
+        public string[] Unreadable { get; init; } = [];
+        /// <summary>The row stands for an archive inside of the archive.</summary>
+        public bool ReopensArchive { get; init; }
+        public bool SwitchOnFailure { get; init; }
+        public List<string> Notices { get; } = [];
         public int Revealed { get; private set; }
 
         public Browser()
@@ -248,9 +301,16 @@ public sealed class ListingHistoryTests
 
         public Task OpenSelectedAsync()
         {
-            var row = Restored[^1].Position.Selected!;
+            var location = Restored[^1];
+            var row = location.Position.Selected!;
             Steps.Add(row);
-            return !EntryFails && row == "a.jpg" ? Child("new-temporary.zip") : Task.CompletedTask;
+            if (!Unreadable.Contains(row))
+                return History.OpenChildAsync(location with { Entries = Location.Entries }, row == "a.jpg" && ReopensArchive ? "new-temporary.zip" : row, null);
+            if (!History.SkipsUnreadable)
+                Notices.Add(row);
+            if (SwitchOnFailure)
+                Switch("unrelated.pdf");
+            return Task.CompletedTask;
         }
     }
 }
