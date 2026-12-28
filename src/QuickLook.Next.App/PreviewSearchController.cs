@@ -18,7 +18,8 @@ internal sealed class PreviewSearchController(
     PreviewSearchBar pdfBar,
     ProgressRing PdfSearchProgressRing,
     TextBlock PdfSearchStatusText,
-    Button PdfCopyPageTextButton)
+    Button PdfCopyPageTextButton,
+    PdfMatchPreview matchPreview)
 {
     public bool TextPreviewVisible => textPresenter.IsVisible;
     public bool PdfPreviewVisible => pdfPresenter.IsVisible;
@@ -51,7 +52,7 @@ internal sealed class PreviewSearchController(
         ApplyPdfSearchState(pdfTextController.State);
         await loadTask;
         if (!session.IsCurrent(generation, cancellationToken)
-            || !PdfPreviewVisible)
+            || !PdfPreviewVisible || !pdfBar.IsOpen)
         {
             return false;
         }
@@ -82,7 +83,7 @@ internal sealed class PreviewSearchController(
 
     private void NavigateToPdfSearchMatch(PdfTextSearchState state)
     {
-        if (state.PageIndex >= 0)
+        if (state.PageIndex >= 0 && state.PageIndex != pdfPresenter.CurrentPageIndex)
             pdfPresenter.GoToPage(state.PageIndex);
     }
 
@@ -152,6 +153,7 @@ internal sealed class PreviewSearchController(
     private void ApplyPdfSearchState(PdfTextSearchState state)
     {
         pdfBar.ApplyMatches(state.Current, state.Count);
+        matchPreview.Show(pdfBar.IsOpen ? pdfTextController.CurrentExcerpt() : null);
         PdfSearchProgressRing.IsActive = state.LoadStatus == PdfTextLoadStatus.Loading;
         PdfSearchProgressRing.Visibility = PdfSearchProgressRing.IsActive
             ? Visibility.Visible

@@ -23,6 +23,9 @@ internal readonly record struct PdfTextSearchState(
     bool Truncated,
     int FailedPages);
 
+internal readonly record struct PdfMatchExcerpt(
+    int PageIndex, int PageOccurrence, int Offset, string Before, string Match, string After);
+
 internal sealed class PdfTextController
 {
     public const int MaxQueryChars = 256;
@@ -97,10 +100,16 @@ internal sealed class PdfTextController
 
     public PdfTextSearchState SetSearchQuery(string query)
     {
+        // Reopening Ctrl+F or copying page text must not reset navigation to the first result.
+        string previous = _query;
         _query = query.Trim();
         if (_query.Length > MaxQueryChars)
             _query = _query[..MaxQueryChars];
-        RebuildMatches();
+        if (_query.Length > 0 && char.IsHighSurrogate(_query[^1]))
+            _query = _query[..^1];
+        _query = _query.TrimEnd();
+        if (!string.Equals(previous, _query, StringComparison.Ordinal))
+            RebuildMatches();
         return State;
     }
 
@@ -118,6 +127,32 @@ internal sealed class PdfTextController
         _matches.Clear();
         _currentMatch = -1;
         return State;
+    }
+
+    // Offsets refer to extracted UTF-16 text, not coordinates on the raster page. Only allocate
+    // context for the active match, even for a dense 10,000-result search.
+    public PdfMatchExcerpt? CurrentExcerpt()
+    {
+        if (_currentMatch < 0)
+            return null;
+        const int radius = 32;
+        var hit = _matches[_currentMatch];
+        string text = hit.Page.Text;
+        int start = hit.Start;
+        int end = start + _query.Length;
+        int left = Math.Max(0, start - radius);
+        int right = Math.Min(text.Length, end + radius);
+        if (left > 0 && char.IsLowSurrogate(text[left]))
+            left--;
+        if (right < text.Length && char.IsLowSurrogate(text[right]))
+            right++;
+        return new PdfMatchExcerpt(
+            hit.PageIndex, hit.Occurrence, start,
+            (left > 0 ? "…" : "") + Inline(text[left..start]),
+            Inline(text[start..end]),
+            Inline(text[end..right]) + (right < text.Length ? "…" : ""));
+
+        static string Inline(string value) => value.Replace('\r', ' ').Replace('\n', ' ').Replace('\t', ' ');
     }
 
     public string? GetPageText(int pageIndex)
@@ -227,9 +262,10 @@ internal sealed class PdfTextController
 
         foreach (PdfTextPage page in _document.Pages)
         {
+            int occurrence = 0;
             foreach (int start in TextSearchIndex.FindMatches(page.Text, _query))
             {
-                _matches.Add(new PdfTextMatch(page.PageIndex));
+                _matches.Add(new PdfTextMatch(page, start, ++occurrence));
                 if (_matches.Count >= MaxMatches)
                     break;
             }
@@ -240,5 +276,8 @@ internal sealed class PdfTextController
             _currentMatch = 0;
     }
 
-    private readonly record struct PdfTextMatch(int PageIndex);
+    private readonly record struct PdfTextMatch(PdfTextPage Page, int Start, int Occurrence)
+    {
+        public int PageIndex => Page.PageIndex;
+    }
 }

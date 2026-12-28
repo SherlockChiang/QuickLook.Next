@@ -420,6 +420,10 @@
                     BorderThickness="1"
                     CornerRadius="8">
                 <Grid ColumnSpacing="4">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="180" />
                         <ColumnDefinition Width="Auto" />
@@ -478,6 +482,8 @@
                             Style="{StaticResource PreviewIconButtonStyle}">
                         <FontIcon Glyph="&#xE711;" FontSize="14" />
                     </Button>
+                    <local:PdfMatchPreview x:Name="PdfMatchContext" Grid.Row="1" Grid.ColumnSpan="8"
+                                           MaxWidth="384" HorizontalAlignment="Left" Visibility="Collapsed" />
                 </Grid>
             </Border>
             <Border x:Name="MarkdownOutlinePanel"

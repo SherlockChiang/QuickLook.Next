@@ -147,6 +147,7 @@
   <data name="PageJumpGo" xml:space="preserve"><value>Go</value></data>
   <data name="PageJumpRange" xml:space="preserve"><value>Go to page 1–{0}</value></data>
   <data name="PageJumpEstimatedRange" xml:space="preserve"><value>Available pages 1–{0} · Paginating</value></data>
+  <data name="PdfMatchLocation" xml:space="preserve"><value>Page {0} · Match {1} on this page</value></data>
   <data name="PageIndicatorFormat" xml:space="preserve">
     <value>{0:N0} / {1:N0}</value>
   </data>

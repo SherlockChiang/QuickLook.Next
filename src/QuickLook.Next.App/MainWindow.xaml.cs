@@ -194,7 +194,7 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
             _revealView.AnnounceLifecycle,
             new(TextSearchBar, TextSearchBox, TextSearchCountText, TextSearchPreviousButton, TextSearchNextButton),
             new(PdfSearchBar, PdfSearchBox, PdfSearchCountText, PdfSearchPreviousButton, PdfSearchNextButton),
-            PdfSearchProgressRing, PdfSearchStatusText, PdfCopyPageTextButton);
+            PdfSearchProgressRing, PdfSearchStatusText, PdfCopyPageTextButton, PdfMatchContext);
         _mediaPresenter = new MediaPreviewPresenter(
             MediaPreviewPanel, MediaBar, AudioWaveform, _hosts.Raster, ShowStatus, _layout.ToggleFullscreen);
         var frameCopy = new VideoFrameCopyController(

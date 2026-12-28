@@ -1,0 +1,15 @@
+<UserControl
+    x:Class="QuickLook.Next.App.PdfMatchPreview"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    IsTabStop="False">
+    <StackPanel Margin="8,6,8,5" Spacing="3">
+        <TextBlock x:Name="Location" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                   AutomationProperties.LiveSetting="Polite" />
+        <TextBlock TextWrapping="Wrap" IsTextSelectionEnabled="True" FontSize="13"
+                   MaxLines="4" TextTrimming="CharacterEllipsis"
+                   AutomationProperties.LiveSetting="Polite"><Run x:Name="Before" /><Run x:Name="Hit"
+                   FontWeight="Bold" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                   TextDecorations="Underline" /><Run x:Name="After" /></TextBlock>
+    </StackPanel>
+</UserControl>
