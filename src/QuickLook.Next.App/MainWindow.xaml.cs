@@ -661,6 +661,7 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
             DiagLog.Write("App", "native hook installed; RasterHost is lazy");
             _ = PreviewTrayShellController.RepairAutoStartAsync(_lifetimeCts.Token);
             _ = _hosts.PrewarmAsync(_lifetimeCts.Token);
+            _ = Task.Run(() => TemporaryEntryCleanup.DeleteLeftovers(TemporaryEntryCleanup.Root, DateTime.UtcNow));
         }
         catch (Exception ex)
         {

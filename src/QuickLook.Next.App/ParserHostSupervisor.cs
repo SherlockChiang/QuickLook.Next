@@ -476,11 +476,7 @@ internal sealed class ParserHostSupervisor
 
     private static ArchiveEntryHandoff CreateArchiveEntryOutput(string requestId, string entryPath)
     {
-        string requestDirectory = Path.Combine(
-            Path.GetTempPath(),
-            "QuickLookNext",
-            "app-preview",
-            requestId);
+        string requestDirectory = Path.Combine(TemporaryEntryCleanup.Root, requestId);
         string extension = Path.GetExtension(entryPath);
         if (extension.Length > 32
             || extension.Any(static c => !char.IsAsciiLetterOrDigit(c) && c != '.'))
@@ -1258,12 +1254,6 @@ internal sealed class ArchiveEntryHandoff(
     public void Dispose()
     {
         Interlocked.Exchange(ref _anchor, null)?.Dispose();
-        try { File.Delete(Path); } catch { }
-        try
-        {
-            string? directory = System.IO.Path.GetDirectoryName(Path);
-            if (directory is not null) Directory.Delete(directory, recursive: false);
-        }
-        catch { }
+        _ = TemporaryEntryCleanup.DeleteAsync(Path);
     }
 }
