@@ -68,6 +68,7 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
     private readonly PreviewDialogs _dialogs;
     private readonly PreviewFileActions _files;
     private readonly PreviewFileTransfer _transfer;
+    private readonly PreviewShare _share;
     private readonly PreviewErrorController _errors;
     private readonly PreviewAppearanceController _appearance;
     private readonly PreviewRevealView _revealView;
@@ -106,6 +107,8 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
         _dialogs = new PreviewDialogs(RootGrid);
         _transfer = new PreviewFileTransfer(_previewSession,
             () => _previewCoordinator.HasArchiveEntry || _dialogs.IsOpen || _reveal?.IsVisible != true, ShowStatus);
+        _share = new PreviewShare(this, _transfer, ShowStatus);
+        FileCommands.Share = _share;
         _transfer.Attach(FileGrip);
         ToolTipService.SetToolTip(FileGrip, UiStrings.Get("DragOriginal"));
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(FileGrip, UiStrings.Get("DragOriginal"));
@@ -585,13 +588,15 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
             action => DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () => action()),
             () => new PreviewFocusState(
                 AppSettings.Current.ClosePreviewOnFocusLoss, _reveal.IsVisible,
-                _dialogs.IsOpen || _files.IsChoosingApp || _transfer.Dragging, _trayShell.IsSettingsWindowOpen),
+                _dialogs.IsOpen || _files.IsChoosingApp || _transfer.Dragging || _share.IsOpen, _trayShell.IsSettingsWindowOpen),
             _navigation.QueueCloseIntent);
         Activated += (_, args) => focusLoss.OnActivationChanged(args.WindowActivationState != WindowActivationState.Deactivated);
         Activated += (_, args) =>
         {
             if (args.WindowActivationState == WindowActivationState.Deactivated)
                 Slideshow.Pause();
+            else
+                _share.OnActivated();
         };
         appWindow.Changed += (_, args) =>
         {
@@ -609,6 +614,7 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
             }
             RefreshHdrDisplayCapability();
         };
+        Closed += (_, _) => _share.Reset();
         Closed += async (_, _) => await _shutdown.StopAsync();
     }
 
@@ -705,6 +711,7 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
     {
         _previewDisplayTracker.Stop();
         _reveal.HideWindow();
+        _share.Reset();
         Slideshow.Stop();
         SelectedFiles.Follow(null);
         FileCommands.Follow(null);
@@ -720,6 +727,7 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
 
     void IPreviewOpenTarget.ShowLoading(string path)
     {
+        _share.Reset();
         Slideshow.OnLoading(path);
         _reveal.BeginTransition(keepContent: _mediaPresenter.TryHold());
         ResetPreview();

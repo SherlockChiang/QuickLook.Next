@@ -463,6 +463,9 @@
   <data name="SlideshowUnavailable" xml:space="preserve"><value>請至少選取兩張可預覽的本機圖片。</value></data>
   <data name="DragOriginal" xml:space="preserve"><value>拖曳到其他應用程式或資料夾以複製原始檔案</value></data>
   <data name="FileTransferFailed" xml:space="preserve"><value>請確認所選項目仍在本機可用。</value></data>
+  <data name="ShareCurrent" xml:space="preserve"><value>共用目前的項目…</value></data>
+  <data name="ShareSelection" xml:space="preserve"><value>共用全部 {0} 個所選項目</value></data>
+  <data name="ShareFailed" xml:space="preserve"><value>無法共用，請確認所有項目皆可在本機使用。</value></data>
   <data name="PageIndicatorFormat" xml:space="preserve">
     <value>{0:N0} / {1:N0}</value>
   </data>

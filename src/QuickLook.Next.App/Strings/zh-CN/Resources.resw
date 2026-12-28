@@ -167,6 +167,9 @@
   <data name="SlideshowUnavailable" xml:space="preserve"><value>请至少选择两张可预览的本地图片。</value></data>
   <data name="DragOriginal" xml:space="preserve"><value>拖到其他应用或文件夹以复制原文件</value></data>
   <data name="FileTransferFailed" xml:space="preserve"><value>请确认所选项目仍在本地可用。</value></data>
+  <data name="ShareCurrent" xml:space="preserve"><value>共享当前项目…</value></data>
+  <data name="ShareSelection" xml:space="preserve"><value>共享全部 {0} 个所选项目</value></data>
+  <data name="ShareFailed" xml:space="preserve"><value>无法共享，请确认所有项目均在本地可用。</value></data>
   <data name="PageIndicatorFormat" xml:space="preserve"><value>{0:N0} / {1:N0}</value></data>
   <data name="PdfPageIndicatorPagedFormat" xml:space="preserve"><value>{0:N0} / {1:N0}（分页）</value></data>
   <data name="PageIndicatorEmpty" xml:space="preserve"><value>0 / 0</value></data>

@@ -50,6 +50,12 @@
                     <MenuFlyoutItem x:Name="CopyFrameItem" KeyboardAcceleratorTextOverride="Ctrl+C" Click="OnCopyFrameClick">
                         <MenuFlyoutItem.Icon><FontIcon Glyph="&#xEB9F;" /></MenuFlyoutItem.Icon>
                     </MenuFlyoutItem>
+                    <MenuFlyoutItem x:Name="ShareItem" Click="OnShareClick">
+                        <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE72D;" /></MenuFlyoutItem.Icon>
+                    </MenuFlyoutItem>
+                    <MenuFlyoutItem x:Name="ShareGroupItem" Click="OnShareGroupClick">
+                        <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE72D;" /></MenuFlyoutItem.Icon>
+                    </MenuFlyoutItem>
                     <MenuFlyoutItem x:Name="CopyFileItem" x:Uid="CopyPreviewFileText" Text="Copy file" Click="OnCopyFileClick">
                         <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8C8;" /></MenuFlyoutItem.Icon>
                     </MenuFlyoutItem>

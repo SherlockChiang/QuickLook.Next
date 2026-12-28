@@ -162,6 +162,9 @@
   <data name="SlideshowUnavailable" xml:space="preserve"><value>Select at least two available local images.</value></data>
   <data name="DragOriginal" xml:space="preserve"><value>Drag to copy the original to another app or folder</value></data>
   <data name="FileTransferFailed" xml:space="preserve"><value>Check that the selected items are available locally.</value></data>
+  <data name="ShareCurrent" xml:space="preserve"><value>Share current item…</value></data>
+  <data name="ShareSelection" xml:space="preserve"><value>Share all {0} selected items</value></data>
+  <data name="ShareFailed" xml:space="preserve"><value>Couldn’t share. Check that all items are available locally.</value></data>
   <data name="PageIndicatorFormat" xml:space="preserve">
     <value>{0:N0} / {1:N0}</value>
   </data>

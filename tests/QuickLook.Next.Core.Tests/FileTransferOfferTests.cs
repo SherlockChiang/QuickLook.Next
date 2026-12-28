@@ -55,6 +55,35 @@ public sealed class FileTransferOfferTests
     }
 
     [Fact]
+    public async Task Group_share_is_ordered_and_never_silently_shares_a_subset()
+    {
+        var session = Ready();
+        var group = FileTransferOffer.Capture(session, false, group: true)!;
+        Assert.Equal(session.Selection, await group.ResolveAsync((path, _) => Task.FromResult(path), default));
+        await Assert.ThrowsAsync<IOException>(() => group.ResolveAsync((path, _) =>
+            path == "b.pdf" ? throw new IOException() : Task.FromResult(path), default));
+        session.SetSelection(["a.jpg", "b.pdf"], partial: true);
+        Assert.Null(FileTransferOffer.Capture(session, false, group: true));
+        Assert.NotNull(FileTransferOffer.Capture(session, false));
+        Assert.False(group.Current);
+    }
+
+    [Fact]
+    public async Task Group_lookup_stops_at_selection_change()
+    {
+        var session = Ready();
+        var group = FileTransferOffer.Capture(session, false, group: true)!;
+        int count = 0;
+        Assert.Null(await group.ResolveAsync((path, _) =>
+        {
+            count++;
+            session.SetSelection(["a.jpg", "c.jpg"]);
+            return Task.FromResult(path);
+        }, default));
+        Assert.Equal(1, count);
+    }
+
+    [Fact]
     public void Vertical_drag_exports_once_without_scrolling_or_clicking()
     {
         var drag = new FilmstripDrag();
