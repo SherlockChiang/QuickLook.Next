@@ -131,6 +131,15 @@ request that is already in progress.
   its own, stops after 4 s or when another image is opened, and keeps no pixels. The App caches the
   result under the file's path, time and length, and does not send a failed file again until it
   changes. Cloud placeholders are never hydrated. Files without a result keep the placeholder.
+- While the list of pages of a PDF is open, the App sends `PreviewPageThumbnailOpen` for the pages in
+  and near its visible part, one at a time and those in view first. It names the open document by its
+  request ID and transfers no HANDLE. RasterHost waits until no page of the preview is due, draws at
+  most 640 pixels on each edge without touching the page caches, and answers with
+  `PreviewImagePixelsReady`, whose anonymous section lives until `PreviewImagePixelsClose`. The App
+  checks the size against the frame it asked for and keeps at most 96 pictures besides those in the
+  list. A page that cannot be drawn stays blank and is not asked for again. A page that takes more
+  than 12 s ends the host and counts as a page given up, so the document is handed to the next host.
+  PDFs that come from the cloud have no such list, because they cannot be handed over.
 - After an image is shown, the App may send `PreviewImagePrefetch` for its two neighbors, one at a
   time. The App opens each neighbor read-only with delete sharing, probes that HANDLE, and
   duplicates it into the host; cloud placeholders and animated images are skipped. RasterHost

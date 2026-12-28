@@ -745,6 +745,8 @@
   <data name="MediaInitialPause" xml:space="preserve"><value>Pause (P) · Space closes preview</value></data>
   <data name="MediaInitialPlay" xml:space="preserve"><value>Play (P) · Space closes preview</value></data>
   <data name="DropToPreview" xml:space="preserve"><value>Preview files</value></data>
+  <data name="PdfPages" xml:space="preserve"><value>Pages</value></data>
+  <data name="PdfPagesClose" xml:space="preserve"><value>Close the pages</value></data>
   <data name="PdfOutline" xml:space="preserve"><value>Table of contents</value></data>
   <data name="PdfOutlineClose" xml:space="preserve"><value>Close the table of contents</value></data>
   <data name="PdfOutlineExpand" xml:space="preserve"><value>Expand</value></data>

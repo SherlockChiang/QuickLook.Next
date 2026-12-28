@@ -1,0 +1,74 @@
+<UserControl
+    x:Class="QuickLook.Next.App.PdfPageList"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:QuickLook.Next.App"
+    IsTabStop="False">
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+        <TextBlock x:Name="Heading"
+                   Margin="12,0,44,0"
+                   VerticalAlignment="Center"
+                   FontSize="13"
+                   FontWeight="SemiBold"
+                   TextTrimming="CharacterEllipsis"
+                   Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+        <!-- Clicks leave the focus alone, so the keys of the preview still work afterwards. -->
+        <Button x:Name="CloseButton"
+                Width="32"
+                Height="32"
+                Margin="0,4,4,4"
+                Padding="0"
+                HorizontalAlignment="Right"
+                AllowFocusOnInteraction="False"
+                Style="{ThemeResource SubtleButtonStyle}"
+                Click="OnCloseClick">
+            <FontIcon Glyph="&#xE711;" FontSize="12" />
+        </Button>
+        <ListView x:Name="Pages"
+                  Grid.Row="1"
+                  Padding="4,0,4,8"
+                  SelectionMode="Single"
+                  IsItemClickEnabled="True"
+                  ItemClick="OnPageClick"
+                  SelectionChanged="OnSelectionChanged"
+                  ContainerContentChanging="OnContainerContentChanging">
+            <ListView.ItemsPanel>
+                <ItemsPanelTemplate>
+                    <ItemsStackPanel CacheLength="1" />
+                </ItemsPanelTemplate>
+            </ListView.ItemsPanel>
+            <ListView.ItemContainerStyle>
+                <Style TargetType="ListViewItem" BasedOn="{StaticResource DefaultListViewItemStyle}">
+                    <Setter Property="MinHeight" Value="0" />
+                    <Setter Property="MinWidth" Value="0" />
+                    <Setter Property="Padding" Value="0,10,0,6" />
+                    <Setter Property="HorizontalContentAlignment" Value="Center" />
+                    <Setter Property="AllowFocusOnInteraction" Value="False" />
+                </Style>
+            </ListView.ItemContainerStyle>
+            <ListView.ItemTemplate>
+                <DataTemplate x:DataType="local:PdfPageRow">
+                    <StackPanel Spacing="4">
+                        <!-- Paper is white in the dark theme as well. -->
+                        <Border Width="{x:Bind Width}"
+                                Height="{x:Bind Height}"
+                                Background="White"
+                                BorderBrush="{ThemeResource CardStrokeColorDefaultSolidBrush}"
+                                BorderThickness="1">
+                            <Image Source="{x:Bind Picture, Mode=OneWay}" Stretch="Uniform" />
+                        </Border>
+                        <TextBlock HorizontalAlignment="Center"
+                                   FontSize="12"
+                                   Text="{x:Bind Number}"
+                                   Typography.NumeralAlignment="Tabular"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    </StackPanel>
+                </DataTemplate>
+            </ListView.ItemTemplate>
+        </ListView>
+    </Grid>
+</UserControl>

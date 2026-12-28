@@ -165,6 +165,8 @@
              Link="AppModel\PdfDocumentSource.cs" />
     <Compile Include="..\..\src\QuickLook.Next.App\PdfOutlineTree.cs"
              Link="AppModel\PdfOutlineTree.cs" />
+    <Compile Include="..\..\src\QuickLook.Next.App\PdfThumbnailLoader.cs"
+             Link="AppModel\PdfThumbnailLoader.cs" />
     <Compile Include="..\..\src\QuickLook.Next.App\PdfPageLines.cs"
              Link="AppModel\PdfPageLines.cs" />
     <Compile Include="..\..\src\QuickLook.Next.App\PdfTextSelector.cs"

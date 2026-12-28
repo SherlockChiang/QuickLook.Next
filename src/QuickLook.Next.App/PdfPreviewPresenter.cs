@@ -22,6 +22,9 @@ internal sealed class PdfPreviewPresenter : IPagedPreview
     /// <summary>The pages in view, or the places and sizes of pages, may have changed.</summary>
     public event Action? ViewUpdated;
 
+    /// <summary>The number of pages of a new document is known. Something may still take room beside them.</summary>
+    public event Action? Opening;
+
     public bool IsVisible => _scrollViewer.Visibility == Visibility.Visible;
     public bool CanTurnPages => IsVisible;
     public void FocusContent()
@@ -154,6 +157,15 @@ internal sealed class PdfPreviewPresenter : IPagedPreview
 
     public int PageCount => _pageCount;
 
+    public string? RequestId => _requestId;
+
+    /// <summary>Whether a page is on screen, or known to have no picture.</summary>
+    public bool HasShownPage => _shownPages.Count > 0 || _failedPages.Count > 0;
+
+    /// <summary>The printed size of a page, in the units of the render host.</summary>
+    public (double Width, double Height) PageSize(int pageIndex)
+        => (_layout.PageWidth(pageIndex), _layout.PageHeight(pageIndex));
+
     /// <summary>The first and the last page in view. The last one is before the first when there is none.</summary>
     public (int First, int Last) VisiblePages { get; private set; } = (0, -1);
 
@@ -178,6 +190,7 @@ internal sealed class PdfPreviewPresenter : IPagedPreview
         _pageCount = Math.Max(0, ready.PageCount);
         if (_pageCount == 0)
         {
+            Opening?.Invoke();
             // Host responses are untrusted; Windows.Data.Pdf normally rejects zero-page inputs
             // before RasterHost can publish a ready result, but the App must not invent page one.
             _scrollViewer.ChangeView(0, 0, (float)PageZoom.Fit, disableAnimation: true);
@@ -192,8 +205,9 @@ internal sealed class PdfPreviewPresenter : IPagedPreview
 
         double pageWidth = Math.Max(1, ready.PageWidth > 0 ? ready.PageWidth : ready.PreferredWidth);
         double pageHeight = Math.Max(1, ready.PageHeight > 0 ? ready.PageHeight : ready.PreferredHeight);
-        double targetPageWidth = Math.Max(320, maxContent.Width - 32 - SideRoom);
         _layout.Reset(_pageCount, pageWidth, pageHeight, ready.PdfPageGeometries);
+        Opening?.Invoke();
+        double targetPageWidth = Math.Max(320, maxContent.Width - 32 - SideRoom);
         _layout.Arrange(targetPageWidth, maxContent.Height - WindowChromeHeight, PixelsPerDip);
         _pagesPanel.Width = _layout.ContentWidth;
         UpdatePageHosts(0, Math.Min(_pageCount - 1, MaxActivePageHosts - 1));

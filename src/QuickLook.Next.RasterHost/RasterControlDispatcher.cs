@@ -20,6 +20,7 @@ internal sealed class RasterControlDispatcher(
     ImagePrefetcher thumbnails,
     AudioWaveformScheduler waveforms,
     ImagePixelsScheduler pixels,
+    SharedPixelsSender pageThumbnails,
     ImageTextScheduler texts,
     Action<RasterOpen, SafeFileHandle?, long> startOpen,
     Action<Task> trackTerminalWorker)
@@ -185,6 +186,15 @@ internal sealed class RasterControlDispatcher(
 
             case PreviewImagePixelsClose copyClose when IsValidRequestId(copyClose.RequestId):
                 pixels.Close(copyClose.RequestId);
+                pageThumbnails.Close(copyClose.RequestId);
+                break;
+
+            case PreviewPageThumbnailOpen page when IsValidRequestId(page.RequestId)
+                                                    && IsValidRequestId(page.PreviewRequestId)
+                                                    && page.PageIndex >= 0
+                                                    && PdfRenderBudget.IsThumbnail(page.MaxWidth, page.MaxHeight):
+                trackTerminalWorker(pageThumbnails.Start(
+                    page.RequestId, page.PreviewRequestId, token => pdfPages.DrawThumbnailAsync(page, token)));
                 break;
 
             case PreviewImageTextOpen text when IsValidRequestId(text.RequestId) && IsValidRequestId(text.PreviewRequestId):

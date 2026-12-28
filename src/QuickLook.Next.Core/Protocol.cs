@@ -72,6 +72,7 @@ namespace QuickLook.Next.Core;
 [JsonDerivedType(typeof(PreviewImagePixelsOpen), "preview.image.pixels.open")]
 [JsonDerivedType(typeof(PreviewImagePixelsReady), "preview.image.pixels.ready")]
 [JsonDerivedType(typeof(PreviewImagePixelsClose), "preview.image.pixels.close")]
+[JsonDerivedType(typeof(PreviewPageThumbnailOpen), "preview.page.thumbnail.open")]
 [JsonDerivedType(typeof(PreviewImageTextOpen), "preview.image.text.open")]
 [JsonDerivedType(typeof(PreviewImageTextReady), "preview.image.text.ready")]
 [JsonDerivedType(typeof(PreviewImageTextClose), "preview.image.text.close")]
@@ -552,6 +553,13 @@ public sealed record PreviewImagePixelsOpen(
 /// </summary>
 public sealed record PreviewImagePixelsReady(
     string RequestId, string PreviewRequestId, long SectionHandle, int Width, int Height) : ControlMessage;
+
+/// <summary>
+/// App → RasterHost: draw a page of the shown PDF small enough for this many pixels. The answer and its
+/// release are those of a copied image. The pages that are read come first.
+/// </summary>
+public sealed record PreviewPageThumbnailOpen(
+    string RequestId, string PreviewRequestId, int PageIndex, int MaxWidth, int MaxHeight) : ControlMessage;
 
 /// <summary>App → RasterHost: release the copied pixels or stop decoding them.</summary>
 public sealed record PreviewImagePixelsClose(string RequestId) : ControlMessage;

@@ -43,6 +43,8 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
     private readonly PdfPreviewPresenter _pdfPresenter;
     private readonly PdfViewInput _pdfInput;
     private readonly PdfTextSelection _pdfText;
+    private readonly PdfSidePanel _pdfSide;
+    private readonly PdfThumbnailController _pdfThumbnails;
     private readonly PdfOutlineController _pdfOutline;
     private readonly OfficePreviewPresenter _officePresenter;
     private readonly MediaPreviewPresenter _mediaPresenter;
@@ -216,9 +218,12 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
         _pdfText = new PdfTextSelection(
             pdfDocument, _pdfPresenter, PdfScrollViewer, PdfPagesView, PdfSelectionMark, DispatcherQueue, ShowStatus);
         _pdfInput = new PdfViewInput(PdfScrollViewer, PdfPagesPanel, _pdfPresenter, _pdfText);
+        _pdfSide = new PdfSidePanel(_pdfPresenter, PdfSideBorder, PreviewContentHost, PdfScrollViewer, PagerBar, _pagerBar);
+        _pdfThumbnails = new PdfThumbnailController(
+            _pdfPresenter, _pdfSide, PdfPages, PdfPagesButton,
+            _hosts.Raster.CanDrawPageThumbnails, _hosts.Raster.DrawPageThumbnailAsync);
         _pdfOutline = new PdfOutlineController(
-            pdfDocument, _pdfPresenter, PdfOutline, PdfOutlinePanel, PdfOutlineButton,
-            PreviewContentHost, PdfScrollViewer, PagerBar, _pagerBar, ShowStatus);
+            pdfDocument, _pdfPresenter, _pdfSide, PdfOutline, PdfOutlineButton, ShowStatus);
         PagerBar.PointerMoved += (_, _) => _pdfText.Prepare();
         _officePresenter = CreateOfficePreviewPresenter(childResources);
         _revealView = new PreviewRevealView(
@@ -289,7 +294,7 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
         _errorPresenter = new PreviewErrorPresenter(
             _errors, _contentView.ShowError, ErrorText, ErrorActionsPanel, ErrorRetryButton, ErrorOpenFileButton);
         _reset = new PreviewCleanup(
-            _imageRefresh.Clear, _imageDetail.Clear, _cloudPreview.ResetCloudProgressUi, pdfDocument.Clear, _pdfText.End, _pdfOutline.End,
+            _imageRefresh.Clear, _imageDetail.Clear, _cloudPreview.ResetCloudProgressUi, pdfDocument.Clear, _pdfText.End, _pdfThumbnails.End, _pdfOutline.End,
             _search.ResetTextSearchUi, _search.ResetPdfSearchUi, _contentView.ResetUnlessHeld,
             () => _compare.End(restoreWindow: false), _imageInput.Selection.End, _imageInput.Text.End, FileCommands.Dismiss, UpdateImageAnimationPlaybackButton);
         _keyboard = new PreviewKeyboardRouter(
@@ -307,6 +312,7 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
                 ShellNavigationController.IsImagePath(_previewSession.ActivePath)),
             GetActivePages,
             (key, control, shift, repeat) => _pdfText.TryHandleKey(key, control, shift, repeat)
+                || _pdfThumbnails.TryHandleKey(key, control, shift, repeat)
                 || _pdfOutline.TryHandleKey(key, control, shift, repeat) || _pdfPresenter.TryHandleKey(key, control, shift),
             _pdfText.TryClear, _listingPresenter, _mediaPresenter,
             command => (command == FileKeyCommand.Open && (_imageInput.Selection.TryAccept() || _imageInput.Text.TryCopy())) || FileCommands.TryRun(command), _navigation.QueueCloseIntent, ListingPanel, ErrorPanel);
@@ -410,6 +416,8 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
         LabelButton(PdfSearchNextButton, UiStrings.PdfSearchNextMatch);
         LabelButton(PdfCopyPageTextButton, UiStrings.PdfCopyPageText);
         LabelButton(PdfSearchCloseButton, UiStrings.PdfSearchClose);
+        AutomationProperties.SetName(PdfPagesButton, UiStrings.Get("PdfPages"));
+        ToolTipService.SetToolTip(PdfPagesButton, UiStrings.Get("PdfPages") + " (P)");
         AutomationProperties.SetName(PdfOutlineButton, UiStrings.Get("PdfOutline"));
         ToolTipService.SetToolTip(PdfOutlineButton, UiStrings.Get("PdfOutline") + " (O)");
         ErrorCopyDiagnosticsText.Text = UiStrings.CopyDiagnostics;
@@ -743,7 +751,7 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
         _rasterPresenter.ForgetKeptView();
         _animatedImagePresenter.ForgetKeptView();
         _infoRail.Reset();
-        _pdfOutline.Reset();
+        _pdfSide.Close();
         _exifPresenter.ForgetScrollPosition();
     }
 

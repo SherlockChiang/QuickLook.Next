@@ -10,6 +10,8 @@ internal sealed class PdfPageScheduler(
     SemaphoreSlim surfacePublishGate,
     Func<string?> getActiveRequestId)
 {
+    private static readonly TimeSpan ThumbnailYield = TimeSpan.FromMilliseconds(15);
+
     private readonly ConcurrentDictionary<string, PdfPreviewSession> _sessions = new();
     private readonly ConcurrentDictionary<(string RequestId, int PageIndex, long PageGeneration), CancellationTokenSource> _renders = new();
 
@@ -167,6 +169,17 @@ internal sealed class PdfPageScheduler(
             _renders.TryRemove(new KeyValuePair<(string, int, long), CancellationTokenSource>(key, pageCts));
             pageCts.Dispose();
         }
+    }
+
+    /// <summary>Null when the document is not open any more.</summary>
+    public async Task<NativeDecodedImage?> DrawThumbnailAsync(PreviewPageThumbnailOpen page, CancellationToken cancellationToken)
+    {
+        // A document draws one page at a time, and the ones that are read come first.
+        while (!_renders.IsEmpty)
+            await Task.Delay(ThumbnailYield, cancellationToken);
+        return _sessions.TryGetValue(page.PreviewRequestId, out PdfPreviewSession? session)
+            ? await session.DrawThumbnailAsync(page.PageIndex, page.MaxWidth, page.MaxHeight, cancellationToken)
+            : null;
     }
 
     public void CancelPage(string requestId, int pageIndex, long pageGeneration)

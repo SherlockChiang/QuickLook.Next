@@ -336,6 +336,12 @@
                             <FontIcon Glyph="&#xE8A3;" FontSize="14" />
                         </Button>
                     </StackPanel>
+                    <ToggleButton x:Name="PdfPagesButton"
+                                  Visibility="Collapsed"
+                                  AllowFocusOnInteraction="False"
+                                  Style="{StaticResource PreviewIconToggleButtonStyle}">
+                        <FontIcon Glyph="&#xE8A9;" FontSize="14" />
+                    </ToggleButton>
                     <ToggleButton x:Name="PdfOutlineButton"
                                   Visibility="Collapsed"
                                   AllowFocusOnInteraction="False"
@@ -344,7 +350,7 @@
                     </ToggleButton>
                 </StackPanel>
             </Border>
-            <Border x:Name="PdfOutlinePanel"
+            <Border x:Name="PdfSideBorder"
                     Visibility="Collapsed"
                     HorizontalAlignment="Left"
                     VerticalAlignment="Stretch"
@@ -353,7 +359,10 @@
                     BorderBrush="{ThemeResource PreviewSurfaceBorderBrush}"
                     BorderThickness="1"
                     CornerRadius="8">
-                <local:PdfOutlineList x:Name="PdfOutline" />
+                <Grid>
+                    <local:PdfPageList x:Name="PdfPages" Visibility="Collapsed" />
+                    <local:PdfOutlineList x:Name="PdfOutline" Visibility="Collapsed" />
+                </Grid>
             </Border>
             <Border x:Name="PdfSearchBar"
                     Visibility="Collapsed"

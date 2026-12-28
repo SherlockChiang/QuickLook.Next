@@ -533,6 +533,35 @@ internal sealed class PdfPreviewSession : IAsyncDisposable
         return rendered;
     }
 
+    /// <summary>
+    /// Draws a page small, for the list of pages. The caches do not get it: a look through a long list
+    /// would push out the pages that are read.
+    /// </summary>
+    public async Task<NativeDecodedImage> DrawThumbnailAsync(
+        int pageIndex, int maxWidth, int maxHeight, CancellationToken cancellationToken)
+    {
+        EnterOperation();
+        try
+        {
+            PdfDocument document = Document;
+            if (pageIndex < 0 || pageIndex >= document.PageCount)
+                throw new ArgumentOutOfRangeException(nameof(pageIndex));
+            using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _disposeCts.Token);
+            linkedCts.Token.ThrowIfCancellationRequested();
+            WinSize size = GetPageSize(document, pageIndex);
+            (int width, int height) = PdfRenderBudget.FitThumbnail(size.Width, size.Height, maxWidth, maxHeight);
+            Task<(byte[] Bgra, int Width, int Height)> render = Task.Run(
+                () => RenderPageCoreAsync(pageIndex, (uint)width, (uint)height, _disposeCts.Token));
+            TrackRenderTask(render);
+            byte[] bgra = (await render.WaitAsync(PageRenderTimeout, linkedCts.Token)).Bgra;
+            return new NativeDecodedImage(bgra, width, height, width, height);
+        }
+        finally
+        {
+            ExitOperation();
+        }
+    }
+
     private WinSize GetPageSize(PdfDocument document, int pageIndex)
     {
         lock (_pageSizeLock)

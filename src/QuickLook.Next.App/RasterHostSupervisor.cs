@@ -26,6 +26,8 @@ internal sealed class RasterHostSupervisor : IImageRefreshHost, IImagePrefetchHo
     private static readonly TimeSpan NeighborThumbnailTimeout = TimeSpan.FromSeconds(6);
     private static readonly TimeSpan AudioWaveformTimeout = TimeSpan.FromSeconds(12);
     private static readonly TimeSpan ImagePixelsTimeout = TimeSpan.FromSeconds(10);
+    // Longer than the host tries. It draws the pages that are read first.
+    private static readonly TimeSpan PageThumbnailTimeout = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan ImageTextTimeout = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan HostConnectTimeout = TimeSpan.FromSeconds(5);
 
@@ -792,6 +794,36 @@ internal sealed class RasterHostSupervisor : IImageRefreshHost, IImagePrefetchHo
         }
     }
 
+    /// <summary>
+    /// False for a file that comes from the cloud. A page that takes too long would end the host, and
+    /// such a file cannot be handed to the next one.
+    /// </summary>
+    public bool CanDrawPageThumbnails(string previewRequestId) => !_cloudOriginRequests.ContainsKey(previewRequestId);
+
+    /// <summary>Draws a page of the shown PDF small, after the pages that are read.</summary>
+    /// <returns>Null when the page cannot be drawn.</returns>
+    /// <exception cref="InvalidOperationException">The host is gone. The next one can draw the page.</exception>
+    /// <exception cref="TimeoutException">Other pages took all the time.</exception>
+    public async Task<NativeRasterImage?> DrawPageThumbnailAsync(
+        string previewRequestId, int pageIndex, int maxWidth, int maxHeight, CancellationToken cancellationToken)
+    {
+        if (!_active.IsServed(previewRequestId))
+            throw new InvalidOperationException("RasterHost does not have the document yet");
+        var (error, picture) = await ReadPixelsAsync(
+            previewRequestId, PageThumbnailTimeout,
+            requestId => new PreviewPageThumbnailOpen(requestId, previewRequestId, pageIndex, maxWidth, maxHeight),
+            (width, height) => width > 0 && width <= maxWidth && height > 0 && height <= maxHeight,
+            static (bgra, width, height) => new NativeRasterImage(bgra.ToArray(), width, height), cancellationToken);
+        if (error is { Code: PreviewErrorCodes.TimedOut })
+        {
+            // It still holds the document, so the host could draw no other page either.
+            _active.OnPageGivenUp(previewRequestId);
+            RecycleHost(previewRequestId, $"PDF thumbnail timed out: page={pageIndex}", keepsPreview: true);
+        }
+        return picture is null && error is null
+            ? throw new InvalidOperationException("RasterHost did not draw the page") : picture;
+    }
+
     public async Task<NativeAnimationFrames?> ExtractAnimationFramesAsync(
         string previewRequestId,
         uint targetWidth,
@@ -847,31 +879,47 @@ internal sealed class RasterHostSupervisor : IImageRefreshHost, IImagePrefetchHo
         string previewRequestId, ImageRegion? region, ImagePixelsReader<T> read, CancellationToken cancellationToken)
         where T : class
     {
-        if (_channel is not { } channel || _host is not { } sourceHost)
-            return null;
-        int sourceGeneration = _generation;
-        var (requestId, completion) = _pending.Begin(ImagePixelsTimeout);
         try
         {
-            await channel.SendAsync(new PreviewImagePixelsOpen(requestId, previewRequestId, region), cancellationToken);
-            if (await completion.WaitAsync(cancellationToken) is not PreviewImagePixelsReady ready
-                || !string.Equals(ready.PreviewRequestId, previewRequestId, StringComparison.Ordinal)
-                || !ImageCopyBudget.IsValid(ready.Width, ready.Height)
-                || (region is not null && (ready.Width > region.Width || ready.Height > region.Height))
-                || sourceGeneration != _generation
-                || sourceHost.HasExited)
-                return null;
-            return await Task.Run(() =>
-            {
-                using SharedSectionView view = SharedSectionView.DuplicateAndMapReadOnly(
-                    sourceHost.SafeHandle, ready.SectionHandle, ready.Width * ready.Height * 4);
-                return read(view.Bytes, ready.Width, ready.Height);
-            }, cancellationToken);
+            return (await ReadPixelsAsync(
+                previewRequestId, ImagePixelsTimeout,
+                requestId => new PreviewImagePixelsOpen(requestId, previewRequestId, region),
+                (width, height) => ImageCopyBudget.IsValid(width, height)
+                    && (region is null || (width <= region.Width && height <= region.Height)),
+                read, cancellationToken)).Value;
         }
         catch (TimeoutException)
         {
             DiagLog.Write("App", $"image pixels timed out; request={previewRequestId}");
             return null;
+        }
+    }
+
+    private async Task<(PreviewError? Error, T? Value)> ReadPixelsAsync<T>(
+        string previewRequestId, TimeSpan timeout, Func<string, ControlMessage> open,
+        Func<int, int, bool> isValid, ImagePixelsReader<T> read, CancellationToken cancellationToken)
+        where T : class
+    {
+        if (_channel is not { } channel || _host is not { } sourceHost)
+            return default;
+        int sourceGeneration = _generation;
+        var (requestId, completion) = _pending.Begin(timeout);
+        try
+        {
+            await channel.SendAsync(open(requestId), cancellationToken);
+            ControlMessage answer = await completion.WaitAsync(cancellationToken);
+            if (answer is not PreviewImagePixelsReady ready
+                || !string.Equals(ready.PreviewRequestId, previewRequestId, StringComparison.Ordinal)
+                || !isValid(ready.Width, ready.Height)
+                || sourceGeneration != _generation
+                || sourceHost.HasExited)
+                return (answer as PreviewError, null);
+            return (null, await Task.Run(() =>
+            {
+                using SharedSectionView view = SharedSectionView.DuplicateAndMapReadOnly(
+                    sourceHost.SafeHandle, ready.SectionHandle, ready.Width * ready.Height * 4);
+                return read(view.Bytes, ready.Width, ready.Height);
+            }, cancellationToken));
         }
         finally
         {

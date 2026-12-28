@@ -37,6 +37,9 @@ internal sealed class PdfPageLayout
     /// <summary>The printed width, in the units of the render host.</summary>
     public double PageWidth(int index) => _sizes[index].Width;
 
+    /// <summary>The printed height, in the same units.</summary>
+    public double PageHeight(int index) => _sizes[index].Height;
+
     /// <summary>How large a page is shown compared with its printed size.</summary>
     public double ScaleOf(int index) => _widths[index] / _sizes[index].Width;
 

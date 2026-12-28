@@ -77,6 +77,7 @@ The installer contains a signed MSIX and its project development certificate. Wi
 | Jump to a page in a multi-page PDF, Word document, or PowerPoint presentation | Click the page number or press `Ctrl+G`, type the page number and press `Enter` |
 | Find text in a PDF | `Ctrl+F`, then `F3` / `Shift+F3` for the next / previous match. Select and copy text from the match excerpt |
 | Copy text from a PDF | Drag over the text, double-click a word or triple-click a line, then press `Ctrl+C`. `Shift` + click extends the selection, `Ctrl+A` selects the whole document. Scanned pages have no text to select |
+| Pages of a PDF as thumbnails | `P` or the grid button beside the page number, if there is more than one page. Click a page to go there |
 | Table of contents of a PDF | `O` or the list button beside the page number, once the PDF has one. Click a title to go there |
 | Zoom a PDF | `Ctrl` + mouse wheel, `Ctrl` + `+` / `-`, or pinch; `Ctrl+0` fits the window again |
 | Move a zoomed PDF | Drag beside the text or with the middle mouse button, `Shift` + arrow keys, or `Shift` + mouse wheel sideways |

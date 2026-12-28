@@ -57,11 +57,12 @@ var pdfPages = new PdfPageScheduler(channel, producer, surfacePublishGate, () =>
 var publisher = new RasterImagePublisher(channel, producer, surfacePublishGate, sessions, animations, images);
 var pixels = new ImagePixelsScheduler(
     message => channel.SendAsync(message), ImageDecodePipeline.DecodeFullSizeAsync, TrackTerminalWorker);
+var pageThumbnails = new SharedPixelsSender(message => channel.SendAsync(message));
 var texts = new ImageTextScheduler(
     message => channel.SendAsync(message), ImageTextRecognizer.RecognizeAsync, TrackTerminalWorker);
 var dispatcher = new RasterControlDispatcher(
     channel, producer, idleTrimmer, sessions, surfacePublishGate, animations, pdfPages,
-    publisher, metadataScheduler, prefetcher, thumbnails, waveforms, pixels, texts, StartOpen, TrackTerminalWorker);
+    publisher, metadataScheduler, prefetcher, thumbnails, waveforms, pixels, pageThumbnails, texts, StartOpen, TrackTerminalWorker);
 
 while (true)
 {
@@ -136,6 +137,7 @@ try
     thumbnails.Cancel();
     TrackTerminalWorker(waveforms.CloseAsync(null));
     pixels.Cancel();
+    pageThumbnails.Cancel();
     texts.Cancel();
     Task metadataDrain = metadataScheduler.CancelAndDrainAsync();
     await DrainTerminalWorkersAsync();

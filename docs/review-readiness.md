@@ -205,6 +205,22 @@ ParserHost 61 and ShellBroker 13 tests passed, with Clippy, the architecture `-S
 corpus and the format check. The probes did not use a mouse or the clipboard: dragging by hand, touch and
 pasting have to be tried.
 
+## 2026-12-28 pages of a PDF as thumbnails (not yet tried by hand)
+
+`P` or a button in the page bar opens the pages of a PDF as small pictures. They share the panel of the table
+of contents, which shows one list at a time and stays open for the next PDF until the preview is closed.
+RasterHost draws them one at a time, after the pages that are read, and hands them over like a copied image;
+the bounds are in [handle-based preview inputs](handle-based-preview-inputs.md). No dependency was added. Files
+that are still in the cloud have no thumbnails, because a page that takes too long would end the preview.
+
+Checked with probes of the staged App on PDFs of 1, 2, 8 and 466 pages: after a jump by 300 pages the page was
+drawn within 50 ms and the pictures in view within 100 ms more; looking through all 466 took 1.8 seconds with
+no more than 344 MiB in RasterHost. Choosing a page, a held key, zoom, a narrow window, both themes, the next
+file and a RasterHost that was ended meanwhile behaved as intended. Core 1274, RasterHost 179, ParserHost 61 and
+ShellBroker 13 tests passed, with the architecture `-SkipDist` rules and the format check. The probes did not
+use a mouse; clicking and scrolling by hand, pages that take seconds to draw, a second display with another
+scale and files in the cloud have to be tried.
+
 ## 2026-11-06 release validation for 1.0.3
 
 The clean `ad7c0382e45edddbcffe7c1257ca30c7ba9d66fc` checkout passed the

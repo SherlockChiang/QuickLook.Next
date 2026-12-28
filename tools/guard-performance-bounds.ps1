@@ -409,8 +409,14 @@ Require-Pattern (Join-Path $Root "src/QuickLook.Next.RasterHost/RasterControlDis
     "RasterHost must refuse an image copy whose region is out of bounds."
 Require-Pattern (Join-Path $Root "src/QuickLook.Next.RasterHost/ImageDecodePipeline.cs") '!region\.Matches\(whole\.OriginalWidth, whole\.OriginalHeight, copy: true\)[\s\S]*region\.CutFrom\(whole\.Bgra, whole\.Width, whole\.Height\)' `
     "A region cut from a native decode must match the real source size."
-Require-Pattern (Join-Path $Root "src/QuickLook.Next.App/RasterHostSupervisor.cs") '!ImageCopyBudget\.IsValid\(ready\.Width, ready\.Height\)\s*\|\| \(region is not null && \(ready\.Width > region\.Width \|\| ready\.Height > region\.Height\)\)' `
+Require-Pattern (Join-Path $Root "src/QuickLook.Next.App/RasterHostSupervisor.cs") '\(width, height\) => ImageCopyBudget\.IsValid\(width, height\)\s*&& \(region is null \|\| \(width <= region\.Width && height <= region\.Height\)\)[\s\S]*\|\| !isValid\(ready\.Width, ready\.Height\)[\s\S]*SharedSectionView\.DuplicateAndMapReadOnly\(' `
     "The App must not accept a copied region larger than the one it asked for."
+Require-Pattern (Join-Path $Root "src/QuickLook.Next.App/RasterHostSupervisor.cs") 'new PreviewPageThumbnailOpen\([^\r\n]*\r?\n\s*\(width, height\) => width > 0 && width <= maxWidth && height > 0 && height <= maxHeight,' `
+    "The App must not accept a PDF thumbnail larger than the one it asked for."
+Require-Pattern (Join-Path $Root "src/QuickLook.Next.RasterHost/RasterControlDispatcher.cs") 'case PreviewPageThumbnailOpen page when[\s\S]{0,300}?PdfRenderBudget\.IsThumbnail\(page\.MaxWidth, page\.MaxHeight\):' `
+    "RasterHost must refuse a PDF thumbnail above the pixel bounds."
+Require-Pattern (Join-Path $Root "src/QuickLook.Next.App/PdfThumbnailLoader.cs") 'const int MaxKept = 96;[\s\S]*while \(_kept\.Count > MaxKept\)' `
+    "The list of PDF pages must keep a bounded number of pictures."
 Require-Pattern (Join-Path $Root "src/QuickLook.Next.RasterHost/RasterControlDispatcher.cs") 'case PreviewImageTextOpen text when[^\r\n]*\r?\n\s*if \(text\.Region\?\.IsValidCopy\(\) == true\s*&& text\.QuarterTurns is >= 0 and <= 3' `
     "RasterHost must refuse to read text in a region that is out of bounds."
 Require-Pattern (Join-Path $Root "src/QuickLook.Next.Core/ImageText.cs") 'MaxLines = 4_000;[\s\S]*MaxWords = 30_000;[\s\S]*MaxWordLength = 200;[\s\S]*Lines\.Count > MaxLines[\s\S]*> MaxWords[\s\S]*<= MaxWordLength' `
