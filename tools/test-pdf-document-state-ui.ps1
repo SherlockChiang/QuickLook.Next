@@ -71,7 +71,7 @@ Require-Pattern $presenter 'MarkPageFailed\(Border host,\s*int pageIndex,\s*bool
     "Page failure accounting must update both the affected page and the aggregate notice."
 Require-Pattern $presenter 'UpdateDocumentState\(\)[\s\S]{0,1100}?PdfDocumentStatePolicy\.Evaluate\(_pageCount,\s*_failedPages\.Count\)[\s\S]{0,420}?PdfDocumentEmptyStatus[\s\S]{0,300}?PdfDocumentPartialStatusFormat[\s\S]{0,300}?PdfDocumentFailedStatus[\s\S]{0,650}?_documentStatePanel\.Visibility' `
     "The aggregate PDF notice must map empty, partial, and failed states to localized visible UI."
-Require-Pattern $presenter 'ViewChanged \+= \(_, args\) =>\s*\{\s*_turn\.OnViewChanged\(args\.IsIntermediate\);\s*QueueVisiblePageRequest\(\);[\s\S]*?SetCurrentPage\(_turn\.Follow\(scrollOffset, ScrollOffsetOf\) \?\? centered\)[\s\S]*?bool ScrollToPage\(int pageIndex\)[\s\S]{0,240}?_turn\.TurnTo\(pageIndex\);\s*SetCurrentPage\(pageIndex\);' `
+Require-Pattern $presenter 'ViewChanged \+= \(_, args\) =>\s*\{\s*_turn\.OnViewChanged\(args\.IsIntermediate\);\s*QueueVisiblePageRequest\(\);[\s\S]*?SetCurrentPage\(_turn\.Follow\(scrollOffset, ScrollOffsetOf\) \?\? centered\)[\s\S]*?bool ScrollToPage\(int pageIndex, bool animate = true\)[\s\S]{0,240}?_turn\.TurnTo\(pageIndex\);\s*SetCurrentPage\(pageIndex\);\s*if \(animate\)\s*ScrollTo\(ScrollOffsetOf\(pageIndex\)\);\s*else\s*_scrollViewer\.ChangeView\(null, ScrollOffsetOf\(pageIndex\), null, disableAnimation: true\);' `
     "The page turned to must stay the current PDF page while the view scrolls there, so that no quick turn is lost."
 Require-Pattern $testProject 'PageTurnTarget\.cs[\s\S]{0,100}?Link="AppModel\\PageTurnTarget\.cs"' `
     "Core tests must compile the shared page-turn target."
