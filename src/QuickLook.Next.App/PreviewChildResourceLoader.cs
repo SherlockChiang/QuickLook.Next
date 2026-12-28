@@ -9,7 +9,8 @@ internal sealed class PreviewChildResourceLoader(
     NativeThumbnailScheduler thumbnailScheduler,
     Func<CancellationToken, Task> ensureParserHostStartedAsync,
     Func<ParserHostSupervisor?> getParserSupervisor,
-    Func<string, ArchiveEntryHandoff?, Task> previewWindowPathAsync)
+    Func<string, ArchiveEntryHandoff?, Task> previewWindowPathAsync,
+    Action<string> showStatus)
 {
     private PreviewSession Session => coordinator.Session;
 
@@ -67,7 +68,8 @@ internal sealed class PreviewChildResourceLoader(
                 token),
             static handoff => handoff.Path,
             handoff => getParserSupervisor()!.ReleaseArchiveEntryAsync(handoff),
-            previewWindowPathAsync);
+            previewWindowPathAsync,
+            () => showStatus(UiStrings.Get("ArchiveEntryPreviewFailed")));
 
     public async Task<ImageSource?> LoadListingIconAsync(
         ListingRow row,

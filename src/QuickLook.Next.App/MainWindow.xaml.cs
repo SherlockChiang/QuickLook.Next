@@ -121,7 +121,7 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
             });
         var childResources = new PreviewChildResourceLoader(
             _previewCoordinator, thumbnailScheduler, _hosts.EnsureParserStartedAsync,
-            () => _hosts.Parser, _navigation.OpenWindowAsync);
+            () => _hosts.Parser, _navigation.OpenWindowAsync, ShowStatus);
         _previewDisplayTracker = new PreviewDisplayTracker(
             DispatcherQueue, _layout.GetAppWindow, () => _layout.IsFullscreen, OnPreviewDisplayChanged);
 

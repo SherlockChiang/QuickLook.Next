@@ -1358,9 +1358,17 @@ public sealed partial class ParserHostIntegrationTests
 
         string pipeName = $"quicklook_next_parser_test_{Environment.ProcessId}_{RandomNumberGenerator.GetHexString(16)}";
         string token = RandomNumberGenerator.GetHexString(32);
-        await using var pipe = new NamedPipeServerStream(pipeName, PipeDirection.InOut, 1, PipeTransmissionMode.Byte,
-            PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
-        using Process host = StartHost(pipeName, token);
+        // Use the App's real write-restricted token. Only the host's own root gets a write grant.
+        string writableRoot = Path.Combine(tempDirectory, "host");
+        Directory.CreateDirectory(writableRoot);
+        App.HostProcessLauncher.GrantRestrictedWriteAccess(writableRoot);
+        Directory.CreateDirectory(Path.Combine(writableRoot, "logs"));
+        await using var pipe = App.HostProcessLauncher.CreateWriteRestrictedPipe(pipeName);
+        using var job = new App.HostProcessJob((nint)(512L * 1024 * 1024));
+        using Process host = App.HostProcessLauncher.StartRestricted(
+            Path.Combine(AppContext.BaseDirectory, "ParserHost", "QuickLook.Next.ParserHost.exe"),
+            ["--pipe", pipeName, "--session-token", token, "--writable-root", writableRoot],
+            job, restrictWrites: true);
         try
         {
             using var timeout = new CancellationTokenSource(Timeout);
@@ -1389,7 +1397,7 @@ public sealed partial class ParserHostIntegrationTests
             Assert.Empty(listing.RootPath);
             Assert.Contains(listing.Items, item => item.Path == entryName);
             string anchorDirectory = Path.Combine(
-                GetWritableRoot(host), "parser-input", "input-" + previewRequestId);
+                writableRoot, "parser-input", "input-" + previewRequestId);
             Assert.False(Directory.Exists(anchorDirectory));
             Assert.False(TryOverwriteFile(sourcePath, "replacement"));
 
@@ -1448,14 +1456,14 @@ public sealed partial class ParserHostIntegrationTests
             }
 
             Assert.Empty(EnumerateExtractionRoots(
-                Path.Combine(GetWritableRoot(host), "archive-preview")));
+                Path.Combine(writableRoot, "archive-preview")));
             await channel.SendAsync(new PreviewClose(previewRequestId), timeout.Token);
             await WaitUntilAsync(() => TryOverwriteFile(sourcePath, "released"), timeout.Token);
         }
         finally
         {
             try { pipe.Dispose(); } catch { }
-            await StopHostAsync(host);
+            await StopHostAsync(host, writableRoot);
             try { Directory.Delete(tempDirectory, recursive: true); } catch { }
         }
     }
@@ -2476,9 +2484,9 @@ public sealed partial class ParserHostIntegrationTests
         }
     }
 
-    private static async Task StopHostAsync(Process host)
+    private static async Task StopHostAsync(Process host, string? writableRoot = null)
     {
-        string writableRoot = GetWritableRoot(host);
+        writableRoot ??= GetWritableRoot(host);
         try { await host.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5)); }
         catch { try { host.Kill(entireProcessTree: true); } catch { } }
         try { await host.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5)); } catch { }

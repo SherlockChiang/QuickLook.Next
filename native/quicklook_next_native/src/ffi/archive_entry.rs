@@ -183,8 +183,8 @@ pub unsafe extern "C" fn ql_extract_archive_entry_handle(
 
 /// Stream a bounded ZIP entry into a caller-owned output disk-file HANDLE.
 ///
-/// The output object must be a newly created zero-length file whose handle permits write sharing.
-/// Rust validates and reopens both handles with independent file positions, writes at most
+/// The output object must be a new, empty, writable disk file lent exclusively for this call.
+/// Rust reopens the input, duplicates the output and restores its cursor, writes at most
 /// `output_capacity` bytes, and reports the exact resulting length through `out_written`.
 ///
 /// # Safety
@@ -193,7 +193,7 @@ pub unsafe extern "C" fn ql_extract_archive_entry_handle(
 /// disjoint from the inputs. Accessed storage and callbacks must remain valid for the complete
 /// call; callbacks must not unwind. Null arguments are permitted only on rejection paths.
 /// Both raw handles must remain valid for the complete call. Ownership stays with the
-/// caller; Rust closes only its independently reopened handles.
+/// caller; Rust closes only its own handles. No other user may access the output during the call.
 #[no_mangle]
 pub unsafe extern "C" fn ql_extract_archive_entry_to_output_handle(
     source_handle: isize,
@@ -241,8 +241,7 @@ pub unsafe extern "C" fn ql_extract_archive_entry_to_output_handle(
             Ok(input) => input,
             Err(status) => return status,
         };
-        let mut output = match native_input::reopen_borrowed_disk_file_for_output(output_handle, 0)
-        {
+        let mut lease = match native_input::duplicate_disk_file_for_output(output_handle, 0) {
             Ok(output) => output,
             Err(native_input::NativeInputError::InvalidHandle) => {
                 return QL_ERROR_INVALID_HANDLE;
@@ -252,6 +251,7 @@ pub unsafe extern "C" fn ql_extract_archive_entry_to_output_handle(
             }
             Err(native_input::NativeInputError::Io) => return QL_ERROR_IO,
         };
+        let output = &mut lease.file;
         if output.seek(SeekFrom::Start(0)).is_err() || output.set_len(0).is_err() {
             return QL_ERROR_IO;
         }
@@ -261,7 +261,7 @@ pub unsafe extern "C" fn ql_extract_archive_entry_to_output_handle(
             expected_length,
             &logical_name,
             &entry_path,
-            &mut output,
+            output,
             output_capacity,
             cancel_cb,
         ) {
@@ -277,6 +277,10 @@ pub unsafe extern "C" fn ql_extract_archive_entry_to_output_handle(
         }
         if !matches!(output.metadata(), Ok(metadata) if metadata.len() == written) {
             let _ = output.set_len(0);
+            return QL_ERROR_IO;
+        }
+        if lease.restore().is_err() {
+            let _ = lease.file.set_len(0);
             return QL_ERROR_IO;
         }
         *out_written = written;

@@ -522,7 +522,7 @@ if ($failures.Count -eq 0) {
         $ffiArchiveEntryText -notmatch
             'ql_extract_archive_entry_handle\([\s\S]*ffi_boundary\(\|\|\s*unsafe[\s\S]*MAX_ARCHIVE_ENTRY_NAME_BYTES[\s\S]*reopen_handle_input_v2\([\s\S]*extract_archive_entry_to_temp_reader\([\s\S]*discard_archive_extract_path\([\s\S]*write_v2_out\(' -or
         $ffiArchiveEntryText -notmatch
-            'ql_extract_archive_entry_to_output_handle\([\s\S]*ffi_boundary\(\|\|\s*unsafe[\s\S]*MAX_ARCHIVE_EXTRACT_BYTES[\s\S]*reopen_handle_input_v2\([\s\S]*reopen_borrowed_disk_file_for_output\(output_handle,\s*0\)[\s\S]*extract_archive_entry_to_writer_reader\([\s\S]*metadata\.len\(\)\s*==\s*written[\s\S]*\*out_written\s*=\s*written') {
+            'ql_extract_archive_entry_to_output_handle\([\s\S]*ffi_boundary\(\|\|\s*unsafe[\s\S]*MAX_ARCHIVE_EXTRACT_BYTES[\s\S]*reopen_handle_input_v2\([\s\S]*duplicate_disk_file_for_output\(output_handle,\s*0\)[\s\S]*extract_archive_entry_to_writer_reader\([\s\S]*metadata\.len\(\)\s*==\s*written[\s\S]*lease\.restore\(\)\.is_err\(\)[\s\S]*\*out_written\s*=\s*written') {
         $failures.Add(
             "ffi::archive_entry lost a path, HANDLE, cleanup, capacity, or caller-output contract.")
     }

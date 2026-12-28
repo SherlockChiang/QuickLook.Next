@@ -1187,12 +1187,14 @@ if (Test-Path $parserHostProgram) {
     }
     $nativeOutputAdapter = [regex]::Match(
         $nativeInputText,
-        'pub fn\s+reopen_borrowed_disk_file_for_output\([\s\S]*?(?=\r?\n\})').Value
+        'pub fn\s+duplicate_disk_file_for_output\([\s\S]*?(?=\r?\n\})').Value
     if ($nativeOutputAdapter -notmatch 'GetFileType\(source\)' -or
         $nativeOutputAdapter -notmatch 'GetFileSizeEx\(source' -or
-        $nativeOutputAdapter -notmatch 'ReOpenFile\([\s\S]*GENERIC_WRITE\.0,[\s\S]*FILE_SHARE_READ\s*\|\s*FILE_SHARE_WRITE\s*\|\s*FILE_SHARE_DELETE' -or
-        $nativeOutputAdapter -notmatch 'fs::File::from_raw_handle\(') {
-        Add-Failure "Rust archive output HANDLEs must be validated, independently reopened writable, and owned only through the reopened handle"
+        $nativeOutputAdapter -notmatch 'GetCurrentProcess\(\);[\s\S]*DuplicateHandle\(\s*process,\s*source,\s*process,\s*&mut duplicate,\s*0,\s*false,\s*DUPLICATE_SAME_ACCESS' -or
+        $nativeOutputAdapter -match 'ReOpenFile\(' -or
+        $nativeOutputAdapter -notmatch 'fs::File::from_raw_handle\(duplicate\.0[\s\S]*file\.stream_position\(' -or
+        $nativeInputText -notmatch 'impl Drop for ArchiveOutput[\s\S]*self\.restore\(\)') {
+        Add-Failure "Rust archive output HANDLEs must be validated, duplicated locally with unchanged access, and have their cursor restored"
     }
 
     $nativeLibPath = Join-Path $Root "native/quicklook_next_native/src/lib.rs"
@@ -2365,7 +2367,7 @@ if (Test-Path $parserHostProgram) {
         Add-Failure "Archive entry temp HANDLE export lost validation, entry bounds, cleanup, or v2 output negotiation"
     }
     if ($nativeArchiveEntryFfiText -notmatch
-            'ql_extract_archive_entry_to_output_handle\([\s\S]*ffi_boundary\(\|\|\s*unsafe[\s\S]*out_written\.is_null\(\)[\s\S]*\*out_written\s*=\s*0[\s\S]*source_handle\s*==\s*output_handle[\s\S]*output_capacity\s*>\s*preview::MAX_ARCHIVE_EXTRACT_BYTES[\s\S]*MAX_ARCHIVE_ENTRY_NAME_BYTES[\s\S]*reopen_handle_input_v2\([\s\S]*reopen_borrowed_disk_file_for_output\(output_handle,\s*0\)[\s\S]*output\.set_len\(0\)[\s\S]*extract_archive_entry_to_writer_reader\([\s\S]*metadata\.len\(\)\s*==\s*written[\s\S]*\*out_written\s*=\s*written[\s\S]*QL_OK') {
+            'ql_extract_archive_entry_to_output_handle\([\s\S]*ffi_boundary\(\|\|\s*unsafe[\s\S]*out_written\.is_null\(\)[\s\S]*\*out_written\s*=\s*0[\s\S]*source_handle\s*==\s*output_handle[\s\S]*output_capacity\s*>\s*preview::MAX_ARCHIVE_EXTRACT_BYTES[\s\S]*MAX_ARCHIVE_ENTRY_NAME_BYTES[\s\S]*reopen_handle_input_v2\([\s\S]*duplicate_disk_file_for_output\(output_handle,\s*0\)[\s\S]*output\.set_len\(0\)[\s\S]*extract_archive_entry_to_writer_reader\([\s\S]*metadata\.len\(\)\s*==\s*written[\s\S]*lease\.restore\(\)\.is_err\(\)[\s\S]*\*out_written\s*=\s*written[\s\S]*QL_OK') {
         Add-Failure "Archive entry output HANDLE export lost capacity, independent reopen, zeroing, streaming, or final-length validation"
     }
     if ($nativeLibText -match '(?m)^const\s+MAX_ARCHIVE_ENTRY_NAME_BYTES' -or

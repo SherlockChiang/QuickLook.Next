@@ -134,11 +134,10 @@ Enter while the program starts, a file deleted meanwhile and a file from an arch
 program comes to the front, the question which program to use, a confirmed deletion and right clicks with a
 real mouse have to be tried by hand.
 
-Known issue, older than this batch: files inside an archive do not open. The App makes the output file in
-the temporary folder, and the restricted ParserHost may not reopen it for writing, so
-`ql_extract_archive_entry_to_output_handle` returns -5 and the preview stays on the listing without a
-message. With write access to that folder granted in a probe, the same entry opened. The other probes made
-the extracted copy themselves.
+The archive extraction regression is covered by a retained-parent ZIP integration test running
+with the App's write-restricted launcher. The host writes through the granted output handle and
+never needs write access to the App's temporary directory. The preview reports extraction failures
+only while the same archive is current.
 
 ## 2026-12-28 two images side by side (not yet tried by hand)
 

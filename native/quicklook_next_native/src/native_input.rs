@@ -1,11 +1,14 @@
 use std::fs;
+use std::io::{Seek, SeekFrom};
 use std::os::windows::io::{FromRawHandle, RawHandle};
 
-use windows::Win32::Foundation::{GENERIC_READ, GENERIC_WRITE, HANDLE};
+use windows::Win32::Foundation::{DuplicateHandle, DUPLICATE_SAME_ACCESS, GENERIC_READ, HANDLE};
 use windows::Win32::Storage::FileSystem::{
-    GetFileSizeEx, GetFileType, ReOpenFile, FILE_FLAGS_AND_ATTRIBUTES, FILE_SHARE_DELETE,
-    FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_TYPE_DISK,
+    GetFileSizeEx, GetFileType, ReOpenFile, FILE_FLAGS_AND_ATTRIBUTES, FILE_SHARE_READ,
+    FILE_TYPE_DISK,
 };
+
+use windows::Win32::System::Threading::GetCurrentProcess;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum NativeInputError {
@@ -62,15 +65,35 @@ pub fn reopen_borrowed_disk_file(
     Ok(file)
 }
 
-/// Validate a caller-owned writable disk-file handle and reopen it with an independent position.
-///
-/// The caller creates a new, zero-length output object and retains ownership. The reopened handle
-/// inherits no path authority and is closed by Rust after the bounded write finishes. The original
-/// handle must allow write sharing for the duration of this call.
-pub fn reopen_borrowed_disk_file_for_output(
+/// Duplicates share a cursor. The caller lends exclusive access until the export returns.
+/// Restore on failure and unwind as well as checking restoration on the success path.
+pub struct ArchiveOutput {
+    pub file: fs::File,
+    position: Option<u64>,
+}
+
+impl ArchiveOutput {
+    pub fn restore(&mut self) -> std::io::Result<()> {
+        if let Some(position) = self.position {
+            self.file.seek(SeekFrom::Start(position))?;
+            self.position = None;
+        }
+        Ok(())
+    }
+}
+
+impl Drop for ArchiveOutput {
+    fn drop(&mut self) {
+        let _ = self.restore();
+    }
+}
+
+/// The App already granted this handle write access. Opening it again would require
+/// permission to write to the App's directory from the write-restricted ParserHost.
+pub fn duplicate_disk_file_for_output(
     raw_handle: isize,
     expected_initial_length: u64,
-) -> Result<fs::File, NativeInputError> {
+) -> Result<ArchiveOutput, NativeInputError> {
     if raw_handle == 0 || raw_handle == -1 {
         return Err(NativeInputError::InvalidHandle);
     }
@@ -90,20 +113,25 @@ pub fn reopen_borrowed_disk_file_for_output(
         return Err(NativeInputError::LengthMismatch);
     }
 
-    // SAFETY: ReOpenFile validates source and creates a separately owned writable handle.
-    let reopened = unsafe {
-        ReOpenFile(
+    let mut duplicate = HANDLE::default();
+    // SAFETY: Both process handles refer to this process. DuplicateHandle validates
+    // the source, retains its exact access mask and does not take ownership of it.
+    unsafe {
+        let process = GetCurrentProcess();
+        DuplicateHandle(
+            process,
             source,
-            GENERIC_WRITE.0,
-            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-            FILE_FLAGS_AND_ATTRIBUTES(0),
+            process,
+            &mut duplicate,
+            0,
+            false,
+            DUPLICATE_SAME_ACCESS,
         )
     }
     .map_err(|_| NativeInputError::Io)?;
 
-    // SAFETY: `ReOpenFile` returned a new owning handle. The caller-owned source remains open and
-    // Rust closes only this independently positioned writable handle.
-    let file = unsafe { fs::File::from_raw_handle(reopened.0 as RawHandle) };
+    // SAFETY: The successful call created a new owned handle, closed only by this File.
+    let mut file = unsafe { fs::File::from_raw_handle(duplicate.0 as RawHandle) };
     let metadata = file.metadata().map_err(|_| NativeInputError::Io)?;
     if !metadata.is_file() {
         return Err(NativeInputError::InvalidHandle);
@@ -111,5 +139,9 @@ pub fn reopen_borrowed_disk_file_for_output(
     if metadata.len() != expected_initial_length {
         return Err(NativeInputError::LengthMismatch);
     }
-    Ok(file)
+    let position = file.stream_position().map_err(|_| NativeInputError::Io)?;
+    Ok(ArchiveOutput {
+        file,
+        position: Some(position),
+    })
 }

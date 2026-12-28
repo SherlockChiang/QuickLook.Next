@@ -13,6 +13,8 @@
     </PackageReference>
   </ItemGroup>
   <ItemGroup>
+    <Compile Include="..\..\src\QuickLook.Next.App\HostProcessLauncher.cs" Link="HostProcessLauncher.cs" />
+    <Compile Include="..\..\src\QuickLook.Next.App\HostProcessJob.cs" Link="HostProcessJob.cs" />
     <ProjectReference Include="..\..\src\QuickLook.Next.Core\QuickLook.Next.Core.csproj" />
     <ProjectReference Include="..\..\src\QuickLook.Next.ParserHost\QuickLook.Next.ParserHost.csproj" />
   </ItemGroup>

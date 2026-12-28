@@ -413,10 +413,9 @@ The contract is:
 7. Streaming archive output instead requires writable `out_written`, which is initialized to zero
    and receives the exact length only on `OK`. Source and output HANDLE values must differ. The
    output must be a zero-length writable disk file, its capacity must satisfy
-   `0 < output_capacity <= 64 MiB`, and its original HANDLE must permit write sharing. Rust reopens
-   it with `GENERIC_WRITE` and an independent position, closes only that reopened HANDLE, and leaves
-   the caller's output file position unchanged; changing the shared file object's bytes and length
-   is the intended effect.
+   `0 < output_capacity <= 64 MiB`, and the caller must lend it exclusively during extraction.
+   Rust duplicates it within ParserHost with identical access, restores the shared cursor before
+   returning and closes only its duplicate. This requires no write grant on the App's directory.
 8. The Rust body is contained by `catch_unwind`. This converts Rust unwinds to `INTERNAL`; it cannot
    make invalid pointers, Windows structured exceptions, process aborts, or foreign callback
    exceptions safe.

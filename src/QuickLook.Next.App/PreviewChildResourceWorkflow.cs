@@ -127,7 +127,8 @@ internal static class PreviewChildResourceWorkflow
         Func<string, string, string?, CancellationToken, Task<THandoff?>> extractArchiveEntry,
         Func<THandoff, string?> getHandoffPath,
         Func<THandoff, Task> releaseArchiveEntry,
-        Func<string, THandoff?, Task> previewPath)
+        Func<string, THandoff?, Task> previewPath,
+        Action? extractionFailed = null)
         where THandoff : class
     {
         int generation = session.Generation;
@@ -148,18 +149,29 @@ internal static class PreviewChildResourceWorkflow
             && listing.ListingKind.Equals("archive", StringComparison.OrdinalIgnoreCase)
             && (archiveParentRequestId is not null || !string.IsNullOrWhiteSpace(listing.RootPath)))
         {
-            await ensureParserHost();
-            if (!session.IsCurrent(generation, token)
-                || !string.Equals(session.CurrentRequestId, requestId, StringComparison.Ordinal))
+            try
+            {
+                await ensureParserHost();
+                if (!session.IsCurrent(generation, token)
+                    || !string.Equals(session.CurrentRequestId, requestId, StringComparison.Ordinal))
+                {
+                    return;
+                }
+
+                handoff = await extractArchiveEntry(
+                    listing.RootPath,
+                    rowPath,
+                    archiveParentRequestId,
+                    token);
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested)
             {
                 return;
             }
-
-            handoff = await extractArchiveEntry(
-                listing.RootPath,
-                rowPath,
-                archiveParentRequestId,
-                token);
+            catch (Exception ex)
+            {
+                DiagLog.Write("App", "archive entry preview failed: " + ex.GetType().Name);
+            }
             if (!session.IsCurrent(generation, token)
                 || !string.Equals(session.CurrentRequestId, requestId, StringComparison.Ordinal))
             {
@@ -168,8 +180,12 @@ internal static class PreviewChildResourceWorkflow
                 return;
             }
 
-            if (handoff is not null)
-                path = getHandoffPath(handoff);
+            if (handoff is null)
+            {
+                extractionFailed?.Invoke();
+                return;
+            }
+            path = getHandoffPath(handoff);
         }
 
         if (string.IsNullOrWhiteSpace(path))

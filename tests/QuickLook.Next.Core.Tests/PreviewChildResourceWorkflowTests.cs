@@ -138,6 +138,32 @@ public sealed class PreviewChildResourceWorkflowTests
         Assert.IsType<IOException>(loggedError);
     }
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task ExtractionFailureOnlyReportsForTheCurrentArchive(bool throws, bool switched)
+    {
+        var session = new PreviewSession();
+        session.CommitPath(session.Begin("pack.zip", PreviewNavigationSource.ExplorerOpen).Path);
+        session.SetRequestId("arch");
+        int failures = 0;
+        await PreviewChildResourceWorkflow.OpenListingItemAsync<FakeHandoff>(
+            session, "archive", false, "arch", new PreviewListing("pack.zip", "", "archive"),
+            null, "entry.txt", () => Task.CompletedTask,
+            (_, _, _, _) =>
+            {
+                if (switched)
+                    session.Begin("next.png", PreviewNavigationSource.ExplorerSwitch);
+                if (throws)
+                    throw new IOException();
+                return Task.FromResult<FakeHandoff?>(null);
+            },
+            h => h.Path, _ => throw new InvalidOperationException(), (_, _) => throw new InvalidOperationException(),
+            () => failures++);
+        Assert.Equal(switched ? 0 : 1, failures);
+    }
+
     [Fact]
     public async Task OpenListingItemAsyncReleasesStaleArchiveHandoffWhenSessionSwitches()
     {

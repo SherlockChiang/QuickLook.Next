@@ -8910,7 +8910,8 @@ mod handle_v2_tests {
         assert_eq!(written, 0);
         assert_eq!(nonzero_output.metadata().unwrap().len(), 1);
 
-        let (small_path, small_output) = create_output("bin", &[]);
+        let (small_path, mut small_output) = create_output("bin", &[]);
+        small_output.seek(SeekFrom::Start(17)).unwrap();
         written = u64::MAX;
         assert_eq!(
             call_archive_entry_output_handle(
@@ -8968,6 +8969,7 @@ mod handle_v2_tests {
         assert_eq!(written, 0);
         assert_eq!(small_output.metadata().unwrap().len(), 0);
 
+        assert_eq!(small_output.stream_position().unwrap(), 17);
         drop(small_output);
         drop(nonzero_output);
         drop(source);
