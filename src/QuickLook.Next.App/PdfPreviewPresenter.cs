@@ -21,7 +21,13 @@ internal sealed class PdfPreviewPresenter : IPagedPreview
 
     public bool IsVisible => _scrollViewer.Visibility == Visibility.Visible;
     public bool CanTurnPages => IsVisible;
-    public void FocusContent() => _scrollViewer.Focus(FocusState.Programmatic);
+    public void FocusContent()
+    {
+        // A scroll viewer takes the focus only while it is a tab stop, and keeps it afterwards.
+        _scrollViewer.IsTabStop = true;
+        _scrollViewer.Focus(FocusState.Programmatic);
+        _scrollViewer.IsTabStop = false;
+    }
 
     private enum PdfPageState
     {

@@ -196,6 +196,8 @@ if ($presenter.Length -gt 0) {
         "PdfPreviewPresenter must retain a bounded page-index navigation API for search results."
     Require-Pattern $presenter 'public\s+int\s+CurrentPageIndex\s*=>\s*_currentPageIndex' `
         "PDF page-text copy must read the presenter's current page index."
+    Require-Pattern $presenter 'void\s+FocusContent\(\)\s*\{[^{}]*_scrollViewer\.IsTabStop = true;\s*_scrollViewer\.Focus\(FocusState\.Programmatic\);' `
+        "The PDF pages must be a tab stop while they take the focus, or the focus stays where it was."
 }
 
 $resourceKeys = @(
