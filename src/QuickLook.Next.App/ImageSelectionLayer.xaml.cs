@@ -27,11 +27,15 @@ internal sealed partial class ImageSelectionLayer : UserControl
             e.Handled = true;
         };
         Describe(CopyButton, UiStrings.Get("CopyImageRegion"), " (Enter)");
+        Describe(TextButton, UiStrings.Get("CopyImageRegionText"), " (T)");
         Describe(CancelButton, UiStrings.Get("CancelImageRegion"), " (Esc)");
     }
 
     public event Action? CopyRequested;
     public event Action? CancelRequested;
+    public event Action? TextRequested;
+
+    public bool CanReadText { get; set; }
 
     /// <param name="rect">Where the selected part is, or null as long as there is none.</param>
     /// <param name="size">Its size in pixels, as it will be copied.</param>
@@ -42,6 +46,7 @@ internal sealed partial class ImageSelectionLayer : UserControl
         (Width, Height) = (bounds.Width, bounds.Height);
         _clip.Rect = Whole.Rect = new Rect(0, 0, bounds.Width, bounds.Height);
         CopyButton.Visibility = Frame.Visibility = Grips.Visibility = rect is null ? Visibility.Collapsed : Visibility.Visible;
+        TextButton.Visibility = rect is null || !CanReadText ? Visibility.Collapsed : Visibility.Visible;
         Info.Text = rect is null ? _hint : size;
         Bar.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
         (double barWidth, double barHeight) = (Bar.DesiredSize.Width, Bar.DesiredSize.Height);
@@ -109,5 +114,6 @@ internal sealed partial class ImageSelectionLayer : UserControl
     }
 
     private void OnCopyClick(object sender, RoutedEventArgs e) => CopyRequested?.Invoke();
+    private void OnTextClick(object sender, RoutedEventArgs e) => TextRequested?.Invoke();
     private void OnCancelClick(object sender, RoutedEventArgs e) => CancelRequested?.Invoke();
 }

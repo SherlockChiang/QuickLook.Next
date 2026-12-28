@@ -201,6 +201,7 @@
                 </Grid>
             </Border>
             <local:ImageSelectionLayer x:Name="ImageSelection" />
+            <local:ImageTextLayer x:Name="RecognizedText" />
             <ScrollViewer x:Name="PdfScrollViewer"
                           x:Uid="PdfScrollViewer"
                           Visibility="Collapsed"

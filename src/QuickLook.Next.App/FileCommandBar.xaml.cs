@@ -116,8 +116,12 @@ internal sealed partial class FileCommandBar : UserControl
         bool image = _images!.Active is not null;
         foreach (UIElement item in (ReadOnlySpan<UIElement>)[CopyImageItem, SelectRegionItem, ImageSeparator, RotateRightItem, RotateLeftItem, KeepViewItem])
             Show(item, image);
-        CopyImageItem.Text = _images.Selection!.HasArea ? UiStrings.Get("CopyImageRegion") : _copyImageText;
+        CopyImageItem.Text = _images.Selection!.HasArea ? UiStrings.Get("CopyImageRegion")
+            : _images.Text!.IsActive ? UiStrings.Get("CopyImageRegionText") : _copyImageText;
         SelectRegionItem.IsChecked = _images.Selection.IsActive;
+        // An animation has its frames in the App only, where nothing reads them.
+        Show(RecognizeTextItem, image && _images.Active is not AnimatedImagePreviewPresenter);
+        RecognizeTextItem.IsChecked = _images.Text!.IsActive;
         Show(CompareItem, image && _compare!.IsAvailable);
         CompareItem.IsChecked = _compare!.IsActive;
         Show(CopyFrameItem, _media!.CanCopyFrame);
@@ -182,6 +186,7 @@ internal sealed partial class FileCommandBar : UserControl
     private void OnRevealClick(object sender, RoutedEventArgs e) => _ = _files!.RevealAsync(_path);
     private void OnCopyImageClick(object sender, RoutedEventArgs e) => _copyImage!();
     private void OnSelectRegionClick(object sender, RoutedEventArgs e) => _images!.Selection!.Toggle();
+    private void OnRecognizeTextClick(object sender, RoutedEventArgs e) => _images!.Text!.Toggle();
     private void OnCopyFrameClick(object sender, RoutedEventArgs e) => _media!.TryCopyFrame();
     private void OnCopyFileClick(object sender, RoutedEventArgs e) => _ = _files!.CopyAsync();
     private void OnCopyPathClick(object sender, RoutedEventArgs e) => _files!.CopyPath();

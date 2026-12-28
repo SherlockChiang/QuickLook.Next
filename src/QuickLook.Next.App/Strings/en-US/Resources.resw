@@ -655,6 +655,19 @@
   <data name="CancelImageRegion" xml:space="preserve"><value>Cancel selection</value></data>
   <data name="ImageRegionHint" xml:space="preserve"><value>Drag over the area to copy. Esc cancels.</value></data>
   <data name="ImageRegionCopiedFormat" xml:space="preserve"><value>Copied {0:N0} × {1:N0} pixels</value></data>
+  <data name="RecognizeImageTextText.Text" xml:space="preserve"><value>Recognize text</value></data>
+  <data name="CopyImageRegionText" xml:space="preserve"><value>Copy text</value></data>
+  <data name="ImageTextReading" xml:space="preserve"><value>Reading the text…</value></data>
+  <data name="ImageTextLinesFormat" xml:space="preserve"><value>Lines of text: {0:N0}. Drag to select.</value></data>
+  <data name="ImageTextSelectedFormat" xml:space="preserve"><value>Characters selected: {0:N0}</value></data>
+  <data name="CopySelectedImageText" xml:space="preserve"><value>Copy selected text</value></data>
+  <data name="CopyAllImageText" xml:space="preserve"><value>Copy all text</value></data>
+  <data name="ImageTextCopiedFormat" xml:space="preserve"><value>Copied {0:N0} characters</value></data>
+  <data name="ImageTextNone" xml:space="preserve"><value>No text found in this image.</value></data>
+  <data name="ImageTextUnavailable" xml:space="preserve"><value>Windows has no language installed that can recognize text. Add one in Settings &gt; Time &amp; language &gt; Language &amp; region.</value></data>
+  <data name="ImageTextFailed" xml:space="preserve"><value>The text could not be recognized.</value></data>
+  <data name="ImageTextAnimation" xml:space="preserve"><value>Text in animations cannot be recognized.</value></data>
+  <data name="CloseImageText" xml:space="preserve"><value>Close text recognition</value></data>
   <data name="RotateImageButton.AutomationProperties.Name" xml:space="preserve"><value>Rotate clockwise</value></data>
   <data name="RotateImageTooltip" xml:space="preserve"><value>Rotate clockwise (R), counterclockwise (Shift+R)</value></data>
   <data name="KeepImageViewText.Text" xml:space="preserve"><value>Keep zoom between images</value></data>

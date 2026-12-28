@@ -162,6 +162,10 @@ internal sealed class ImageViewState(double maxFitDipScale = double.PositiveInfi
         _panY = (0.5 - snapshot.CenterY) * ShownHeight * _scale / _dpi;
     }
 
+    /// <summary>The size of the file's image in whole pixels, before any turn.</summary>
+    public (int Width, int Height) SourcePixels
+        => (Math.Max(1, (int)Math.Round(_sourceWidth)), Math.Max(1, (int)Math.Round(_sourceHeight)));
+
     /// <summary>A viewport point in pixels of the image as it is turned now; it may lie beside the image.</summary>
     public (double X, double Y) ToImage(double x, double y)
     {

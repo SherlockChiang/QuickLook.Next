@@ -67,8 +67,17 @@ internal sealed class ImageRegionSelector(ImageViewState view)
     {
         if (_area is not { } area)
             return null;
-        (int width, int height) = (view.QuarterTurns & 1) == 0 ? (ImageWidth, ImageHeight) : (ImageHeight, ImageWidth);
+        (int width, int height) = view.SourcePixels;
         return ImageCopyBudget.Region(width, height, area.X, area.Y, area.Width, area.Height);
+    }
+
+    /// <summary>What to decode to read its text, in pixels of the file.</summary>
+    public ImageRegion? ToTextRegion()
+    {
+        if (_area is not { } area)
+            return null;
+        (int width, int height) = view.SourcePixels;
+        return ImageTextBudget.Region(width, height, area.X, area.Y, area.Width, area.Height);
     }
 
     public ImageRegionGrip HitTest(double x, double y)

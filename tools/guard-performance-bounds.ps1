@@ -411,6 +411,14 @@ Require-Pattern (Join-Path $Root "src/QuickLook.Next.RasterHost/ImageDecodePipel
     "A region cut from a native decode must match the real source size."
 Require-Pattern (Join-Path $Root "src/QuickLook.Next.App/RasterHostSupervisor.cs") '!ImageCopyBudget\.IsValid\(ready\.Width, ready\.Height\)\s*\|\| \(region is not null && \(ready\.Width > region\.Width \|\| ready\.Height > region\.Height\)\)' `
     "The App must not accept a copied region larger than the one it asked for."
+Require-Pattern (Join-Path $Root "src/QuickLook.Next.RasterHost/RasterControlDispatcher.cs") 'case PreviewImageTextOpen text when[^\r\n]*\r?\n\s*if \(text\.Region\?\.IsValidCopy\(\) == true\s*&& text\.QuarterTurns is >= 0 and <= 3' `
+    "RasterHost must refuse to read text in a region that is out of bounds."
+Require-Pattern (Join-Path $Root "src/QuickLook.Next.Core/ImageText.cs") 'MaxLines = 4_000;[\s\S]*MaxWords = 30_000;[\s\S]*MaxWordLength = 200;[\s\S]*Lines\.Count > MaxLines[\s\S]*> MaxWords[\s\S]*<= MaxWordLength' `
+    "Recognized text must keep its line, word and length bounds."
+Require-Pattern (Join-Path $Root "src/QuickLook.Next.App/RasterHostSupervisor.cs") 'is not PreviewImageTextReady ready[\s\S]{0,240}ready\.Text\?\.IsValid\(\) == false\s*\|\| sourceGeneration != _generation' `
+    "The App must check recognized text before it uses it."
+Require-Pattern (Join-Path $Root "src/QuickLook.Next.RasterHost/ImageTextRecognizer.cs") 'MaxEnlargedPixels = 25_000_000;[\s\S]*Split\(region\)[\s\S]*Split\(piece, ImageRegion\.MaxPixels / 4, overlap: 64\), quarterTurns, parallel: 3' `
+    "Text recognition must read large images in bounded pieces."
 $animatedImagePresenter = Join-Path $Root "src/QuickLook.Next.App/AnimatedImagePreviewPresenter.cs"
 $animationPlaybackTimeline = Join-Path $Root "src/QuickLook.Next.Core/AnimationPlaybackTimeline.cs"
 $animationPlaybackTimelineTests = Join-Path $Root "tests/QuickLook.Next.Core.Tests/AnimationPlaybackTimelineTests.cs"

@@ -1083,6 +1083,19 @@
   <data name="CancelImageRegion" xml:space="preserve"><value>取消框選</value></data>
   <data name="ImageRegionHint" xml:space="preserve"><value>拖曳滑鼠框選要複製的部分，按 Esc 取消</value></data>
   <data name="ImageRegionCopiedFormat" xml:space="preserve"><value>已複製選取範圍：{0:N0} × {1:N0} 像素</value></data>
+  <data name="RecognizeImageTextText.Text" xml:space="preserve"><value>辨識文字</value></data>
+  <data name="CopyImageRegionText" xml:space="preserve"><value>複製文字</value></data>
+  <data name="ImageTextReading" xml:space="preserve"><value>正在辨識文字…</value></data>
+  <data name="ImageTextLinesFormat" xml:space="preserve"><value>辨識到 {0:N0} 行文字，拖曳可選取</value></data>
+  <data name="ImageTextSelectedFormat" xml:space="preserve"><value>已選取 {0:N0} 個字元</value></data>
+  <data name="CopySelectedImageText" xml:space="preserve"><value>複製所選文字</value></data>
+  <data name="CopyAllImageText" xml:space="preserve"><value>複製全部文字</value></data>
+  <data name="ImageTextCopiedFormat" xml:space="preserve"><value>已複製 {0:N0} 個字元</value></data>
+  <data name="ImageTextNone" xml:space="preserve"><value>沒有在圖片中辨識到文字。</value></data>
+  <data name="ImageTextUnavailable" xml:space="preserve"><value>Windows 沒有安裝可辨識文字的語言。請在「設定 &gt; 時間與語言 &gt; 語言與地區」中新增。</value></data>
+  <data name="ImageTextFailed" xml:space="preserve"><value>文字辨識失敗。</value></data>
+  <data name="ImageTextAnimation" xml:space="preserve"><value>暫不支援辨識動畫圖片中的文字。</value></data>
+  <data name="CloseImageText" xml:space="preserve"><value>結束文字辨識</value></data>
   <data name="RotateImageButton.AutomationProperties.Name" xml:space="preserve"><value>順時針旋轉</value></data>
   <data name="RotateImageTooltip" xml:space="preserve"><value>順時針旋轉 (R)，逆時針旋轉 (Shift+R)</value></data>
   <data name="KeepImageViewText.Text" xml:space="preserve"><value>切換影像時保持縮放</value></data>

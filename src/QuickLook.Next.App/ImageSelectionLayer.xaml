@@ -51,6 +51,14 @@
                         Click="OnCopyClick">
                     <FontIcon Glyph="&#xE8C8;" FontSize="14" />
                 </Button>
+                <Button x:Name="TextButton"
+                        Height="28"
+                        Padding="8,0"
+                        AllowFocusOnInteraction="False"
+                        Style="{ThemeResource SubtleButtonStyle}"
+                        Click="OnTextClick">
+                    <FontIcon Glyph="&#xE8D2;" FontSize="14" />
+                </Button>
                 <Button x:Name="CancelButton"
                         Height="28"
                         Padding="8,0"

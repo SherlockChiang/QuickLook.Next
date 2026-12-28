@@ -111,6 +111,8 @@
              Link="ImageViewState.cs" />
     <Compile Include="..\..\src\QuickLook.Next.App\ImageRegionSelector.cs"
              Link="ImageRegionSelector.cs" />
+    <Compile Include="..\..\src\QuickLook.Next.App\ImageTextSelector.cs"
+             Link="ImageTextSelector.cs" />
     <Compile Include="..\..\src\QuickLook.Next.App\ImageViewLink.cs"
              Link="ImageViewLink.cs" />
     <Compile Include="..\..\src\QuickLook.Next.App\ImageDetailPolicy.cs"

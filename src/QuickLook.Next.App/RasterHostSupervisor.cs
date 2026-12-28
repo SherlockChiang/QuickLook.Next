@@ -26,6 +26,7 @@ internal sealed class RasterHostSupervisor : IImageRefreshHost, IImagePrefetchHo
     private static readonly TimeSpan NeighborThumbnailTimeout = TimeSpan.FromSeconds(6);
     private static readonly TimeSpan AudioWaveformTimeout = TimeSpan.FromSeconds(12);
     private static readonly TimeSpan ImagePixelsTimeout = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan ImageTextTimeout = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan HostConnectTimeout = TimeSpan.FromSeconds(5);
 
     private readonly string _hostExePath;
@@ -329,6 +330,9 @@ internal sealed class RasterHostSupervisor : IImageRefreshHost, IImagePrefetchHo
                 break;
             case PreviewImagePixelsReady pixels:
                 _pending.TryComplete(pixels.RequestId, pixels);
+                break;
+            case PreviewImageTextReady text:
+                _pending.TryComplete(text.RequestId, text);
                 break;
             case PreviewAnimationFramesReady animation:
                 _pending.TryComplete(animation.RequestId, animation);
@@ -876,6 +880,44 @@ internal sealed class RasterHostSupervisor : IImageRefreshHost, IImagePrefetchHo
             {
                 if (sourceGeneration == _generation)
                     await channel.SendAsync(new PreviewImagePixelsClose(requestId));
+            }
+            catch { }
+        }
+    }
+
+    /// <summary>
+    /// Recognizes the text in a part of the shown image. The preview itself is never affected.
+    /// </summary>
+    /// <returns>Null when Windows has no language to recognize text in.</returns>
+    /// <exception cref="InvalidOperationException">RasterHost could not read the text.</exception>
+    public async Task<ImageText?> ReadImageTextAsync(
+        string previewRequestId, ImageRegion region, int quarterTurns, CancellationToken cancellationToken)
+    {
+        PipeChannel channel = _channel ?? throw new InvalidOperationException("RasterHost not connected");
+        int sourceGeneration = _generation;
+        var (requestId, completion) = _pending.Begin(ImageTextTimeout);
+        try
+        {
+            await channel.SendAsync(
+                new PreviewImageTextOpen(requestId, previewRequestId, region, quarterTurns), cancellationToken);
+            if (await completion.WaitAsync(cancellationToken) is not PreviewImageTextReady ready
+                || !string.Equals(ready.PreviewRequestId, previewRequestId, StringComparison.Ordinal)
+                || ready.Text?.IsValid() == false
+                || sourceGeneration != _generation)
+                throw new InvalidOperationException("RasterHost could not read the text");
+            return ready.Text;
+        }
+        catch (TimeoutException ex)
+        {
+            throw new InvalidOperationException("text recognition timed out", ex);
+        }
+        finally
+        {
+            _pending.Cancel(requestId);
+            try
+            {
+                if (sourceGeneration == _generation)
+                    await channel.SendAsync(new PreviewImageTextClose(requestId));
             }
             catch { }
         }

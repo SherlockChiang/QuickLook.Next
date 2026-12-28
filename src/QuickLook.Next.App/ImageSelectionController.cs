@@ -41,6 +41,7 @@ internal sealed class ImageSelectionController
         animated.ViewChanged += Follow;
         layer.CopyRequested += () => _ = CopyAsync();
         layer.CancelRequested += End;
+        layer.TextRequested += () => input.Text?.Toggle();
         layer.PointerPressed += (_, e) => Press(layer, e);
         layer.DoubleTapped += OnDoubleTapped;
         AttachDrag(layer);
@@ -48,6 +49,8 @@ internal sealed class ImageSelectionController
 
     public bool IsActive => _selector is not null;
     public bool HasArea => _selector?.HasArea == true;
+
+    public ImageRegion? ToTextRegion() => _selector?.ToTextRegion();
 
     /// <summary>A drag that began on an image stays with it, although the layer now covers the image.</summary>
     public void AttachDrag(UIElement source)
@@ -131,7 +134,9 @@ internal sealed class ImageSelectionController
     {
         if (_input.Active is not ImageViewPresenter image || _input.RootOf(image) is not { } root)
             return;
+        _input.Text?.End();
         (_image, _root) = (image, root);
+        _layer.CanReadText = !ReferenceEquals(image, _animated);
         _selector = new ImageRegionSelector(image.View);
         // The selected frame has to stay on screen until it is copied.
         _paused = ReferenceEquals(image, _animated) && _animated.CanTogglePlayback && !_animated.IsPlaybackPaused;
@@ -152,14 +157,13 @@ internal sealed class ImageSelectionController
     {
         if (_selector is not { } selector)
             return;
-        if (_root is not { ActualWidth: > 0, ActualHeight: > 0 } root || !ReferenceEquals(_input.Active, _image))
+        if (_input.BoundsOf(_image!, _host) is not { } bounds)
         {
             End();
             return;
         }
-        Windows.Foundation.Point origin = root.TransformToVisual(_host).TransformPoint(default);
         _layer.Show(
-            new Windows.Foundation.Rect(origin.X, origin.Y, root.ActualWidth, root.ActualHeight), selector.Rect,
+            bounds, selector.Rect,
             selector.Area is { } area
                 ? UiStrings.Format(UiStrings.Get("ImageMetadataDimensionsFormat"), area.Width, area.Height)
                 : "");

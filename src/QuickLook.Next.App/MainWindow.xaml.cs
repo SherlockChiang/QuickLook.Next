@@ -219,11 +219,18 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
             _imageCopy.CopyAsync, UpdateImageAnimationPlaybackButton, _revealView.AnnounceLifecycle);
         _imageInput.Selection.AttachDrag(PreviewRoot);
         _imageInput.Selection.AttachDrag(AnimatedImagePreviewRoot);
-        _imageInput.CopyRequested = () => _ = _imageInput.Selection.CopyAsync();
+        _imageInput.Text = new ImageTextController(
+            RecognizedText, PreviewContentHost, _imageInput, _rasterPresenter, _animatedImagePresenter,
+            _previewSession, _lifetimeCts.Token, () => _hosts.Raster, ShowStatus, _revealView.AnnounceLifecycle);
+        _imageInput.CopyRequested = () =>
+        {
+            if (!_imageInput.Text.TryCopy())
+                _ = _imageInput.Selection.CopyAsync();
+        };
         FileCommands.Attach(
             _files, _dialogs, _imageInput, _compare, _mediaPresenter, _imageInput.CopyRequested,
             keep => _rasterPresenter.KeepView = _animatedImagePresenter.KeepView = keep, AppTitleBar,
-            PreviewContentHost, ListingPanel, [PreviewRoot, AnimatedImagePreviewRoot, ImageSelection, PdfScrollViewer, OfficeScrollViewer,
+            PreviewContentHost, ListingPanel, [PreviewRoot, AnimatedImagePreviewRoot, ImageSelection, RecognizedText, PdfScrollViewer, OfficeScrollViewer,
                 TextPreviewContainer, TablePreviewContainer, MediaPreviewPanel, AudioWaveform]);
         _contentLoader = new PreviewContentLoader(_native, _mediaPresenter.PrepareAsync);
         _listingPresenter = CreateListingPreviewPresenter(folderCache, childResources);
@@ -252,7 +259,7 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
         _reset = new PreviewCleanup(
             _imageRefresh.Clear, _imageDetail.Clear, _cloudPreview.ResetCloudProgressUi,
             _search.ResetTextSearchUi, _search.ResetPdfSearchUi, _contentView.ResetUnlessHeld,
-            () => _compare.End(restoreWindow: false), _imageInput.Selection.End, FileCommands.Dismiss, UpdateImageAnimationPlaybackButton);
+            () => _compare.End(restoreWindow: false), _imageInput.Selection.End, _imageInput.Text.End, FileCommands.Dismiss, UpdateImageAnimationPlaybackButton);
         _keyboard = new PreviewKeyboardRouter(
             _dialogs,
             _search,
@@ -267,7 +274,7 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
                 _currentProbe?.Kind,
                 ShellNavigationController.IsImagePath(_previewSession.ActivePath)),
             GetActivePages, _pdfPresenter.TryHandleKey, _listingPresenter, _mediaPresenter,
-            command => (command == FileKeyCommand.Open && _imageInput.Selection.TryAccept()) || FileCommands.TryRun(command), _navigation.QueueCloseIntent, ListingPanel, ErrorPanel);
+            command => (command == FileKeyCommand.Open && (_imageInput.Selection.TryAccept() || _imageInput.Text.TryCopy())) || FileCommands.TryRun(command), _navigation.QueueCloseIntent, ListingPanel, ErrorPanel);
         _shutdown = new PreviewShutdown(_lifetimeCts, _navigation.StopAsync, new PreviewCleanup(
             _previewDisplayTracker.Stop, _hdrDisplayCapability.Dispose,
             () => _uiWatchdog?.Dispose(), () => _trayShell?.RemoveTrayIcon(),

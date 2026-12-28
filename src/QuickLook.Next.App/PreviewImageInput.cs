@@ -38,6 +38,8 @@ internal sealed class PreviewImageInput(
     public Action? CompareRequested { get; set; }
     /// <summary>Selecting a part of the image. It takes the mouse from the image while it is on.</summary>
     public ImageSelectionController? Selection { get; set; }
+    /// <summary>The recognized text of the image. It takes the mouse as well.</summary>
+    public ImageTextController? Text { get; set; }
 
     public IImageInputTarget? Active
         => animated.HasImage && AnimatedImagePreviewRoot.Visibility == Visibility.Visible ? animated
@@ -45,6 +47,15 @@ internal sealed class PreviewImageInput(
 
     public FrameworkElement? RootOf(ImageViewPresenter image)
         => Array.Find(_images, entry => ReferenceEquals(entry.Image, image)).Root;
+
+    /// <summary>Where the active image is on an ancestor of it, or null once it is not active any more.</summary>
+    public Windows.Foundation.Rect? BoundsOf(ImageViewPresenter image, UIElement ancestor)
+    {
+        if (!ReferenceEquals(Active, image) || RootOf(image) is not { ActualWidth: > 0, ActualHeight: > 0 } root)
+            return null;
+        Windows.Foundation.Point origin = root.TransformToVisual(ancestor).TransformPoint(default);
+        return new Windows.Foundation.Rect(origin.X, origin.Y, root.ActualWidth, root.ActualHeight);
+    }
 
     public void Attach()
     {
@@ -113,6 +124,16 @@ internal sealed class PreviewImageInput(
                 Selection?.Toggle();
             return true;
         }
+
+        if (key == VirtualKey.T && !controlDown && !shiftDown)
+        {
+            if (!repeat)
+                Text?.Toggle();
+            return true;
+        }
+
+        if (key == VirtualKey.A && controlDown && !shiftDown)
+            return Text?.TrySelectAll() == true;
 
         if (!shiftDown)
             return false;
