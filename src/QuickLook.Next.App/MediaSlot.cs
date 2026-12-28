@@ -29,6 +29,8 @@ internal sealed class MediaSlot
 
     // MF_E_SHUTDOWN: a decoder that gave up takes the session with it until the next file.
     private const int SessionGone = unchecked((int)0xC00D3E85);
+    // E_FAIL: a player answers this until its file has arrived, which can take a moment after Open.
+    private const int SessionEmpty = unchecked((int)0x80004005);
 
     private readonly MediaPlayerElement _element;
     private readonly DispatcherQueue _dispatcher;
@@ -293,7 +295,7 @@ internal sealed class MediaSlot
     private T ReadSession<T>(Func<MediaPlaybackSession, T> read, T fallback)
     {
         try { return read(Player.PlaybackSession); }
-        catch (Exception ex) when (ex.HResult == SessionGone) { return fallback; }
+        catch (Exception ex) when (ex.HResult is SessionGone or SessionEmpty) { return fallback; }
     }
 
     private static void LogPhase(OpenFile file, string phase)
