@@ -57,14 +57,20 @@ internal sealed class PreviewImageInput(
         return new Windows.Foundation.Rect(origin.X, origin.Y, root.ActualWidth, root.ActualHeight);
     }
 
-    public void Attach()
+    private PreviewFileTransfer _transfer = null!;
+    private FileTransferOffer? _pressedFile;
+
+    public void Attach(PreviewFileTransfer transfer)
     {
+        _transfer = transfer;
+        ImageFilmstripList.DragStarting += (_, args) => transfer.Start(args, _pressedFile);
+        ImageFilmstripList.DropCompleted += (_, _) => transfer.FinishDrag();
         foreach (var (root, image) in _images)
             AttachTarget(root, image);
         ImageFilmstripList.Loaded += OnImageFilmstripListLoaded;
-        ImageFilmstripList.PointerPressed += OnImageFilmstripPointerPressed;
-        ImageFilmstripList.PointerMoved += OnImageFilmstripPointerMoved;
-        ImageFilmstripList.PointerReleased += OnImageFilmstripPointerReleased;
+        ImageFilmstripList.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler(OnImageFilmstripPointerPressed), true);
+        ImageFilmstripList.AddHandler(UIElement.PointerMovedEvent, new PointerEventHandler(OnImageFilmstripPointerMoved), true);
+        ImageFilmstripList.AddHandler(UIElement.PointerReleasedEvent, new PointerEventHandler(OnImageFilmstripPointerReleased), true);
         ImageFilmstripList.PointerCanceled += OnImageFilmstripPointerReleased;
         ImageFilmstripList.PointerCaptureLost += OnImageFilmstripPointerCaptureLost;
         PreviewContentHost.AddHandler(
@@ -160,14 +166,32 @@ internal sealed class PreviewImageInput(
         var point = e.GetCurrentPoint(ImageFilmstripList);
         if (_scrollViewer is null || !point.Properties.IsLeftButtonPressed)
             return;
-        if (_drag.Begin(e.Pointer.PointerId, point.Position.X, _scrollViewer.HorizontalOffset)
-            && !ImageFilmstripList.CapturePointer(e.Pointer))
+        if (!_drag.Begin(e.Pointer.PointerId, point.Position.X, _scrollViewer.HorizontalOffset, point.Position.Y))
+            return;
+        _pressedFile = e.OriginalSource is FrameworkElement { DataContext: ImageFilmstripItem item }
+            && ImageFilmstripList.Items.Contains(item) ? _transfer.Capture(item.Path) : null;
+        if (!e.Handled && !ImageFilmstripList.CapturePointer(e.Pointer))
             _drag.End(e.Pointer.PointerId);
     }
 
-    private void OnImageFilmstripPointerMoved(object sender, PointerRoutedEventArgs e)
+    private async void OnImageFilmstripPointerMoved(object sender, PointerRoutedEventArgs e)
     {
-        if (_scrollViewer is null || _drag.Move(e.Pointer.PointerId, e.GetCurrentPoint(ImageFilmstripList).Position.X) is not { } offset)
+        var point = e.GetCurrentPoint(ImageFilmstripList);
+        if (!point.Properties.IsLeftButtonPressed)
+            return;
+        if (_pressedFile is { } offer && _drag.TryExport(e.Pointer.PointerId, point.Position.X, point.Position.Y))
+        {
+            e.Handled = true;
+            try
+            {
+                ImageFilmstripList.ReleasePointerCapture(e.Pointer);
+                await ImageFilmstripList.StartDragAsync(point);
+            }
+            catch (Exception ex) { _transfer.Failed(offer, ex); }
+            finally { _transfer.FinishDrag(); }
+            return;
+        }
+        if (_scrollViewer is null || _drag.Move(e.Pointer.PointerId, point.Position.X) is not { } offset)
             return;
         _scrollViewer.ChangeView(offset, null, null, disableAnimation: true);
         e.Handled = true;

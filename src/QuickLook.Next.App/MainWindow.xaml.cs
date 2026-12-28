@@ -67,6 +67,7 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
     private readonly ImageCopyController _imageCopy;
     private readonly PreviewDialogs _dialogs;
     private readonly PreviewFileActions _files;
+    private readonly PreviewFileTransfer _transfer;
     private readonly PreviewErrorController _errors;
     private readonly PreviewAppearanceController _appearance;
     private readonly PreviewRevealView _revealView;
@@ -103,7 +104,13 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
         _presentation = new PreviewPresentationController(_previewCoordinator, pdfTextController, pdfDocument);
         _errors = new PreviewErrorController(_previewCoordinator);
         _dialogs = new PreviewDialogs(RootGrid);
-        new PreviewFileDrop(_navigation, _previewSession, _dialogs).Attach(RootGrid);
+        _transfer = new PreviewFileTransfer(_previewSession,
+            () => _previewCoordinator.HasArchiveEntry || _dialogs.IsOpen || _reveal?.IsVisible != true, ShowStatus);
+        _transfer.Attach(FileGrip);
+        ToolTipService.SetToolTip(FileGrip, UiStrings.Get("DragOriginal"));
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(FileGrip, UiStrings.Get("DragOriginal"));
+        SelectedFiles.Transfer = _transfer;
+        new PreviewFileDrop(_navigation, _previewSession, _dialogs, _transfer).Attach(RootGrid);
         ConfigureControlLabels();
         var thumbnailScheduler = new NativeThumbnailScheduler(_native);
         var folderCache = new FolderListingCache(_native.TryPreviewFolderListing);
@@ -499,7 +506,7 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
 
     private void AttachPreviewEvents()
     {
-        _imageInput.Attach();
+        _imageInput.Attach(_transfer);
         _search.Attach();
         _search.AttachPdfLayout(PreviewContentHost, PagerBar);
         Slideshow.Attach(SelectedFiles, RootGrid, _previewSession, _layout, _shellNavigation,
@@ -578,7 +585,7 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
             action => DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () => action()),
             () => new PreviewFocusState(
                 AppSettings.Current.ClosePreviewOnFocusLoss, _reveal.IsVisible,
-                _dialogs.IsOpen || _files.IsChoosingApp, _trayShell.IsSettingsWindowOpen),
+                _dialogs.IsOpen || _files.IsChoosingApp || _transfer.Dragging, _trayShell.IsSettingsWindowOpen),
             _navigation.QueueCloseIntent);
         Activated += (_, args) => focusLoss.OnActivationChanged(args.WindowActivationState != WindowActivationState.Deactivated);
         Activated += (_, args) =>

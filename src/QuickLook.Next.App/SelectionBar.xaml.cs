@@ -21,7 +21,14 @@ internal sealed partial class SelectionBar : UserControl
     private readonly HashSet<string> _requested = new(StringComparer.OrdinalIgnoreCase);
     private readonly SemaphoreSlim _workers = new(2);
 
+    public PreviewFileTransfer Transfer { private get; set; } = null!;
     public event Action? SlideshowRequested;
+
+    private void OnTileDrag(UIElement sender, DragStartingEventArgs args)
+        => Transfer.Start(args, sender is FrameworkElement { DataContext: ImageFilmstripItem item }
+            && Files.Items.Contains(item) ? Transfer.Capture(item.Path) : null);
+
+    private void OnTileDropped(UIElement sender, DropCompletedEventArgs args) => Transfer.FinishDrag();
 
     public SelectionBar()
     {

@@ -27,7 +27,8 @@
                               ScrollViewer.HorizontalScrollMode="Disabled" ScrollViewer.VerticalScrollMode="Enabled">
                         <GridView.ItemTemplate>
                             <DataTemplate>
-                                <StackPanel Width="116" Spacing="5" Margin="5">
+                                <StackPanel Width="116" Spacing="5" Margin="5" Background="Transparent"
+                                            CanDrag="True" DragStarting="OnTileDrag" DropCompleted="OnTileDropped">
                                     <Border Height="76" Background="{ThemeResource ControlFillColorSecondaryBrush}" CornerRadius="5">
                                         <Grid>
                                             <StackPanel Spacing="4" HorizontalAlignment="Center" VerticalAlignment="Center"

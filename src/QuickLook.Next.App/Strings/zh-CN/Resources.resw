@@ -165,6 +165,8 @@
   <data name="SlideshowInterval" xml:space="preserve"><value>切换放映间隔 · 当前 {0} 秒</value></data>
   <data name="SlideshowSeconds" xml:space="preserve"><value>{0} 秒</value></data>
   <data name="SlideshowUnavailable" xml:space="preserve"><value>请至少选择两张可预览的本地图片。</value></data>
+  <data name="DragOriginal" xml:space="preserve"><value>拖到其他应用或文件夹以复制原文件</value></data>
+  <data name="FileTransferFailed" xml:space="preserve"><value>请确认所选项目仍在本地可用。</value></data>
   <data name="PageIndicatorFormat" xml:space="preserve"><value>{0:N0} / {1:N0}</value></data>
   <data name="PdfPageIndicatorPagedFormat" xml:space="preserve"><value>{0:N0} / {1:N0}（分页）</value></data>
   <data name="PageIndicatorEmpty" xml:space="preserve"><value>0 / 0</value></data>
