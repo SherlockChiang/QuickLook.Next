@@ -1,0 +1,31 @@
+<UserControl
+    x:Class="QuickLook.Next.App.SlideshowBar"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    RequestedTheme="Dark" IsTabStop="False">
+    <Border x:Name="Controls" CornerRadius="24" Padding="10,6"
+            Background="{ThemeResource AcrylicInAppFillColorDefaultBrush}"
+            BorderThickness="1" BorderBrush="{ThemeResource SurfaceStrokeColorDefaultBrush}">
+        <StackPanel Orientation="Horizontal" Spacing="4">
+            <StackPanel.Resources>
+                <Style TargetType="Button" BasedOn="{StaticResource SubtleButtonStyle}">
+                    <Setter Property="AllowFocusOnInteraction" Value="False" />
+                    <Setter Property="Height" Value="36" />
+                    <Setter Property="MinWidth" Value="36" />
+                    <Setter Property="CornerRadius" Value="18" />
+                    <Setter Property="Padding" Value="8,0" />
+                </Style>
+            </StackPanel.Resources>
+            <Button x:Name="Previous" Click="PreviousClick"><FontIcon Glyph="&#xE76B;" FontSize="14" /></Button>
+            <Button x:Name="Playback" Click="PlaybackClick" Background="{ThemeResource ControlFillColorSecondaryBrush}">
+                <FontIcon x:Name="PlayIcon" Glyph="&#xE769;" FontSize="16" />
+            </Button>
+            <Button x:Name="Next" Click="NextClick"><FontIcon Glyph="&#xE76C;" FontSize="14" /></Button>
+            <TextBlock x:Name="Counter" Margin="8,0" VerticalAlignment="Center" FontSize="13"
+                       Typography.NumeralAlignment="Tabular" AutomationProperties.LiveSetting="Polite" />
+            <Button x:Name="Interval" Click="IntervalClick" FontSize="13" />
+            <Rectangle Width="1" Height="18" Margin="4,0" Fill="{ThemeResource DividerStrokeColorDefaultBrush}" />
+            <Button x:Name="Exit" Click="ExitClick"><FontIcon Glyph="&#xE73F;" FontSize="15" /></Button>
+        </StackPanel>
+    </Border>
+</UserControl>

@@ -21,9 +21,12 @@ internal sealed partial class SelectionBar : UserControl
     private readonly HashSet<string> _requested = new(StringComparer.OrdinalIgnoreCase);
     private readonly SemaphoreSlim _workers = new(2);
 
+    public event Action? SlideshowRequested;
+
     public SelectionBar()
     {
         InitializeComponent();
+        Label(PlaySlides, UiStrings.Get("SlideshowStart"));
         Label(Previous, UiStrings.Get("SelectionPrevious"));
         Label(Next, UiStrings.Get("SelectionNext"));
         ToolTipService.SetToolTip(Browse, UiStrings.Get("SelectionGrid"));
@@ -51,6 +54,7 @@ internal sealed partial class SelectionBar : UserControl
         Visibility = _index >= 0 && !_layout!.IsFullscreen ? Visibility.Visible : Visibility.Collapsed;
         if (_index < 0)
             return;
+        PlaySlides.Visibility = SelectionSlideshow.CanOffer(_paths, path) ? Visibility.Visible : Visibility.Collapsed;
         Previous.IsEnabled = Next.IsEnabled = _paths.Length > 1;
         Counter.Text = UiStrings.Format(
             UiStrings.Get(_session!.PartialSelection ? "SelectionPartial" : "SelectionCount"), _index + 1, _paths.Length);
@@ -80,6 +84,7 @@ internal sealed partial class SelectionBar : UserControl
         ToolTipService.SetToolTip(button, text);
     }
 
+    private void PlaySlidesClick(object sender, RoutedEventArgs e) => SlideshowRequested?.Invoke();
     private void PreviousClick(object sender, RoutedEventArgs e) => _ = _navigation?.NavigateAsync(-1, imagesOnly: false);
     private void NextClick(object sender, RoutedEventArgs e) => _ = _navigation?.NavigateAsync(1, imagesOnly: false);
 

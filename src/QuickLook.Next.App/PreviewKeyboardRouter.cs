@@ -19,6 +19,7 @@ internal sealed class PreviewKeyboardRouter(
     PreviewImageInput imageInput,
     ShellNavigationController shellNavigation,
     ImageCompareController compare,
+    SlideshowBar slideshow,
     Func<bool> isPreviewActiveForClose,
     Func<bool> isImagePreviewActive,
     Func<IPagedPreview?> activePages,
@@ -44,7 +45,8 @@ internal sealed class PreviewKeyboardRouter(
             || IsVirtualKeyDown(VirtualKey.Menu);
         // A desktop window only reports its focus for a given XamlRoot.
         object? focusedElement = FocusManager.GetFocusedElement(((UIElement)sender).XamlRoot);
-        if (TryNavigationShortcut(e.Key, IsVirtualKeyDown(VirtualKey.Control),
+        if ((!modifierDown && !dialogs.IsOpen && slideshow.TryKey(e.Key, e.KeyStatus.WasKeyDown))
+            || TryNavigationShortcut(e.Key, IsVirtualKeyDown(VirtualKey.Control),
                 IsVirtualKeyDown(VirtualKey.Shift) || IsVirtualKeyDown(VirtualKey.Menu))
             || TryHandleMediaKey(e.Key, e.KeyStatus.WasKeyDown, focusedElement)
             || TryUseKeyOfStrayFocus(e.Key, modifierDown, e.KeyStatus.WasKeyDown, focusedElement))
@@ -231,7 +233,8 @@ internal sealed class PreviewKeyboardRouter(
 
     /// <summary>Keys that arrive while only the window itself, and no control, has the focus.</summary>
     public bool TryHandleWindowKey(VirtualKey key, bool controlDown, bool shiftDown, bool repeat)
-        => TryNavigationShortcut(key, controlDown, shiftDown)
+        => (!controlDown && !shiftDown && !dialogs.IsOpen && slideshow.TryKey(key, repeat))
+            || TryNavigationShortcut(key, controlDown, shiftDown)
             || (isPreviewActiveForClose() && !dialogs.IsOpen && mediaPresenter.TryHandleKey(key, controlDown, shiftDown, repeat))
             || TryHandleNavigation(key, controlDown || shiftDown)
             || (isPreviewActiveForClose() && !dialogs.IsOpen
@@ -246,6 +249,8 @@ internal sealed class PreviewKeyboardRouter(
             return activePages() is not null && pager.TryOpenJump();
         if (key is not (VirtualKey.PageUp or VirtualKey.PageDown) || !shellNavigation.BrowsingSelection)
             return false;
+        if (slideshow.TryKey(key, repeat: false))
+            return true;
         _ = compare.BrowseAsync(key == VirtualKey.PageUp ? -1 : 1, imagesOnly: false);
         return true;
     }
@@ -293,7 +298,7 @@ internal sealed class PreviewKeyboardRouter(
 
     public bool TryHandleWindowEscape()
     {
-        if (pager.TryDismissJump())
+        if (slideshow.Stop() || pager.TryDismissJump())
             return true;
         if (isPreviewActiveForClose() && !dialogs.IsOpen && (mediaPresenter.TryLeaveFullscreen()
                 || imageInput.Selection?.TryEnd() == true
@@ -335,7 +340,7 @@ internal sealed class PreviewKeyboardRouter(
     }
 
     public bool ShouldHandleSpaceAsClose()
-        => !mediaPresenter.IsActive && !mediaPresenter.IsHolding
+        => !slideshow.Active && !mediaPresenter.IsActive && !mediaPresenter.IsHolding
             && PreviewKeyboardPolicy.ShouldHandleSpaceAsClose(isPreviewActiveForClose(), dialogs.IsOpen);
 
     public static bool IsVirtualKeyDown(VirtualKey key)

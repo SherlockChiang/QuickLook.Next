@@ -156,6 +156,15 @@
   <data name="ArchiveEntryPreviewFailed" xml:space="preserve"><value>无法解压此文件进行预览。</value></data>
   <data name="ImageTextPartialFormat" xml:space="preserve"><value>仅显示部分文字（{0:N0} 行），可缩小选区重试</value></data>
   <data name="ImageTextPartialCopiedFormat" xml:space="preserve"><value>识别结果不完整，已复制 {0:N0} 个字符</value></data>
+  <data name="SlideshowStart" xml:space="preserve"><value>全屏播放选中图片</value></data>
+  <data name="SlideshowPause" xml:space="preserve"><value>暂停放映（空格）</value></data>
+  <data name="SlideshowResume" xml:space="preserve"><value>继续放映（空格）</value></data>
+  <data name="SlideshowExit" xml:space="preserve"><value>退出放映（Esc）</value></data>
+  <data name="SlideshowPrevious" xml:space="preserve"><value>上一张（←）</value></data>
+  <data name="SlideshowNext" xml:space="preserve"><value>下一张（→）</value></data>
+  <data name="SlideshowInterval" xml:space="preserve"><value>切换放映间隔 · 当前 {0} 秒</value></data>
+  <data name="SlideshowSeconds" xml:space="preserve"><value>{0} 秒</value></data>
+  <data name="SlideshowUnavailable" xml:space="preserve"><value>请至少选择两张可预览的本地图片。</value></data>
   <data name="PageIndicatorFormat" xml:space="preserve"><value>{0:N0} / {1:N0}</value></data>
   <data name="PdfPageIndicatorPagedFormat" xml:space="preserve"><value>{0:N0} / {1:N0}（分页）</value></data>
   <data name="PageIndicatorEmpty" xml:space="preserve"><value>0 / 0</value></data>

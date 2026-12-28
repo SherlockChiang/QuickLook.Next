@@ -116,8 +116,14 @@ internal sealed class PreviewPanelController
         _animatedImagePreviewRoot.Visibility = Visibility.Visible;
     }
 
-    public void ApplyRasterLayout(bool show, bool compact, bool compactRailOpen)
+    public void ApplyRasterLayout(bool show, bool compact, bool compactRailOpen, bool slideshow = false)
     {
+        if (slideshow)
+        {
+            _imagePanes.Margin = _animatedImagePreviewRoot.Margin = new Thickness(0);
+            _imagePreviewToolbar.Visibility = _previewInfoRail.Visibility = _imageFilmstrip.Visibility = Visibility.Collapsed;
+            return;
+        }
         const double ContentMargin = PreviewWindowBounds.ContentMargin;
         const double ToolbarClearance = 82;
         bool showPreviewInfoRail = !compact || compactRailOpen;

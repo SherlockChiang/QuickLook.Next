@@ -452,6 +452,15 @@
   <data name="ArchiveEntryPreviewFailed" xml:space="preserve"><value>無法解壓縮此檔案以供預覽。</value></data>
   <data name="ImageTextPartialFormat" xml:space="preserve"><value>僅顯示部分文字（{0:N0} 行），可縮小選取範圍重試</value></data>
   <data name="ImageTextPartialCopiedFormat" xml:space="preserve"><value>辨識結果不完整，已複製 {0:N0} 個字元</value></data>
+  <data name="SlideshowStart" xml:space="preserve"><value>全螢幕播放所選圖片</value></data>
+  <data name="SlideshowPause" xml:space="preserve"><value>暫停播放（空白鍵）</value></data>
+  <data name="SlideshowResume" xml:space="preserve"><value>繼續播放（空白鍵）</value></data>
+  <data name="SlideshowExit" xml:space="preserve"><value>結束播放（Esc）</value></data>
+  <data name="SlideshowPrevious" xml:space="preserve"><value>上一張（←）</value></data>
+  <data name="SlideshowNext" xml:space="preserve"><value>下一張（→）</value></data>
+  <data name="SlideshowInterval" xml:space="preserve"><value>變更播放間隔 · 目前 {0} 秒</value></data>
+  <data name="SlideshowSeconds" xml:space="preserve"><value>{0} 秒</value></data>
+  <data name="SlideshowUnavailable" xml:space="preserve"><value>請至少選取兩張可預覽的本機圖片。</value></data>
   <data name="PageIndicatorFormat" xml:space="preserve">
     <value>{0:N0} / {1:N0}</value>
   </data>

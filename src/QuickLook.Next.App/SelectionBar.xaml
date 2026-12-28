@@ -52,5 +52,9 @@
         <Button x:Name="Next" AllowFocusOnInteraction="False" Style="{ThemeResource SubtleButtonStyle}" Click="NextClick">
             <FontIcon Glyph="&#xE76C;" FontSize="12" />
         </Button>
+        <Button x:Name="PlaySlides" Visibility="Collapsed" AllowFocusOnInteraction="False"
+                Style="{ThemeResource SubtleButtonStyle}" Click="PlaySlidesClick">
+            <FontIcon Glyph="&#xE768;" FontSize="14" />
+        </Button>
     </StackPanel>
 </UserControl>

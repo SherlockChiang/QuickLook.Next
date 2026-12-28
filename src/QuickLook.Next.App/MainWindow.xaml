@@ -157,6 +157,7 @@
               x:Uid="PreviewContentHost"
               Grid.Row="2"
               AutomationProperties.Name="Preview content">
+            <Border Background="Black" Visibility="{Binding Visibility, ElementName=Slideshow}" IsHitTestVisible="False" />
             <Grid x:Name="ImagePanes" Margin="14,0,14,14">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
@@ -1491,6 +1492,9 @@
                 </Button>
             </StackPanel>
         </StackPanel>
+
+        <local:SlideshowBar x:Name="Slideshow" Grid.Row="2" Visibility="Collapsed"
+                            HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="8,0,8,28" />
 
         <!-- Last, because Windows gives the focus to the first control when it activates the window.
              The window moves by its title. Everything beside that part takes clicks. -->

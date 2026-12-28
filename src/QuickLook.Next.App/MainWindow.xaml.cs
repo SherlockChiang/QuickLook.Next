@@ -276,7 +276,7 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
             _pagerBar,
             _imageInput,
             _shellNavigation,
-            _compare,
+            _compare, Slideshow,
             () => _reveal.IsActiveForClose,
             () => PreviewKeyboardPolicy.IsImagePreviewActive(
                 _imageInput.Active is not null,
@@ -502,6 +502,9 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
         _imageInput.Attach();
         _search.Attach();
         _search.AttachPdfLayout(PreviewContentHost, PagerBar);
+        Slideshow.Attach(SelectedFiles, RootGrid, _previewSession, _layout, _shellNavigation,
+            () => !_dialogs.IsOpen && _currentProbe?.Kind == "image" && !_reveal.IsRevealPending,
+            SetSlideshow, ShowStatus);
         _mediaPresenter.MediaFailed += OnMediaPreviewFailed;
         _mediaPresenter.DetailsKnown += OnMediaDetailsKnown;
         _mediaPresenter.HoldExpired += () => _reveal.BeginTransition();
@@ -524,6 +527,19 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
             TryShowErrorPreview,
             _revealView.AnnounceLifecycle);
         _hosts.Attach(surfaceReceiver, _imageRefresh, _imageDetail);
+    }
+
+    private void SetSlideshow(bool active)
+    {
+        if (active)
+        {
+            _compare.End();
+            _imageInput.Selection?.End();
+            _imageInput.Text?.End();
+            FileCommands.Dismiss();
+        }
+        _infoRail.SetSlideshow(active);
+        _imageSidecarController.SetSlideshow(active);
     }
 
     private void AttachWindowEvents()
@@ -565,6 +581,11 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
                 _dialogs.IsOpen || _files.IsChoosingApp, _trayShell.IsSettingsWindowOpen),
             _navigation.QueueCloseIntent);
         Activated += (_, args) => focusLoss.OnActivationChanged(args.WindowActivationState != WindowActivationState.Deactivated);
+        Activated += (_, args) =>
+        {
+            if (args.WindowActivationState == WindowActivationState.Deactivated)
+                Slideshow.Pause();
+        };
         appWindow.Changed += (_, args) =>
         {
             if (args.DidPositionChange && !_lifetimeCts.IsCancellationRequested)
@@ -654,6 +675,7 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
 
     void IPreviewNavigationTarget.ShowSelection()
     {
+        Slideshow.Stop();
         SelectedFiles.FollowSelection();
         _compare.FollowSelection();
         _files.RefreshFilmstrip();
@@ -676,6 +698,7 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
     {
         _previewDisplayTracker.Stop();
         _reveal.HideWindow();
+        Slideshow.Stop();
         SelectedFiles.Follow(null);
         FileCommands.Follow(null);
         _rasterPresenter.ForgetKeptView();
@@ -690,6 +713,7 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
 
     void IPreviewOpenTarget.ShowLoading(string path)
     {
+        Slideshow.OnLoading(path);
         _reveal.BeginTransition(keepContent: _mediaPresenter.TryHold());
         ResetPreview();
         SelectedFiles.Follow(path);
@@ -701,6 +725,9 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
     Task<CloudFileAvailability?> IPreviewOpenTarget.EnsureAvailableAsync(
         PreviewSessionSnapshot session, CloudFileAvailability availability)
     {
+        // An image can become online-only between preparing the show and opening this slide.
+        if (Slideshow.Active && availability != CloudFileAvailability.Local)
+            return Task.FromResult<CloudFileAvailability?>(null);
         if (availability != CloudFileAvailability.Local)
             _contentView.ClearHeldVideo();
         return _cloudPreview.EnsureAvailableAsync(session, availability);

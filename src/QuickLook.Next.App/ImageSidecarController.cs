@@ -61,6 +61,17 @@ internal sealed class ImageSidecarController : IFilmstripNavigation
 
     public ObservableCollection<ImageFilmstripItem> Items { get; private set; } = [];
 
+    private bool _slideshow;
+
+    public void SetSlideshow(bool active)
+    {
+        _slideshow = active;
+        UpdateStripVisibility();
+    }
+
+    private void UpdateStripVisibility()
+        => _filmstrip.Visibility = !_slideshow && _siblingPaths.Length > 1 ? Visibility.Visible : Visibility.Collapsed;
+
     public void Clear()
     {
         _previewThumbnailPath = null;
@@ -148,7 +159,7 @@ internal sealed class ImageSidecarController : IFilmstripNavigation
                     item.Thumbnail = PreviewThumbnailFor(item.Path);
                 _filmstripList.ItemsSource = Items;
                 SelectCurrent(ComparedPath() ?? path);
-                _filmstrip.Visibility = siblings.Length > 1 ? Visibility.Visible : Visibility.Collapsed;
+                UpdateStripVisibility();
             });
             string[] thumbnailPaths = ImageFilmstripPlanner.PrioritizeWithDistance(siblings, path)
                 .TakeWhile(item => item.Distance <= ImmediateFilmstripThumbnailRadius)
@@ -257,7 +268,7 @@ internal sealed class ImageSidecarController : IFilmstripNavigation
         if (_itemsByPath.Remove(path, out ImageFilmstripItem? item))
             Items.Remove(item);
 
-        _filmstrip.Visibility = _siblingPaths.Length > 1 ? Visibility.Visible : Visibility.Collapsed;
+        UpdateStripVisibility();
     }
 
     private void FlushThumbnailBatchIfNeeded(

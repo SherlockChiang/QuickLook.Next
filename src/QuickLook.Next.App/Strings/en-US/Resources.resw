@@ -151,6 +151,15 @@
   <data name="ArchiveEntryPreviewFailed" xml:space="preserve"><value>Could not extract this file for preview.</value></data>
   <data name="ImageTextPartialFormat" xml:space="preserve"><value>Partial text · {0:N0} lines · select a smaller area for more</value></data>
   <data name="ImageTextPartialCopiedFormat" xml:space="preserve"><value>Copied {0:N0} characters from a partial result</value></data>
+  <data name="SlideshowStart" xml:space="preserve"><value>Start full-screen slideshow</value></data>
+  <data name="SlideshowPause" xml:space="preserve"><value>Pause slideshow (Space)</value></data>
+  <data name="SlideshowResume" xml:space="preserve"><value>Resume slideshow (Space)</value></data>
+  <data name="SlideshowExit" xml:space="preserve"><value>Exit slideshow (Esc)</value></data>
+  <data name="SlideshowPrevious" xml:space="preserve"><value>Previous image (←)</value></data>
+  <data name="SlideshowNext" xml:space="preserve"><value>Next image (→)</value></data>
+  <data name="SlideshowInterval" xml:space="preserve"><value>Change interval · {0} seconds</value></data>
+  <data name="SlideshowSeconds" xml:space="preserve"><value>{0} s</value></data>
+  <data name="SlideshowUnavailable" xml:space="preserve"><value>Select at least two available local images.</value></data>
   <data name="PageIndicatorFormat" xml:space="preserve">
     <value>{0:N0} / {1:N0}</value>
   </data>
