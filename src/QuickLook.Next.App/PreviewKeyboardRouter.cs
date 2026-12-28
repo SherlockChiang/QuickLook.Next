@@ -95,10 +95,11 @@ internal sealed class PreviewKeyboardRouter(
 
     // A click, a menu that closes or a window that opens leaves the focus on a button. Space and Enter would
     // press that instead of closing the preview or opening the file, which nobody expects who did not go
-    // there with Tab.
+    // there with Tab. A row of a listing opens with Enter, so Space closes the preview there too.
     private bool TryUseKeyOfStrayFocus(VirtualKey key, bool modifierDown, bool repeat, object? focusedElement)
     {
-        if (modifierDown || focusedElement is not ButtonBase || ReferenceEquals(focusedElement, _tabbedTo))
+        bool row = key == VirtualKey.Space && listingPresenter.IsRow(focusedElement);
+        if (modifierDown || !row && (focusedElement is not ButtonBase || ReferenceEquals(focusedElement, _tabbedTo)))
             return false;
         // An error offers its first button to Enter, and a search goes on with it.
         if (key == VirtualKey.Enter)
@@ -113,6 +114,12 @@ internal sealed class PreviewKeyboardRouter(
 
     public void OnRootGridKeyDown(object sender, KeyRoutedEventArgs e)
     {
+        // The rows at either end leave an arrow unused. It must not open the next file of Explorer instead.
+        if (listingPresenter.KeepsArrow(e.Key, FocusManager.GetFocusedElement(((UIElement)sender).XamlRoot)))
+        {
+            e.Handled = true;
+            return;
+        }
         bool controlDown = IsVirtualKeyDown(VirtualKey.Control);
         bool shiftDown = IsVirtualKeyDown(VirtualKey.Shift);
         bool modifierDown = shiftDown
@@ -278,18 +285,12 @@ internal sealed class PreviewKeyboardRouter(
         if (search.TextSearchOpen || search.PdfSearchOpen)
             return false;
 
-        if (!modifierDown && listingPresenter.History.CanStep && isImagePreviewActive() && !compare.IsActive
-            && key is VirtualKey.Left or VirtualKey.Right)
-        {
-            _ = listingPresenter.History.ReturnAsync(key == VirtualKey.Left ? -1 : 1);
-            return true;
-        }
         return TryExecuteNavigation(PreviewNavigationPolicy.Resolve(
             activePages() is not null,
             isImagePreviewActive(),
             modifierDown,
             navigationKey,
-            fileNavigationAvailable: shellNavigation.CanNavigate));
+            fileNavigationAvailable: shellNavigation.CanBrowse));
     }
 
     private bool TryExecuteNavigation(PreviewNavigationAction action)

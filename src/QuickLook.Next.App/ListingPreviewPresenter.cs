@@ -83,10 +83,11 @@ internal sealed partial class ListingPreviewPresenter
 
     public PreviewRenderResult Render(PreviewReady ready, (double Width, double Height) maxContent)
     {
+        _hidden = History.PassesThrough;
         _currentListing = ready.Listing;
         _currentPath = "";
         SetFilterText("");
-        RenderListing();
+        RenderListing(entered: History.CanGoBack);
         var size = EstimatePreviewSize(maxContent);
         string title = ready.Listing?.RootName ?? ready.Title;
         return new PreviewRenderResult(UiStrings.BuildPreviewStatus(ready.Kind, title), size.Width, size.Height);
@@ -99,7 +100,7 @@ internal sealed partial class ListingPreviewPresenter
         CancelAndDispose(ref _filterDebounceCancellation);
         _parents.Clear();
         _opening = null;
-        _openingRow = null;
+        _openingRow = _nextRow = null;
         ClearRows();
         UpdateBack();
         _breadcrumbPanel.Children.Clear();
@@ -188,7 +189,7 @@ internal sealed partial class ListingPreviewPresenter
             _summary.Text = UiStrings.ListingEntriesCannotBePreviewed;
     }
 
-    private void RenderListing(string? selected = null, double? scroll = null)
+    private void RenderListing(string? selected = null, double? scroll = null, bool entered = false)
     {
         if (_currentListing is null)
             return;
@@ -217,7 +218,7 @@ internal sealed partial class ListingPreviewPresenter
         _renderedFilter = _filterBox.Text;
         _summary.Text = BuildSummary(_currentListing, levelItems, visibleItems);
         UpdateSortHeaders();
-        ShowRows(rows, selected, scroll);
+        ShowRows(rows, selected, scroll, entered);
     }
 
     private void ScheduleFilterRender()
@@ -329,7 +330,7 @@ internal sealed partial class ListingPreviewPresenter
         CancelAndDispose(ref _filterDebounceCancellation);
         SetFilterText("");
         _currentPath = NormalizePath(row.Path);
-        RenderListing();
+        RenderListing(entered: true);
         await TryLoadPhysicalFolderLevelAsync(row, _currentPath, _getGeneration());
     }
 
@@ -431,7 +432,7 @@ internal sealed partial class ListingPreviewPresenter
         }
         else if (string.IsNullOrEmpty(_currentPath))
         {
-            summary = BuildRootSummary(listing with { Items = levelItems.ToArray() });
+            summary = BuildRootSummary(listing);
         }
         else
         {

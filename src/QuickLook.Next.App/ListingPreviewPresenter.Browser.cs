@@ -21,14 +21,18 @@ internal sealed partial class ListingPreviewPresenter : IListingView
     private Func<PreviewListing, ListingRow, CancellationToken, Task<ImageSource?>> _loadTile = null!;
     private ListingLocation? _opening;
     private ListingRow? _openingRow;
+    private ListingRow? _nextRow;
+    private Action _reveal = null!;
+    private bool _hidden;
     private bool GridMode => _toggle.IsChecked == true;
     private ListViewBase Active => GridMode ? _tiles : _listView;
     public ListingHistory History { get; private set; } = null!;
     public bool InSubdirectory => _currentListing is not null && _currentPath.Length > 0;
 
     public void AttachBrowser(ListingHistory history, Button back, ToggleButton toggle, GridView tiles, ScrollViewer details,
-        Func<PreviewListing, ListingRow, CancellationToken, Task<ImageSource?>> loadTile)
+        Func<PreviewListing, ListingRow, CancellationToken, Task<ImageSource?>> loadTile, Action reveal)
     {
+        _reveal = reveal;
         (History, _back, _toggle, _tiles, _details, _loadTile) = (history, back, toggle, tiles, details, loadTile);
         history.Changed += UpdateBack;
         back.Click += (_, _) => _ = history.ReturnAsync();
@@ -79,15 +83,38 @@ internal sealed partial class ListingPreviewPresenter : IListingView
         return History.OpenChildAsync(location, path, entry);
     }
 
+    public bool IsRow(object? element) => element is SelectorItem row && Active.IndexFromContainer(row) >= 0;
+
+    public bool KeepsArrow(Windows.System.VirtualKey key, object? focused)
+        => (key is Windows.System.VirtualKey.Up or Windows.System.VirtualKey.Down
+                || GridMode && key is Windows.System.VirtualKey.Left or Windows.System.VirtualKey.Right)
+            && IsRow(focused);
+
+    public void Reveal()
+    {
+        if (!_hidden)
+            return;
+        _hidden = false;
+        _reveal();
+        Apply(Position());
+    }
+
     private static bool IsImage(ListingRow row)
         => !row.IsFolder && !row.IsEncrypted && ShellNavigationController.IsImagePath(row.Name);
 
     private async Task PreviewFileAsync(ListingRow row)
     {
-        if (_opening is not null || !Active.Items.Contains(row))
+        if (!Active.Items.Contains(row))
             return;
+        if (_opening is not null)
+        {
+            // One entry at a time comes out of the archive. The latest choice follows it.
+            _nextRow = row == _openingRow ? null : row;
+            return;
+        }
         var location = new ListingLocation(Position() with { Selected = row.Path }, [.. _parents],
-            IsImage(row) && Active.Items.OfType<ListingRow>().Where(IsImage).Take(2).Count() == 2);
+            IsImage(row) ? [.. Active.Items.OfType<ListingRow>().Where(IsImage)
+                .Select(image => new ListingImage(image.Path, image.NativePath))] : []);
         _openingRow = row;
         _opening = location;
         try { await _previewItem(_currentListing, row); }
@@ -105,6 +132,12 @@ internal sealed partial class ListingPreviewPresenter : IListingView
                 _opening = null;
                 _openingRow = null;
             }
+        }
+        if (_nextRow is { } next)
+        {
+            _nextRow = null;
+            if (ReferenceEquals(Active.SelectedItem, next))
+                await PreviewFileAsync(next);
         }
     }
 
@@ -168,14 +201,16 @@ internal sealed partial class ListingPreviewPresenter : IListingView
         RenderListing();
     }
 
-    private void ShowRows(List<ListingRow> rows, string? selected, double? scroll)
+    private void ShowRows(List<ListingRow> rows, string? selected, double? scroll, bool entered)
     {
         ClearRows();
         UpdateBack();
-        _details.Visibility = GridMode ? Visibility.Collapsed : Visibility.Visible;
-        _tiles.Visibility = GridMode ? Visibility.Visible : Visibility.Collapsed;
+        // Nothing is laid out for a listing that stays out of sight.
+        _details.Visibility = GridMode || _hidden ? Visibility.Collapsed : Visibility.Visible;
+        _tiles.Visibility = GridMode && !_hidden ? Visibility.Visible : Visibility.Collapsed;
         Label(_toggle, GridMode ? "ListingDetails" : "ListingTiles");
         var view = Active;
+        bool focus = (entered || scroll.HasValue) && !_hidden;
         view.ItemsSource = rows;
         view.SelectedItem = selected is null ? null : rows.FirstOrDefault(row => row.Path == selected);
         view.DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
@@ -185,8 +220,17 @@ internal sealed partial class ListingPreviewPresenter : IListingView
             view.UpdateLayout();
             if ((scroll.HasValue || selected is null) && FindScroll(view) is { } viewer)
                 viewer.ChangeView(null, scroll ?? 0, null, disableAnimation: true);
-            if (view.SelectedItem is ListingRow row && view.ContainerFromItem(row) is null)
+            view.UpdateLayout();
+            // Another image may have followed the one that was opened here. A visible row stays where it is.
+            if (view.SelectedItem is ListingRow row)
+            {
                 view.ScrollIntoView(row);
+                view.UpdateLayout();
+            }
+            // The arrow keys go on from the file that was left. Otherwise the back button would get the
+            // focus of the row that was entered, and Enter would lead straight out again.
+            if (focus && (view.ContainerFromItem(view.SelectedItem) as Control)?.Focus(FocusState.Programmatic) != true)
+                view.Focus(FocusState.Programmatic);
         });
     }
 
@@ -210,7 +254,8 @@ internal sealed partial class ListingPreviewPresenter : IListingView
                 recycled.IconSource = null;
             return;
         }
-        if (args.Item is not ListingRow row || _currentListing is not { } listing
+        // Rows out of sight must not hold up the entry that opens next.
+        if (_hidden || args.Item is not ListingRow row || _currentListing is not { } listing
             || sender != Active || (row.NativePath is null && sender == _listView))
             return;
         int generation = _getGeneration();

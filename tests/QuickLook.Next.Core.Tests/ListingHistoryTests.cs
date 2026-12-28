@@ -11,7 +11,7 @@ public sealed class ListingHistoryTests
         run.Session.SetSelection(["root.zip", "other.zip"], partial: true);
         await run.Child("a.jpg");
         Assert.True(run.History.CanGoBack);
-        Assert.True(run.History.CanStep);
+        Assert.True(run.History.OwnsSteps);
         Assert.Empty(run.Session.Selection);
         await run.History.ReturnAsync();
         Assert.Equal("root.zip", run.Session.CurrentPath);
@@ -32,6 +32,58 @@ public sealed class ListingHistoryTests
         await run.History.ReturnAsync(direction);
         Assert.Equal(["a.jpg", "root.zip"], run.Opened);
         Assert.Equal([direction], run.Steps);
+        // This listing is only on the way.
+        Assert.Equal(["root.zip"], run.PassedThrough);
+        Assert.False(run.History.PassesThrough);
+    }
+
+    [Fact]
+    public async Task Listing_comes_up_when_the_next_entry_cannot_be_opened()
+    {
+        var run = new Browser { EntryFails = true };
+        await run.Child("a.jpg");
+        await run.History.ReturnAsync(1);
+        Assert.Equal(1, run.Revealed);
+        Assert.False(run.History.PassesThrough);
+        Assert.Equal("root.zip", run.Session.CurrentPath);
+        Assert.False(run.History.CanGoBack);
+    }
+
+    [Fact]
+    public async Task Files_of_a_folder_follow_each_other_without_the_listing()
+    {
+        var run = new Browser();
+        var images = new[] { "c.jpg", "a.jpg", "b.jpg" }.Select(name => new ListingImage(name, @"C:\dir\" + name)).ToArray();
+        await run.History.OpenChildAsync(new(Browser.Location.Position, [], images), @"C:\dir\a.jpg", null);
+        Assert.Equal(@"C:\dir\b.jpg", run.History.Peek(1));
+        Assert.Equal(@"C:\dir\c.jpg", run.History.Peek(-1));
+
+        await run.History.OpenSiblingAsync(run.History.Peek(1)!);
+        Assert.Equal(@"C:\dir\c.jpg", run.History.Peek(1));
+        // An image that the filter hides stays within the folder too.
+        await run.History.OpenSiblingAsync(@"C:\dir\hidden.jpg");
+        Assert.Equal([@"C:\dir\a.jpg", @"C:\dir\b.jpg", @"C:\dir\hidden.jpg"], run.Opened);
+        Assert.Empty(run.PassedThrough);
+
+        await run.History.ReturnAsync();
+        Assert.Equal("root.zip", run.Session.CurrentPath);
+        Assert.Equal("b.jpg", Assert.Single(run.Restored).Position.Selected);
+    }
+
+    [Fact]
+    public async Task Another_key_while_the_archive_reopens_stays_with_the_listing()
+    {
+        var run = new Browser();
+        await run.Child("photo.jpg");
+        run.Delay = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task first = run.History.ReturnAsync(1);
+        Assert.True(run.History.PassesThrough);
+        Assert.True(run.History.OwnsSteps);
+        Assert.Null(run.History.Peek(1));
+        run.Delay.SetResult();
+        await first;
+        Assert.Equal([1], run.Steps);
+        Assert.False(run.History.OwnsSteps);
     }
 
     [Fact]
@@ -56,6 +108,7 @@ public sealed class ListingHistoryTests
         run.Temporary = false;
         await run.History.ReturnAsync();
         Assert.Equal(["old-temporary.zip", "photo.jpg", "root.zip", "new-temporary.zip"], run.Opened);
+        Assert.Equal(["root.zip"], run.PassedThrough);
         Assert.Equal([0], run.Steps);
         Assert.Equal(2, run.Restored.Count);
         Assert.True(run.History.CanGoBack);
@@ -75,6 +128,7 @@ public sealed class ListingHistoryTests
         Assert.False(run.History.CanGoBack);
         Assert.Empty(run.Steps);
         Assert.Empty(run.Restored);
+        Assert.False(run.History.PassesThrough);
         Assert.Equal("unrelated.pdf", run.Session.CurrentPath);
     }
 
@@ -103,7 +157,8 @@ public sealed class ListingHistoryTests
 
     private sealed class Browser : IListingView
     {
-        public static readonly ListingLocation Location = new(new("photos/", "jpg", "size", false, true, "a.jpg", 717), [], true);
+        public static readonly ListingLocation Location = new(
+            new("photos/", "jpg", "size", false, true, "a.jpg", 717), [], [new("a.jpg", null), new("b.jpg", null)]);
         public PreviewSession Session { get; } = new();
         public ListingHistory History { get; }
         public bool InSubdirectory { get; set; }
@@ -112,6 +167,9 @@ public sealed class ListingHistoryTests
         public List<ListingLocation> Restored { get; } = [];
         public List<string> Opened { get; } = [];
         public List<int> Steps { get; } = [];
+        public List<string> PassedThrough { get; } = [];
+        public bool EntryFails { get; init; }
+        public int Revealed { get; private set; }
 
         public Browser()
         {
@@ -135,17 +193,21 @@ public sealed class ListingHistoryTests
             History.OnLoading();
             if (Delay is not null)
                 await Delay.Task;
-            if (Session.IsCurrent(snapshot))
-                Session.CommitPath(path);
+            if (!Session.IsCurrent(snapshot))
+                return;
+            Session.CommitPath(path);
+            if (History.PassesThrough)
+                PassedThrough.Add(path);
         }
 
+        public void Reveal() => Revealed++;
         public void Up() => InSubdirectory = false;
         public void Restore(ListingLocation location) => Restored.Add(location);
 
         public Task OpenSelectedAsync(int direction)
         {
             Steps.Add(direction);
-            return direction == 0 ? Child("new-temporary.zip") : Task.CompletedTask;
+            return direction == 0 && !EntryFails ? Child("new-temporary.zip") : Task.CompletedTask;
         }
     }
 }

@@ -476,6 +476,9 @@ The App disposes its read-only temporary anchor after the thumbnail attempt. Rec
 cancel outstanding requests. Returning to the listing reopens its original input through the normal
 preview pipeline and resolves rows against the new listing. A nested archive is revisited through
 its parent entry. History never retains an extracted file or uses its temporary path to reopen it.
+The next image of an archive takes the same way: the archive opens again out of sight and its entry is
+extracted from that request. A host may still hold the previous entry for a moment, so
+`TemporaryEntryCleanup` tries its deletion again and a later start removes what an ended run left.
 
 Anchored compatibility listings remain parentless and path-based. ParserHost validates a supplied
 parent; only an absent parent ID may use the legacy `ArchivePath` fallback. Both branches call

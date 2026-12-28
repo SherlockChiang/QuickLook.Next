@@ -260,6 +260,50 @@ public sealed class ShellNavigationControllerTests
         Assert.Null(source.Synced);
     }
 
+    [Fact]
+    public async Task ArrowsAndTheFilmstripStayInTheListingThatOpenedTheImage()
+    {
+        var source = new Source(() => new(ShellNeighborStatus.Found, "shell.png"));
+        var coordinator = new PreviewCoordinator();
+        var session = coordinator.Session;
+        session.Begin("folder", PreviewNavigationSource.ExplorerOpen);
+        session.CommitPath("folder");
+        var navigation = CreateNavigation(coordinator, source);
+        ListingHistory history = null!;
+        history = new(session, new NoListing(), (path, _) =>
+        {
+            session.Begin(path, PreviewNavigationSource.WindowNavigation);
+            history.OnLoading();
+            session.CommitPath(path);
+            return Task.CompletedTask;
+        }, () => false);
+        navigation.Listing = history;
+        Assert.True(navigation.CanBrowse);
+
+        await history.OpenChildAsync(
+            new(new("", "", "size", true, false, "b", 0), [], [new("c", "c.png"), new("b", "b.png"), new("a", "a.png")]),
+            "b.png", null);
+        Assert.Equal("a.png", await navigation.PeekImageAsync(1, CancellationToken.None));
+        await navigation.NavigateAsync(1, imagesOnly: true);
+        Assert.Equal("a.png", session.CurrentPath);
+        Assert.Equal("a.png", source.Selected);
+        await navigation.SelectImageAsync("c.png");
+        Assert.Equal("c.png", session.CurrentPath);
+        Assert.True(history.CanGoBack);
+        Assert.Null(source.Previewed);
+        Assert.Null(source.Synced);
+        session.CancelOperation();
+    }
+
+    private sealed class NoListing : IListingView
+    {
+        public bool InSubdirectory => false;
+        public void Up() { }
+        public void Restore(ListingLocation location) { }
+        public Task OpenSelectedAsync(int direction) => Task.CompletedTask;
+        public void Reveal() { }
+    }
+
     private static ShellNavigationController CreateNavigation(PreviewCoordinator coordinator, Source source)
     {
         var navigation = new ShellNavigationController(coordinator, source, _ => null, source, () => 30, path =>

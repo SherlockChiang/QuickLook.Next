@@ -43,6 +43,11 @@ internal sealed class ShellNavigationController(
     public static bool IsImagePath(string? path)
         => !string.IsNullOrWhiteSpace(path) && ImageExtensions.Contains(Path.GetExtension(path));
 
+    /// <summary>Set once the listing exists. A file opened from it moves within it, not within Explorer.</summary>
+    public ListingHistory? Listing { get; set; }
+
+    public bool CanBrowse => Listing?.OwnsSteps == true || CanNavigate;
+
     public bool CanNavigate => !string.IsNullOrWhiteSpace(_session.ActivePath) && !coordinator.HasArchiveEntry;
 
     public bool BrowsingSelection => _session.BrowsingSelection && CanNavigate;
@@ -63,6 +68,11 @@ internal sealed class ShellNavigationController(
 
     public async Task NavigateAsync(int delta, bool imagesOnly)
     {
+        if (Listing is { OwnsSteps: true } listing)
+        {
+            await (listing.Peek(delta) is { } file ? SelectListedAsync(listing, file) : listing.ReturnAsync(delta));
+            return;
+        }
         if (!CanNavigate || _session.ActivePath is not { } currentPath)
             return;
 
@@ -124,6 +134,8 @@ internal sealed class ShellNavigationController(
     /// <summary>The image an arrow key would open next. Explorer's selection does not move.</summary>
     public async Task<string?> PeekImageAsync(int delta, CancellationToken token)
     {
+        if (Listing is { OwnsSteps: true } listing)
+            return listing.Peek(delta);
         if (!CanNavigate || _session.ActivePath is not { } currentPath)
             return null;
 
@@ -221,8 +233,17 @@ internal sealed class ShellNavigationController(
         => _session.IsCurrent(generation, token)
             && string.Equals(_session.ActivePath, originPath, StringComparison.OrdinalIgnoreCase);
 
+    private Task SelectListedAsync(ListingHistory listing, string path)
+    {
+        if (IsSamePath(_session.ActivePath, path))
+            return Task.CompletedTask;
+        filmstrip.SelectCurrent(path);
+        return listing.OpenSiblingAsync(path);
+    }
+
     public Task SelectImageAsync(string path)
-        => CanNavigate ? PreviewSiblingPathAsync(path, imagesOnly: true) : Task.CompletedTask;
+        => Listing is { OwnsSteps: true } listing ? SelectListedAsync(listing, path)
+            : CanNavigate ? PreviewSiblingPathAsync(path, imagesOnly: true) : Task.CompletedTask;
 
     private async Task PreviewSiblingPathAsync(string path, bool imagesOnly, bool syncShellSelection = true)
     {

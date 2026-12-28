@@ -12,6 +12,11 @@ internal sealed class PreviewContentView(
     PreviewDocumentRenderer documents,
     PreviewImageRenderer images) : IPreviewPresentationView
 {
+    private (PreviewReady Ready, PreviewRenderResult Result)? _passed;
+
+    /// <summary>Whether a listing that comes now only leads to one of its files.</summary>
+    public required Func<bool> PassesListing { get; init; }
+
     private readonly PreviewCleanup _cleanup = new(
         images.Clear, documents.Clear, panels.ResetPreviewState, chrome.Reset);
 
@@ -38,10 +43,39 @@ internal sealed class PreviewContentView(
 
     public void RefreshPalette() => documents.RefreshPalette();
 
-    public void Reveal(bool activate) => reveal.Reveal(activate);
+    public void Reveal(bool activate)
+    {
+        if (_passed is null)
+            reveal.Reveal(activate);
+    }
+
+    /// <summary>
+    /// The next image of an archive needs its listing first. The window neither shows that listing nor
+    /// takes its size, unless the way ends there.
+    /// </summary>
+    public void RevealPassedListing()
+    {
+        if (_passed is not { } passed)
+            return;
+        _passed = null;
+        chrome.Show(passed.Ready, showRasterTools: false);
+        images.UpdateTools();
+        layout.ResizeForPreview(PreviewWindowBounds.For(PreviewRenderer.Listing), passed.Result);
+        chrome.SetStatus(passed.Result.Status);
+        reveal.Reveal(activate: false);
+    }
 
     public void Render(PreviewRenderer renderer, PreviewReady ready)
     {
+        _passed = null;
+        if (renderer == PreviewRenderer.Listing && PassesListing())
+        {
+            panels.Show(renderer);
+            images.ClearRaster();
+            var hidden = documents.Render(renderer, ready, layout.GetMaxContentSize(PreviewWindowBounds.For(renderer)));
+            _passed = (ready, hidden);
+            return;
+        }
         if (renderer == PreviewRenderer.Status)
         {
             chrome.SetStatus(UiStrings.BuildPreviewStatus(ready.Kind, ready.Title));

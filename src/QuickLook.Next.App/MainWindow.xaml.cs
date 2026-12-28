@@ -257,7 +257,9 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
         _listingPresenter.AttachBrowser(
             new ListingHistory(_previewSession, _listingPresenter, _navigation.OpenWindowAsync, () => _previewCoordinator.HasArchiveEntry),
             ListingBack, ListingGridToggle, ListingTiles, ListingDetails,
-            (listing, row, token) => childResources.LoadTileAsync(listing, row, _imageSidecarController, token));
+            (listing, row, token) => childResources.LoadTileAsync(listing, row, _imageSidecarController, token),
+            () => _contentView!.RevealPassedListing());
+        _shellNavigation.Listing = _listingPresenter.History;
 
         _reveal = new PreviewRevealController(
             _previewCoordinator, _native, _windowController, _layout,
@@ -340,7 +342,10 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
             DispatcherQueue, _previewSession, () => _currentPreviewWasCloudPlaceholder,
             _hosts.Raster, _imageSidecarController, _exifPresenter);
         PreviewImageRenderer images = CreateImageRenderer(sidecars);
-        return new PreviewContentView(_chrome, _panelController, _layout, _reveal, documents, images);
+        return new PreviewContentView(_chrome, _panelController, _layout, _reveal, documents, images)
+        {
+            PassesListing = () => _listingPresenter.History.PassesThrough,
+        };
     }
 
     private PreviewHeroPresenter CreateHeroPresenter(NativeThumbnailScheduler thumbnailScheduler)
@@ -748,7 +753,8 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
         ResetPreview();
         SelectedFiles.Follow(path);
         FileCommands.Follow(path);
-        _chrome.ShowLoading(path);
+        if (!_listingPresenter.History.PassesThrough)
+            _chrome.ShowLoading(path);
         _reveal.ShowLoadingShell();
     }
 
