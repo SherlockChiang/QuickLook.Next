@@ -13,6 +13,8 @@ namespace QuickLook.Next.App;
 internal sealed class RasterPreviewPresenter(Border previewRoot, Image fallbackImage, TextBlock zoomText)
     : ImageViewPresenter(previewRoot, zoomText), IImageDetailTarget
 {
+    // Always holds the frame of the shown image, above the background.
+    private ContainerVisual? _stage;
     // The frame holds the image box; rotating it turns the whole image and the sharp overlay together.
     private ContainerVisual? _frame;
     private SpriteVisual? _sprite;
@@ -49,7 +51,11 @@ internal sealed class RasterPreviewPresenter(Border previewRoot, Image fallbackI
 
         ContainerVisual frame = compositor.CreateContainerVisual();
         frame.Children.InsertAtBottom(sprite);
-        ElementCompositionPreview.SetElementChildVisual(PreviewRoot, frame);
+        // The compositor takes a shared surface as opaque and leaves out the background where the image
+        // covers it, unless the image itself is translucent. This much is lost in rounding.
+        if (surface.HasTransparency)
+            frame.Opacity = 0.999f;
+        Stage(compositor).Children.InsertAtTop(frame);
         HideFallback();
         DisposeVisuals();
 
@@ -59,6 +65,7 @@ internal sealed class RasterPreviewPresenter(Border previewRoot, Image fallbackI
         _surfaceHeight = surface.Height;
         _surfaceFormat = surface.Format;
         SyncSource();
+        SetTransparency(surface.HasTransparency);
         return true;
     }
 
@@ -66,7 +73,6 @@ internal sealed class RasterPreviewPresenter(Border previewRoot, Image fallbackI
     {
         if (raster.Width <= 0 || raster.Height <= 0 || raster.Bgra.Length != raster.Width * raster.Height * 4)
             return false;
-        ElementCompositionPreview.SetElementChildVisual(PreviewRoot, null);
         DisposeVisuals();
         var bitmap = new WriteableBitmap(raster.Width, raster.Height);
         using (Stream stream = bitmap.PixelBuffer.AsStream())
@@ -80,6 +86,8 @@ internal sealed class RasterPreviewPresenter(Border previewRoot, Image fallbackI
         _surfaceWidth = (uint)raster.Width;
         _surfaceHeight = (uint)raster.Height;
         SyncSource();
+        // The background would cover this small stand-in, which XAML draws below all visuals.
+        SetTransparency(false);
         UpdateLayout();
         return true;
     }
@@ -87,7 +95,6 @@ internal sealed class RasterPreviewPresenter(Border previewRoot, Image fallbackI
     public void Clear()
     {
         CaptureKeptView();
-        ElementCompositionPreview.SetElementChildVisual(PreviewRoot, null);
         DisposeVisuals();
         HideFallback();
         _surfaceWidth = 0;
@@ -96,6 +103,7 @@ internal sealed class RasterPreviewPresenter(Border previewRoot, Image fallbackI
         _sourceWidth = 0;
         _sourceHeight = 0;
         SyncSource();
+        SetTransparency(false);
         View.ResetRotation();
         FitView();
     }
@@ -155,6 +163,19 @@ internal sealed class RasterPreviewPresenter(Border previewRoot, Image fallbackI
         RemoveDetail();
         if (_sprite is not null)
             _sprite.IsVisible = true;
+    }
+
+    protected override void PlaceBackdrop(SpriteVisual backdrop)
+        => Stage(backdrop.Compositor).Children.InsertAtBottom(backdrop);
+
+    private ContainerVisual Stage(Compositor compositor)
+    {
+        if (_stage is null)
+        {
+            _stage = compositor.CreateContainerVisual();
+            ElementCompositionPreview.SetElementChildVisual(PreviewRoot, _stage);
+        }
+        return _stage;
     }
 
     protected override void ApplyLayout(ImageViewLayout layout)
@@ -263,6 +284,8 @@ internal sealed class RasterPreviewPresenter(Border previewRoot, Image fallbackI
     {
         RemoveDetail();
         DisposeVisual(ref _sprite);
+        if (_frame is not null)
+            _stage?.Children.Remove(_frame);
         try { _frame?.Dispose(); } catch { }
         _frame = null;
     }

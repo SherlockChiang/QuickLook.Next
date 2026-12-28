@@ -39,6 +39,7 @@ internal sealed class PreviewImageInput(
 
     public Action? CopyRequested { get; set; }
     public Action? CompareRequested { get; set; }
+    public Action? BackgroundRequested { get; set; }
     /// <summary>Selecting a part of the image. It takes the mouse from the image while it is on.</summary>
     public ImageSelectionController? Selection { get; set; }
     /// <summary>The recognized text of the image. It takes the mouse as well.</summary>
@@ -197,6 +198,13 @@ internal sealed class PreviewImageInput(
         {
             if (!repeat)
                 CompareRequested?.Invoke();
+            return true;
+        }
+
+        if (key == VirtualKey.B && !controlDown && !shiftDown)
+        {
+            if (!repeat)
+                BackgroundRequested?.Invoke();
             return true;
         }
 

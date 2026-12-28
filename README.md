@@ -37,7 +37,7 @@ The installer contains a signed MSIX and its project development certificate. Wi
 ## Why Lumpeek?
 
 - **One-key previews:** open or close the preview with `Space`, then follow Explorer selections with the arrow keys. It also works in the Open and Save dialogs of other programs.
-- **Rich image viewing:** zoom to the original pixels and pan, rotate the view, compare two images side by side, copy the picture or a part of it, select and copy the text in it, inspect EXIF and color details, view waveforms, and browse neighboring images in a filmstrip.
+- **Rich image viewing:** zoom to the original pixels and pan, rotate the view, compare two images side by side, put a checkerboard, white or black behind transparent images, copy the picture or a part of it, select and copy the text in it, inspect EXIF and color details, view waveforms, and browse neighboring images in a filmstrip.
 - **Useful document views:** read PDF, Markdown, source code, virtualized CSV tables, and approximate Office layouts.
 - **Structured data:** browse bounded SQLite table data in switchable sheets with sticky headers and honest partial-data labels.
 - **Broad format coverage:** preview archives, media, fonts, certificates, executables, ebooks, mail, folders, and more.
@@ -62,6 +62,7 @@ The installer contains a signed MSIX and its project development certificate. Wi
 | Reset image view | `Home` or `Ctrl+0` |
 | Browse neighboring images | `Left` / `Right` while the image preview is focused |
 | Rotate the image view | `R` / `Shift+R` |
+| Change the background of a transparent image | `B`, the button in the image toolbar or the right-click menu: window color, checkerboard, white, black. The choice is remembered |
 | Compare two images side by side | `C`, or the button in the image toolbar. `Left` / `Right` change the image on the right, `Esc` ends the comparison |
 | Move only one of two compared images | Hold `Ctrl` while dragging or using the mouse wheel |
 | Copy the image | `Ctrl+C`, or right-click the image |

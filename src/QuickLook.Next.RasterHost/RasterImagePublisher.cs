@@ -124,6 +124,7 @@ internal sealed class RasterImagePublisher(
             image = null;
             timedOut = true;
         }
+        bool transparent = image?.HasTransparency == true;
 
         await surfacePublishGate.WaitAsync(cancellationToken);
         try
@@ -185,6 +186,7 @@ internal sealed class RasterImagePublisher(
                 TransferId = imageHandle.TransferId,
                 IsHdr = isHdr,
                 ImageGeneration = imageGeneration,
+                HasTransparency = transparent,
             });
             if (imageGeneration > 0)
                 return true;

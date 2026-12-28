@@ -20,7 +20,7 @@ internal sealed record ImageCompareView(
 internal sealed class ImageCompareController
 {
     // In a narrower window the zoom presets need the room; the key and the menu still work there.
-    private const double MinToolbarWidth = 500;
+    private const double MinToolbarWidth = 512;
 
     private readonly PreviewCoordinator _coordinator;
     private readonly RasterPreviewPresenter _left;

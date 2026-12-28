@@ -170,6 +170,7 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
         _animatedImagePresenter = new AnimatedImagePreviewPresenter(
             AnimatedImagePreviewRoot,
             AnimatedImagePreviewImage,
+            AnimatedImageBackdrop,
             ImageZoomText)
         {
             WaveformChanged = waveform => _imageWaveformPresenter.Show(waveform),
@@ -258,6 +259,16 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
             if (!_imageInput.Text.TryCopy())
                 _ = _imageInput.Selection.CopyAsync();
         };
+        FileCommands.Backgrounds = new ImageBackgroundController(
+            [_rasterPresenter, _animatedImagePresenter, ComparedImage.Image],
+            ImageBackgroundButton, ImageToolbarActions, ImagePreviewToolbar, _hosts.Raster, _lifetimeCts.Token,
+            name =>
+            {
+                ShowStatus(name);
+                _revealView.AnnounceLifecycle(
+                    PreviewContentHost, name, AutomationNotificationKind.ActionCompleted, AutomationNotificationProcessing.MostRecent);
+            });
+        _imageInput.BackgroundRequested = FileCommands.Backgrounds.ShowNext;
         FileCommands.Attach(
             _files, _dialogs, _imageInput, _compare, _mediaPresenter, _pdfText, _imageInput.CopyRequested,
             keep => _rasterPresenter.KeepView = _animatedImagePresenter.KeepView = keep, AppTitleBar,
@@ -576,6 +587,7 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
             FileCommands.Dismiss();
         }
         _infoRail.SetSlideshow(active);
+        FileCommands.Backgrounds.Slideshow = active;
         _imageSidecarController.SetSlideshow(active);
     }
 

@@ -24,6 +24,10 @@ internal sealed record NativeDecodedImage(
     /// <summary>Native packet timings, or null when the decoder did not measure these stages.</summary>
     public NativeImageStageTimings? NativeStageTimings { get; init; }
     public ImageWaveform? Waveform { get; init; }
+
+    private bool? _hasTransparency;
+    /// <summary>Looks at every pixel of an opaque image, but only once.</summary>
+    public bool HasTransparency => _hasTransparency ??= ImageTransparency.IsVisible(Bgra);
 }
 
 internal static class NativeImageDecoder

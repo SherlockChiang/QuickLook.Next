@@ -13,9 +13,10 @@ internal sealed record AppSettings(
     bool TextLineNumbers = false,
     string PreviewWindowLevel = PreviewWindowPolicy.StandardLevelSetting,
     bool ClosePreviewOnFocusLoss = false,
-    // Added without a new schema version: older releases ignore both and keep every other setting.
+    // Added without a new schema version: older releases ignore these and keep every other setting.
     double MediaVolume = 1,
-    bool MediaMuted = false)
+    bool MediaMuted = false,
+    string ImageBackground = "window")
 {
     public const int CurrentSchemaVersion = 4;
     private static readonly string SettingsDirectory = Path.Combine(
@@ -77,6 +78,9 @@ internal sealed record AppSettings(
         if (volume != Current.MediaVolume || muted != Current.MediaMuted)
             Save(Current with { MediaVolume = volume, MediaMuted = muted });
     }
+
+    public static void SaveImageBackground(string background)
+        => Save(Current with { ImageBackground = background });
 
     private static bool Save(AppSettings updated)
     {

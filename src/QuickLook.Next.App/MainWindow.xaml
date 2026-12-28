@@ -193,6 +193,8 @@
                     AutomationProperties.Name="Animated image preview"
                     AutomationProperties.HelpText="Use the mouse wheel to zoom, then drag, or hold Shift and press an arrow key, to pan. Drag an image that is shown whole into another app or folder to copy its file.">
                 <Grid>
+                    <!-- The chosen background of a transparent animation is drawn in here. -->
+                    <Canvas x:Name="AnimatedImageBackdrop" IsHitTestVisible="False" />
                     <Image x:Name="AnimatedImagePreviewImage"
                            x:Uid="AnimatedImagePreviewImage"
                            HorizontalAlignment="Center"
@@ -1008,13 +1010,18 @@
                             <TextBlock x:Uid="ZoomPreset200Text" Text="200%" FontSize="12" />
                         </ToggleButton>
                     </StackPanel>
-                    <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                    <StackPanel x:Name="ImageToolbarActions" Grid.Column="2" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
                         <Button x:Name="RotateImageButton"
                                 x:Uid="RotateImageButton"
                                 Click="OnImageRotateClick"
                                 Style="{StaticResource PreviewIconButtonStyle}"
                                 AutomationProperties.Name="Rotate clockwise">
                             <FontIcon Glyph="&#xE7AD;" FontSize="15" />
+                        </Button>
+                        <Button x:Name="ImageBackgroundButton"
+                                Visibility="Collapsed"
+                                Style="{StaticResource PreviewIconButtonStyle}">
+                            <PathIcon Data="F0 M0,0 H14 V14 H0 Z M1,1 H13 V13 H1 Z M1,1 H7 V7 H1 Z M7,7 H13 V13 H7 Z" />
                         </Button>
                         <ToggleButton x:Name="CompareImagesButton"
                                       x:Uid="CompareImagesButton"

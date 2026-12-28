@@ -1,7 +1,9 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices.WindowsRuntime;
+using Microsoft.UI.Composition;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Windows.Foundation;
@@ -15,6 +17,7 @@ internal sealed class AnimatedImagePreviewPresenter : ImageViewPresenter
     private const int WaveformUpdateIntervalMilliseconds = 100;
 
     private readonly Image _image;
+    private readonly UIElement _backdropElement;
     private readonly CompositeTransform _transform = new();
     private double _sourceWidth;
     private double _sourceHeight;
@@ -35,10 +38,12 @@ internal sealed class AnimatedImagePreviewPresenter : ImageViewPresenter
     private Stopwatch? _openWatch;
     private string _currentPath = "";
 
-    public AnimatedImagePreviewPresenter(Border previewRoot, Image image, TextBlock zoomText)
+    public AnimatedImagePreviewPresenter(
+        Border previewRoot, Image image, UIElement backdrop, TextBlock zoomText)
         : base(previewRoot, zoomText)
     {
         _image = image;
+        _backdropElement = backdrop;
         _image.Stretch = Stretch.Fill;
         _image.RenderTransformOrigin = new Point(0.5, 0.5);
         _image.RenderTransform = _transform;
@@ -55,6 +60,9 @@ internal sealed class AnimatedImagePreviewPresenter : ImageViewPresenter
             ScheduleLayoutUpdate();
         };
     }
+
+    protected override void PlaceBackdrop(SpriteVisual backdrop)
+        => ElementCompositionPreview.SetElementChildVisual(_backdropElement, backdrop);
 
     public bool HasImage => _image.Source is not null;
     public override bool HasContent => HasImage;
@@ -98,6 +106,7 @@ internal sealed class AnimatedImagePreviewPresenter : ImageViewPresenter
             _lastWaveformUpdateMilliseconds = 0;
             SyncSource();
             PresentNativeFrame(_nativeFrameIndex);
+            SetTransparency(frames.HasTransparency());
             BeginView();
             UpdateLayout();
             ScheduleLayoutUpdate();
@@ -129,6 +138,7 @@ internal sealed class AnimatedImagePreviewPresenter : ImageViewPresenter
         _sourceHeight = 0;
         _originalWidth = 0;
         SyncSource();
+        SetTransparency(false);
         View.ResetRotation();
         FitView();
     }

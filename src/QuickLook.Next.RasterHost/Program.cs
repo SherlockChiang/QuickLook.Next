@@ -96,6 +96,7 @@ while (true)
                         NeighborThumbnailSupported = true,
                         AudioWaveformSupported = true,
                         ImageRegionSupported = true,
+                        ImageBackdropSupported = true,
                     });
                     authenticated = true;
                 }

@@ -1121,6 +1121,12 @@
   <data name="RotateImageButton.AutomationProperties.Name" xml:space="preserve"><value>順時針旋轉</value></data>
   <data name="RotateImageTooltip" xml:space="preserve"><value>順時針旋轉 (R)，逆時針旋轉 (Shift+R)</value></data>
   <data name="KeepImageViewText.Text" xml:space="preserve"><value>切換影像時保持縮放</value></data>
+  <data name="ImageBackgroundMenu" xml:space="preserve"><value>透明部分的背景</value></data>
+  <data name="ImageBackgroundFormat" xml:space="preserve"><value>透明背景：{0}</value></data>
+  <data name="ImageBackgroundWindow" xml:space="preserve"><value>視窗色彩</value></data>
+  <data name="ImageBackgroundCheckerboard" xml:space="preserve"><value>棋盤格</value></data>
+  <data name="ImageBackgroundWhite" xml:space="preserve"><value>白色</value></data>
+  <data name="ImageBackgroundBlack" xml:space="preserve"><value>黑色</value></data>
   <data name="CompareImagesButton.AutomationProperties.Name" xml:space="preserve"><value>與另一張影像對比</value></data>
   <data name="CompareImagesTooltip" xml:space="preserve"><value>並排對比 (C)。方向鍵切換右邊的影像，按住 Ctrl 只移動一張</value></data>
   <data name="CompareImagesText.Text" xml:space="preserve"><value>並排對比</value></data>

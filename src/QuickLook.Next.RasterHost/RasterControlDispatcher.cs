@@ -264,6 +264,21 @@ internal sealed class RasterControlDispatcher(
                 await metadataScheduler.CloseAsync(metadataClose.RequestId);
                 break;
 
+            case PreviewImageBackdropOpen backdrop when IsValidRequestId(backdrop.RequestId) && Enum.IsDefined(backdrop.Kind):
+                ControlMessage shared;
+                try
+                {
+                    SurfaceTransfer pattern = producer.CreateBackdropSurface(backdrop.Kind);
+                    shared = new PreviewImageBackdropReady(backdrop.RequestId, pattern.HostHandle, pattern.TransferId);
+                }
+                catch (Exception ex)
+                {
+                    DiagLog.Write("RasterHost", "image backdrop failed: " + ex.Message);
+                    shared = new PreviewError(backdrop.RequestId, "The image backdrop is unavailable.");
+                }
+                await channel.SendAsync(shared);
+                break;
+
             case PreviewSurfaceRelease release when IsValidRequestId(release.TransferId):
                 producer.ReleaseSurfaceTransfer(release.TransferId);
                 break;

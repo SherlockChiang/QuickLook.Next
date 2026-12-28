@@ -693,6 +693,12 @@
   <data name="RotateImageButton.AutomationProperties.Name" xml:space="preserve"><value>Rotate clockwise</value></data>
   <data name="RotateImageTooltip" xml:space="preserve"><value>Rotate clockwise (R), counterclockwise (Shift+R)</value></data>
   <data name="KeepImageViewText.Text" xml:space="preserve"><value>Keep zoom between images</value></data>
+  <data name="ImageBackgroundMenu" xml:space="preserve"><value>Background of transparent parts</value></data>
+  <data name="ImageBackgroundFormat" xml:space="preserve"><value>Transparent background: {0}</value></data>
+  <data name="ImageBackgroundWindow" xml:space="preserve"><value>Window color</value></data>
+  <data name="ImageBackgroundCheckerboard" xml:space="preserve"><value>Checkerboard</value></data>
+  <data name="ImageBackgroundWhite" xml:space="preserve"><value>White</value></data>
+  <data name="ImageBackgroundBlack" xml:space="preserve"><value>Black</value></data>
   <data name="CompareImagesButton.AutomationProperties.Name" xml:space="preserve"><value>Compare with another image</value></data>
   <data name="CompareImagesTooltip" xml:space="preserve"><value>Compare side by side (C). The arrow keys change the image on the right; hold Ctrl to move only one image</value></data>
   <data name="CompareImagesText.Text" xml:space="preserve"><value>Compare side by side</value></data>

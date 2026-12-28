@@ -85,6 +85,28 @@ internal sealed class NativeAnimationFrames : IDisposable
         }
     }
 
+    /// <summary>
+    /// Whether something shows through the animation. Nearly all have transparent parts in every frame
+    /// or in none, so three frames answer it.
+    /// </summary>
+    public bool HasTransparency()
+    {
+        _lifetimeGate.EnterReadLock();
+        try
+        {
+            if (_view is not { } view)
+                return false;
+            foreach (int index in (ReadOnlySpan<int>)[0, _frames.Length / 2, _frames.Length - 1])
+                if (ImageTransparency.IsVisible(view.Bytes.Slice(_frames[index].PixelOffset, _frameByteLength)))
+                    return true;
+            return false;
+        }
+        finally
+        {
+            _lifetimeGate.ExitReadLock();
+        }
+    }
+
     public ImageWaveform? CreateWaveform(int index)
     {
         if ((uint)index >= (uint)_frames.Length)

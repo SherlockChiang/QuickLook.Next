@@ -28,6 +28,7 @@ internal sealed unsafe class CompositionProducer : IDisposable
     private ID3D11DeviceContext _ctx = null!;
     private IDXGIFactoryMedia _factory = null!;
     private IDXGISwapChain1? _swapchain;
+    private readonly Dictionary<ImageBackdropKind, IDXGISwapChain1> _backdrops = new();
     private readonly List<IDXGISwapChain1> _liveSwapchains = new();
     private readonly Dictionary<(string RequestId, int PageIndex, long PageGeneration), IDXGISwapChain1> _pageSwapchains = new();
     private readonly List<IDXGISwapChain1> _retired = new(); // closed previews, freed on the next open
@@ -148,6 +149,20 @@ internal sealed unsafe class CompositionProducer : IDisposable
                 ReleaseCom(sc);
                 throw;
             }
+        }
+    }
+
+    /// <summary>The App shows it behind any number of images, so closing a preview does not free it.</summary>
+    public SurfaceTransfer CreateBackdropSurface(ImageBackdropKind kind)
+    {
+        int size = ImageBackdropPattern.SizeOf(kind);
+        lock (_sync)
+        {
+            SurfaceTransfer transfer = CreatePresentedSurface(ImageBackdropPattern.CreateBgra(kind), size, size);
+            if (_backdrops.Remove(kind, out var previous)) ReleaseCom(previous);
+            _backdrops[kind] = _liveSwapchains[^1];
+            _liveSwapchains.RemoveAt(_liveSwapchains.Count - 1);
+            return transfer;
         }
     }
 
@@ -583,6 +598,8 @@ internal sealed unsafe class CompositionProducer : IDisposable
         foreach (var sc in _pageSwapchains.Values) ReleaseCom(sc);
         _pageSwapchains.Clear();
         foreach (var sc in _liveSwapchains) ReleaseCom(sc);
+        foreach (var sc in _backdrops.Values) ReleaseCom(sc);
+        _backdrops.Clear();
         _swapchain = null;
         _liveSwapchains.Clear();
         foreach (HANDLE surface in _surfaceTransfers.Values) PInvoke.CloseHandle(surface);

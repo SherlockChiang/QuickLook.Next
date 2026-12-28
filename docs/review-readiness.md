@@ -242,6 +242,21 @@ That desktop has no foreground window and takes no keys, so the test named the d
 and sent the message of the hook itself. Pressing Space by hand, typing in the name and search boxes, the focus
 after closing, dialogs with hidden extensions, and other languages than English have to be tried.
 
+## 2026-12-28 background of transparent images (not yet tried by hand)
+
+`B`, a button in the image toolbar and the right-click menu put the window color, a checkerboard, white or black
+behind the transparent parts of an image. The choice is remembered. The button shows only for images that have
+such parts and only where the toolbar has room for it; the key and the menu work without it. How it is drawn is
+described in [image color management](image-color-management.md). No dependency was added.
+
+Checked with probes of the staged App at 100% scale on a PNG, an SVG, an animated GIF and a 4480x2400 PNG: fitted,
+from 10% to 500%, panned, rotated, compared, in a slideshow, after reopening and after RasterHost was ended.
+Opaque images show no button and no background. Looking for transparent pixels takes 0.35 ms for 1400x900 pixels
+and 21 ms for 8000x6000. The first background came with the first frame drawn after its image. Core 1310,
+RasterHost 185, ParserHost 61 and ShellBroker 13 tests passed, with the architecture `-SkipDist`
+rules and the format check. The probes did not use a mouse; other display scales, HDR and pressing the key by
+hand have to be tried.
+
 ## 2026-11-06 release validation for 1.0.3
 
 The clean `ad7c0382e45edddbcffe7c1257ca30c7ba9d66fc` checkout passed the

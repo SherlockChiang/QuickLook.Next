@@ -73,6 +73,15 @@
                             </FontIcon>
                         </MenuFlyoutItem.Icon>
                     </MenuFlyoutItem>
+                    <MenuFlyoutSubItem x:Name="BackgroundItem">
+                        <MenuFlyoutSubItem.Icon>
+                            <PathIcon Data="F0 M0,0 H14 V14 H0 Z M1,1 H13 V13 H1 Z M1,1 H7 V7 H1 Z M7,7 H13 V13 H7 Z" />
+                        </MenuFlyoutSubItem.Icon>
+                        <RadioMenuFlyoutItem x:Name="WindowBackgroundItem" GroupName="ImageBackground" />
+                        <RadioMenuFlyoutItem x:Name="CheckerboardBackgroundItem" GroupName="ImageBackground" />
+                        <RadioMenuFlyoutItem x:Name="WhiteBackgroundItem" GroupName="ImageBackground" />
+                        <RadioMenuFlyoutItem x:Name="BlackBackgroundItem" GroupName="ImageBackground" />
+                    </MenuFlyoutSubItem>
                     <ToggleMenuFlyoutItem x:Name="CompareItem" x:Uid="CompareImagesText" Text="Compare side by side" KeyboardAcceleratorTextOverride="C" Click="OnCompareClick" />
                     <ToggleMenuFlyoutItem x:Name="KeepViewItem" x:Uid="KeepImageViewText" Text="Keep zoom between images" Click="OnKeepViewClick" />
                     <MenuFlyoutSeparator />

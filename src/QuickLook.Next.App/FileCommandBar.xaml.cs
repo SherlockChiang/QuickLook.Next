@@ -30,6 +30,8 @@ internal sealed partial class FileCommandBar : UserControl
     private double _headerWidth;
 
     public PreviewShare Share { private get; set; } = null!;
+    public ImageBackgroundController Backgrounds { get; set; } = null!;
+    private readonly (ImageBackground Background, RadioMenuFlyoutItem Item)[] _backgroundItems;
     private FileTransferOffer? _single;
     private FileTransferOffer? _group;
 
@@ -44,6 +46,19 @@ internal sealed partial class FileCommandBar : UserControl
         CopyFrameItem.Text = UiStrings.Get("CopyVideoFrame");
         CopyTextItem.Text = UiStrings.Get("CopySelectedImageText");
         SelectAllTextItem.Text = UiStrings.Get("SelectAllText");
+        BackgroundItem.Text = UiStrings.Get("ImageBackgroundMenu");
+        _backgroundItems =
+        [
+            (ImageBackground.Window, WindowBackgroundItem),
+            (ImageBackground.Checkerboard, CheckerboardBackgroundItem),
+            (ImageBackground.White, WhiteBackgroundItem),
+            (ImageBackground.Black, BlackBackgroundItem),
+        ];
+        foreach (var (background, item) in _backgroundItems)
+        {
+            item.Text = ImageBackgroundController.NameOf(background);
+            item.Click += (_, _) => Backgrounds.Show(background);
+        }
     }
 
     /// <param name="content">Takes the focus after the menu if nothing had it before.</param>
@@ -136,6 +151,9 @@ internal sealed partial class FileCommandBar : UserControl
         // An animation has its frames in the App only, where nothing reads them.
         Show(RecognizeTextItem, image && _images.Active is not AnimatedImagePreviewPresenter);
         RecognizeTextItem.IsChecked = _images.Text!.IsActive;
+        Show(BackgroundItem, image && Backgrounds.IsAvailable);
+        foreach (var (background, item) in _backgroundItems)
+            item.IsChecked = background == Backgrounds.Current;
         Show(CompareItem, image && _compare!.IsAvailable);
         CompareItem.IsChecked = _compare!.IsActive;
         Show(CopyFrameItem, _media!.CanCopyFrame);

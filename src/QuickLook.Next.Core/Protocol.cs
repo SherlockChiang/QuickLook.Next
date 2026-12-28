@@ -30,6 +30,8 @@ namespace QuickLook.Next.Core;
 [JsonDerivedType(typeof(PreviewImageRegionOpen), "preview.image.region.open")]
 [JsonDerivedType(typeof(PreviewImageRegionClose), "preview.image.region.close")]
 [JsonDerivedType(typeof(PreviewImageRegionError), "preview.image.region.error")]
+[JsonDerivedType(typeof(PreviewImageBackdropOpen), "preview.image.backdrop.open")]
+[JsonDerivedType(typeof(PreviewImageBackdropReady), "preview.image.backdrop.ready")]
 [JsonDerivedType(typeof(PreviewImagePrefetch), "preview.image.prefetch")]
 [JsonDerivedType(typeof(PreviewImagePrefetchReady), "preview.image.prefetch.ready")]
 [JsonDerivedType(typeof(PreviewNeighborThumbnail), "preview.neighbor.thumbnail")]
@@ -100,6 +102,7 @@ public sealed record HostReady(long AdapterLuid) : ControlMessage
     public bool NeighborThumbnailSupported { get; init; }
     public bool AudioWaveformSupported { get; init; }
     public bool ImageRegionSupported { get; init; }
+    public bool ImageBackdropSupported { get; init; }
 }
 
 /// <summary>ParserHost → App after the authenticated handshake completes.</summary>
@@ -169,6 +172,8 @@ public sealed record PreviewSurface(
     public long ImageGeneration { get; init; }
     /// <summary>Positive only for the reply to a <see cref="PreviewImageRegionOpen"/>.</summary>
     public long RegionGeneration { get; init; }
+    /// <summary>Whether what lies behind a whole image shows through it. Pages and regions do not say.</summary>
+    public bool HasTransparency { get; init; }
 }
 
 /// <summary>Re-render a retained image HANDLE without reopening its logical path.</summary>
@@ -199,6 +204,15 @@ public sealed record PreviewImageRegionOpen(
 public sealed record PreviewImageRegionClose(string RequestId, long RegionGeneration) : ControlMessage;
 
 public sealed record PreviewImageRegionError(string RequestId, long RegionGeneration) : ControlMessage;
+
+/// <summary>
+/// App → RasterHost: share one <see cref="ImageBackdropPattern"/>, which does not belong to any preview.
+/// Behind the surface of a transparent image the App can only show another shared surface.
+/// </summary>
+public sealed record PreviewImageBackdropOpen(string RequestId, ImageBackdropKind Kind) : ControlMessage;
+
+/// <summary>The handle is transferred like that of a <see cref="PreviewSurface"/>.</summary>
+public sealed record PreviewImageBackdropReady(string RequestId, long SharedHandle, string TransferId) : ControlMessage;
 
 /// <summary>
 /// App → RasterHost: decode a neighboring image ahead of time. This never replaces the active

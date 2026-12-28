@@ -9,8 +9,10 @@ namespace QuickLook.Next.RasterHost.IntegrationTests;
 
 public sealed class RasterHostSvgTests
 {
-    [Fact]
-    public async Task Svg_is_rendered_to_a_bounded_shared_surface()
+    [Theory]
+    [InlineData(400, false)]
+    [InlineData(300, true)]
+    public async Task Svg_is_rendered_to_a_bounded_shared_surface(int filledWidth, bool transparent)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
         string pipeName = $"quicklook_next_raster_svg_test_{Environment.ProcessId}_{RandomNumberGenerator.GetHexString(16)}";
@@ -31,7 +33,7 @@ public sealed class RasterHostSvgTests
         try
         {
             await File.WriteAllTextAsync(physicalPath,
-                "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"400\" height=\"200\"><rect width=\"400\" height=\"200\" fill=\"#2463eb\"/></svg>",
+                $"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"400\" height=\"200\"><rect width=\"{filledWidth}\" height=\"200\" fill=\"#2463eb\"/></svg>",
                 timeout.Token);
             await pipe.WaitForConnectionAsync(timeout.Token);
             using var channel = new PipeChannel(pipe);
@@ -80,6 +82,7 @@ public sealed class RasterHostSvgTests
             Assert.False(Directory.Exists(inputDirectory));
             Assert.False(TryOverwriteFile(physicalPath));
             Assert.Equal((100u, 50u), (surface.Width, surface.Height));
+            Assert.Equal(transparent, surface.HasTransparency);
             Assert.Equal(requestId, waveform.RequestId);
             Assert.Equal((192, 96), (waveform.Waveform.Width, waveform.Waveform.Height));
             Assert.Equal(192 * 96 * 3, waveform.Waveform.RgbDensity.Length);

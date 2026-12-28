@@ -1,7 +1,9 @@
+using Microsoft.UI.Composition;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using QuickLook.Next.Core;
 using Windows.System;
 
 namespace QuickLook.Next.App;
@@ -10,6 +12,9 @@ namespace QuickLook.Next.App;
 internal abstract class ImageViewPresenter : IImageInputTarget
 {
     private readonly TextBlock _zoomText;
+    private readonly ImageBackdrop _backdrop;
+    private ImageBackdropKind _backdropKind;
+    private ICompositionSurface? _backdropSurface;
     private readonly RectangleGeometry _clip = new();
     private ImageViewSnapshot? _kept;
     private bool _isPanning;
@@ -19,6 +24,7 @@ internal abstract class ImageViewPresenter : IImageInputTarget
     protected ImageViewPresenter(Border previewRoot, TextBlock zoomText)
     {
         PreviewRoot = previewRoot;
+        _backdrop = new ImageBackdrop(previewRoot, PlaceBackdrop);
         _zoomText = zoomText;
         previewRoot.Clip = _clip;
     }
@@ -36,6 +42,10 @@ internal abstract class ImageViewPresenter : IImageInputTarget
     /// Ctrl was held, which leaves the other image of a comparison where it is.
     /// </summary>
     public event Action<bool>? Moved;
+    /// <summary>Whether the image has parts through which the background shows.</summary>
+    public bool HasTransparency { get; private set; }
+    /// <summary>Raised for every image that is shown or taken away.</summary>
+    public event Action? TransparencyChanged;
     /// <summary>Carry zoom and position over to the next image instead of fitting it.</summary>
     public bool KeepView { get; set; }
     public int QuarterTurns => View.QuarterTurns;
@@ -50,9 +60,36 @@ internal abstract class ImageViewPresenter : IImageInputTarget
         _clip.Rect = new Windows.Foundation.Rect(
             0, 0, Math.Max(1, PreviewRoot.ActualWidth), Math.Max(1, PreviewRoot.ActualHeight));
         ApplyLayout(View.Layout());
+        UpdateBackdrop();
         UpdateZoomLabel();
         ViewChanged?.Invoke();
     }
+
+    /// <summary>Puts the background below the image, in the same place and with the same clip.</summary>
+    protected abstract void PlaceBackdrop(SpriteVisual backdrop);
+
+    /// <summary>Call after the image has changed, and before its layout.</summary>
+    protected void SetTransparency(bool hasTransparency)
+    {
+        HasTransparency = hasTransparency;
+        if (!hasTransparency)
+            UpdateBackdrop();
+        TransparencyChanged?.Invoke();
+    }
+
+    /// <summary>Shows it behind every transparent image from now on. Without one the window shows through.</summary>
+    public void SetBackdrop(ImageBackdropKind kind, ICompositionSurface? surface)
+    {
+        (_backdropKind, _backdropSurface) = (kind, surface);
+        UpdateBackdrop();
+    }
+
+    private void UpdateBackdrop()
+        => _backdrop.Show(_backdropSurface, HasTransparency && HasContent && View.HasImage
+            ? ImageBackgroundPolicy.Place(
+                _backdropKind, View.Layout(), PreviewRoot.ActualWidth, PreviewRoot.ActualHeight,
+                PreviewRoot.XamlRoot?.RasterizationScale ?? 1)
+            : null);
 
     public void UpdateZoomLabel()
     {

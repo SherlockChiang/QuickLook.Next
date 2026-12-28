@@ -24,6 +24,7 @@ internal sealed class RasterHostSupervisor : IImageRefreshHost, IImagePrefetchHo
     private static readonly TimeSpan ImageMetadataTimeout = TimeSpan.FromMilliseconds(1500);
     private static readonly TimeSpan ImagePrefetchTimeout = TimeSpan.FromSeconds(4);
     private static readonly TimeSpan NeighborThumbnailTimeout = TimeSpan.FromSeconds(6);
+    private static readonly TimeSpan ImageBackdropTimeout = TimeSpan.FromSeconds(4);
     private static readonly TimeSpan AudioWaveformTimeout = TimeSpan.FromSeconds(12);
     private static readonly TimeSpan ImagePixelsTimeout = TimeSpan.FromSeconds(10);
     // Longer than the host tries. It draws the pages that are read first.
@@ -72,6 +73,7 @@ internal sealed class RasterHostSupervisor : IImageRefreshHost, IImagePrefetchHo
     public bool NeighborThumbnailSupported { get; private set; }
     public bool AudioWaveformSupported { get; private set; }
     public bool ImageRegionSupported { get; private set; }
+    public bool ImageBackdropSupported { get; private set; }
 
     public RasterHostSupervisor(string hostExePath, DispatcherQueue ui)
     {
@@ -91,6 +93,7 @@ internal sealed class RasterHostSupervisor : IImageRefreshHost, IImagePrefetchHo
         NeighborThumbnailSupported = false;
         AudioWaveformSupported = false;
         ImageRegionSupported = false;
+        ImageBackdropSupported = false;
         _handleOpenSends.Clear();
         _ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         // Dispose the old channel + process + pipe before creating new ones (prevents handle leaks on restart).
@@ -295,6 +298,7 @@ internal sealed class RasterHostSupervisor : IImageRefreshHost, IImagePrefetchHo
                 NeighborThumbnailSupported = ready.NeighborThumbnailSupported;
                 AudioWaveformSupported = ready.AudioWaveformSupported;
                 ImageRegionSupported = ready.ImageRegionSupported;
+                ImageBackdropSupported = ready.ImageBackdropSupported;
                 _ready.TrySetResult();
                 break;
             case PreviewSurface surface:
@@ -323,6 +327,11 @@ internal sealed class RasterHostSupervisor : IImageRefreshHost, IImagePrefetchHo
                 break;
             case PreviewNeighborThumbnailReady neighbor:
                 _pending.TryComplete(neighbor.RequestId, neighbor);
+                break;
+            case PreviewImageBackdropReady backdrop:
+                // The transfer ends by itself together with the host if nobody waits for it any more.
+                if (!_pending.TryComplete(backdrop.RequestId, backdrop))
+                    _ = ReleaseSurfaceTransferAsync(backdrop.TransferId);
                 break;
             case PreviewAudioWaveformReady waveform:
                 _pending.TryComplete(waveform.RequestId, waveform);
@@ -632,6 +641,24 @@ internal sealed class RasterHostSupervisor : IImageRefreshHost, IImagePrefetchHo
         catch (Exception ex)
         {
             DiagLog.Write("App", "image region release failed: " + ex.Message);
+        }
+    }
+
+    /// <summary>A handle to one shared <see cref="ImageBackdropPattern"/> for the caller to close, or zero.</summary>
+    public async Task<nint> OpenImageBackdropAsync(ImageBackdropKind kind, CancellationToken lifetime)
+    {
+        if (_host is not { } host
+            || await SendOptionalAsync(
+                ImageBackdropSupported, null, ImageBackdropTimeout,
+                (requestId, _) => new PreviewImageBackdropOpen(requestId, kind), lifetime) is not PreviewImageBackdropReady ready)
+            return 0;
+        try
+        {
+            return WindowsHandleTransfer.DuplicateHandleFromProcess(host.SafeHandle, ready.SharedHandle);
+        }
+        finally
+        {
+            _ = ReleaseSurfaceTransferAsync(ready.TransferId);
         }
     }
 

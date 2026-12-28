@@ -65,6 +65,15 @@ Windows scales a photo before it applies the EXIF orientation. Scaled sizes are
 therefore swapped for photos stored on their side, while region bounds always use
 the upright image.
 
+RasterHost reports whether an image has visibly transparent parts (`PreviewSurface.HasTransparency`).
+For those the App can put a checkerboard, white or black behind the picture. A shared surface hides
+everything the App itself draws below it, and only another shared surface shows through, so RasterHost
+shares each pattern once when it is first needed (`preview.image.backdrop.open`): 512x512 pixels for the
+checkerboard, one per square, and 8x8 for a plain color. The App enlarges them without smoothing and
+keeps the squares at 8 DIPs at every zoom. The background is SDR and is never part of a copied image.
+The compositor also takes a shared surface as opaque where it covers the whole view and then leaves out
+what is below, so the picture is drawn at 99.9% opacity, which rounding removes in 8-bit SDR output.
+
 Copying an image (`preview.image.pixels.open`) decodes the whole source again in
 SDR, up to 50 megapixels, into a host-owned section that the App maps read-only.
 The App turns it the way the view is rotated and hands a copy to the clipboard, so

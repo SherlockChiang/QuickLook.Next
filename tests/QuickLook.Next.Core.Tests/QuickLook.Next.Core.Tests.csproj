@@ -131,6 +131,8 @@
              Link="ImageTextSelector.cs" />
     <Compile Include="..\..\src\QuickLook.Next.App\ImageViewLink.cs"
              Link="ImageViewLink.cs" />
+    <Compile Include="..\..\src\QuickLook.Next.App\ImageBackgroundPolicy.cs"
+             Link="ImageBackgroundPolicy.cs" />
     <Compile Include="..\..\src\QuickLook.Next.App\ImageDetailPolicy.cs"
              Link="ImageDetailPolicy.cs" />
     <Compile Include="..\..\src\QuickLook.Next.App\ImageDetailController.cs"
