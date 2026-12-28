@@ -159,7 +159,7 @@
   <data name="WelcomeHeading" xml:space="preserve"><value>无需打断工作流即可预览文件</value></data>
   <data name="WelcomeIntroduction" xml:space="preserve"><value>Lumpeek 正在通知区域运行，随时可以预览文件资源管理器中的文件。</value></data>
   <data name="WelcomeOpenShortcut" xml:space="preserve"><value>1. 在文件资源管理器中选择文件，然后按空格键。</value></data>
-  <data name="WelcomeCloseShortcut" xml:space="preserve"><value>2. 再按一次空格键关闭预览。在音频和视频中，空格键用于播放或暂停，按 Esc 关闭。</value></data>
+  <data name="WelcomeCloseShortcut" xml:space="preserve"><value>2. 再按一次空格键关闭预览。操作过音频或视频的播放器后，空格键改为播放或暂停，按 Esc 关闭。</value></data>
   <data name="WelcomeNavigationShortcut" xml:space="preserve"><value>预览保持打开时，可以在文件资源管理器中使用方向键切换文件。</value></data>
   <data name="WelcomeTrayBehavior" xml:space="preserve"><value>关闭预览后，Lumpeek 仍会在通知区域运行。</value></data>
   <data name="WelcomeHelpHint" xml:space="preserve"><value>以后可以从设置中的“帮助和快捷键”重新打开本指南。</value></data>

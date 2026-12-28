@@ -478,7 +478,7 @@
     <value>1. 在檔案總管中選取檔案，然後按空白鍵。</value>
   </data>
   <data name="WelcomeCloseShortcut" xml:space="preserve">
-    <value>2. 再按一次空白鍵即可關閉預覽。在音訊和影片中，空白鍵用於播放或暫停，按 Esc 關閉。</value>
+    <value>2. 再按一次空白鍵即可關閉預覽。操作過音訊或影片的播放器後，空白鍵改為播放或暫停，按 Esc 關閉。</value>
   </data>
   <data name="WelcomeNavigationShortcut" xml:space="preserve">
     <value>預覽保持開啟時，可在檔案總管中使用方向鍵切換檔案。</value>

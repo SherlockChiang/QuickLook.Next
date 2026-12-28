@@ -40,7 +40,8 @@ internal sealed class PreviewKeyboardRouter(
         object? focusedElement = FocusManager.GetFocusedElement(((UIElement)sender).XamlRoot);
         if (TrySwitchSelection(e.Key, IsVirtualKeyDown(VirtualKey.Control),
                 IsVirtualKeyDown(VirtualKey.Shift) || IsVirtualKeyDown(VirtualKey.Menu))
-            || TryHandleMediaKey(e.Key, e.KeyStatus.WasKeyDown, focusedElement))
+            || TryHandleMediaKey(e.Key, e.KeyStatus.WasKeyDown, focusedElement)
+            || TryCloseFromClickedButton(e.Key, modifierDown, e.KeyStatus.WasKeyDown, focusedElement))
         {
             e.Handled = true;
             return;
@@ -72,6 +73,18 @@ internal sealed class PreviewKeyboardRouter(
             return false;
         return mediaPresenter.TryHandleKey(
             key, IsVirtualKeyDown(VirtualKey.Control), IsVirtualKeyDown(VirtualKey.Shift), repeat);
+    }
+
+    // A click, or a menu that closes, leaves the focus on a button. Space would press that again instead
+    // of closing the preview, which nobody expects who did not go there with Tab.
+    private bool TryCloseFromClickedButton(VirtualKey key, bool modifierDown, bool repeat, object? focusedElement)
+    {
+        if (key != VirtualKey.Space || modifierDown || !ShouldHandleSpaceAsClose()
+            || focusedElement is not ButtonBase { FocusState: FocusState.Pointer })
+            return false;
+        if (!repeat)
+            CloseFromKeyboard();
+        return true;
     }
 
     public void OnRootGridKeyDown(object sender, KeyRoutedEventArgs e)
