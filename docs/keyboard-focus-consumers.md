@@ -79,9 +79,10 @@ session's focus policy. A replacement error or an Explorer switch invalidates th
 | M, P | — | Media: mute, play or pause (as Space) |
 | R / Shift+R | — | Image: rotate clockwise / counterclockwise, for this view only |
 | C | — | Still image: show a second image beside it, or end the comparison (`ImageCompareController`). While two images are shown, Left/Right, Up/Down, Ctrl+Page Up/Down and the filmstrip choose the image on the right and leave the preview and the Explorer selection alone. Zoom, pan and rotation apply to both; Ctrl with the wheel or a drag moves only the image under the mouse |
-| Ctrl+C | — | Selected text in the details rail copies itself; otherwise image: copy the picture as shown |
+| S | — | Image: start or end selecting a part to copy (`ImageSelectionController`). A left drag with Shift held on the image starts it as well. While it is on, a drag draws, moves or resizes the rectangle; the wheel, Shift+arrows and R keep working on the view. Enter and Ctrl+C copy the rectangle, and Enter does nothing before there is one. Esc ends the selection before it ends a comparison or closes the preview; Space still closes. The next image ends it |
+| Ctrl+C | — | Selected text in the details rail copies itself; otherwise image: copy the picture as shown, or the selected part |
 | Ctrl+G | — | Open the page number editor for a multi-page PDF, Word document or PowerPoint presentation. Enter confirms a valid page and Escape dismisses the editor. The preview must own focus. |
-| Enter | Shell opens the file | Open the shown file in its program (`FileCommandBar.TryRun`), then close the preview. A chosen row of a listing, a filmstrip item, a text field, an error's button and a button reached with Tab keep Enter. A file from an archive stays in the preview, because closing deletes its temporary copy |
+| Enter | Shell opens the file | Copy the selected part of an image. Otherwise open the shown file in its program (`FileCommandBar.TryRun`), then close the preview. A chosen row of a listing, a filmstrip item, a text field, an error's button and a button reached with Tab keep Enter. A file from an archive stays in the preview, because closing deletes its temporary copy |
 | Ctrl+Shift+C | Shell copies the path | Copy the path of the shown file |
 | Delete | Shell deletes the selection | Ask, then move the shown file to the Recycle Bin. Does nothing in a listing, where the key could be meant for the chosen row, nor for a file from an archive |
 | Page Up / Page Down | — | PDF, Word, PowerPoint: previous/next page |

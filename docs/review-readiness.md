@@ -159,6 +159,20 @@ DNG, a broken and a missing file, two selected files, full screen, and a decoder
 the architecture `-SkipDist` rules, the image corpus and the format check. Dragging with a real mouse, HDR
 displays and photos from real cameras have not been tried.
 
+## 2026-12-28 copy a part of an image (not yet tried by hand)
+
+`S`, the menu or a drag with Shift held selects a part of the shown image; Enter, Ctrl+C, a double-click
+or a button copies it. `ImageRegionSelector` keeps the rectangle in pixels of the file, so it stays on its
+part while the view is zoomed, moved, turned or compared. `preview.image.pixels.open` carries the part and
+RasterHost decodes only that (`docs/image-color-management.md`). An animation pauses while a part is selected.
+
+Checked with probes of the staged App: 48 MP photos upright and sideways, PNG, DNG, SVG, GIF, a 192 MP
+photo, a narrow window and a comparison. For the photos, PNG and DNG the copied part was identical to the
+same part of the whole copy. Core 1126, RasterHost 165, ParserHost 56 and ShellBroker 13 tests passed, with
+the architecture `-SkipDist` rules, the image corpus and the format check. The probes called the selection
+logic directly: drawing with a real mouse, the cursors, touch and pen, and pasting into other programs have
+to be tried by hand.
+
 ## 2026-11-06 release validation for 1.0.3
 
 The clean `ad7c0382e45edddbcffe7c1257ca30c7ba9d66fc` checkout passed the
