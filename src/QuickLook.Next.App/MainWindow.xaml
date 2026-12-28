@@ -151,106 +151,12 @@
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <!-- Custom Title Bar -->
-        <Grid x:Name="AppTitleBar"
-              x:Uid="AppTitleBar"
-              Grid.Row="0"
-              Height="52"
-              Background="Transparent"
-              ColumnSpacing="12"
-              Padding="14,0"
-              AutomationProperties.Name="Preview title bar">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="Auto" />
-                <ColumnDefinition Width="1" />
-                <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="Auto" />
-            </Grid.ColumnDefinitions>
-            <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                <FontIcon Glyph="&#xE945;"
-                          FontSize="17"
-                          Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
-                <TextBlock x:Uid="AppBrandText"
-                           VerticalAlignment="Center"
-                           FontSize="12"
-                           FontWeight="SemiBold"
-                           Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
-            </StackPanel>
-            <Border Grid.Column="1"
-                    Width="1"
-                    Height="18"
-                    VerticalAlignment="Center"
-                    Background="{ThemeResource PreviewSurfaceBorderBrush}" />
-            <StackPanel Grid.Column="2" VerticalAlignment="Center" Spacing="2">
-                <TextBlock x:Name="PreviewTitleText"
-                           FontSize="14"
-                           FontWeight="SemiBold"
-                           TextTrimming="CharacterEllipsis"
-                           Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
-                <TextBlock x:Name="PreviewMetaText"
-                           FontSize="11"
-                           TextTrimming="CharacterEllipsis"
-                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-            </StackPanel>
-            <Border Grid.Column="3"
-                    MinWidth="52"
-                    Height="26"
-                    Padding="10,0"
-                    VerticalAlignment="Center"
-                    CornerRadius="13"
-                    Background="{ThemeResource PreviewHeroSurfaceBrush}"
-                    BorderBrush="{ThemeResource PreviewSurfaceBorderBrush}"
-                    BorderThickness="1">
-                <TextBlock x:Name="PreviewKindPillText"
-                           VerticalAlignment="Center"
-                           TextAlignment="Center"
-                           FontSize="11"
-                           FontWeight="SemiBold"
-                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-            </Border>
-        </Grid>
-
         <local:SelectionBar x:Name="SelectedFiles" Grid.Row="1" Visibility="Collapsed" />
         <!-- Content Area -->
         <Grid x:Name="PreviewContentHost"
               x:Uid="PreviewContentHost"
               Grid.Row="2"
               AutomationProperties.Name="Preview content">
-            <FlyoutBase.AttachedFlyout>
-                <MenuFlyout x:Name="ImageMenu">
-                    <MenuFlyoutItem x:Uid="CopyImageText" Text="Copy image" KeyboardAcceleratorTextOverride="Ctrl+C" Click="OnCopyImageClick">
-                        <MenuFlyoutItem.Icon><FontIcon Glyph="&#xEB9F;" /></MenuFlyoutItem.Icon>
-                    </MenuFlyoutItem>
-                    <MenuFlyoutItem x:Uid="CopyPreviewFileText" Text="Copy file" Click="OnCopyPreviewFileClick">
-                        <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8C8;" /></MenuFlyoutItem.Icon>
-                    </MenuFlyoutItem>
-                    <MenuFlyoutItem x:Uid="CopyPreviewPathText" Text="Copy path" Click="OnCopyPreviewPathClick">
-                        <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE71B;" /></MenuFlyoutItem.Icon>
-                    </MenuFlyoutItem>
-                    <MenuFlyoutSeparator />
-                    <MenuFlyoutItem x:Uid="RotateImageRightText" Text="Rotate right" KeyboardAcceleratorTextOverride="R" Click="OnImageRotateClick">
-                        <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE7AD;" /></MenuFlyoutItem.Icon>
-                    </MenuFlyoutItem>
-                    <MenuFlyoutItem x:Uid="RotateImageLeftText" Text="Rotate left" KeyboardAcceleratorTextOverride="Shift+R" Click="OnImageRotateLeftClick">
-                        <MenuFlyoutItem.Icon>
-                            <FontIcon Glyph="&#xE7AD;" RenderTransformOrigin="0.5,0.5">
-                                <FontIcon.RenderTransform><ScaleTransform ScaleX="-1" /></FontIcon.RenderTransform>
-                            </FontIcon>
-                        </MenuFlyoutItem.Icon>
-                    </MenuFlyoutItem>
-                    <MenuFlyoutSeparator />
-                    <MenuFlyoutItem x:Uid="OpenPreviewFileText" Text="Open file" Click="OnOpenPreviewFileClick">
-                        <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8E5;" /></MenuFlyoutItem.Icon>
-                    </MenuFlyoutItem>
-                    <MenuFlyoutItem x:Uid="RevealPreviewFileText" Text="Reveal in Explorer" Click="OnOpenFileLocationClick">
-                        <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE838;" /></MenuFlyoutItem.Icon>
-                    </MenuFlyoutItem>
-                    <MenuFlyoutSeparator />
-                    <MenuFlyoutItem x:Uid="DeletePreviewFileText" Text="Delete file" Click="OnDeletePreviewFileClick">
-                        <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE74D;" /></MenuFlyoutItem.Icon>
-                    </MenuFlyoutItem>
-                </MenuFlyout>
-            </FlyoutBase.AttachedFlyout>
             <Border x:Name="PreviewRoot"
                     x:Uid="PreviewRoot"
                     Margin="14,0,14,14"
@@ -865,7 +771,6 @@
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="*" />
                             </Grid.ColumnDefinitions>
                             <ToggleButton x:Name="InfoTabButton"
                                           x:Uid="InfoTabButton"
@@ -887,17 +792,6 @@
                                 <StackPanel Orientation="Horizontal" Spacing="6">
                                     <FontIcon Glyph="&#xE722;" FontSize="14" />
                                     <TextBlock x:Uid="ExifTabText" Text="EXIF" FontSize="12" />
-                                </StackPanel>
-                            </ToggleButton>
-                            <ToggleButton x:Name="MoreTabButton"
-                                          x:Uid="MoreTabButton"
-                                          Grid.Column="2"
-                                          Click="OnPreviewMoreTabClick"
-                                          Style="{StaticResource InfoRailTabStyle}"
-                                          AutomationProperties.Name="Show more preview actions">
-                                <StackPanel Orientation="Horizontal" Spacing="6">
-                                    <FontIcon Glyph="&#xE712;" FontSize="14" />
-                                    <TextBlock x:Uid="MoreTabText" Text="More" FontSize="12" />
                                 </StackPanel>
                             </ToggleButton>
                         </Grid>
@@ -995,93 +889,6 @@
                             </StackPanel>
                         </Button>
                     </Grid>
-                    <ScrollViewer x:Name="MoreActionsPanel"
-                                  Grid.Row="1"
-                                  Grid.RowSpan="2"
-                                  Visibility="Collapsed"
-                                  Margin="-6,0,-12,0"
-                                  HorizontalScrollBarVisibility="Disabled"
-                                  VerticalScrollBarVisibility="Auto">
-                        <StackPanel Margin="6,0,12,0">
-                            <Button x:Name="CopyImageButton"
-                                    x:Uid="CopyImageButton"
-                                    Click="OnCopyImageClick"
-                                    Style="{StaticResource InfoRailActionStyle}"
-                                    AutomationProperties.Name="Copy image">
-                                <StackPanel Orientation="Horizontal" Spacing="12">
-                                    <FontIcon Glyph="&#xEB9F;" FontSize="14" />
-                                    <TextBlock x:Uid="CopyImageText" Text="Copy image" FontSize="12" />
-                                </StackPanel>
-                            </Button>
-                            <Button x:Uid="CopyPreviewFileButton"
-                                    Click="OnCopyPreviewFileClick"
-                                    Style="{StaticResource InfoRailActionStyle}"
-                                    AutomationProperties.Name="Copy previewed file">
-                                <StackPanel Orientation="Horizontal" Spacing="12">
-                                    <FontIcon Glyph="&#xE8C8;" FontSize="14" />
-                                    <TextBlock x:Uid="CopyPreviewFileText" Text="Copy file" FontSize="12" />
-                                </StackPanel>
-                            </Button>
-                            <Button x:Uid="CopyPreviewPathButton"
-                                    Click="OnCopyPreviewPathClick"
-                                    Style="{StaticResource InfoRailActionStyle}"
-                                    AutomationProperties.Name="Copy path of previewed file">
-                                <StackPanel Orientation="Horizontal" Spacing="12">
-                                    <FontIcon Glyph="&#xE71B;" FontSize="14" />
-                                    <TextBlock x:Uid="CopyPreviewPathText" Text="Copy path" FontSize="12" />
-                                </StackPanel>
-                            </Button>
-                            <Rectangle Height="1" Margin="0,6" Fill="{ThemeResource PreviewSurfaceBorderBrush}" />
-                            <Button x:Uid="OpenPreviewFileButton"
-                                    Click="OnOpenPreviewFileClick"
-                                    Style="{StaticResource InfoRailActionStyle}"
-                                    AutomationProperties.Name="Open previewed file">
-                                <StackPanel Orientation="Horizontal" Spacing="12">
-                                    <FontIcon Glyph="&#xE8E5;" FontSize="14" />
-                                    <TextBlock x:Uid="OpenPreviewFileText" Text="Open file" FontSize="12" />
-                                </StackPanel>
-                            </Button>
-                            <Button x:Uid="RevealPreviewFileButton"
-                                    Click="OnOpenFileLocationClick"
-                                    Style="{StaticResource InfoRailActionStyle}"
-                                    AutomationProperties.Name="Reveal previewed file in File Explorer">
-                                <StackPanel Orientation="Horizontal" Spacing="12">
-                                    <FontIcon Glyph="&#xE838;" FontSize="14" />
-                                    <TextBlock x:Uid="RevealPreviewFileText" Text="Reveal in Explorer" FontSize="12" />
-                                </StackPanel>
-                            </Button>
-                            <Button x:Uid="DeletePreviewFileButton"
-                                    Click="OnDeletePreviewFileClick"
-                                    Style="{StaticResource InfoRailActionStyle}"
-                                    AutomationProperties.Name="Move previewed file to Recycle Bin">
-                                <StackPanel Orientation="Horizontal" Spacing="12">
-                                    <FontIcon Glyph="&#xE74D;" FontSize="14" />
-                                    <TextBlock x:Uid="DeletePreviewFileText" Text="Delete file" FontSize="12" />
-                                </StackPanel>
-                            </Button>
-                            <Rectangle Height="1" Margin="0,6" Fill="{ThemeResource PreviewSurfaceBorderBrush}" />
-                            <Grid ColumnSpacing="8" Margin="10,0,0,0">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
-                                <TextBlock x:Uid="KeepImageViewText"
-                                           Text="Keep zoom between images"
-                                           VerticalAlignment="Center"
-                                           FontSize="12"
-                                           TextWrapping="Wrap" />
-                                <ToggleSwitch x:Name="KeepImageViewToggle"
-                                              x:Uid="KeepImageViewToggle"
-                                              Grid.Column="1"
-                                              MinWidth="0"
-                                              MinHeight="36"
-                                              OnContent=""
-                                              OffContent=""
-                                              Toggled="OnKeepImageViewToggled"
-                                              AutomationProperties.Name="Keep zoom and position when switching images" />
-                            </Grid>
-                        </StackPanel>
-                    </ScrollViewer>
                     <Button x:Name="InfoOpenFileLocationButton"
                             x:Uid="OpenFileLocationButton"
                             Grid.Row="2"
@@ -1638,5 +1445,74 @@
                 </Button>
             </StackPanel>
         </StackPanel>
+
+        <!-- Last, because Windows gives the focus to the first control when it activates the window.
+             The window moves by its title. Everything beside that part takes clicks. -->
+        <Grid x:Name="AppTitleBar"
+              x:Uid="AppTitleBar"
+              Grid.Row="0"
+              Height="52"
+              Padding="14,0"
+              AutomationProperties.Name="Preview title bar">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <Grid x:Name="TitleDragArea"
+                  Margin="-14,0,0,0"
+                  Padding="14,0,0,0"
+                  Background="Transparent"
+                  ColumnSpacing="12">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="1" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                    <FontIcon Glyph="&#xE945;"
+                              FontSize="17"
+                              Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                    <TextBlock x:Uid="AppBrandText"
+                               VerticalAlignment="Center"
+                               FontSize="12"
+                               FontWeight="SemiBold"
+                               Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                </StackPanel>
+                <Border Grid.Column="1"
+                        Width="1"
+                        Height="18"
+                        VerticalAlignment="Center"
+                        Background="{ThemeResource PreviewSurfaceBorderBrush}" />
+                <StackPanel Grid.Column="2" VerticalAlignment="Center" Spacing="2">
+                    <TextBlock x:Name="PreviewTitleText"
+                               FontSize="14"
+                               FontWeight="SemiBold"
+                               TextTrimming="CharacterEllipsis"
+                               Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                    <TextBlock x:Name="PreviewMetaText"
+                               FontSize="11"
+                               TextTrimming="CharacterEllipsis"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                </StackPanel>
+                <Border Grid.Column="3"
+                        MinWidth="52"
+                        Height="26"
+                        Padding="10,0"
+                        VerticalAlignment="Center"
+                        CornerRadius="13"
+                        Background="{ThemeResource PreviewHeroSurfaceBrush}"
+                        BorderBrush="{ThemeResource PreviewSurfaceBorderBrush}"
+                        BorderThickness="1">
+                    <TextBlock x:Name="PreviewKindPillText"
+                               VerticalAlignment="Center"
+                               TextAlignment="Center"
+                               FontSize="11"
+                               FontWeight="SemiBold"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                </Border>
+            </Grid>
+            <local:FileCommandBar x:Name="FileCommands" Grid.Column="1" Margin="12,0" />
+        </Grid>
     </Grid>
 </Window>

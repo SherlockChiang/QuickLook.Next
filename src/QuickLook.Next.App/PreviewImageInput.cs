@@ -1,6 +1,5 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Windows.System;
@@ -27,11 +26,10 @@ internal sealed class PreviewImageInput(
     FrameworkElement PreviewRoot, FrameworkElement AnimatedImagePreviewRoot,
     FrameworkElement ImageFilmstrip, ListView ImageFilmstripList,
     RasterPreviewPresenter raster, AnimatedImagePreviewPresenter animated,
-    PreviewWindowLayout layout, FrameworkElement InfoRail, FlyoutBase imageMenu, PreviewDialogs dialogs)
+    PreviewWindowLayout layout, FrameworkElement InfoRail)
 {
     private readonly FilmstripDrag _drag = new();
     private ScrollViewer? _scrollViewer;
-    private UIElement? _menuTarget;
 
     public Action? CopyRequested { get; set; }
 
@@ -43,7 +41,6 @@ internal sealed class PreviewImageInput(
     {
         AttachTarget(PreviewRoot, raster);
         AttachTarget(AnimatedImagePreviewRoot, animated);
-        imageMenu.Closed += OnImageMenuClosed;
         ImageFilmstripList.Loaded += OnImageFilmstripListLoaded;
         ImageFilmstripList.PointerPressed += OnImageFilmstripPointerPressed;
         ImageFilmstripList.PointerMoved += OnImageFilmstripPointerMoved;
@@ -58,45 +55,12 @@ internal sealed class PreviewImageInput(
 
     private void AttachTarget(FrameworkElement root, IImageInputTarget target)
     {
-        root.ContextRequested += OnImageContextRequested;
         root.PointerPressed += (_, e) => target.OnPointerPressed(e);
         root.PointerMoved += (_, e) => target.OnPointerMoved(e);
         root.PointerReleased += (_, e) => target.OnPointerReleased(e);
         root.PointerCanceled += (_, _) => target.OnPointerCaptureLost();
         root.PointerCaptureLost += (_, _) => target.OnPointerCaptureLost();
         root.DoubleTapped += (_, e) => target.OnDoubleTapped(e);
-    }
-
-    private void OnImageContextRequested(UIElement sender, ContextRequestedEventArgs e)
-    {
-        // Every command in the menu needs a picture; there is none while it loads.
-        if (Active is null)
-            return;
-        e.Handled = true;
-        _menuTarget = sender;
-        imageMenu.ShowAt(sender, e.TryGetPosition(sender, out Windows.Foundation.Point position)
-            ? new FlyoutShowOptions { Position = position }
-            : new FlyoutShowOptions());
-    }
-
-    private void OnImageMenuClosed(object? sender, object e)
-    {
-        // The delete command has already moved the focus to its confirmation.
-        if (!dialogs.IsOpen)
-            FocusImage();
-    }
-
-    /// <summary>
-    /// After a menu command the focus would land on the first button, and Space would press it
-    /// instead of closing the preview.
-    /// </summary>
-    public void FocusImage()
-    {
-        if (Active is null || _menuTarget is not { } target)
-            return;
-        target.IsTabStop = true;
-        target.Focus(FocusState.Programmatic);
-        target.IsTabStop = false;
     }
 
     /// <summary>A held key keeps moving the picture, but turns and copies it only once.</summary>

@@ -359,17 +359,11 @@
   <data name="ExifTabText.Text" xml:space="preserve">
     <value>EXIF</value>
   </data>
-  <data name="MoreTabText.Text" xml:space="preserve">
-    <value>More</value>
-  </data>
   <data name="ExifUnavailableText.Text" xml:space="preserve">
     <value>No EXIF data</value>
   </data>
   <data name="CopyPreviewFileText.Text" xml:space="preserve">
     <value>Copy file</value>
-  </data>
-  <data name="OpenPreviewFileText.Text" xml:space="preserve">
-    <value>Open file</value>
   </data>
   <data name="DeletePreviewFileText.Text" xml:space="preserve">
     <value>Delete file</value>
@@ -443,13 +437,8 @@
   <data name="NextPageButton.AutomationProperties.Name" xml:space="preserve"><value>Next page</value></data>
   <data name="InfoTabButton.AutomationProperties.Name" xml:space="preserve"><value>Show file information</value></data>
   <data name="ExifTabButton.AutomationProperties.Name" xml:space="preserve"><value>Show EXIF information</value></data>
-  <data name="MoreTabButton.AutomationProperties.Name" xml:space="preserve"><value>Show more preview actions</value></data>
   <data name="ExifGoogleMapsText.Text" xml:space="preserve"><value>Open in Google Maps</value></data>
   <data name="ExifGoogleMapsButton.AutomationProperties.Name" xml:space="preserve"><value>Open image location in Google Maps</value></data>
-  <data name="CopyPreviewFileButton.AutomationProperties.Name" xml:space="preserve"><value>Copy previewed file</value></data>
-  <data name="OpenPreviewFileButton.AutomationProperties.Name" xml:space="preserve"><value>Open previewed file</value></data>
-  <data name="RevealPreviewFileButton.AutomationProperties.Name" xml:space="preserve"><value>Reveal previewed file in File Explorer</value></data>
-  <data name="DeletePreviewFileButton.AutomationProperties.Name" xml:space="preserve"><value>Move previewed file to Recycle Bin</value></data>
   <data name="OpenFileLocationButton.AutomationProperties.Name" xml:space="preserve"><value>Open file location</value></data>
   <data name="ZoomOutButton.AutomationProperties.Name" xml:space="preserve"><value>Zoom out</value></data>
   <data name="ImageZoomText.AutomationProperties.Name" xml:space="preserve"><value>Current zoom level</value></data>
@@ -661,12 +650,9 @@
   <data name="ImageCopied" xml:space="preserve"><value>Image copied</value></data>
   <data name="CopyImageFailed" xml:space="preserve"><value>Could not copy the image.</value></data>
   <data name="CopyImageText.Text" xml:space="preserve"><value>Copy image</value></data>
-  <data name="CopyImageButton.AutomationProperties.Name" xml:space="preserve"><value>Copy image</value></data>
-  <data name="CopyImageTooltip" xml:space="preserve"><value>Copy image (Ctrl+C)</value></data>
   <data name="RotateImageButton.AutomationProperties.Name" xml:space="preserve"><value>Rotate clockwise</value></data>
   <data name="RotateImageTooltip" xml:space="preserve"><value>Rotate clockwise (R), counterclockwise (Shift+R)</value></data>
   <data name="KeepImageViewText.Text" xml:space="preserve"><value>Keep zoom between images</value></data>
-  <data name="KeepImageViewToggle.AutomationProperties.Name" xml:space="preserve"><value>Keep zoom and position when switching images</value></data>
   <data name="PlaybackSpeedFormat" xml:space="preserve"><value>Speed {0}×</value></data>
   <data name="MediaUnsupportedTitle" xml:space="preserve"><value>Windows can’t play this file</value></data>
   <data name="MediaUnsupportedMessageFormat" xml:space="preserve"><value>Its format ({0}) may need a video extension that is not installed, or the file is damaged. Open it in another player, or look for the extension in the Microsoft Store.</value></data>
@@ -694,12 +680,16 @@
   <data name="DetailLineFormat" xml:space="preserve"><value>{0}: {1}</value></data>
   <data name="DetailCopied" xml:space="preserve"><value>Copied</value></data>
   <data name="CopyPreviewPathText.Text" xml:space="preserve"><value>Copy path</value></data>
-  <data name="CopyPreviewPathButton.AutomationProperties.Name" xml:space="preserve"><value>Copy path of previewed file</value></data>
   <data name="RotateImageRightText.Text" xml:space="preserve"><value>Rotate right</value></data>
   <data name="RotateImageLeftText.Text" xml:space="preserve"><value>Rotate left</value></data>
   <data name="CopyVideoFrame" xml:space="preserve"><value>Copy current frame</value></data>
   <data name="VideoFrameCopied" xml:space="preserve"><value>Video frame copied</value></data>
   <data name="CopyVideoFrameFailed" xml:space="preserve"><value>Could not copy this video frame</value></data>
+  <data name="OpenFile" xml:space="preserve"><value>Open</value></data>
+  <data name="OpenFileWithFormat" xml:space="preserve"><value>Open with {0}</value></data>
+  <data name="OpenFileFailed" xml:space="preserve"><value>Could not open the file.</value></data>
+  <data name="OpenWithText.Text" xml:space="preserve"><value>Open with…</value></data>
+  <data name="FileCommandsMore" xml:space="preserve"><value>More actions</value></data>
   <data name="SelectionPrevious" xml:space="preserve"><value>Previous selected file (Ctrl+Page Up)</value></data>
   <data name="SelectionNext" xml:space="preserve"><value>Next selected file (Ctrl+Page Down)</value></data>
   <data name="SelectionGrid" xml:space="preserve"><value>Browse selected files</value></data>

@@ -709,17 +709,11 @@
   <data name="ExifTabText.Text" xml:space="preserve">
     <value>EXIF</value>
   </data>
-  <data name="MoreTabText.Text" xml:space="preserve">
-    <value>更多</value>
-  </data>
   <data name="ExifUnavailableText.Text" xml:space="preserve">
     <value>沒有 EXIF 資料</value>
   </data>
   <data name="CopyPreviewFileText.Text" xml:space="preserve">
     <value>複製檔案</value>
-  </data>
-  <data name="OpenPreviewFileText.Text" xml:space="preserve">
-    <value>開啟檔案</value>
   </data>
   <data name="DeletePreviewFileText.Text" xml:space="preserve">
     <value>刪除檔案</value>
@@ -835,26 +829,11 @@
   <data name="ExifTabButton.AutomationProperties.Name" xml:space="preserve">
     <value>顯示 EXIF 資訊</value>
   </data>
-  <data name="MoreTabButton.AutomationProperties.Name" xml:space="preserve">
-    <value>顯示更多預覽操作</value>
-  </data>
   <data name="ExifGoogleMapsText.Text" xml:space="preserve">
     <value>在 Google 地圖中開啟</value>
   </data>
   <data name="ExifGoogleMapsButton.AutomationProperties.Name" xml:space="preserve">
     <value>在 Google 地圖中開啟影像位置</value>
-  </data>
-  <data name="CopyPreviewFileButton.AutomationProperties.Name" xml:space="preserve">
-    <value>複製目前預覽的檔案</value>
-  </data>
-  <data name="OpenPreviewFileButton.AutomationProperties.Name" xml:space="preserve">
-    <value>開啟目前預覽的檔案</value>
-  </data>
-  <data name="RevealPreviewFileButton.AutomationProperties.Name" xml:space="preserve">
-    <value>在檔案總管中顯示目前預覽的檔案</value>
-  </data>
-  <data name="DeletePreviewFileButton.AutomationProperties.Name" xml:space="preserve">
-    <value>將目前預覽的檔案移至資源回收筒</value>
   </data>
   <data name="OpenFileLocationButton.AutomationProperties.Name" xml:space="preserve">
     <value>開啟檔案位置</value>
@@ -1099,12 +1078,9 @@
   <data name="ImageCopied" xml:space="preserve"><value>已複製影像</value></data>
   <data name="CopyImageFailed" xml:space="preserve"><value>無法複製影像。</value></data>
   <data name="CopyImageText.Text" xml:space="preserve"><value>複製影像</value></data>
-  <data name="CopyImageButton.AutomationProperties.Name" xml:space="preserve"><value>複製影像</value></data>
-  <data name="CopyImageTooltip" xml:space="preserve"><value>複製影像 (Ctrl+C)</value></data>
   <data name="RotateImageButton.AutomationProperties.Name" xml:space="preserve"><value>順時針旋轉</value></data>
   <data name="RotateImageTooltip" xml:space="preserve"><value>順時針旋轉 (R)，逆時針旋轉 (Shift+R)</value></data>
   <data name="KeepImageViewText.Text" xml:space="preserve"><value>切換影像時保持縮放</value></data>
-  <data name="KeepImageViewToggle.AutomationProperties.Name" xml:space="preserve"><value>切換影像時保持縮放和位置</value></data>
   <data name="PlaybackSpeedFormat" xml:space="preserve"><value>播放速度 {0}×</value></data>
   <data name="MediaUnsupportedTitle" xml:space="preserve"><value>Windows 無法播放此檔案</value></data>
   <data name="MediaUnsupportedMessageFormat" xml:space="preserve"><value>系統可能缺少此格式（{0}）的解碼器，或者檔案已損毀。可以用其他播放程式開啟，或在 Microsoft Store 中尋找對應的影片延伸模組。</value></data>
@@ -1132,12 +1108,16 @@
   <data name="DetailLineFormat" xml:space="preserve"><value>{0}：{1}</value></data>
   <data name="DetailCopied" xml:space="preserve"><value>已複製</value></data>
   <data name="CopyPreviewPathText.Text" xml:space="preserve"><value>複製路徑</value></data>
-  <data name="CopyPreviewPathButton.AutomationProperties.Name" xml:space="preserve"><value>複製正在預覽的檔案路徑</value></data>
   <data name="RotateImageRightText.Text" xml:space="preserve"><value>向右旋轉</value></data>
   <data name="RotateImageLeftText.Text" xml:space="preserve"><value>向左旋轉</value></data>
   <data name="CopyVideoFrame" xml:space="preserve"><value>複製目前影格</value></data>
   <data name="VideoFrameCopied" xml:space="preserve"><value>已複製目前影格</value></data>
   <data name="CopyVideoFrameFailed" xml:space="preserve"><value>無法複製目前影片影格</value></data>
+  <data name="OpenFile" xml:space="preserve"><value>開啟</value></data>
+  <data name="OpenFileWithFormat" xml:space="preserve"><value>用 {0} 開啟</value></data>
+  <data name="OpenFileFailed" xml:space="preserve"><value>無法開啟此檔案。</value></data>
+  <data name="OpenWithText.Text" xml:space="preserve"><value>開啟方式…</value></data>
+  <data name="FileCommandsMore" xml:space="preserve"><value>更多操作</value></data>
   <data name="SelectionPrevious" xml:space="preserve"><value>上一個所選檔案 (Ctrl+Page Up)</value></data>
   <data name="SelectionNext" xml:space="preserve"><value>下一個所選檔案 (Ctrl+Page Down)</value></data>
   <data name="SelectionGrid" xml:space="preserve"><value>瀏覽所選檔案</value></data>

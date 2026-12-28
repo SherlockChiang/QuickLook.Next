@@ -5,7 +5,7 @@ using Microsoft.UI.Xaml.Controls.Primitives;
 
 namespace QuickLook.Next.App;
 
-internal enum PreviewInfoRailTab { Info, Exif, More }
+internal enum PreviewInfoRailTab { Info, Exif }
 
 internal sealed record InfoRailTabView(ToggleButton Button, FrameworkElement Panel)
 {
@@ -23,8 +23,7 @@ internal sealed class PreviewInfoRailPresenter(
     ToggleButton toggle,
     FrameworkElement openLocation,
     InfoRailTabView info,
-    InfoRailTabView exif,
-    InfoRailTabView more)
+    InfoRailTabView exif)
 {
     private const double CompactWidth = 720;
     private bool _enabled;
@@ -47,14 +46,9 @@ internal sealed class PreviewInfoRailPresenter(
 
     public void Select(PreviewInfoRailTab tab)
     {
-        _selected = tab switch
-        {
-            PreviewInfoRailTab.Exif => exif,
-            PreviewInfoRailTab.More => more,
-            _ => info,
-        };
-        foreach (InfoRailTabView view in (ReadOnlySpan<InfoRailTabView>)[info, exif, more])
-            view.SetSelected(view == _selected);
+        _selected = tab == PreviewInfoRailTab.Exif ? exif : info;
+        info.SetSelected(_selected == info);
+        exif.SetSelected(_selected == exif);
         openLocation.Visibility = info.Panel.Visibility;
     }
 

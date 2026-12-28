@@ -4,6 +4,109 @@ namespace QuickLook.Next.App;
 
 public sealed class PreviewFileActionWorkflowTests
 {
+    private static Task<bool> RunOpenAsync(
+        PreviewSession session, string? path, Func<string, Task<bool>> open, Action close, Action<string>? showStatus = null)
+        => PreviewFileActionWorkflow.OpenAsync(
+            session, path, open, () => { close(); return Task.CompletedTask; }, showStatus ?? (_ => { }), "failed", _ => { });
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Open_NeedsNoFinishedPreviewAndClosesItAfterwards(bool committed)
+    {
+        var session = new PreviewSession();
+        var preview = session.Begin(@"C:\preview\a.docx", PreviewNavigationSource.ExplorerOpen);
+        if (committed)
+            session.CommitPath(preview.Path);
+        var steps = new List<string>();
+
+        Assert.True(await RunOpenAsync(
+            session, preview.Path, path => { steps.Add(path); return Task.FromResult(true); }, () => steps.Add("closed")));
+
+        Assert.Equal([preview.Path, "closed"], steps);
+    }
+
+    [Fact]
+    public async Task Open_RefusesAFileThatIsNoLongerShown()
+    {
+        var session = new PreviewSession();
+        session.CommitPath(session.Begin(@"C:\preview\a.docx", PreviewNavigationSource.ExplorerOpen).Path);
+        session.Begin(@"C:\preview\b.docx", PreviewNavigationSource.WindowNavigation);
+        bool touched = false;
+
+        foreach (string? path in new[] { @"C:\preview\a.docx", "", null })
+            Assert.False(await RunOpenAsync(session, path, _ => { touched = true; return Task.FromResult(true); }, () => touched = true));
+        session.BeginClose();
+        session.Clear();
+        Assert.False(await RunOpenAsync(session, @"C:\preview\b.docx", _ => { touched = true; return Task.FromResult(true); }, () => touched = true));
+
+        Assert.False(touched);
+    }
+
+    [Fact]
+    public async Task Open_KeepsThePreviewWhenSomeoneDeclines()
+    {
+        var session = new PreviewSession();
+        var preview = session.Begin(@"C:\preview\a.exe", PreviewNavigationSource.ExplorerOpen);
+        bool closed = false;
+        string? status = null;
+
+        Assert.False(await RunOpenAsync(session, preview.Path, _ => Task.FromResult(false), () => closed = true, text => status = text));
+
+        Assert.False(closed);
+        Assert.Null(status);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Open_DoesNotDisturbTheFileThatIsShownMeanwhile(bool succeeds)
+    {
+        var session = new PreviewSession();
+        var preview = session.Begin(@"C:\preview\a.docx", PreviewNavigationSource.ExplorerOpen);
+        var starting = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        bool closed = false;
+        string? status = null;
+        Task<bool> opening = RunOpenAsync(session, preview.Path, _ => starting.Task, () => closed = true, text => status = text);
+
+        // The same file counts as another preview after it was opened again.
+        session.Begin(preview.Path, PreviewNavigationSource.WindowNavigation);
+        if (succeeds)
+            starting.SetResult(true);
+        else
+            starting.SetException(new FileNotFoundException());
+
+        Assert.Equal(succeeds, await opening);
+        Assert.False(closed);
+        Assert.Null(status);
+    }
+
+    [Fact]
+    public async Task Open_TellsAboutAFailureAndStaysOpen()
+    {
+        var session = new PreviewSession();
+        var preview = session.Begin(@"C:\preview\a.docx", PreviewNavigationSource.ExplorerOpen);
+        bool closed = false;
+        string? status = null;
+
+        Assert.False(await RunOpenAsync(
+            session, preview.Path, _ => Task.FromException<bool>(new FileNotFoundException()), () => closed = true, text => status = text));
+
+        Assert.False(closed);
+        Assert.Equal("failed", status);
+    }
+
+    [Fact]
+    public async Task Open_CanLeaveThePreviewOpen()
+    {
+        var session = new PreviewSession();
+        var preview = session.Begin(@"C:\preview\entry.jpg", PreviewNavigationSource.WindowNavigation);
+
+        Assert.True(await PreviewFileActionWorkflow.OpenAsync(
+            session, preview.Path, _ => Task.FromResult(true), leave: null, _ => { }, "failed", _ => { }));
+        Assert.True(session.IsCurrent(preview));
+    }
+
     [Fact]
     public async Task Copy_IsRejectedWhenNoPathIsCommittedOrPreviewIsPending()
     {

@@ -24,10 +24,13 @@ internal sealed class PreviewKeyboardRouter(
     Func<VirtualKey, bool, bool, bool> zoomPages,
     ListingPreviewPresenter listingPresenter,
     MediaPreviewPresenter mediaPresenter,
+    Func<FileKeyCommand, bool> runFileCommand,
     Action queueCloseIntent,
-    FrameworkElement ListingPanel)
+    FrameworkElement ListingPanel,
+    FrameworkElement ErrorPanel)
 {
     private bool _keyboardCloseQueued;
+    private object? _tabbedTo;
 
     public void ResetCloseQueue()
         => _keyboardCloseQueued = false;
@@ -42,7 +45,7 @@ internal sealed class PreviewKeyboardRouter(
         if (TryNavigationShortcut(e.Key, IsVirtualKeyDown(VirtualKey.Control),
                 IsVirtualKeyDown(VirtualKey.Shift) || IsVirtualKeyDown(VirtualKey.Menu))
             || TryHandleMediaKey(e.Key, e.KeyStatus.WasKeyDown, focusedElement)
-            || TryCloseFromClickedButton(e.Key, modifierDown, e.KeyStatus.WasKeyDown, focusedElement))
+            || TryUseKeyOfStrayFocus(e.Key, modifierDown, e.KeyStatus.WasKeyDown, focusedElement))
         {
             e.Handled = true;
             return;
@@ -76,12 +79,27 @@ internal sealed class PreviewKeyboardRouter(
             key, IsVirtualKeyDown(VirtualKey.Control), IsVirtualKeyDown(VirtualKey.Shift), repeat);
     }
 
-    // A click, or a menu that closes, leaves the focus on a button. Space would press that again instead
-    // of closing the preview, which nobody expects who did not go there with Tab.
-    private bool TryCloseFromClickedButton(VirtualKey key, bool modifierDown, bool repeat, object? focusedElement)
+    /// <summary>Remembers the control someone went to with Tab. A menu that closes gives the focus back to it.</summary>
+    public void OnRootGridGettingFocus(UIElement sender, GettingFocusEventArgs e)
     {
-        if (key != VirtualKey.Space || modifierDown || !ShouldHandleSpaceAsClose()
-            || focusedElement is not ButtonBase { FocusState: FocusState.Pointer })
+        if (e.Direction != FocusNavigationDirection.None)
+            _tabbedTo = e.NewFocusedElement;
+        else if (e.FocusState == FocusState.Pointer)
+            _tabbedTo = null;
+    }
+
+    // A click, a menu that closes or a window that opens leaves the focus on a button. Space and Enter would
+    // press that instead of closing the preview or opening the file, which nobody expects who did not go
+    // there with Tab.
+    private bool TryUseKeyOfStrayFocus(VirtualKey key, bool modifierDown, bool repeat, object? focusedElement)
+    {
+        if (modifierDown || focusedElement is not ButtonBase || ReferenceEquals(focusedElement, _tabbedTo))
+            return false;
+        // An error offers its first button to Enter, and a search goes on with it.
+        if (key == VirtualKey.Enter)
+            return ErrorPanel.Visibility != Visibility.Visible && !search.TextSearchOpen && !search.PdfSearchOpen
+                && TryHandleFileKey(key, controlDown: false, shiftDown: false, repeat);
+        if (key != VirtualKey.Space || !ShouldHandleSpaceAsClose())
             return false;
         if (!repeat)
             CloseFromKeyboard();
@@ -171,8 +189,24 @@ internal sealed class PreviewKeyboardRouter(
         }
 
         if (imageInput.TryHandleKey(e.Key, controlDown, shiftDown, e.KeyStatus.WasKeyDown)
-            || (isPreviewActiveForClose() && !dialogs.IsOpen && zoomPages(e.Key, controlDown, shiftDown)))
+            || (isPreviewActiveForClose() && !dialogs.IsOpen && zoomPages(e.Key, controlDown, shiftDown))
+            || (!IsVirtualKeyDown(VirtualKey.Menu) && !UsesFileKey(focusedElement, e.Key)
+                && TryHandleFileKey(e.Key, controlDown, shiftDown, e.KeyStatus.WasKeyDown)))
             e.Handled = true;
+    }
+
+    // Text boxes edit with all of these keys. The others only answer Enter.
+    private static bool UsesFileKey(object? focusedElement, VirtualKey key)
+        => focusedElement is TextBox or PasswordBox or AutoSuggestBox
+            || (key == VirtualKey.Enter && focusedElement is ButtonBase or ComboBox or Microsoft.UI.Xaml.Documents.Hyperlink);
+
+    private bool TryHandleFileKey(VirtualKey key, bool controlDown, bool shiftDown, bool repeat)
+    {
+        if (!isPreviewActiveForClose() || dialogs.IsOpen)
+            return false;
+        FileKeyCommand command = PreviewKeyboardPolicy.ResolveFileCommand(
+            (int)key, controlDown, shiftDown, ListingPanel.Visibility == Visibility.Visible);
+        return command != FileKeyCommand.None && (repeat || runFileCommand(command));
     }
 
     // A scroll viewer takes these keys for itself before they reach the window.
@@ -196,7 +230,8 @@ internal sealed class PreviewKeyboardRouter(
             || (isPreviewActiveForClose() && !dialogs.IsOpen && mediaPresenter.TryHandleKey(key, controlDown, shiftDown, repeat))
             || TryHandleNavigation(key, controlDown || shiftDown)
             || (isPreviewActiveForClose() && !dialogs.IsOpen
-                && (imageInput.TryHandleKey(key, controlDown, shiftDown, repeat) || zoomPages(key, controlDown, shiftDown)));
+                && (imageInput.TryHandleKey(key, controlDown, shiftDown, repeat) || zoomPages(key, controlDown, shiftDown)))
+            || TryHandleFileKey(key, controlDown, shiftDown, repeat);
 
     private bool TryNavigationShortcut(VirtualKey key, bool controlDown, bool otherModifier)
     {
@@ -286,6 +321,7 @@ internal sealed class PreviewKeyboardRouter(
             return;
 
         _keyboardCloseQueued = true;
+        _tabbedTo = null;
         DiagLog.Write("App", "keyboard close queued");
         queueCloseIntent();
     }

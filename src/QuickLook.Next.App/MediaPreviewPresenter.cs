@@ -356,11 +356,13 @@ internal sealed class MediaPreviewPresenter
         return shown.Position == told ? told : MediaPlaybackPolicy.PreviousFrame(shown.Position, rate);
     }
 
-    private bool TryCopyFrame()
+    public bool CanCopyFrame => IsActive && _shown is { ShowsPicture: true };
+
+    public bool TryCopyFrame()
     {
-        if (!IsActive || _shown is not { ShowsPicture: true } shown)
+        if (!CanCopyFrame)
             return false;
-        CopyFrame(shown);
+        CopyFrame(_shown!);
         return true;
     }
 

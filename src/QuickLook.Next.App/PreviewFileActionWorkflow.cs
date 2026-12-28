@@ -2,6 +2,41 @@ namespace QuickLook.Next.App;
 
 internal static class PreviewFileActionWorkflow
 {
+    /// <summary>
+    /// Hands the file over to another program. That needs the file the title names, but no finished preview:
+    /// it also works while the file loads, and for one that cannot be shown.
+    /// </summary>
+    /// <param name="open">Returns false when someone declined.</param>
+    /// <param name="leave">Closes the preview once the other program has the file.</param>
+    public static async Task<bool> OpenAsync(
+        PreviewSession session,
+        string? path,
+        Func<string, Task<bool>> open,
+        Func<Task>? leave,
+        Action<string> showStatus,
+        string failedStatus,
+        Action<Exception> onError)
+    {
+        if (path is null || !session.TryGetActiveSnapshot(path, out var snapshot))
+            return false;
+        try
+        {
+            if (!await open(snapshot.Path))
+                return false;
+            // Whoever went on to another file in the meantime wants to see that one.
+            if (leave is not null && session.IsCurrent(snapshot))
+                await leave();
+            return true;
+        }
+        catch (Exception ex)
+        {
+            onError(ex);
+            if (session.IsCurrent(snapshot))
+                showStatus(failedStatus);
+            return false;
+        }
+    }
+
     public static async Task<bool> CopyAsync<TPayload>(
         PreviewSession session,
         Func<string, bool> fileExists,

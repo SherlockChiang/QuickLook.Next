@@ -3042,6 +3042,7 @@ if (Test-Path $mainWindowShellPath) {
     $dialogsText = Get-Content -LiteralPath (Join-Path $Root "src/QuickLook.Next.App/PreviewDialogs.cs") -Raw
     $fileActionsText = Get-Content -LiteralPath (Join-Path $Root "src/QuickLook.Next.App/PreviewFileActions.cs") -Raw
     $fileWorkflowText = Get-Content -LiteralPath (Join-Path $Root "src/QuickLook.Next.App/PreviewFileActionWorkflow.cs") -Raw
+    $fileCommandsText = Get-Content -LiteralPath (Join-Path $Root "src/QuickLook.Next.App/FileCommandBar.xaml.cs") -Raw
     if ($mainWindowShellText -notmatch 'new CloudPreviewController\(\s*_previewSession, _dialogs\.ConfirmCloudHydrationAsync,' -or
         $mainWindowShellText -notmatch 'new PreviewFileActions\(\s*_previewSession, _dialogs,' -or
         $mainWindowShellText -notmatch '_cloudPreview\.EnsureAvailableAsync\(session, availability\)' -or
@@ -3049,7 +3050,8 @@ if (Test-Path $mainWindowShellPath) {
         $dialogsText -notmatch 'ConfirmCloudHydrationAsync\([^\r\n]*\s*=> ConfirmAsync\(\s*UiStrings\.CloudDownloadConsentTitle[\s\S]{0,300}UiStrings\.DownloadForPreview, token\)' -or
         $dialogsText -notmatch 'ConfirmDeleteAsync\([^\r\n]*\s*=> ConfirmAsync\(\s*UiStrings\.DeleteFileTitle[\s\S]{0,200}UiStrings\.MoveToRecycleBin, token\)' -or
         $dialogsText -notmatch '_modalDialogGate\.WaitAsync\(cancellationToken\)[\s\S]*new ContentDialog[\s\S]*dialog\.ShowAsync\(\)[\s\S]*cancellationToken\.Register\([\s\S]*dialog\.Hide[\s\S]*finally[\s\S]*_modalDialogGate\.Release\(\)' -or
-        $mainWindowShellText -notmatch 'OnDeletePreviewFileClick[\s\S]{0,100}_files\.DeleteAsync\(\)' -or
+        $fileCommandsText -notmatch 'async void Delete\(\)\s*\{\s*if \(!_files!\.CanDelete\)\s*return;\s*await _files\.DeleteAsync\(\);' -or
+        $fileCommandsText -notmatch 'OnDeleteClick\([^\r\n]*\) => Delete\(\);' -or
         $fileActionsText -notmatch 'PreviewFileActionWorkflow\.DeleteAsync\([\s\S]{0,200}dialogs\.ConfirmDeleteAsync[\s\S]{0,200}FileSystem\.DeleteFile\(path, UIOption\.OnlyErrorDialogs, RecycleOption\.SendToRecycleBin\)' -or
         $fileWorkflowText -notmatch 'await confirmDelete\(snapshot\.Path, snapshot\.Token\)[\s\S]{0,100}!session\.IsCurrentContent\(snapshot\)[\s\S]{0,160}deleteFile\(snapshot\.Path\)') {
         Add-Failure "Cloud hydration must require one serialized, cancellable, localized consent dialog"

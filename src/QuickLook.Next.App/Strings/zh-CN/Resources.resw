@@ -239,10 +239,8 @@
   <data name="AppBrandText.Text" xml:space="preserve"><value>Lumpeek</value></data>
   <data name="InfoTabText.Text" xml:space="preserve"><value>信息</value></data>
   <data name="ExifTabText.Text" xml:space="preserve"><value>EXIF</value></data>
-  <data name="MoreTabText.Text" xml:space="preserve"><value>更多</value></data>
   <data name="ExifUnavailableText.Text" xml:space="preserve"><value>没有 EXIF 数据</value></data>
   <data name="CopyPreviewFileText.Text" xml:space="preserve"><value>复制文件</value></data>
-  <data name="OpenPreviewFileText.Text" xml:space="preserve"><value>打开文件</value></data>
   <data name="DeletePreviewFileText.Text" xml:space="preserve"><value>删除文件</value></data>
   <data name="ErrorOpenFileText.Text" xml:space="preserve"><value>打开文件</value></data>
   <data name="ErrorOpenFileButton.AutomationProperties.Name" xml:space="preserve"><value>打开正在预览的文件</value></data>
@@ -281,13 +279,8 @@
   <data name="NextPageButton.AutomationProperties.Name" xml:space="preserve"><value>下一页</value></data>
   <data name="InfoTabButton.AutomationProperties.Name" xml:space="preserve"><value>显示文件信息</value></data>
   <data name="ExifTabButton.AutomationProperties.Name" xml:space="preserve"><value>显示 EXIF 信息</value></data>
-  <data name="MoreTabButton.AutomationProperties.Name" xml:space="preserve"><value>显示更多预览操作</value></data>
   <data name="ExifGoogleMapsText.Text" xml:space="preserve"><value>在 Google 地图中打开</value></data>
   <data name="ExifGoogleMapsButton.AutomationProperties.Name" xml:space="preserve"><value>在 Google 地图中打开图像位置</value></data>
-  <data name="CopyPreviewFileButton.AutomationProperties.Name" xml:space="preserve"><value>复制正在预览的文件</value></data>
-  <data name="OpenPreviewFileButton.AutomationProperties.Name" xml:space="preserve"><value>打开正在预览的文件</value></data>
-  <data name="RevealPreviewFileButton.AutomationProperties.Name" xml:space="preserve"><value>在文件资源管理器中显示正在预览的文件</value></data>
-  <data name="DeletePreviewFileButton.AutomationProperties.Name" xml:space="preserve"><value>将正在预览的文件移到回收站</value></data>
   <data name="OpenFileLocationButton.AutomationProperties.Name" xml:space="preserve"><value>打开文件位置</value></data>
   <data name="ZoomOutButton.AutomationProperties.Name" xml:space="preserve"><value>缩小</value></data>
   <data name="ImageZoomText.AutomationProperties.Name" xml:space="preserve"><value>当前缩放级别</value></data>
@@ -499,12 +492,9 @@
   <data name="ImageCopied" xml:space="preserve"><value>图片已复制</value></data>
   <data name="CopyImageFailed" xml:space="preserve"><value>无法复制图片。</value></data>
   <data name="CopyImageText.Text" xml:space="preserve"><value>复制图片</value></data>
-  <data name="CopyImageButton.AutomationProperties.Name" xml:space="preserve"><value>复制图片</value></data>
-  <data name="CopyImageTooltip" xml:space="preserve"><value>复制图片 (Ctrl+C)</value></data>
   <data name="RotateImageButton.AutomationProperties.Name" xml:space="preserve"><value>顺时针旋转</value></data>
   <data name="RotateImageTooltip" xml:space="preserve"><value>顺时针旋转 (R)，逆时针旋转 (Shift+R)</value></data>
   <data name="KeepImageViewText.Text" xml:space="preserve"><value>切换图片时保持缩放</value></data>
-  <data name="KeepImageViewToggle.AutomationProperties.Name" xml:space="preserve"><value>切换图片时保持缩放和位置</value></data>
   <data name="PlaybackSpeedFormat" xml:space="preserve"><value>播放速度 {0}×</value></data>
   <data name="MediaUnsupportedTitle" xml:space="preserve"><value>Windows 无法播放此文件</value></data>
   <data name="MediaUnsupportedMessageFormat" xml:space="preserve"><value>系统可能缺少此格式（{0}）的解码器，或者文件已损坏。可以用其他播放器打开，或在 Microsoft Store 中查找对应的视频扩展。</value></data>
@@ -532,12 +522,16 @@
   <data name="DetailLineFormat" xml:space="preserve"><value>{0}：{1}</value></data>
   <data name="DetailCopied" xml:space="preserve"><value>已复制</value></data>
   <data name="CopyPreviewPathText.Text" xml:space="preserve"><value>复制路径</value></data>
-  <data name="CopyPreviewPathButton.AutomationProperties.Name" xml:space="preserve"><value>复制正在预览的文件的路径</value></data>
   <data name="RotateImageRightText.Text" xml:space="preserve"><value>向右旋转</value></data>
   <data name="RotateImageLeftText.Text" xml:space="preserve"><value>向左旋转</value></data>
   <data name="CopyVideoFrame" xml:space="preserve"><value>复制当前帧</value></data>
   <data name="VideoFrameCopied" xml:space="preserve"><value>已复制当前帧</value></data>
   <data name="CopyVideoFrameFailed" xml:space="preserve"><value>无法复制当前视频帧</value></data>
+  <data name="OpenFile" xml:space="preserve"><value>打开</value></data>
+  <data name="OpenFileWithFormat" xml:space="preserve"><value>用 {0} 打开</value></data>
+  <data name="OpenFileFailed" xml:space="preserve"><value>无法打开此文件。</value></data>
+  <data name="OpenWithText.Text" xml:space="preserve"><value>打开方式…</value></data>
+  <data name="FileCommandsMore" xml:space="preserve"><value>更多操作</value></data>
   <data name="SelectionPrevious" xml:space="preserve"><value>上一个选中文件 (Ctrl+Page Up)</value></data>
   <data name="SelectionNext" xml:space="preserve"><value>下一个选中文件 (Ctrl+Page Down)</value></data>
   <data name="SelectionGrid" xml:space="preserve"><value>浏览选中文件</value></data>

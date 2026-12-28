@@ -155,8 +155,9 @@ internal sealed class ListingPreviewPresenter
 
         if (e.Key == Windows.System.VirtualKey.Enter && _listView.SelectedItem is ListingRow row)
         {
-            await PreviewOrNavigateAsync(row);
+            // Once this waits, the key goes on to the window, which would open the whole archive.
             e.Handled = true;
+            await PreviewOrNavigateAsync(row);
         }
     }
 

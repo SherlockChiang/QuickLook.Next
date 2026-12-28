@@ -4,6 +4,22 @@ namespace QuickLook.Next.App;
 
 public sealed class PreviewKeyboardPolicyTests
 {
+    [Theory]
+    [InlineData(0x0D, false, false, false, FileKeyCommand.Open)]
+    [InlineData(0x0D, false, false, true, FileKeyCommand.Open)]
+    [InlineData(0x0D, true, false, false, FileKeyCommand.None)]
+    [InlineData(0x0D, false, true, false, FileKeyCommand.None)]
+    [InlineData('C', true, true, false, FileKeyCommand.CopyPath)]
+    [InlineData('C', true, false, false, FileKeyCommand.None)]
+    [InlineData('C', false, true, false, FileKeyCommand.None)]
+    [InlineData(0x2E, false, false, false, FileKeyCommand.Delete)]
+    [InlineData(0x2E, false, true, false, FileKeyCommand.None)]
+    [InlineData(0x2E, false, false, true, FileKeyCommand.None)]
+    [InlineData(0x20, false, false, false, FileKeyCommand.None)]
+    public void File_keys_act_on_the_file_as_a_whole(
+        int key, bool controlDown, bool shiftDown, bool listingVisible, object expected)
+        => Assert.Equal(expected, PreviewKeyboardPolicy.ResolveFileCommand(key, controlDown, shiftDown, listingVisible));
+
     private static readonly PreviewKeyContext InactiveContext = new(
         ControlDown: false,
         ShiftDown: false,

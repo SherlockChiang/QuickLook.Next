@@ -34,6 +34,14 @@ internal enum PreviewKeyCommand
     FocusListingFilter,
 }
 
+internal enum FileKeyCommand
+{
+    None,
+    Open,
+    CopyPath,
+    Delete,
+}
+
 internal readonly record struct PreviewKeyContext(
     bool ControlDown,
     bool ShiftDown,
@@ -116,6 +124,17 @@ internal static class PreviewKeyboardPolicy
 
         return PreviewKeyCommand.None;
     }
+
+    /// <summary>Keys for the file as a whole, the same as in Explorer.</summary>
+    /// <param name="listingVisible">Delete would seem to mean the selected entry of the list.</param>
+    public static FileKeyCommand ResolveFileCommand(int virtualKey, bool controlDown, bool shiftDown, bool listingVisible)
+        => (virtualKey, controlDown, shiftDown) switch
+        {
+            (0x0D, false, false) => FileKeyCommand.Open,
+            ('C', true, true) => FileKeyCommand.CopyPath,
+            (0x2E, false, false) when !listingVisible => FileKeyCommand.Delete,
+            _ => FileKeyCommand.None,
+        };
 
     public static bool IsImagePreviewActive(
         bool hasActiveImageTarget,

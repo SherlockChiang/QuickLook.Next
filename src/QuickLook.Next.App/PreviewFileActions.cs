@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.IO;
 using Microsoft.VisualBasic.FileIO;
 using Windows.ApplicationModel.DataTransfer;
@@ -9,39 +8,60 @@ namespace QuickLook.Next.App;
 
 internal sealed class PreviewFileActions(
     PreviewSession session, PreviewDialogs dialogs, ImageSidecarController sidecars,
-    Func<string, Task> preview, Func<Task> close, Action<string> showStatus)
+    Func<string, Task> preview, Func<Task> close, Action<string> showStatus,
+    Func<nint> getWindow, Func<bool> isArchiveEntry)
 {
-    public void OpenCurrent(bool revealInExplorer)
-    {
-        if (session.TryBeginFileAction(out var snapshot))
-            Open(snapshot.Path, revealInExplorer);
-    }
+    private string? _opening;
+    private int _questions;
 
-    public void Open(string? path, bool revealInExplorer)
+    /// <summary>Windows asks which program to use. The preview must not close behind that question.</summary>
+    public bool IsChoosingApp => _questions > 0;
+
+    /// <summary>Whether the shown preview belongs to the file that the title names.</summary>
+    public bool IsReady => session.TryBeginFileAction(out _);
+
+    /// <summary>A file from an archive is a copy that goes away by itself.</summary>
+    public bool CanDelete => IsReady && !isArchiveEntry();
+
+    /// <summary>Opens the file in its program, or in one of choice, and makes room for it.</summary>
+    public async Task OpenAsync(string? path, bool chooseApp = false)
     {
-        if (string.IsNullOrWhiteSpace(path))
+        // A program can take a moment to appear, and nobody wants the file twice.
+        if (path is null || path == _opening)
             return;
-
+        _opening = path;
+        _questions += chooseApp ? 1 : 0;
         try
         {
-            bool file = File.Exists(path);
-            if (!file && !Directory.Exists(path))
-                return;
-            var start = new ProcessStartInfo { FileName = path, UseShellExecute = true };
-            if (revealInExplorer && file)
-            {
-                start.FileName = "explorer.exe";
-                start.Arguments = "/select,\"" + path + "\"";
-            }
-            using var process = Process.Start(start);
-            if (session.TryBeginFileAction(out var snapshot) && session.IsCurrentPath(path))
-                RefreshFilmstrip(snapshot);
+            await PreviewFileActionWorkflow.OpenAsync(
+                session,
+                path,
+                file => chooseApp
+                    ? ShellFileLauncher.ChooseAppAsync(file, getWindow())
+                    : ShellFileLauncher.OpenAsync(file, getWindow()),
+                // The copy of a file from an archive would be gone before its program could read it.
+                isArchiveEntry() ? null : close,
+                showStatus,
+                UiStrings.Get("OpenFileFailed"),
+                OnOpenError);
         }
-        catch (Exception ex)
+        finally
         {
-            DiagLog.Write("App", "open preview path failed: " + ex.Message);
+            _questions -= chooseApp ? 1 : 0;
+            if (_opening == path)
+                _opening = null;
         }
     }
+
+    public async Task RevealAsync(string? path)
+    {
+        if (await PreviewFileActionWorkflow.OpenAsync(
+                session, path, ShellFileLauncher.RevealAsync, leave: null, showStatus, UiStrings.Get("OpenFileFailed"), OnOpenError))
+            RefreshFilmstrip();
+    }
+
+    private static void OnOpenError(Exception ex)
+        => DiagLog.Write("App", $"open preview file failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
 
     public Task CopyAsync()
         => PreviewFileActionWorkflow.CopyAsync(
