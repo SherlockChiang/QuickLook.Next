@@ -20,6 +20,7 @@ internal sealed class PreviewShare(Window window, PreviewFileTransfer transfer, 
     private DataTransferManager? _manager;
     private FileTransferOffer? _active;
     private IStorageItem[]? _items;
+    private CancellationTokenSource? _expiry;
 
     public bool IsOpen => _active is not null;
     public FileTransferOffer? Capture(bool group) => IsOpen ? null : transfer.Capture(group: group);
@@ -46,7 +47,11 @@ internal sealed class PreviewShare(Window window, PreviewFileTransfer transfer, 
             _manager = ManagerFor(interop, hwnd);
             _manager.DataRequested += OnDataRequested;
             interop.ShowShareUIForWindow(hwnd);
-            _ = ExpireAsync(offer);
+            if (_active == offer)
+            {
+                _expiry = CancellationTokenSource.CreateLinkedTokenSource(offer.Token);
+                _ = ExpireAsync(offer, _expiry.Token);
+            }
         }
         catch (Exception ex)
         {
@@ -98,9 +103,11 @@ internal sealed class PreviewShare(Window window, PreviewFileTransfer transfer, 
     }
 
     // Some share targets never report completion. Never leave auto-close disabled for a later focus loss.
-    private async Task ExpireAsync(FileTransferOffer offer)
+    private async Task ExpireAsync(FileTransferOffer offer, CancellationToken token)
     {
-        await Task.Delay(TimeSpan.FromMinutes(2));
+        var limit = TimeSpan.FromMinutes(2);
+        try { await Task.Delay(limit, token); }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { return; }
         if (_active == offer)
             Reset();
     }
@@ -114,6 +121,9 @@ internal sealed class PreviewShare(Window window, PreviewFileTransfer transfer, 
     public void Reset()
     {
         _active = null;
+        _expiry?.Cancel();
+        _expiry?.Dispose();
+        _expiry = null;
         _items = null;
         if (_manager is null)
             return;
