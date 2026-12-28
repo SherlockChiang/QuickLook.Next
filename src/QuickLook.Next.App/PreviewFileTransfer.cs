@@ -16,11 +16,16 @@ internal sealed class PreviewFileTransfer(PreviewSession session, Func<bool> blo
     public void Attach(UIElement source)
     {
         source.DragStarting += (_, args) => Start(args, Capture());
-        source.DropCompleted += (_, _) => Dragging = false;
+        source.DropCompleted += (_, args) =>
+        {
+            Dragging = false;
+            Ended(args.DropResult);
+        };
     }
 
-    public async void Start(DragStartingEventArgs args, FileTransferOffer? offer)
+    public async void Start(DragStartingEventArgs args, FileTransferOffer? offer, bool ownVisual = false)
     {
+        DiagLog.Write("App", $"file drag begin; items={offer?.Paths.Count ?? 0}; busy={Dragging}");
         if (offer is null || Dragging)
         {
             args.Cancel = true;
@@ -36,7 +41,13 @@ internal sealed class PreviewFileTransfer(PreviewSession session, Func<bool> blo
             if (items is null)
                 args.Cancel = true;
             else
+            {
                 args.Data.SetStorageItems(items, readOnly: true);
+                // An element shows itself under the mouse otherwise, which is the whole preview or strip.
+                if (!ownVisual)
+                    args.DragUI.SetContentFromDataPackage();
+            }
+            DiagLog.Write("App", $"file drag data; ready={!args.Cancel}");
         }
         catch (Exception ex)
         {
@@ -52,6 +63,8 @@ internal sealed class PreviewFileTransfer(PreviewSession session, Func<bool> blo
     }
 
     public void FinishDrag() => Dragging = false;
+
+    public void Ended(DataPackageOperation result) => DiagLog.Write("App", $"file drag end; result={result}");
 
     public async Task<IStorageItem[]?> PrepareAsync(FileTransferOffer offer)
     {

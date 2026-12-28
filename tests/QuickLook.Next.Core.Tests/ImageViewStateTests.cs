@@ -14,6 +14,25 @@ public sealed class ImageViewStateTests
     }
 
     [Theory]
+    [InlineData(6000, 4000, 1)]
+    [InlineData(4000, 6000, 1.25)]
+    [InlineData(254, 654, 1.5)]
+    [InlineData(1001, 333, 1.75)]
+    public void Only_an_image_larger_than_the_view_can_pan(double width, double height, double dpi)
+    {
+        ImageViewState state = Create(width, height, 1001, 333, dpi);
+        Assert.False(state.CanPan);
+
+        state.SetScale(Math.Max(1001 * dpi / width, 333 * dpi / height) * 1.1);
+        Assert.True(state.CanPan);
+
+        state.Fit();
+        state.Rotate(1);
+        Assert.False(state.CanPan);
+        Assert.False(new ImageViewState().CanPan);
+    }
+
+    [Theory]
     [InlineData(1.0)]
     [InlineData(1.25)]
     [InlineData(1.5)]

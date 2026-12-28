@@ -106,7 +106,8 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
         _errors = new PreviewErrorController(_previewCoordinator);
         _dialogs = new PreviewDialogs(RootGrid);
         _transfer = new PreviewFileTransfer(_previewSession,
-            () => _previewCoordinator.HasArchiveEntry || _dialogs.IsOpen || _reveal?.IsVisible != true, ShowStatus);
+            () => _previewCoordinator.HasArchiveEntry || _dialogs.IsOpen || Slideshow.Active || _reveal?.IsVisible != true,
+            ShowStatus);
         _share = new PreviewShare(this, _transfer, ShowStatus);
         FileCommands.Share = _share;
         _transfer.Attach(FileGrip);

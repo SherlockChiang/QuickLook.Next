@@ -26,9 +26,13 @@ internal sealed partial class SelectionBar : UserControl
 
     private void OnTileDrag(UIElement sender, DragStartingEventArgs args)
         => Transfer.Start(args, sender is FrameworkElement { DataContext: ImageFilmstripItem item }
-            && Files.Items.Contains(item) ? Transfer.Capture(item.Path) : null);
+            && Files.Items.Contains(item) ? Transfer.Capture(item.Path) : null, ownVisual: true);
 
-    private void OnTileDropped(UIElement sender, DropCompletedEventArgs args) => Transfer.FinishDrag();
+    private void OnTileDropped(UIElement sender, DropCompletedEventArgs args)
+    {
+        Transfer.FinishDrag();
+        Transfer.Ended(args.DropResult);
+    }
 
     public SelectionBar()
     {

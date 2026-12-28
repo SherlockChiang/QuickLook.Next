@@ -107,11 +107,17 @@ internal sealed class ImageViewState(double maxFitDipScale = double.PositiveInfi
     {
         get
         {
-            double maxPanX = Math.Max(0, (ShownWidth * Scale / _dpi - _viewportWidth) / 2);
-            double maxPanY = Math.Max(0, (ShownHeight * Scale / _dpi - _viewportHeight) / 2);
+            (double maxPanX, double maxPanY) = MaxPan;
             return (Math.Clamp(_panX, -maxPanX, maxPanX), Math.Clamp(_panY, -maxPanY, maxPanY));
         }
     }
+
+    /// <summary>Whether a part of the image is out of sight. Less than a pixel is only rounding.</summary>
+    public bool CanPan => HasImage && MaxPan is var (x, y) && Math.Max(x, y) * _dpi >= 0.5;
+
+    private (double X, double Y) MaxPan => (
+        Math.Max(0, (ShownWidth * Scale / _dpi - _viewportWidth) / 2),
+        Math.Max(0, (ShownHeight * Scale / _dpi - _viewportHeight) / 2));
 
     public void SetPan(double x, double y)
     {

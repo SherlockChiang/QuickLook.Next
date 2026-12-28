@@ -587,13 +587,13 @@
     <value>影像預覽區域</value>
   </data>
   <data name="PreviewRoot.AutomationProperties.HelpText" xml:space="preserve">
-    <value>使用滑鼠滾輪縮放、拖曳以平移，或按住 Shift 再按方向鍵平移。</value>
+    <value>使用滑鼠滾輪縮放，放大後拖曳或按住 Shift 再按方向鍵平移。影像完整顯示時，拖到其他應用程式或資料夾可複製原始檔案。</value>
   </data>
   <data name="AnimatedImagePreviewRoot.AutomationProperties.Name" xml:space="preserve">
     <value>動畫影像預覽</value>
   </data>
   <data name="AnimatedImagePreviewRoot.AutomationProperties.HelpText" xml:space="preserve">
-    <value>使用滑鼠滾輪縮放、拖曳以平移，或按住 Shift 再按方向鍵平移。</value>
+    <value>使用滑鼠滾輪縮放，放大後拖曳或按住 Shift 再按方向鍵平移。影像完整顯示時，拖到其他應用程式或資料夾可複製原始檔案。</value>
   </data>
   <data name="PdfScrollViewer.AutomationProperties.Name" xml:space="preserve">
     <value>PDF 預覽頁面</value>

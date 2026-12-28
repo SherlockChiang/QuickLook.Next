@@ -45,6 +45,8 @@
              Link="AppModel\ApplicationVersion.cs" />
     <Compile Include="..\..\src\QuickLook.Next.App\FilmstripDrag.cs"
              Link="AppModel\FilmstripDrag.cs" />
+    <Compile Include="..\..\src\QuickLook.Next.App\ImageFileDrag.cs"
+             Link="AppModel\ImageFileDrag.cs" />
     <Compile Include="..\..\src\QuickLook.Next.App\FileTransferOffer.cs"
              Link="AppModel\FileTransferOffer.cs" />
     <Compile Include="..\..\src\QuickLook.Next.App\PreviewFileActionWorkflow.cs"

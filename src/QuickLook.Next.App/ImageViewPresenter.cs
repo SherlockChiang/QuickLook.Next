@@ -26,6 +26,7 @@ internal abstract class ImageViewPresenter : IImageInputTarget
     protected Border PreviewRoot { get; }
     public ImageViewState View { get; } = new();
     public abstract bool HasContent { get; }
+    public bool ShownWhole => CanInteract && !View.CanPan;
 
     public Action<ImageZoomPreset>? ZoomPresetChanged { get; init; }
     /// <summary>Raised whenever a different part or scale of the image may be visible.</summary>

@@ -326,9 +326,9 @@
   <data name="OfficeEmbeddedImageAccessibleName" xml:space="preserve"><value>Embedded image</value></data>
   <data name="PreviewContentHost.AutomationProperties.Name" xml:space="preserve"><value>Preview content</value></data>
   <data name="PreviewRoot.AutomationProperties.Name" xml:space="preserve"><value>Image preview surface</value></data>
-  <data name="PreviewRoot.AutomationProperties.HelpText" xml:space="preserve"><value>Use the mouse wheel to zoom, drag to pan, or hold Shift and press an arrow key to pan.</value></data>
+  <data name="PreviewRoot.AutomationProperties.HelpText" xml:space="preserve"><value>Use the mouse wheel to zoom, then drag, or hold Shift and press an arrow key, to pan. Drag an image that is shown whole into another app or folder to copy its file.</value></data>
   <data name="AnimatedImagePreviewRoot.AutomationProperties.Name" xml:space="preserve"><value>Animated image preview</value></data>
-  <data name="AnimatedImagePreviewRoot.AutomationProperties.HelpText" xml:space="preserve"><value>Use the mouse wheel to zoom, drag to pan, or hold Shift and press an arrow key to pan.</value></data>
+  <data name="AnimatedImagePreviewRoot.AutomationProperties.HelpText" xml:space="preserve"><value>Use the mouse wheel to zoom, then drag, or hold Shift and press an arrow key, to pan. Drag an image that is shown whole into another app or folder to copy its file.</value></data>
   <data name="PdfScrollViewer.AutomationProperties.Name" xml:space="preserve"><value>PDF preview pages</value></data>
   <data name="PageZoomResetButton.AutomationProperties.Name" xml:space="preserve"><value>Fit pages to the window</value></data>
   <data name="PagerBar.AutomationProperties.Name" xml:space="preserve"><value>Page navigation</value></data>

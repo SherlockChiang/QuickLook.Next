@@ -8,6 +8,8 @@ namespace QuickLook.Next.App;
 
 internal interface IImageInputTarget
 {
+    /// <summary>No part of the image is out of sight, so there is nothing to pan.</summary>
+    bool ShownWhole { get; }
     void ResetView();
     void ZoomBy(double factor);
     void SetZoom(double zoom);
@@ -32,6 +34,7 @@ internal sealed class PreviewImageInput(
     private readonly (FrameworkElement Root, ImageViewPresenter Image)[] _images =
         [(PreviewRoot, raster), (AnimatedImagePreviewRoot, animated), (compared.Surface, compared.Image)];
     private readonly FilmstripDrag _drag = new();
+    private readonly ImageFileDrag _imageDrag = new();
     private ScrollViewer? _scrollViewer;
 
     public Action? CopyRequested { get; set; }
@@ -83,14 +86,57 @@ internal sealed class PreviewImageInput(
     {
         root.PointerPressed += (_, e) =>
         {
-            if (Selection?.TryPress(root, target, e) != true)
+            _imageDrag.End();
+            if (Selection?.TryPress(root, target, e) != true && !TryPressFile(root, target, e))
                 target.OnPointerPressed(e);
         };
-        root.PointerMoved += (_, e) => target.OnPointerMoved(e);
+        root.PointerMoved += (_, e) =>
+        {
+            if (!TryDragFile(root, e))
+                target.OnPointerMoved(e);
+        };
+        root.DragStarting += (_, args) => _transfer.Start(args, _pressedFile);
+        root.DropCompleted += (_, _) => _transfer.FinishDrag();
         root.PointerReleased += (_, e) => target.OnPointerReleased(e);
         root.PointerCanceled += (_, _) => target.OnPointerCaptureLost();
         root.PointerCaptureLost += (_, _) => target.OnPointerCaptureLost();
         root.DoubleTapped += (_, e) => target.OnDoubleTapped(e);
+    }
+
+    /// <summary>An enlarged image is panned instead, and a finger never takes a file along by accident.</summary>
+    private bool TryPressFile(FrameworkElement root, IImageInputTarget target, PointerRoutedEventArgs e)
+    {
+        var point = e.GetCurrentPoint(root);
+        if (!ReferenceEquals(target, Active) || !target.ShownWhole || IsShown(compared.Surface, compared.Image)
+            || e.Pointer.PointerDeviceType == Microsoft.UI.Input.PointerDeviceType.Touch
+            || !point.Properties.IsLeftButtonPressed
+            || _transfer.Capture() is not { } offer)
+            return false;
+        _pressedFile = offer;
+        _imageDrag.Begin(e.Pointer.PointerId, point.Position.X, point.Position.Y);
+        return true;
+    }
+
+    private bool TryDragFile(FrameworkElement root, PointerRoutedEventArgs e)
+    {
+        var point = e.GetCurrentPoint(root);
+        if (!point.Properties.IsLeftButtonPressed)
+        {
+            _imageDrag.End();
+            return false;
+        }
+        if (_pressedFile is not { } offer || !_imageDrag.TryStart(e.Pointer.PointerId, point.Position.X, point.Position.Y))
+            return false;
+        e.Handled = true;
+        _ = DragFileAsync(root, point, offer);
+        return true;
+    }
+
+    private async Task DragFileAsync(UIElement source, Microsoft.UI.Input.PointerPoint point, FileTransferOffer offer)
+    {
+        try { _transfer.Ended(await source.StartDragAsync(point)); }
+        catch (Exception ex) { _transfer.Failed(offer, ex); }
+        finally { _transfer.FinishDrag(); }
     }
 
     /// <summary>A held key keeps moving the picture, but turns and copies it only once.</summary>
@@ -187,13 +233,8 @@ internal sealed class PreviewImageInput(
         if (_pressedFile is { } offer && _drag.TryExport(e.Pointer.PointerId, point.Position.X, point.Position.Y))
         {
             e.Handled = true;
-            try
-            {
-                ImageFilmstripList.ReleasePointerCapture(e.Pointer);
-                await ImageFilmstripList.StartDragAsync(point);
-            }
-            catch (Exception ex) { _transfer.Failed(offer, ex); }
-            finally { _transfer.FinishDrag(); }
+            ImageFilmstripList.ReleasePointerCapture(e.Pointer);
+            await DragFileAsync(ImageFilmstripList, point, offer);
             return;
         }
         if (_scrollViewer is null || _drag.Move(e.Pointer.PointerId, point.Position.X) is not { } offset)
