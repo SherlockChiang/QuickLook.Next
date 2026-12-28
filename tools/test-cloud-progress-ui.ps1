@@ -37,8 +37,19 @@ $mainWindow = Read-RequiredFile "src/QuickLook.Next.App/MainWindow.xaml.cs"
 $uiStrings = Read-RequiredFile "src/QuickLook.Next.App/UiStrings.cs"
 
 if ($xaml.Length -gt 0) {
-    Require-Pattern $xaml '<Border\s+[^>]*x:Name="CloudProgressPanel"[^>]*Grid\.Row="1"[^>]*Visibility="Collapsed"[^>]*>' `
-        "CloudProgressPanel must be an explicit, initially collapsed preview state."
+    # The selection bar occupies its own row. The overlay must follow the content, not the bar.
+    [xml]$markup = $xaml
+    $names = [Xml.XmlNamespaceManager]::new($markup.NameTable)
+    $names.AddNamespace('x', 'http://schemas.microsoft.com/winfx/2006/xaml')
+    $content = $markup.SelectSingleNode('//*[@x:Name="PreviewContentHost"]', $names)
+    $panel = $markup.SelectSingleNode('//*[@x:Name="CloudProgressPanel"]', $names)
+    if (!$content -or !$panel -or $panel.LocalName -ne 'Border' -or
+        $panel.ParentNode -ne $content.ParentNode -or
+        $content.GetAttribute('Grid.Row') -notmatch '^[1-9][0-9]*$' -or
+        $panel.GetAttribute('Grid.Row') -ne $content.GetAttribute('Grid.Row') -or
+        $panel.GetAttribute('Visibility') -ne 'Collapsed') {
+        Add-Failure "CloudProgressPanel must start collapsed over the preview content in the same grid row."
+    }
     Require-Pattern $xaml 'x:Name="CloudProgressPanel"[\s\S]{0,500}?Background="\{ThemeResource PreviewFloatingSurfaceBrush\}"[\s\S]{0,180}?BorderBrush="\{ThemeResource PreviewSurfaceBorderBrush\}"' `
         "CloudProgressPanel must retain theme-aware normal and high-contrast surfaces."
     Require-Pattern $xaml 'x:Name="CloudProgressText"[\s\S]{0,260}?TextWrapping="Wrap"[\s\S]{0,260}?AutomationProperties\.LiveSetting="Polite"' `
