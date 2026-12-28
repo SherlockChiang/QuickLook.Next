@@ -103,6 +103,8 @@
              Link="AppModel\PreviewNavigationPolicy.cs" />
     <Compile Include="..\..\src\QuickLook.Next.App\ImageFilmstripPlanner.cs"
              Link="AppModel\ImageFilmstripPlanner.cs" />
+    <Compile Include="..\..\src\QuickLook.Next.App\SelectionSlideshow.cs"
+             Link="AppModel\SelectionSlideshow.cs" />
     <Compile Include="..\..\src\QuickLook.Next.App\ShellNavigationController.cs"
              Link="AppModel\ShellNavigationController.cs" />
     <Compile Include="..\..\src\QuickLook.Next.App\ShellNeighborResult.cs"
