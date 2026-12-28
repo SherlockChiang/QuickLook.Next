@@ -40,6 +40,19 @@ $previewCommonPath = Join-Path $Root "native\quicklook_next_native\src\preview\c
 $previewFileProbePath = Join-Path $Root "native\quicklook_next_native\src\preview\file_probe.rs"
 $previewFileProbeTestsPath = Join-Path $Root "native\quicklook_next_native\src\preview\file_probe\tests.rs"
 $previewPdfTextPath = Join-Path $Root "native\quicklook_next_native\src\preview\pdf_text.rs"
+# The focused PDF modules, with the most lines each may have.
+$previewPdfPartRoot = Join-Path $Root "native\quicklook_next_native\src\preview\pdf_text"
+$previewPdfPartLineLimits = [ordered]@{
+    "characters.rs" = 150
+    "cmap.rs" = 350
+    "content.rs" = 500
+    "document.rs" = 350
+    "font.rs" = 600
+    "lines.rs" = 450
+    "outline.rs" = 250
+    "page.rs" = 650
+    "tests.rs" = 700
+}
 $previewBoundedPath = Join-Path $Root "native\quicklook_next_native\src\preview\bounded.rs"
 $previewBoundedTestsPath = Join-Path $Root "native\quicklook_next_native\src\preview\bounded\tests.rs"
 $fontPath = Join-Path $Root "native\quicklook_next_native\src\preview\font.rs"
@@ -294,7 +307,7 @@ if ($failures.Count -eq 0) {
     if ($libText -notmatch '(?m)^include!\("abi_generated\.rs"\);\s*$' -or
         $libText -match '(?m)^const\s+QL_(?:NATIVE_ABI_VERSION|FEATURE_|OK|ERROR_)' -or
         $abiGeneratedText -notmatch '(?m)^const\s+QL_NATIVE_ABI_VERSION:\s*u32\s*=\s*3;\s*$' -or
-        ([regex]::Matches($abiGeneratedText, '(?m)^const\s+QL_FEATURE_[A-Z0-9_]+:\s*u64\s*=')).Count -ne 24 -or
+        ([regex]::Matches($abiGeneratedText, '(?m)^const\s+QL_FEATURE_[A-Z0-9_]+:\s*u64\s*=')).Count -ne 25 -or
         ([regex]::Matches($abiGeneratedText, '(?m)^const\s+QL_(?:OK|ERROR_[A-Z0-9_]+):\s*i32\s*=')).Count -ne 10 -or
         $abiGeneratedText -match '#\[no_mangle\]' -or
         $abiGeneratedText -match 'pub(?:\([^)]+\))?\s+(?:unsafe\s+)?extern\s+"C"') {
@@ -316,6 +329,7 @@ if ($failures.Count -eq 0) {
         $ffiModuleText -notmatch '(?m)^pub\(crate\) mod handle_preview;\s*$' -or
         $ffiModuleText -notmatch '(?m)^pub\(crate\) mod handle_structured;\s*$' -or
         $ffiModuleText -notmatch '(?m)^pub\(crate\) mod path_preview;\s*$' -or
+        $ffiModuleText -notmatch '(?m)^pub\(crate\) mod pdf_document;\s*$' -or
         $ffiModuleText -notmatch '(?m)^pub\(crate\) mod raster_packet;\s*$' -or
         $ffiModuleText -notmatch '(?m)^pub\(crate\) mod routing;\s*$' -or
         $ffiModuleText -notmatch '(?m)^pub\(crate\) mod static_image;\s*$' -or
@@ -328,12 +342,30 @@ if ($failures.Count -eq 0) {
 
     if ($previewText -notmatch '(?m)^pub\(crate\) mod file_probe;\s*$' -or
         $previewText -notmatch '(?m)^mod pdf_text;\s*$' -or
-        $previewText -notmatch '(?m)^pub\(crate\) use pdf_text::render_pdf_text_reader;\s*$') {
+        $previewText -notmatch '(?m)^pub\(crate\) use pdf_text::\{\s*close_pdf_document,\s*open_pdf_document,\s*pdf_document_info,\s*pdf_document_pages,\s*render_pdf_text_reader,?\s*\};\s*$') {
         $failures.Add("preview.rs must compose the focused file-probe and bounded PDF text modules.")
     }
-    if ($previewPdfText -match '(?m)^\s*(?:pub(?:\([^)]+\))?\s+)?use\s+[^;\r\n]*::\*[^;\r\n]*;' -or
-        $previewPdfText -match '#\[no_mangle\]' -or
-        $previewPdfText -match 'pub(?:\([^)]+\))?\s+(?:unsafe\s+)?extern\s+"C"') {
+    $previewPdfPartText = $previewPdfText
+    foreach ($pdfPart in $previewPdfPartLineLimits.Keys) {
+        $pdfPartPath = Join-Path $previewPdfPartRoot $pdfPart
+        $pdfPartText = Get-Content -LiteralPath $pdfPartPath -Raw
+        $pdfPartLines = @(Get-Content -LiteralPath $pdfPartPath).Count
+        if ($pdfPartLines -gt $previewPdfPartLineLimits[$pdfPart]) {
+            $failures.Add("preview::pdf_text\$pdfPart grew beyond $($previewPdfPartLineLimits[$pdfPart]) lines: $pdfPartLines")
+        }
+        if ($previewPdfText -notmatch "(?m)^mod $([IO.Path]::GetFileNameWithoutExtension($pdfPart));") {
+            $failures.Add("preview::pdf_text must compose its focused module: $pdfPart")
+        }
+        $previewPdfPartText += $pdfPartText
+    }
+    foreach ($pdfPart in @(Get-ChildItem -LiteralPath $previewPdfPartRoot -Filter '*.rs' -Name)) {
+        if (-not $previewPdfPartLineLimits.Contains($pdfPart)) {
+            $failures.Add("preview::pdf_text has a module without a size limit: $pdfPart")
+        }
+    }
+    if ($previewPdfPartText -match '(?m)^\s*(?:pub(?:\([^)]+\))?\s+)?use\s+[^;\r\n]*::\*[^;\r\n]*;' -or
+        $previewPdfPartText -match '#\[no_mangle\]' -or
+        $previewPdfPartText -match 'pub(?:\([^)]+\))?\s+(?:unsafe\s+)?extern\s+"C"') {
         $failures.Add("preview::pdf_text must use explicit imports and expose no C ABI surface.")
     }
     foreach ($pdfTextBound in @(
@@ -343,7 +375,7 @@ if ($failures.Count -eq 0) {
             'MAX_PDF_PAGE_DECOMPRESSED_BYTES',
             'MAX_PDF_TEXT_PAGE_BYTES',
             'MAX_PDF_TEXT_TOTAL_BYTES',
-            'extract_text_with_limit',
+            'MAX_PDF_OBJECTS',
             'check_cancelled')) {
         if ($previewPdfText -notmatch "\b$pdfTextBound\b") {
             $failures.Add("preview::pdf_text lost required bound: $pdfTextBound")
@@ -353,8 +385,13 @@ if ($failures.Count -eq 0) {
             'extracts_bounded_text_with_page_mapping',
             'rejects_oversized_or_cancelled_inputs_before_parsing',
             'rejects_malformed_pdf',
-            'byte_truncation_preserves_utf8_boundaries')) {
-        if ($previewPdfText -notmatch "fn\s+$pdfTextTest\s*\(") {
+            'byte_limits_keep_whole_lines',
+            'answers_with_much_text_end_early',
+            'forms_are_followed_but_not_for_ever',
+            'a_damaged_page_does_not_hide_the_others',
+            'long_and_deep_outlines_are_cut',
+            'closed_documents_and_large_requests_have_no_pages')) {
+        if ($previewPdfPartText -notmatch "fn\s+$pdfTextTest\s*\(") {
             $failures.Add("preview::pdf_text lost focused test: $pdfTextTest")
         }
     }

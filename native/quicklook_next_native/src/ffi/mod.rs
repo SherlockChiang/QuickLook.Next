@@ -14,6 +14,7 @@ pub(crate) mod hero_image;
 pub(crate) mod highlight;
 pub(crate) mod office_pages;
 pub(crate) mod path_preview;
+pub(crate) mod pdf_document;
 pub(crate) mod raster_packet;
 pub(crate) mod routing;
 pub(crate) mod static_image;

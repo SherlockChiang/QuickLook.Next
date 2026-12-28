@@ -31,6 +31,7 @@ public static partial class NativeAbi
     public const ulong HandleMail = 1UL << 21;
     public const ulong HandlePdfText = 1UL << 22;
     public const ulong HandleOfficePages = 1UL << 23;
+    public const ulong HandlePdfDocument = 1UL << 24;
 
     // Stable status values for HANDLE entry points. Legacy path entry points retain their
     // existing per-function return conventions until they are migrated.

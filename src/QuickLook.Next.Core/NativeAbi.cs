@@ -17,7 +17,8 @@ public static partial class NativeAbi
         | HandleOfficeLayoutImage
         | HandleOfficePages
         | HandleMail
-        | HandlePdfText;
+        | HandlePdfText
+        | HandlePdfDocument;
     public const ulong RasterHandleInputs = HandleStaticImage | HandleSvg | HandleGif | HandleRasterImage;
     public const int MaxLogicalNameUtf8Bytes = 4 * 255;
     public const int MaxOfficeImageRefUtf8Bytes = 2048;

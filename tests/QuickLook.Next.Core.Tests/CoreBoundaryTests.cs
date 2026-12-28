@@ -270,6 +270,7 @@ public sealed class CoreBoundaryTests : IDisposable
         Assert.Equal(1UL << 21, NativeAbi.HandleMail);
         Assert.Equal(1UL << 22, NativeAbi.HandlePdfText);
         Assert.Equal(1UL << 23, NativeAbi.HandleOfficePages);
+        Assert.Equal(1UL << 24, NativeAbi.HandlePdfDocument);
         Assert.Equal(
             NativeAbi.HandleText
                 | NativeAbi.HandleExecutable
@@ -285,7 +286,8 @@ public sealed class CoreBoundaryTests : IDisposable
                 | NativeAbi.HandleOfficeLayoutImage
                 | NativeAbi.HandleOfficePages
                 | NativeAbi.HandleMail
-                | NativeAbi.HandlePdfText,
+                | NativeAbi.HandlePdfText
+                | NativeAbi.HandlePdfDocument,
             NativeAbi.ParserHandleInputs);
         Assert.Equal(
             NativeAbi.HandleStaticImage | NativeAbi.HandleSvg | NativeAbi.HandleGif | NativeAbi.HandleRasterImage,

@@ -16,6 +16,8 @@ const _: extern "C" fn() -> u64 = crate::ffi::contract::ql_capabilities;
 #[rustfmt::skip]
 const _: extern "C" fn(u64) -> () = crate::ffi::office_pages::ql_close_office_pages;
 #[rustfmt::skip]
+const _: extern "C" fn(u64) -> () = crate::ffi::pdf_document::ql_close_pdf_document;
+#[rustfmt::skip]
 const _: unsafe extern "C" fn(isize, u64, *const u8, usize, u32, u32, *mut u8, usize, *mut usize, Option<extern "C" fn() -> bool>) -> i32 = crate::ql_decode_animation_frames_handle;
 #[rustfmt::skip]
 const _: unsafe extern "C" fn(isize, u64, *const u8, usize, u32, u32, *mut u8, usize, *mut usize, Option<extern "C" fn() -> bool>) -> i32 = crate::ql_decode_gif_frames_handle;
@@ -83,6 +85,12 @@ const _: unsafe extern "C" fn(*const u8, usize, *const u8, usize, *const u8, usi
 const _: unsafe extern "C" fn(*const u8, usize, *const u8, usize) -> i32 = crate::ffi::routing::ql_is_text;
 #[rustfmt::skip]
 const _: extern "C" fn() -> u64 = crate::ffi::office_pages::ql_open_office_pages;
+#[rustfmt::skip]
+const _: unsafe extern "C" fn(isize, u64, *const u8, usize, *mut u64, Option<extern "C" fn() -> bool>) -> i32 = crate::ffi::pdf_document::ql_open_pdf_document_handle;
+#[rustfmt::skip]
+const _: unsafe extern "C" fn(u64, *mut u8, usize, *mut usize) -> i32 = crate::ffi::pdf_document::ql_pdf_document_info;
+#[rustfmt::skip]
+const _: unsafe extern "C" fn(u64, u32, u32, *mut u8, usize, *mut usize, Option<extern "C" fn() -> bool>) -> i32 = crate::ffi::pdf_document::ql_pdf_document_pages;
 #[rustfmt::skip]
 const _: unsafe extern "C" fn(*const u8, usize, *mut u8, usize, Option<extern "C" fn() -> bool>) -> i32 = crate::ffi::path_preview::ql_preview_archive;
 #[rustfmt::skip]
@@ -158,14 +166,14 @@ const _: unsafe extern "C" fn(*const u8, usize) -> i32 = crate::ql_test_is_text_
 
 // Constant evaluation checks discovery without relying on source-body formatting.
 const _: () = assert!(crate::ffi::contract::ql_abi_version() == 3u32);
-const _: () = assert!(crate::ffi::contract::ql_capabilities() == 16777215u64);
+const _: () = assert!(crate::ffi::contract::ql_capabilities() == 33554431u64);
 
 #[cfg(test)]
 mod tests {
     #[test]
     fn discovery_matches_schema_exactly() {
         assert_eq!(crate::ffi::contract::ql_abi_version(), 3u32);
-        assert_eq!(crate::ffi::contract::ql_capabilities(), 16777215u64);
+        assert_eq!(crate::ffi::contract::ql_capabilities(), 33554431u64);
         assert_eq!(crate::ffi::contract::ql_probe(17, 25), 42);
         assert_eq!(crate::ffi::contract::ql_probe(2, -3), -1);
         assert_eq!(crate::ffi::contract::ql_probe(0, 0), 0);

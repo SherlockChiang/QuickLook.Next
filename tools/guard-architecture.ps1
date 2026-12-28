@@ -1130,6 +1130,7 @@ if (Test-Path $parserHostProgram) {
         $nativeAbiText -notmatch 'HandleMail\s*=\s*1UL\s*<<\s*21' -or
         $nativeAbiText -notmatch 'HandlePdfText\s*=\s*1UL\s*<<\s*22' -or
         $nativeAbiText -notmatch 'HandleOfficePages\s*=\s*1UL\s*<<\s*23' -or
+        $nativeAbiText -notmatch 'HandlePdfDocument\s*=\s*1UL\s*<<\s*24' -or
         $parserHandleInputs -notmatch '\bHandleText\b' -or
         $parserHandleInputs -notmatch '\bHandleExecutable\b' -or
         $parserHandleInputs -notmatch '\bHandleTorrent\b' -or
@@ -1145,6 +1146,7 @@ if (Test-Path $parserHostProgram) {
         $parserHandleInputs -notmatch '\bHandleMail\b' -or
         $parserHandleInputs -notmatch '\bHandlePdfText\b' -or
         $parserHandleInputs -notmatch '\bHandleOfficePages\b' -or
+        $parserHandleInputs -notmatch '\bHandlePdfDocument\b' -or
         $rasterHandleInputs -notmatch '\bHandleStaticImage\b' -or
         $rasterHandleInputs -notmatch '\bHandleSvg\b' -or
         $rasterHandleInputs -notmatch '\bHandleGif\b' -or
@@ -1154,8 +1156,9 @@ if (Test-Path $parserHostProgram) {
         $rasterHandleInputs -match '\bHandleMail\b' -or
         $rasterHandleInputs -match '\bHandlePdfText\b' -or
         $rasterHandleInputs -match '\bHandleOfficePages\b' -or
+        $rasterHandleInputs -match '\bHandlePdfDocument\b' -or
         $nativeAbiText -notmatch 'StatusLimitExceeded\s*=\s*-9') {
-        Add-Failure "Native ABI HANDLE capability bits 0-23 and LIMIT_EXCEEDED status must remain stable; mail, PDF text, and Office pages belong to ParserHost while animation, metadata, and direct GIF output remain optional"
+        Add-Failure "Native ABI HANDLE capability bits 0-24 and LIMIT_EXCEEDED status must remain stable; mail, PDF text, open PDF documents, and Office pages belong to ParserHost while animation, metadata, and direct GIF output remain optional"
     }
 
     $previewFormatPolicyPath = Join-Path $Root "src/QuickLook.Next.Core/PreviewFormatPolicy.cs"
@@ -1463,6 +1466,18 @@ if (Test-Path $parserHostProgram) {
         [regex]::Matches($nativeOfficePagesFfiText, '(?m)^\s*(?:ffi_void_boundary\(\|\||let mut open_pages = 0;)').Count -ne 3 -or
         $nativeOfficePagesFfiText -match '\bunsafe\b|\*(?:const|mut)\s') {
         Add-Failure "ffi::office_pages must only open and close previews by ID, inside the panic boundary and without pointers"
+    }
+    $nativePdfDocumentFfiPath = Join-Path $Root "native/quicklook_next_native/src/ffi/pdf_document.rs"
+    $nativePdfDocumentFfiText = Get-Content -LiteralPath $nativePdfDocumentFfiPath -Raw
+    $pdfDocumentExports = @([regex]::Matches(
+            $nativePdfDocumentFfiText,
+            '(?m)^pub\s+(?:unsafe\s+)?extern\s+"C"\s+fn\s+(?<name>[A-Za-z0-9_]+)\s*\([^)]*\)(?:\s*->\s*i32)?\s*\{\s*(?://[^\r\n]*\r?\n\s*)*ffi_(?:void_)?boundary\(\|\|') |
+            ForEach-Object { $_.Groups["name"].Value })
+    if (($pdfDocumentExports -join ",") -cne "ql_open_pdf_document_handle,ql_pdf_document_info,ql_pdf_document_pages,ql_close_pdf_document" -or
+        [regex]::Matches($nativePdfDocumentFfiText, '#\[no_mangle\]').Count -ne 4 -or
+        $nativePdfDocumentFfiText -notmatch 'ql_open_pdf_document_handle\([\s\S]*\*out_document\s*=\s*0[\s\S]*reopen_handle_input_v2\([\s\S]*preview::open_pdf_document\(' -or
+        $nativePdfDocumentFfiText -notmatch 'pub\s+extern\s+"C"\s+fn\s+ql_close_pdf_document\(document:\s*u64\)') {
+        Add-Failure "ffi::pdf_document must open an independently reopened HANDLE, name documents by ID, and stay inside the panic boundary"
     }
 
     # FFI route adapters live in a focused module; scan that file independently so an export
@@ -2557,8 +2572,9 @@ if (Test-Path $parserHostProgram) {
         $nativeAbiGeneratedText -notmatch 'QL_FEATURE_HANDLE_MAIL:\s*u64\s*=\s*1\s*<<\s*21' -or
         $nativeAbiGeneratedText -notmatch 'QL_FEATURE_HANDLE_PDF_TEXT:\s*u64\s*=\s*1\s*<<\s*22' -or
         $nativeAbiGeneratedText -notmatch 'QL_FEATURE_HANDLE_OFFICE_PAGES:\s*u64\s*=\s*1\s*<<\s*23' -or
+        $nativeAbiGeneratedText -notmatch 'QL_FEATURE_HANDLE_PDF_DOCUMENT:\s*u64\s*=\s*1\s*<<\s*24' -or
         $nativeAbiGeneratedText -notmatch 'QL_ERROR_LIMIT_EXCEEDED:\s*i32\s*=\s*-9') {
-        Add-Failure "Rust must advertise HANDLE capability bits 3-23 and retain LIMIT_EXCEEDED"
+        Add-Failure "Rust must advertise HANDLE capability bits 3-24 and retain LIMIT_EXCEEDED"
     }
     $nativePdfTextPath = Join-Path $Root "native/quicklook_next_native/src/preview/pdf_text.rs"
     if (-not (Test-Path -LiteralPath $nativePdfTextPath -PathType Leaf)) {
@@ -2566,13 +2582,31 @@ if (Test-Path $parserHostProgram) {
     }
     else {
         $nativePdfText = Get-Content -LiteralPath $nativePdfTextPath -Raw
+        $nativePdfDocument = Get-Content -LiteralPath (Join-Path $Root "native/quicklook_next_native/src/preview/pdf_text/document.rs") -Raw
+        $nativePdfPage = Get-Content -LiteralPath (Join-Path $Root "native/quicklook_next_native/src/preview/pdf_text/page.rs") -Raw
         if ($nativePdfText -notmatch 'MAX_PDF_TEXT_INPUT_BYTES:\s*u64\s*=\s*128\s*\*\s*1024\s*\*\s*1024' -or
             $nativePdfText -notmatch 'MAX_PDF_TEXT_PAGES:\s*usize\s*=\s*2_048' -or
             $nativePdfText -notmatch 'MAX_PDF_TEXT_TOTAL_BYTES:\s*usize\s*=\s*1024\s*\*\s*1024' -or
-            $nativePdfText -notmatch 'LoadOptions::with_max_decompressed_size\(' -or
-            $nativePdfText -notmatch 'extract_text_with_limit\(' -or
-            $nativePdfText -notmatch 'check_cancelled\(cancel_cb\)') {
-            Add-Failure "Rust PDF text extraction must retain explicit input, page, decompression, text, and cancellation bounds"
+            $nativePdfText -notmatch 'MAX_PDF_OBJECTS:\s*usize\s*=\s*250_000' -or
+            $nativePdfText -notmatch 'MAX_PDF_LOAD_STREAM_BYTES:\s*usize\s*=\s*16\s*\*\s*1024\s*\*\s*1024' -or
+            $nativePdfText -notmatch 'MAX_PDF_PAGE_DECOMPRESSED_BYTES:\s*usize\s*=\s*8\s*\*\s*1024\s*\*\s*1024' -or
+            $nativePdfText -notmatch 'MAX_PDF_TEXT_PAGE_BYTES:\s*usize\s*=\s*64\s*\*\s*1024' -or
+            $nativePdfText -notmatch 'remaining_text_bytes\.min\(MAX_PDF_TEXT_PAGE_BYTES\)' -or
+            $nativePdfText -notmatch 'check_cancelled\(cancel_cb\)' -or
+            $nativePdfDocument -notmatch 'LoadOptions::with_max_decompressed_size\(MAX_PDF_LOAD_STREAM_BYTES\)' -or
+            $nativePdfDocument -notmatch 'objects\.len\(\)\s*>\s*MAX_PDF_OBJECTS' -or
+            $nativePdfDocument -notmatch 'check_cancelled\(cancel_cb\)' -or
+            $nativePdfPage -notmatch 'budget:\s*MAX_PDF_PAGE_DECOMPRESSED_BYTES' -or
+            $nativePdfPage -notmatch 'check_cancelled\(self\.cancel_cb\)') {
+            Add-Failure "Rust PDF text extraction must retain explicit input, object, page, decompression, text, and cancellation bounds"
+        }
+        if ($nativePdfDocument -notmatch 'MAX_OPEN_DOCUMENTS:\s*usize\s*=\s*3' -or
+            $nativePdfDocument -notmatch 'MAX_KEPT_STREAM_BYTES:\s*usize\s*=\s*64\s*\*\s*1024\s*\*\s*1024' -or
+            $nativePdfDocument -notmatch 'MAX_PDF_PAGES_PER_REQUEST:\s*u32\s*=\s*8' -or
+            $nativePdfDocument -notmatch 'MAX_PDF_TEXT_REQUEST_BYTES:\s*usize\s*=\s*256\s*\*\s*1024' -or
+            $nativePdfDocument -notmatch 'stream_bytes\(\)\s*>\s*MAX_KEPT_STREAM_BYTES' -or
+            $nativePdfDocument -notmatch 'open\.len\(\)\s*>=\s*MAX_OPEN_DOCUMENTS') {
+            Add-Failure "Open Rust PDF documents must retain their count, kept-stream, page, and answer bounds"
         }
     }
     $nativeOfficeTypesPath = Join-Path $Root "native/quicklook_next_native/src/preview/types.rs"

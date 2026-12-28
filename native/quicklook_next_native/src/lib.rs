@@ -82,6 +82,11 @@ pub(crate) use ffi::path_preview::{
     ql_preview_office, ql_preview_text, ql_preview_text_cancelable, ql_preview_torrent,
     ql_preview_torrent_cancelable,
 };
+// Keep open PDF documents available to crate-local tests.
+#[allow(unused_imports)]
+pub(crate) use ffi::pdf_document::{
+    ql_close_pdf_document, ql_open_pdf_document_handle, ql_pdf_document_info, ql_pdf_document_pages,
+};
 // Keep the moved route symbols available to crate-local integration tests and adapters.
 #[allow(unused_imports)]
 pub(crate) use ffi::routing::{ql_is_archive, ql_is_text, ql_preview_folder};
