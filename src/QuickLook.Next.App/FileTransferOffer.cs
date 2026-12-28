@@ -1,3 +1,5 @@
+using QuickLook.Next.Core;
+
 namespace QuickLook.Next.App;
 
 /// <summary>Freeze the user's choice across asynchronous Shell lookups. A changed group can keep the same preview.</summary>
@@ -24,7 +26,7 @@ internal sealed class FileTransferOffer
         if (temporary || !session.TryBeginFileAction(out var snapshot))
             return null;
         if (group)
-            return session.Selection.Length is > 1 and <= 512 && !session.PartialSelection
+            return session.Selection.Length is > 1 and <= 512 && session.Coverage == SelectionCoverage.Exact
                 ? new(session, snapshot, session.Selection)
                 : null;
         if (item is not null && session.BrowsingSelection && !session.Selection.Contains(item, StringComparer.OrdinalIgnoreCase))

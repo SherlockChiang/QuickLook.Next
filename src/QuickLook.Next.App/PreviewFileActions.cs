@@ -118,7 +118,7 @@ internal sealed class PreviewFileActions(
                 sidecars.RemovePath(path);
                 if (session.BrowsingSelection)
                     session.SetSelection(session.Selection.Where(item =>
-                        !string.Equals(item, path, StringComparison.OrdinalIgnoreCase)).ToArray(), session.PartialSelection);
+                        !string.Equals(item, path, StringComparison.OrdinalIgnoreCase)).ToArray(), session.Coverage);
             },
             showStatus,
             preview,

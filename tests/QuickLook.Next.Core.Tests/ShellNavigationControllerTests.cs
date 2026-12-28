@@ -197,17 +197,95 @@ public sealed class ShellNavigationControllerTests
     public async Task A_partial_selection_with_one_usable_file_still_preserves_Explorer_selection()
     {
         var intent = NativeIntent.TryParse("OPEN\t<hwnd=1>\t<view=2>\tfile.png\t<partial>")!;
-        Assert.True(intent.PartialSelection);
+        Assert.Equal(SelectionCoverage.Partial, intent.Coverage);
         Assert.Equal(["file.png"], intent.Paths);
         var source = new Source(() => throw new InvalidOperationException("Unexpected Shell lookup"));
         var coordinator = new PreviewCoordinator();
         var session = coordinator.Session;
-        session.SetSelection(intent.Paths, intent.PartialSelection);
+        session.SetSelection(intent.Paths, intent.Coverage);
         session.Begin("file.png", PreviewNavigationSource.ExplorerOpen);
         await CreateNavigation(coordinator, source).NavigateAsync(1, imagesOnly: false);
         Assert.Null(source.Previewed);
         Assert.Null(source.Synced);
         session.CancelOperation();
+    }
+
+    [Fact]
+    public async Task The_arrows_leave_the_files_that_one_item_may_be()
+    {
+        var intent = NativeIntent.TryParse("OPEN\t<hwnd=1>\t<view=2>\t1.cr3\t1.jpg\t<one-of>")!;
+        Assert.Equal(SelectionCoverage.OneOf, intent.Coverage);
+        var answers = new Queue<ShellNeighborResult>(
+        [
+            new(ShellNeighborStatus.Found, "1.jpg") { Alternatives = ["1.cr3", "1.jpg"] },
+            new(ShellNeighborStatus.Found, "2.cr3") { Alternatives = ["2.cr3", "2.jpg"] },
+            new(ShellNeighborStatus.Found, "3.png"),
+        ]);
+        var source = new Source(answers.Dequeue)
+        {
+            Peek = (_, _) => new(ShellNeighborStatus.Found, "2.cr3") { Alternatives = ["2.cr3", "2.jpg"] },
+        };
+        var coordinator = new PreviewCoordinator();
+        var session = coordinator.Session;
+        session.SetSelection(intent.Paths, intent.Coverage);
+        session.Begin("1.cr3", PreviewNavigationSource.ExplorerOpen);
+        session.CommitPath("1.cr3");
+        var navigation = CreateNavigation(coordinator, source);
+
+        Assert.Equal("2.cr3", await navigation.PeekImageAsync(1, default));
+        Assert.Equal("2.cr3", await navigation.FindOtherImageAsync("1.cr3", 1, default));
+        foreach (var (file, group, coverage) in new[]
+        {
+            ("1.jpg", new[] { "1.cr3", "1.jpg" }, SelectionCoverage.OneOf),
+            ("2.cr3", ["2.cr3", "2.jpg"], SelectionCoverage.OneOf),
+            ("3.png", [], SelectionCoverage.Exact),
+        })
+        {
+            await navigation.NavigateAsync(1, imagesOnly: true);
+            Assert.Equal(file, source.Previewed);
+            session.Begin(file, PreviewNavigationSource.WindowNavigation);
+            session.CommitPath(file);
+            Assert.Equal(group, session.Selection);
+            Assert.Equal(coverage, session.Coverage);
+        }
+        // The native lookup has selected the item already.
+        Assert.Null(source.Synced);
+        session.CancelOperation();
+    }
+
+    [Fact]
+    public async Task A_dialog_that_cannot_answer_leaves_the_uncertain_files_in_the_order_of_the_folder()
+    {
+        var source = new Source(() => ShellNeighborResult.Unavailable);
+        var coordinator = new PreviewCoordinator();
+        var session = coordinator.Session;
+        session.SetSelection(["1.cr3", "1.jpg"], SelectionCoverage.OneOf);
+        session.Begin("1.jpg", PreviewNavigationSource.ExplorerOpen);
+        session.CommitPath("1.jpg");
+        await CreateNavigation(coordinator, source).NavigateAsync(1, imagesOnly: true);
+        Assert.Equal("fallback.png", source.Previewed);
+        session.Begin("fallback.png", PreviewNavigationSource.WindowNavigation);
+        Assert.Empty(session.Selection);
+        Assert.Equal(SelectionCoverage.Exact, session.Coverage);
+        session.CancelOperation();
+    }
+
+    [Fact]
+    public async Task Selected_files_with_uncertain_names_still_belong_together()
+    {
+        var intent = NativeIntent.TryParse("OPEN\t<hwnd=1>\t<view=2>\ta.png\tb.cr3\tb.jpg\t<same-name>")!;
+        Assert.Equal(SelectionCoverage.SameName, intent.Coverage);
+        var source = new Source(() => throw new InvalidOperationException("Unexpected Shell lookup"));
+        var coordinator = new PreviewCoordinator();
+        var session = coordinator.Session;
+        session.SetSelection(intent.Paths, intent.Coverage);
+        session.CommitPath("b.jpg");
+        await CreateNavigation(coordinator, source).NavigateAsync(1, imagesOnly: false);
+        Assert.Equal("a.png", source.Previewed);
+        // Once only one of the files is left, there is no doubt.
+        session.SetSelection(["b.jpg"], SelectionCoverage.OneOf);
+        Assert.Empty(session.Selection);
+        Assert.Equal(SelectionCoverage.Exact, session.Coverage);
     }
 
     [Fact]

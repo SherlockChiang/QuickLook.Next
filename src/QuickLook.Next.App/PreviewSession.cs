@@ -24,18 +24,23 @@ internal sealed class PreviewSession
     private PreviewErrorContext? _errorContext;
 
     public string[] Selection { get; private set; } = [];
-    public bool PartialSelection { get; private set; }
+    public SelectionCoverage Coverage { get; private set; }
     public bool BrowsingSelection => Selection.Length > 0;
 
-    public void SetSelection(IReadOnlyList<string> paths, bool partial = false)
+    /// <summary>The arrows stay among selected files. They leave the files that one selected item may be.</summary>
+    public bool StaysInSelection => BrowsingSelection && Coverage != SelectionCoverage.OneOf;
+
+    public void SetSelection(IReadOnlyList<string> paths, SelectionCoverage coverage = SelectionCoverage.Exact)
     {
-        PartialSelection = partial;
-        Selection = paths.Count > 1 || partial ? paths.Distinct(StringComparer.OrdinalIgnoreCase).ToArray() : [];
+        Selection = paths.Count > 1 || coverage == SelectionCoverage.Partial
+            ? paths.Distinct(StringComparer.OrdinalIgnoreCase).ToArray()
+            : [];
+        Coverage = BrowsingSelection ? coverage : SelectionCoverage.Exact;
     }
 
     /// <summary>Explorer may report the same files again, for example in another sort order.</summary>
-    public bool IsSelection(IReadOnlyList<string> paths, bool partial)
-        => BrowsingSelection && partial == PartialSelection
+    public bool IsSelection(IReadOnlyList<string> paths, SelectionCoverage coverage)
+        => BrowsingSelection && coverage == Coverage
             && new HashSet<string>(Selection, StringComparer.OrdinalIgnoreCase).SetEquals(paths);
 
     public string? SelectionNeighbor(string path, int delta)

@@ -26,7 +26,7 @@ internal interface IListingView
 internal sealed class ListingHistory(PreviewSession session, IListingView view,
     Func<string, IDisposable?, Task> open, Func<bool> temporary)
 {
-    private sealed record Frame(string? Path, ListingLocation Location, string[] Selection, bool Partial);
+    private sealed record Frame(string? Path, ListingLocation Location, string[] Selection, SelectionCoverage Coverage);
 
     private const int MaxDepth = 32;
     private readonly List<Frame> _parents = [];
@@ -68,7 +68,7 @@ internal sealed class ListingHistory(PreviewSession session, IListingView view,
             return Task.CompletedTask;
         }
         // A temporary archive vanishes on close. Replay its logical row in the parent, never its temp path.
-        var frame = new Frame(temporary() ? null : snapshot.Path, location, session.Selection, session.PartialSelection);
+        var frame = new Frame(temporary() ? null : snapshot.Path, location, session.Selection, session.Coverage);
         if (_parents.Count == MaxDepth)
         {
             _parents.RemoveAt(0);
@@ -137,7 +137,7 @@ internal sealed class ListingHistory(PreviewSession session, IListingView view,
             Frame[] chain = _parents.Skip(start).ToArray();
             _parents.RemoveRange(start, chain.Length);
             var root = chain[0];
-            session.SetSelection(root.Selection, root.Partial);
+            session.SetSelection(root.Selection, root.Coverage);
             int expected = session.Generation + 1;
             PassesThrough = chain.Length > 1 || direction != 0;
             await NavigateAsync(root.Path!, null);

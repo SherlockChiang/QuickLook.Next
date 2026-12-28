@@ -1,3 +1,4 @@
+using QuickLook.Next.Core;
 using Xunit;
 
 namespace QuickLook.Next.App;
@@ -8,7 +9,7 @@ public sealed class ListingHistoryTests
     public async Task Back_restores_filter_sort_mode_scroll_and_group_without_retaining_a_child_file()
     {
         var run = new Browser();
-        run.Session.SetSelection(["root.zip", "other.zip"], partial: true);
+        run.Session.SetSelection(["root.zip", "other.zip"], SelectionCoverage.Partial);
         await run.Child("a.jpg");
         Assert.True(run.History.CanGoBack);
         Assert.True(run.History.OwnsSteps);
@@ -16,7 +17,7 @@ public sealed class ListingHistoryTests
         await run.History.ReturnAsync();
         Assert.Equal("root.zip", run.Session.CurrentPath);
         Assert.Equal(Browser.Location, Assert.Single(run.Restored));
-        Assert.True(run.Session.PartialSelection);
+        Assert.Equal(SelectionCoverage.Partial, run.Session.Coverage);
         Assert.Equal(["root.zip", "other.zip"], run.Session.Selection);
         Assert.False(run.History.CanGoBack);
         Assert.Empty(run.Steps);

@@ -190,12 +190,18 @@ reached from another process. Nothing is injected into the program, and its memo
   These have no selection, and nothing opens.
 - **Which files.** UI Automation gives the names of the selected items. A name becomes a file only if
   a file in that folder is shown under exactly that name. When extensions are hidden, `photo` can be
-  `photo.jpg` and `photo.png`: the type column decides, and without one the preview gets both as a
-  group instead of guessing.
+  `photo.jpg` and `photo.png`: the type column decides. Without one nothing tells them apart, not even
+  the name box of the dialog. The preview then gets both files, and the line says so: `<one-of>` if one
+  item is selected, `<same-name>` if there are others. Neither can be shared as a group, and the bar
+  above the preview names the reason. If all items of the name are selected, all its files are too.
 - **Neighbors.** `ql_shell_neighbor` and `ql_select_shell_item` work as in Explorer, including sort,
   grouping and the file type filter of the dialog. Items after the view are known; those before it
-  only once it is scrolled there, so a lookahead for the previous image may find nothing.
-- **Limits.** 512 selected items within 600 ms, 400 ms for one answer of the other program, 20,000
+  only once it is scrolled there, so a lookahead for the previous image may find nothing. The files
+  that one item may be come one after another, and then the next item; its answer has the form of a
+  selection line. Moving through the preview selects an item in the dialog only if its file is certain
+  or the step came from the dialog's own order.
+- **Limits.** 512 selected items and as many files within 600 ms, which also ends the search for files
+  with the same name, 400 ms for one answer of the other program, 20,000
   items and the 600 ms of the neighbor search. A dialog that shows another folder has another view
   HWND, which the App's request names, so an old preview does not change its selection.
 - A program that runs as administrator does not send its keys to the hook, so nothing happens there.

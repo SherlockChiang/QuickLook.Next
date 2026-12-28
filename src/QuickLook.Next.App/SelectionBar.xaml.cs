@@ -36,7 +36,6 @@ internal sealed partial class SelectionBar : UserControl
         Label(PlaySlides, UiStrings.Get("SlideshowStart"));
         Label(Previous, UiStrings.Get("SelectionPrevious"));
         Label(Next, UiStrings.Get("SelectionNext"));
-        ToolTipService.SetToolTip(Browse, UiStrings.Get("SelectionGrid"));
         AutomationProperties.SetName(Files, UiStrings.Get("SelectionGrid"));
     }
 
@@ -56,16 +55,27 @@ internal sealed partial class SelectionBar : UserControl
     {
         Dismiss();
         _paths = path is null ? [] : _session!.Selection;
-        _thumbnails!.Selection = _paths;
+        // One item leaves the other images of the folder in the filmstrip.
+        _thumbnails!.Selection = _session!.StaysInSelection ? _paths : [];
         _index = Array.FindIndex(_paths, p => string.Equals(p, path, StringComparison.OrdinalIgnoreCase));
         Visibility = _index >= 0 && !_layout!.IsFullscreen ? Visibility.Visible : Visibility.Collapsed;
         if (_index < 0)
             return;
-        PlaySlides.Visibility = SelectionSlideshow.CanOffer(_paths, path) ? Visibility.Visible : Visibility.Collapsed;
+        PlaySlides.Visibility = _session.StaysInSelection && SelectionSlideshow.CanOffer(_paths, path) ? Visibility.Visible : Visibility.Collapsed;
         Previous.IsEnabled = Next.IsEnabled = _paths.Length > 1;
         Counter.Text = UiStrings.Format(
-            UiStrings.Get(_session!.PartialSelection ? "SelectionPartial" : "SelectionCount"), _index + 1, _paths.Length);
+            UiStrings.Get(_session.Coverage switch
+            {
+                SelectionCoverage.Partial => "SelectionPartial",
+                SelectionCoverage.SameName => "SelectionSameName",
+                SelectionCoverage.OneOf => "SelectionOneOf",
+                _ => "SelectionCount",
+            }), _index + 1, _paths.Length);
         AutomationProperties.SetName(Browse, $"{UiStrings.Get("SelectionGrid")} {Counter.Text}");
+        string hint = _session.Coverage is SelectionCoverage.SameName or SelectionCoverage.OneOf
+            ? UiStrings.Get("SelectionSameNameHint") : "";
+        AutomationProperties.SetHelpText(Browse, hint);
+        ToolTipService.SetToolTip(Browse, hint.Length > 0 ? hint : UiStrings.Get("SelectionGrid"));
     }
 
     /// <summary>The selection changed around the shown file, which keeps its place and its size.</summary>

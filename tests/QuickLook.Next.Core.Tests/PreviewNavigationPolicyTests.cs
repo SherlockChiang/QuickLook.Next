@@ -123,6 +123,19 @@ public sealed class PreviewNavigationPolicyTests
 
         byte[] relative = System.Text.Encoding.UTF8.GetBytes("02.png");
         Assert.Equal(ShellNeighborResult.Unavailable, ShellNeighborResult.FromNative(relative.Length, relative));
+
+        static ShellNeighborResult Map(string line)
+        {
+            byte[] bytes = System.Text.Encoding.UTF8.GetBytes(line);
+            return ShellNeighborResult.FromNative(bytes.Length, bytes);
+        }
+        ShellNeighborResult uncertain = Map("C:\\2.cr3\tC:\\2.jpg\t<first=1>\t<one-of>");
+        Assert.Equal((ShellNeighborStatus.Found, @"C:\2.jpg"), (uncertain.Status, uncertain.Path));
+        Assert.Equal([@"C:\2.cr3", @"C:\2.jpg"], uncertain.Alternatives);
+        // Several files have to be marked, and all have to be paths.
+        Assert.Equal(ShellNeighborResult.Unavailable, Map("C:\\2.cr3\tC:\\2.jpg"));
+        Assert.Equal(ShellNeighborResult.Unavailable, Map("C:\\2.cr3\t2.jpg\t<one-of>"));
+        Assert.Equal(ShellNeighborResult.Unavailable, Map("C:\\2.cr3\t<one-of>"));
     }
 
     [Fact]

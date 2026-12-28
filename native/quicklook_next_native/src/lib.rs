@@ -170,7 +170,8 @@ struct NeighborRequest {
 
 #[derive(Debug, PartialEq, Eq)]
 enum ShellNeighbor {
-    Found(String),
+    /// One file, or in a file dialog all files that the item may be, and the first of them to show.
+    Found(ShellSelection),
     /// The view order was resolved and holds no other matching item.
     None,
     /// The Shell view could not answer; the caller uses its own ordering.
@@ -1046,6 +1047,9 @@ pub unsafe extern "C" fn ql_select_shell_item(
 /// not require a foreground preview, and checks at most `MAX_SHELL_NEIGHBOR_PEEK_ITEMS` items
 /// within `SHELL_NEIGHBOR_PEEK_TIMEOUT`. It answers only while `path` is the view's focused item.
 ///
+/// The answer is one path. In a file dialog that hides extensions it may be several with the same
+/// name, separated by tabs, with the fields of a selection line (`<first=n>`, `<one-of>`).
+///
 /// Returns the UTF-8 byte count written to `out_buf`, `0` when the view holds no other matching
 /// item, or a negative value when the view cannot answer and the caller should use its own order.
 /// `extensions` is an optional `;`-separated list such as `.png;.jpg`; when present, only files
@@ -1128,13 +1132,14 @@ pub unsafe extern "C" fn ql_shell_neighbor(
             }
         }
         let wait = deadline.saturating_duration_since(Instant::now());
-        let path = match answer.recv_timeout(wait) {
-            Ok(ShellNeighbor::Found(path)) => path,
+        let neighbor = match answer.recv_timeout(wait) {
+            Ok(ShellNeighbor::Found(neighbor)) => neighbor.fields(),
             Ok(ShellNeighbor::None) => return 0,
             Ok(ShellNeighbor::Unavailable) | Err(_) => return SHELL_NEIGHBOR_UNAVAILABLE,
         };
         // SAFETY: The caller guarantees a writable output buffer disjoint from the inputs.
-        let written = unsafe { ffi::common::write_bytes_out(path.as_bytes(), out_buf, out_cap) };
+        let written =
+            unsafe { ffi::common::write_bytes_out(neighbor.as_bytes(), out_buf, out_cap) };
         if written > 0 {
             written
         } else {
@@ -1186,8 +1191,20 @@ struct ShellSelection {
     paths: Vec<String>,
     /// Place of the focused file, which is the one to show first.
     first: usize,
-    /// Whether virtual items or files over the limits are missing.
-    partial: bool,
+    coverage: Coverage,
+}
+
+/// How the paths relate to what is selected.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Coverage {
+    #[default]
+    Exact,
+    /// Virtual items or files over the limits are missing.
+    Partial,
+    /// Some files are only there because they have the name of a selected one.
+    SameName,
+    /// One item is selected, which is one of these files.
+    OneOf,
 }
 
 impl ShellSelection {
@@ -1197,9 +1214,12 @@ impl ShellSelection {
         if self.first > 0 {
             line.push_str(&format!("\t<first={}>", self.first));
         }
-        if self.partial {
-            line.push_str("\t<partial>");
-        }
+        line.push_str(match self.coverage {
+            Coverage::Exact => "",
+            Coverage::Partial => "\t<partial>",
+            Coverage::SameName => "\t<same-name>",
+            Coverage::OneOf => "\t<one-of>",
+        });
         line
     }
 }
@@ -1456,7 +1476,10 @@ unsafe fn find_shell_neighbor(request: &NeighborRequest) -> Result<ShellNeighbor
             // SAFETY: The index is within the verified view; selection does not take focus.
             unsafe { folder_view.SelectItem(index, SHELL_NEIGHBOR_SELECT_FLAGS as u32) }?;
         }
-        return Ok(ShellNeighbor::Found(path));
+        return Ok(ShellNeighbor::Found(ShellSelection {
+            paths: vec![path],
+            ..Default::default()
+        }));
     }
     Ok(ShellNeighbor::None)
 }
@@ -1522,7 +1545,7 @@ unsafe fn apply_shell_selection(update: SelectionUpdate) -> Result<()> {
     let frame = HWND(update.frame as *mut _);
     // SAFETY: The borrowed frame is revalidated before its view is used.
     if let Some(dialog) = unsafe { file_dialog_with_view(frame, update.view) } {
-        dialog.select(&update.path);
+        dialog.select(&update.path, still_current);
         return Ok(());
     }
     // SAFETY: The borrowed frame is revalidated on the Shell STA before a view is used.
@@ -1715,7 +1738,11 @@ unsafe fn read_view_selection(view: &IShellView) -> Result<ShellSelection> {
     }
     Ok(ShellSelection {
         first,
-        partial: !paths.is_empty() && paths.len() < n as usize,
+        coverage: if !paths.is_empty() && paths.len() < n as usize {
+            Coverage::Partial
+        } else {
+            Coverage::Exact
+        },
         paths,
     })
 }
@@ -3834,21 +3861,27 @@ mod tests {
     }
 
     #[test]
-    fn selection_line_marks_the_first_file_and_missing_ones() {
-        let selection = |first, partial| {
+    fn selection_line_marks_the_first_file_and_what_the_paths_cover() {
+        let selection = |first, coverage| {
             ShellSelection {
                 paths: vec![r"C:\a.png".to_owned(), r"C:\b.pdf".to_owned()],
                 first,
-                partial,
+                coverage,
             }
             .fields()
         };
-        assert_eq!(selection(0, false), "C:\\a.png\tC:\\b.pdf");
-        assert_eq!(selection(1, false), "C:\\a.png\tC:\\b.pdf\t<first=1>");
-        assert_eq!(
-            selection(1, true),
-            "C:\\a.png\tC:\\b.pdf\t<first=1>\t<partial>"
-        );
+        assert_eq!(selection(0, Coverage::Exact), "C:\\a.png\tC:\\b.pdf");
+        for (coverage, mark) in [
+            (Coverage::Exact, ""),
+            (Coverage::Partial, "\t<partial>"),
+            (Coverage::SameName, "\t<same-name>"),
+            (Coverage::OneOf, "\t<one-of>"),
+        ] {
+            assert_eq!(
+                selection(1, coverage),
+                format!("C:\\a.png\tC:\\b.pdf\t<first=1>{mark}")
+            );
+        }
     }
 
     /// Hosts its own folder view in a window that is never shown, so no Explorer window is touched.
@@ -3949,8 +3982,11 @@ mod tests {
         };
         assert_eq!((names(&single), single.first), (vec!["005".to_owned()], 0));
         assert_eq!(names(&several), ["002", "004", "005", "009"]);
-        assert_eq!((several.first, several.partial), (2, false));
-        assert_eq!((all.paths.len(), all.first, all.partial), (512, 0, true));
+        assert_eq!((several.first, several.coverage), (2, Coverage::Exact));
+        assert_eq!(
+            (all.paths.len(), all.first, all.coverage),
+            (512, 0, Coverage::Partial)
+        );
         Ok(())
     }
 
@@ -4119,7 +4155,8 @@ mod tests {
                 for step in [1, -1] {
                     match peek(&path, step)? {
                         ShellNeighbor::Found(neighbor) => {
-                            assert!(!neighbor.eq_ignore_ascii_case(&path));
+                            assert_eq!(neighbor.paths.len(), 1);
+                            assert!(!neighbor.paths[0].eq_ignore_ascii_case(&path));
                             answered += 1;
                         }
                         ShellNeighbor::None => answered += 1,

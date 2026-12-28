@@ -76,7 +76,7 @@ internal sealed class ShellNavigationController(
         if (!CanNavigate || _session.ActivePath is not { } currentPath)
             return;
 
-        if (_session.BrowsingSelection)
+        if (_session.StaysInSelection)
         {
             if (_session.SelectionNeighbor(currentPath, delta) is { } next)
                 await SelectFileAsync(next);
@@ -107,6 +107,8 @@ internal sealed class ShellNavigationController(
                 }
                 if (shell is { Status: ShellNeighborStatus.Found, Path: { } shellPath })
                 {
+                    _session.SetSelection(shell.Alternatives ?? [],
+                        shell.Alternatives is null ? SelectionCoverage.Exact : SelectionCoverage.OneOf);
                     await PreviewSiblingPathAsync(shellPath, imagesOnly, syncShellSelection: false);
                     return;
                 }
@@ -139,7 +141,7 @@ internal sealed class ShellNavigationController(
         if (!CanNavigate || _session.ActivePath is not { } currentPath)
             return null;
 
-        if (_session.BrowsingSelection)
+        if (_session.StaysInSelection)
         {
             var next = _session.SelectionNeighbor(currentPath, delta);
             return IsImagePath(next) ? next : null;
@@ -150,7 +152,7 @@ internal sealed class ShellNavigationController(
     /// <summary>Keep the right image if still selected, otherwise pick the next one after the left.</summary>
     public string? ComparisonAfterSelectionChange(string? right)
     {
-        if (!BrowsingSelection || _session.ActivePath is not { } left)
+        if (!CanNavigate || !_session.StaysInSelection || _session.ActivePath is not { } left)
             return null;
         string[] paths = _session.Selection;
         if (IsImagePath(right) && !IsSamePath(right, left) && paths.Contains(right, StringComparer.OrdinalIgnoreCase))
@@ -185,7 +187,7 @@ internal sealed class ShellNavigationController(
             return null;
 
         bool IsOther(string? path) => IsImagePath(path) && !IsSamePath(path, shown) && !IsSamePath(path, from);
-        if (_session.BrowsingSelection)
+        if (_session.StaysInSelection)
             return FindSelectedImage(shown, from, delta);
 
         string? next = await PeekImageAsync(from, delta, token);
@@ -253,7 +255,7 @@ internal sealed class ShellNavigationController(
             return;
         }
 
-        if (_session.BrowsingSelection)
+        if (_session.StaysInSelection)
         {
             if (_session.Selection.Contains(path, StringComparer.OrdinalIgnoreCase))
                 await previewPath(path);

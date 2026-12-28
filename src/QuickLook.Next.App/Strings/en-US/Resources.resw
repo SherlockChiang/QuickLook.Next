@@ -750,6 +750,9 @@
   <data name="SelectionGrid" xml:space="preserve"><value>Browse selected files</value></data>
   <data name="SelectionCount" xml:space="preserve"><value>File {0} / {1}</value></data>
   <data name="SelectionPartial" xml:space="preserve"><value>File {0} / {1} · Partial</value></data>
+  <data name="SelectionSameName" xml:space="preserve"><value>File {0} / {1} · Same name</value></data>
+  <data name="SelectionOneOf" xml:space="preserve"><value>Same name {0} / {1}</value></data>
+  <data name="SelectionSameNameHint" xml:space="preserve"><value>The dialog hides file extensions, so it is not clear which file of this name is selected.</value></data>
   <data name="MediaInitialPause" xml:space="preserve"><value>Pause (P) · Space closes preview</value></data>
   <data name="MediaInitialPlay" xml:space="preserve"><value>Play (P) · Space closes preview</value></data>
   <data name="DropToPreview" xml:space="preserve"><value>Preview files</value></data>

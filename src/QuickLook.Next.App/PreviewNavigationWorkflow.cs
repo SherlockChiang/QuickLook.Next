@@ -149,7 +149,7 @@ internal sealed class PreviewNavigationWorkflow(
         if (_stopped || !target.IsVisible || generation != Session.Generation || paths.Count == 0)
             return Task.CompletedTask;
         target.DetachExplorer();
-        Session.SetSelection(paths, partial);
+        Session.SetSelection(paths, partial ? SelectionCoverage.Partial : SelectionCoverage.Exact);
         Session.ClearExplorerAnchor();
         return OpenWindowAsync(paths[0]);
     }
@@ -200,8 +200,8 @@ internal sealed class PreviewNavigationWorkflow(
         if (intent.Intent is PreviewIntent.Open or PreviewIntent.Switch && intent.PrimaryPath is { } path)
         {
             bool isExplorerSwitch = intent.Intent == PreviewIntent.Switch;
-            bool group = intent.Paths.Count > 1 || intent.PartialSelection;
-            bool sameGroup = group && Session.IsSelection(intent.Paths, intent.PartialSelection);
+            bool group = intent.Paths.Count > 1 || intent.Coverage == SelectionCoverage.Partial;
+            bool sameGroup = group && Session.IsSelection(intent.Paths, intent.Coverage);
             bool changedGroup = (group || Session.BrowsingSelection) && !sameGroup;
             // Explorer still owns the entire selection while the window moves through its members.
             if (isExplorerSwitch && (IsPinned || !target.IsVisible || sameGroup
@@ -212,7 +212,7 @@ internal sealed class PreviewNavigationWorkflow(
             if (isExplorerSwitch && changedGroup
                 && string.Equals(Session.ActivePath, path, StringComparison.OrdinalIgnoreCase))
             {
-                Session.SetSelection(intent.Paths, intent.PartialSelection);
+                Session.SetSelection(intent.Paths, intent.Coverage);
                 Session.MoveExplorerAnchor(path);
                 target.FollowExplorer(intent.SourceWindowHandle, intent.SourceViewHandle, usePrimaryFallback: false);
                 target.ShowSelection();
@@ -235,7 +235,7 @@ internal sealed class PreviewNavigationWorkflow(
             PreviewNavigationSource source = intent.Intent == PreviewIntent.Open
                 ? PreviewNavigationSource.ExplorerOpen
                 : PreviewNavigationSource.ExplorerSwitch;
-            Session.SetSelection(intent.Paths, intent.PartialSelection);
+            Session.SetSelection(intent.Paths, intent.Coverage);
             target.FollowExplorer(intent.SourceWindowHandle, intent.SourceViewHandle, usePrimaryFallback: !isExplorerSwitch);
             await coordinator.OpenAsync(target, path, source, receivedAt: receivedAt);
         }

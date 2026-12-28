@@ -592,6 +592,9 @@
   <data name="SelectionGrid" xml:space="preserve"><value>浏览选中文件</value></data>
   <data name="SelectionCount" xml:space="preserve"><value>文件 {0} / {1}</value></data>
   <data name="SelectionPartial" xml:space="preserve"><value>文件 {0} / {1} · 部分</value></data>
+  <data name="SelectionSameName" xml:space="preserve"><value>文件 {0} / {1} · 有同名文件</value></data>
+  <data name="SelectionOneOf" xml:space="preserve"><value>同名文件 {0} / {1}</value></data>
+  <data name="SelectionSameNameHint" xml:space="preserve"><value>对话框没有显示扩展名，无法确定选中的是哪一个同名文件。</value></data>
   <data name="MediaInitialPause" xml:space="preserve"><value>暂停 (P) · 空格关闭预览</value></data>
   <data name="MediaInitialPlay" xml:space="preserve"><value>播放 (P) · 空格关闭预览</value></data>
   <data name="DropToPreview" xml:space="preserve"><value>预览文件</value></data>

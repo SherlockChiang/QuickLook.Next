@@ -48,13 +48,25 @@ public sealed record NativeHookStatus(NativeHookState State, string? Component =
     }
 }
 
+/// <summary>How the files of a selection relate to what is selected.</summary>
+public enum SelectionCoverage
+{
+    Exact,
+    /// <summary>Virtual items or files over the limits are missing.</summary>
+    Partial,
+    /// <summary>Some files are only there because they have the name of a selected one.</summary>
+    SameName,
+    /// <summary>One item is selected, which is one of these files.</summary>
+    OneOf,
+}
+
 /// <summary>A decoded native intent. <see cref="Paths"/> carries the current shell selection for Open/Switch.</summary>
 public sealed record NativeIntent(PreviewIntent Intent, IReadOnlyList<string> Paths)
 {
     /// <summary>The file to show first: the one with the focus. The paths themselves keep the order of the view.</summary>
     public string? PrimaryPath => Paths.Count > 0 ? Paths[FirstIndex < Paths.Count ? FirstIndex : 0] : null;
     public int FirstIndex { get; init; }
-    public bool PartialSelection { get; init; }
+    public SelectionCoverage Coverage { get; init; }
     public nint SourceWindowHandle { get; init; }
     public nint SourceViewHandle { get; init; }
 
@@ -86,7 +98,10 @@ public sealed record NativeIntent(PreviewIntent Intent, IReadOnlyList<string> Pa
             result = result with
             {
                 FirstIndex = ReadIndex(parts),
-                PartialSelection = parts.Contains("<partial>"),
+                Coverage = parts.Contains("<partial>") ? SelectionCoverage.Partial
+                    : parts.Contains("<same-name>") ? SelectionCoverage.SameName
+                    : parts.Contains("<one-of>") ? SelectionCoverage.OneOf
+                    : SelectionCoverage.Exact,
                 SourceWindowHandle = ReadHandle(parts, 1, "<hwnd="),
                 SourceViewHandle = ReadHandle(parts, 2, "<view="),
             };

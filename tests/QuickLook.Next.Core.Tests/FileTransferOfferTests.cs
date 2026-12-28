@@ -1,3 +1,4 @@
+using QuickLook.Next.Core;
 using Xunit;
 
 namespace QuickLook.Next.App;
@@ -62,9 +63,12 @@ public sealed class FileTransferOfferTests
         Assert.Equal(session.Selection, await group.ResolveAsync((path, _) => Task.FromResult(path), default));
         await Assert.ThrowsAsync<IOException>(() => group.ResolveAsync((path, _) =>
             path == "b.pdf" ? throw new IOException() : Task.FromResult(path), default));
-        session.SetSelection(["a.jpg", "b.pdf"], partial: true);
-        Assert.Null(FileTransferOffer.Capture(session, false, group: true));
-        Assert.NotNull(FileTransferOffer.Capture(session, false));
+        foreach (var coverage in new[] { SelectionCoverage.Partial, SelectionCoverage.SameName, SelectionCoverage.OneOf })
+        {
+            session.SetSelection(["a.jpg", "b.pdf"], coverage);
+            Assert.Null(FileTransferOffer.Capture(session, false, group: true));
+            Assert.NotNull(FileTransferOffer.Capture(session, false));
+        }
         Assert.False(group.Current);
     }
 

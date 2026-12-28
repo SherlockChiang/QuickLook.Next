@@ -257,6 +257,22 @@ RasterHost 185, ParserHost 61 and ShellBroker 13 tests passed, with the architec
 rules and the format check. The probes did not use a mouse; other display scales, HDR and pressing the key by
 hand have to be tried.
 
+## 2026-12-28 files with the same name in file dialogs (not yet tried by hand)
+
+With extensions hidden, one selected item of a file dialog could open the preview with every file of that name,
+as if all were selected, and "share all" would have offered them. Such files are now marked as uncertain from the
+native line to the App: they can be looked at, but not shared together, and the arrow keys go on to the next
+item. The files are limited to 512, and the time limit also ends the search for them. The rules are in
+[keyboard focus and key consumers](keyboard-focus-consumers.md#file-dialogs).
+
+Checked with the release DLL and real dialogs whose program hides extensions through a private registry file: one
+of two items with the same name, both, and one with another file, in the icon and details views; 13 steps passed
+every file once and kept the dialog on the same item. The staged App showed the group, the filmstrip of the whole
+folder and no "share all". 405 selected files took 0.5 to 0.7 seconds as before. Rust 486, Core 1325,
+RasterHost 185, ParserHost 61 and ShellBroker 13 tests passed, with Clippy, the architecture
+`-SkipDist` rules and the format check. A Windows that really hides extensions, folders on a network and the
+mouse have to be tried.
+
 ## 2026-11-06 release validation for 1.0.3
 
 The clean `ad7c0382e45edddbcffe7c1257ca30c7ba9d66fc` checkout passed the
