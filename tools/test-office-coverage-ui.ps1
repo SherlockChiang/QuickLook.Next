@@ -99,7 +99,7 @@ Require-Pattern $chrome 'PreviewMetadataFormatter\.Build\(ready, coordinator\.Se
 Require-Pattern $chrome 'ShowMetadata\(PreviewMetadata metadata\)\s*\{\s*header\.Meta\.Text = metadata\.BuildSummary\([^;]+\);\s*details\.Show\(\s*\[\s*new\(UiStrings\.Get\("PreviewDetailDimensions"\), metadata\.Dimensions\)' "Header and details must use the same dimensions."
 Require-Pattern $mainWindow '_officePresenter\.PageCountResolved \+= _chrome\.UpdateOfficePageCount;' "Resolved Office counts must reach the header."
 Require-Pattern $chrome 'UpdateOfficePageCount[\s\S]{0,250}IsCurrentRequest\(requestId\)[\s\S]{0,120}ShowMetadata\(current.Metadata with \{ Dimensions = PreviewMetadataFormatter\.FormatPageCount\(total\)' "Only the current preview may correct its page count."
-Require-Pattern $presenter '_pager.Update\(index, _pages.PageCount, _pages.TotalIsEstimate\)[\s\S]*UiStrings.OfficePagePendingNameFormat' "The pager and screen reader must distinguish an estimate."
+Require-Pattern $presenter '_pager\.Update\(index, _pages\.PageCount, GoToPage, _pages\.TotalIsEstimate\)[\s\S]*UiStrings.OfficePagePendingNameFormat' "The pager and screen reader must distinguish an estimate."
 Require-Pattern $metadataFormatter 'string dimensions = BuildDimensionsText\(ready\);[\s\S]{0,1150}new PreviewMetadata\([\s\S]{0,180}dimensions, size, type, modified' "Preview metadata must include the formatted dimensions."
 Require-Pattern $metadataFormatter 'BuildDimensionsText\(PreviewReady ready\)[\s\S]{0,700}?Math\.Max\(layout\.Pages\.Length,\s*layout\.TotalPageCount\)' `
     "Preview details must report the source total rather than only retained Office pages."

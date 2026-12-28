@@ -128,6 +128,7 @@
              Link="AppModel\RasterZoomPolicy.cs" />
     <Compile Include="..\..\src\QuickLook.Next.App\PreviewWindowPolicy.cs"
              Link="AppModel\PreviewWindowPolicy.cs" />
+    <Compile Include="..\..\src\QuickLook.Next.App\PageJumpPolicy.cs" Link="AppModel\PageJumpPolicy.cs" />
     <Compile Include="..\..\src\QuickLook.Next.App\PdfTextController.cs"
              Link="AppModel\PdfTextController.cs" />
     <Compile Include="..\..\src\QuickLook.Next.App\PdfDocumentStatePolicy.cs"

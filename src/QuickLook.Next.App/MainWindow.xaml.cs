@@ -239,7 +239,7 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
                 _search.PdfPreviewVisible,
                 _currentProbe?.Kind,
                 ShellNavigationController.IsImagePath(_previewSession.ActivePath)),
-            GetActivePages, _pdfPresenter.TryHandleKey, _listingPresenter, _mediaPresenter, _navigation.QueueCloseIntent, ListingPanel);
+            GetActivePages, _pagerBar, _pdfPresenter.TryHandleKey, _listingPresenter, _mediaPresenter, _navigation.QueueCloseIntent, ListingPanel);
         _shutdown = new PreviewShutdown(_lifetimeCts, _navigation.StopAsync, new PreviewCleanup(
             _previewDisplayTracker.Stop, _hdrDisplayCapability.Dispose,
             () => _uiWatchdog?.Dispose(), () => _trayShell?.RemoveTrayIcon(),

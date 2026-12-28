@@ -10,7 +10,7 @@ internal sealed class PreviewPagerBar(
     FrameworkElement turnGroup,
     Button previousButton,
     Button nextButton,
-    TextBlock pageIndicator,
+    PageJumpButton pageIndicator,
     FrameworkElement zoomGroup,
     Button zoomResetButton)
 {
@@ -26,8 +26,17 @@ internal sealed class PreviewPagerBar(
     public bool IsVisible
     {
         get => bar.Visibility == Visibility.Visible;
-        set => bar.Visibility = value ? Visibility.Visible : Visibility.Collapsed;
+        set
+        {
+            if (!value)
+                pageIndicator.Reset();
+            bar.Visibility = value ? Visibility.Visible : Visibility.Collapsed;
+        }
     }
+
+    public bool TryOpenJump() => IsVisible && pageIndicator.TryOpen();
+
+    public bool TryDismissJump() => pageIndicator.Dismiss();
 
     /// <summary>Whether the pages can be zoomed.</summary>
     public bool ShowsZoom
@@ -46,7 +55,7 @@ internal sealed class PreviewPagerBar(
     }
 
     /// <summary>Shows a page, counted from zero, and which way there are more.</summary>
-    public void Update(int currentPage, int pageCount, bool totalIsEstimate = false)
+    public void Update(int currentPage, int pageCount, Func<int, bool> navigate, bool totalIsEstimate = false)
     {
         string format = totalIsEstimate ? UiStrings.PageIndicatorPendingFormat : UiStrings.PageIndicatorFormat;
         string text = pageCount == 0
@@ -56,9 +65,7 @@ internal sealed class PreviewPagerBar(
         pageIndicator.MinWidth = Math.Max(
             MinIndicatorWidth,
             UiStrings.Format(format, pageCount, pageCount).Length * IndicatorCharacterWidth);
-        // Setting the same text again would announce it again.
-        if (pageIndicator.Text != text)
-            pageIndicator.Text = text;
+        pageIndicator.Update(text, currentPage, pageCount, totalIsEstimate, navigate);
         turnGroup.Visibility = pageCount > 1 ? Visibility.Visible : Visibility.Collapsed;
         previousButton.IsEnabled = pageCount > 1 && currentPage > 0;
         nextButton.IsEnabled = pageCount > 1 && currentPage < pageCount - 1;

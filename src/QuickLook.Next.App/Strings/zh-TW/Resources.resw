@@ -444,6 +444,10 @@
   <data name="ListingOpenBreadcrumbFormat" xml:space="preserve">
     <value>在清單中開啟 {0}</value>
   </data>
+  <data name="PageJumpLabel" xml:space="preserve"><value>跳至頁面 (Ctrl+G)</value></data>
+  <data name="PageJumpGo" xml:space="preserve"><value>跳至</value></data>
+  <data name="PageJumpRange" xml:space="preserve"><value>跳至第 1–{0} 頁</value></data>
+  <data name="PageJumpEstimatedRange" xml:space="preserve"><value>目前可跳至 1–{0} 頁 · 正在分頁</value></data>
   <data name="PageIndicatorFormat" xml:space="preserve">
     <value>{0:N0} / {1:N0}</value>
   </data>

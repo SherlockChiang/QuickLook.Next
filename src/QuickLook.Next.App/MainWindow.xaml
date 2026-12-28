@@ -371,16 +371,10 @@
                                 AutomationProperties.Name="Previous page">
                             <FontIcon Glyph="&#xE76B;" FontSize="14" />
                         </Button>
-                        <TextBlock x:Name="PageIndicatorText"
-                                   x:Uid="PageIndicatorText"
-                                   MinWidth="62"
-                                   VerticalAlignment="Center"
-                                   TextAlignment="Center"
-                                   FontSize="12"
-                                   FontWeight="SemiBold"
-                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                   AutomationProperties.Name="Current page"
-                                   AutomationProperties.LiveSetting="Polite" />
+                        <local:PageJumpButton x:Name="PageIndicatorText"
+                                             x:Uid="PageIndicatorText"
+                                             MinWidth="62"
+                                             VerticalAlignment="Center" />
                         <Button x:Name="NextPageButton"
                                 x:Uid="NextPageButton"
                                 Click="OnNextPageClick"

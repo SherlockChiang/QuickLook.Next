@@ -1,0 +1,23 @@
+<UserControl
+    x:Class="QuickLook.Next.App.PageJumpButton"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    IsTabStop="False">
+    <Button x:Name="Indicator" Padding="0" MinWidth="0" Height="32" HorizontalAlignment="Stretch"
+            HorizontalContentAlignment="Center" Style="{ThemeResource SubtleButtonStyle}">
+        <TextBlock x:Name="Label" FontWeight="SemiBold" FontSize="12" Typography.NumeralAlignment="Tabular"
+                   AutomationProperties.LiveSetting="Polite" />
+        <Button.Flyout>
+            <Flyout x:Name="Editor" Placement="Bottom" Opening="OnOpening" Opened="OnOpened" Closed="OnClosed">
+                <StackPanel Spacing="8" MinWidth="200">
+                    <TextBlock x:Name="Range" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <TextBox x:Name="Number" Width="132" InputScope="Number" MaxLength="12"
+                                 TextChanged="OnNumberChanged" KeyDown="OnKeyDown" />
+                        <Button x:Name="Go" Style="{ThemeResource AccentButtonStyle}" Click="OnGo" />
+                    </StackPanel>
+                </StackPanel>
+            </Flyout>
+        </Button.Flyout>
+    </Button>
+</UserControl>

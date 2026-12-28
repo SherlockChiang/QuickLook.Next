@@ -204,7 +204,7 @@ internal sealed class OfficePreviewPresenter : IPagedPreview
     {
         _currentPage = index;
         if (_pager.IsVisible)
-            _pager.Update(index, _pages.PageCount, _pages.TotalIsEstimate);
+            _pager.Update(index, _pages.PageCount, GoToPage, _pages.TotalIsEstimate);
     }
 
     private void ShowCoverage(string layoutKind, OfficeCoverage coverage)

@@ -654,7 +654,7 @@ internal sealed class PdfPreviewPresenter : IPagedPreview
         CurrentPageChanged?.Invoke(pageIndex);
     }
 
-    private void UpdatePager() => _pager.Update(_currentPageIndex, _pageCount);
+    private void UpdatePager() => _pager.Update(_currentPageIndex, _pageCount, GoToPage);
 
     private void TouchPage(int pageIndex)
     {
