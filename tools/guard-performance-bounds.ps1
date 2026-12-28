@@ -591,7 +591,7 @@ Require-Pattern (Join-Path $Root 'src/QuickLook.Next.App/PreviewDocumentRenderer
     "Preview reset must release retained Office layout state."
 $imageInput = Join-Path $Root "src/QuickLook.Next.App/PreviewImageInput.cs"
 $keyboardRouter = Join-Path $Root "src/QuickLook.Next.App/PreviewKeyboardRouter.cs"
-Require-Pattern $mainWindow '_imageInput\.Attach\(\)[\s\S]*_imageInput\.OnWindowMouseWheel[\s\S]*RootGrid\.PreviewKeyDown \+= _keyboard\.OnRootGridPreviewKeyDown;[\s\S]*RootGrid\.KeyDown \+= _keyboard\.OnRootGridKeyDown' `
+Require-Pattern $mainWindow '_imageInput\.Attach\(_transfer\)[\s\S]*_imageInput\.OnWindowMouseWheel[\s\S]*RootGrid\.PreviewKeyDown \+= _keyboard\.OnRootGridPreviewKeyDown;[\s\S]*RootGrid\.KeyDown \+= _keyboard\.OnRootGridKeyDown' `
     "MainWindow must wire image wheel handling, preview-key tunneling, and global keyboard routing."
 Require-Pattern $keyboardRouter 'OnRootGridPreviewKeyDown[\s\S]*ShouldInterceptPreviewNavigation[\s\S]*OnRootGridKeyDown[\s\S]*TryHandleNavigation\(e\.Key, modifierDown\)[\s\S]{0,200}imageInput\.TryHandleKey\(e\.Key, controlDown, shiftDown, e\.KeyStatus\.WasKeyDown\)' `
     "Image pointer and keyboard routing must preserve navigation priority."
