@@ -57,6 +57,7 @@ if ($xaml.Length -gt 0) {
     Require-Pattern $xaml '<TextBox\s+[^>]*x:Name="PdfSearchBox"[^>]*MaxLength="256"[^>]*TextChanged="OnPdfSearchTextChanged"[^>]*KeyDown="OnPdfSearchBoxKeyDown"[^>]*/>' `
         "PdfSearchBox must retain its query cap and stable keyboard/text handlers."
     foreach ($control in @(
+        "PdfMatchContext",
         "PdfSearchProgressRing",
         "PdfSearchStatusText",
         "PdfSearchCountText",
@@ -76,6 +77,8 @@ if ($xaml.Length -gt 0) {
 
 if ($mainWindow.Length -gt 0 -and $keyboardRouter.Length -gt 0 -and $keyboardPolicy.Length -gt 0 -and $search.Length -gt 0) {
     $mainWindowRequirements = @(
+        @('_search\.AttachPdfLayout\(PreviewContentHost,\s*PagerBar\)',
+            "Position PDF search against the available preview area and the pager."),
         @('RootGrid\.KeyDown \+= _keyboard\.OnRootGridKeyDown;',
             "MainWindow must wire RootGrid key routing through PreviewKeyboardRouter."),
         @('OnPdfSearchBoxKeyDown\([^\r\n]*\)\s*=>\s*_search\.OnPdfSearchBoxKeyDown\(e,\s*PreviewKeyboardRouter\.IsVirtualKeyDown\(Windows\.System\.VirtualKey\.Shift\)\)',
@@ -116,13 +119,17 @@ if ($mainWindow.Length -gt 0 -and $keyboardRouter.Length -gt 0 -and $keyboardPol
     }
 
     $searchRequirements = @(
+        @('matchPreview\.Show\(pdfBar\.IsOpen\s*\?\s*pdfTextController\.CurrentExcerpt\(\)\s*:\s*null\)',
+            "Only an open PDF search may display an excerpt."),
+        @('state\.PageIndex\s*!=\s*pdfPresenter\.CurrentPageIndex\)\s*pdfPresenter\.GoToPage\(state\.PageIndex\)',
+            "Repeated matches on the same page must preserve the viewport."),
         @('OnPdfSearchBoxKeyDown\([^\r\n]*\)[\s\S]{0,420}?VirtualKey\.Enter[\s\S]{0,120}?MovePdfSearch\(shiftDown\s*\?\s*-1\s*:\s*1\)',
             "Enter and Shift+Enter must navigate PDF matches in both directions."),
         @('OnPdfSearchBoxKeyDown\([^\r\n]*\)[\s\S]{0,620}?VirtualKey\.Escape[\s\S]{0,100}?ClosePdfSearch\(\)',
             "Escape must close PDF search from the query box."),
         @('OpenPdfSearch\(\)[\s\S]{0,520}?pdfBar\.Open\(\)[\s\S]{0,320}?EnsurePdfSearchLoadedAsync\(navigateCurrent:\s*true\)',
             "Opening PDF search must be the lazy text-extraction trigger."),
-        @('Task<bool>\s+EnsurePdfSearchLoadedAsync\(bool navigateCurrent\)[\s\S]{0,820}?session\.Generation[\s\S]{0,220}?EnsureLoadedAsync\(cancellationToken\)[\s\S]{0,260}?session\.IsCurrent\(generation,\s*cancellationToken\)[\s\S]{0,140}?return\s+false',
+        @('Task<bool>\s+EnsurePdfSearchLoadedAsync\(bool navigateCurrent\)[\s\S]{0,820}?session\.Generation[\s\S]{0,220}?EnsureLoadedAsync\(cancellationToken\)[\s\S]{0,150}?await loadTask;\s*\}\s*catch \(OperationCanceledException\) when \(cancellationToken\.IsCancellationRequested\)\s*\{\s*return false;\s*\}\s*if \(!session\.IsCurrent\(generation,\s*cancellationToken\)[\s\S]{0,140}?return\s+false',
             "PDF text completion must remain bound to the current preview generation."),
         @('NavigateToPdfSearchMatch\(PdfTextSearchState state\)[\s\S]{0,180}?state\.PageIndex\s*>=\s*0[\s\S]{0,100}?pdfPresenter\.GoToPage\(state\.PageIndex\)',
             "PDF search results must navigate through PdfPreviewPresenter.GoToPage."),

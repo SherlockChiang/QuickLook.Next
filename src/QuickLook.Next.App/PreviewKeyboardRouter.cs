@@ -15,12 +15,12 @@ namespace QuickLook.Next.App;
 internal sealed class PreviewKeyboardRouter(
     PreviewDialogs dialogs,
     PreviewSearchController search,
+    PreviewPagerBar pager,
     PreviewImageInput imageInput,
     ShellNavigationController shellNavigation,
     Func<bool> isPreviewActiveForClose,
     Func<bool> isImagePreviewActive,
     Func<IPagedPreview?> activePages,
-    PreviewPagerBar pager,
     Func<VirtualKey, bool, bool, bool> zoomPages,
     ListingPreviewPresenter listingPresenter,
     MediaPreviewPresenter mediaPresenter,

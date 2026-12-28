@@ -27,6 +27,35 @@ internal sealed class PreviewSearchController(
     public bool PdfSearchOpen => pdfBar.IsOpen;
     public bool IsPdfSearchBox(object? element) => pdfBar.IsQueryBox(element);
 
+    public void AttachPdfLayout(FrameworkElement content, FrameworkElement pager)
+    {
+        // Account for the details rail, DPI and translated labels using actual content sizes.
+        Border search = pdfBar.Root;
+        Thickness inset = search.Margin;
+        content.SizeChanged += ArrangeSearch;
+        pager.SizeChanged += ArrangeSearch;
+        search.RegisterPropertyChangedCallback(UIElement.VisibilityProperty, (_, _) => Arrange());
+
+        void ArrangeSearch(object sender, SizeChangedEventArgs args) => Arrange();
+
+        void Arrange()
+        {
+            if (!pdfBar.IsOpen || content.ActualWidth <= 0)
+                return;
+
+            double width = Math.Min(search.MaxWidth, Math.Max(0, content.ActualWidth - inset.Left - inset.Right));
+            if (search.Width != width)
+                search.Width = width;
+            double pagerRight = pager.Margin.Left + pager.ActualWidth;
+            double searchLeft = content.ActualWidth - inset.Right - width;
+            double top = pager.Visibility == Visibility.Visible && searchLeft < pagerRight + 8
+                ? pager.Margin.Top + pager.ActualHeight + 8
+                : inset.Top;
+            if (search.Margin.Top != top)
+                search.Margin = new Thickness(inset.Left, top, inset.Right, inset.Bottom);
+        }
+    }
+
     public void Attach()
     {
         ApplyTextSearchState(default);
@@ -50,7 +79,14 @@ internal sealed class PreviewSearchController(
         CancellationToken cancellationToken = session.Token;
         Task<PdfTextSearchState> loadTask = pdfTextController.EnsureLoadedAsync(cancellationToken);
         ApplyPdfSearchState(pdfTextController.State);
-        await loadTask;
+        try
+        {
+            await loadTask;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            return false;
+        }
         if (!session.IsCurrent(generation, cancellationToken)
             || !PdfPreviewVisible || !pdfBar.IsOpen)
         {

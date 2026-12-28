@@ -231,6 +231,7 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
         _keyboard = new PreviewKeyboardRouter(
             _dialogs,
             _search,
+            _pagerBar,
             _imageInput,
             _shellNavigation,
             () => _reveal.IsActiveForClose,
@@ -239,7 +240,7 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
                 _search.PdfPreviewVisible,
                 _currentProbe?.Kind,
                 ShellNavigationController.IsImagePath(_previewSession.ActivePath)),
-            GetActivePages, _pagerBar, _pdfPresenter.TryHandleKey, _listingPresenter, _mediaPresenter, _navigation.QueueCloseIntent, ListingPanel);
+            GetActivePages, _pdfPresenter.TryHandleKey, _listingPresenter, _mediaPresenter, _navigation.QueueCloseIntent, ListingPanel);
         _shutdown = new PreviewShutdown(_lifetimeCts, _navigation.StopAsync, new PreviewCleanup(
             _previewDisplayTracker.Stop, _hdrDisplayCapability.Dispose,
             () => _uiWatchdog?.Dispose(), () => _trayShell?.RemoveTrayIcon(),
@@ -452,6 +453,7 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
     {
         _imageInput.Attach();
         _search.Attach();
+        _search.AttachPdfLayout(PreviewContentHost, PagerBar);
         _mediaPresenter.MediaFailed += OnMediaPreviewFailed;
         _mediaPresenter.DetailsKnown += OnMediaDetailsKnown;
         _mediaPresenter.HoldExpired += () => _reveal.BeginTransition();
