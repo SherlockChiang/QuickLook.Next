@@ -173,6 +173,21 @@ the architecture `-SkipDist` rules, the image corpus and the format check. The p
 logic directly: drawing with a real mouse, the cursors, touch and pen, and pasting into other programs have
 to be tried by hand.
 
+## 2026-12-28 text in images (not yet tried by hand)
+
+`T` or the menu recognizes the text of a still image and marks it for selection; with a part of the image
+selected, its text is copied at once. RasterHost uses the recognizers of Windows
+([details and limits](image-text-recognition.md)). No dependency was added.
+
+Checked with probes of the staged App and generated pictures: Chinese, English and mixed text from 14 to 40
+pixels, white on black, transparent, tilted by 4 degrees, sideways, a page of 12 MP, a 48 MP photo full of
+labels and a screenshot of 1080 x 20,000 pixels. A small screenshot took 0.05 to 0.1 seconds (0.3 the first
+time), the long one with 420 lines 4 seconds and the photo with 2,271 lines 7.5. After 24 readings the host
+held as much memory and as many handles as before. Core 1151, RasterHost 174, ParserHost 56 and ShellBroker
+13 tests passed, with the architecture `-SkipDist` rules, the image corpus and the format check. The probes
+did not use a mouse or the clipboard: selecting by hand, touch and pasting have to be tried, and so do
+photographed documents, a Windows with only one recognizer and other languages.
+
 ## 2026-11-06 release validation for 1.0.3
 
 The clean `ad7c0382e45edddbcffe7c1257ca30c7ba9d66fc` checkout passed the
