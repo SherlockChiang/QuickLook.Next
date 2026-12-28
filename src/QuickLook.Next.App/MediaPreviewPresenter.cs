@@ -74,6 +74,7 @@ internal sealed class MediaPreviewPresenter
         _bar = bar;
         waveform.SeekRequested += _ => bar.Engage();
         bar.FullscreenRequested += toggleFullscreen;
+        bar.CopyClicked += () => TryCopyFrame();
         panel.ActualThemeChanged += (_, _) => bar.RefreshTheme();
         _controls = new MediaControlsFader(panel, bar, _slots, IsPicture);
         panel.AddHandler(UIElement.TappedEvent, new TappedEventHandler(OnTapped), handledEventsToo: true);
@@ -247,7 +248,7 @@ internal sealed class MediaPreviewPresenter
                 CloseRequested?.Invoke();
                 return true;
             case MediaKeyCommand.CopyFrame:
-                return _bar.CopyFrame();
+                return TryCopyFrame();
             case MediaKeyCommand.TogglePlayback:
                 shown.TogglePlayback();
                 return true;
@@ -315,9 +316,27 @@ internal sealed class MediaPreviewPresenter
 
     private async void StepFromPicture(MediaSlot shown, int direction, double rate)
     {
+        TimeSpan told = shown.Position;
+        if (await FindPictureAsync(shown, rate) is not { } picture)
+            return;
+        if (direction < 0)
+            shown.SeekTo(MediaPlaybackPolicy.PreviousFrame(picture, rate));
+        else if (shown.Position == told)
+            shown.SeekTo(MediaPlaybackPolicy.NextFrame(told, shown.Duration, rate));
+        _knowsFrame = true;
+        ShowChange();
+    }
+
+    /// <summary>
+    /// The time of the picture on screen, which goes one frame on for that. Null when the file was left, or
+    /// when someone played on or chose another picture in the meantime.
+    /// </summary>
+    private async Task<TimeSpan?> FindPictureAsync(MediaSlot shown, double rate)
+    {
         using var search = new CancellationTokenSource();
         _frameSearch = search;
         TimeSpan told = shown.Position;
+        int seeks = shown.SeekCount;
         shown.Player.StepForwardOneFrame();
         try
         {
@@ -330,22 +349,41 @@ internal sealed class MediaPreviewPresenter
         }
         // The file was left in between, and a step in the next one may already search again.
         if (search.IsCancellationRequested)
-            return;
+            return null;
         _frameSearch = null;
-        if (shown.IsPlaying)
-            return;
-        bool stepped = shown.Position != told;
-        if (direction < 0)
+        if (shown.IsPlaying || shown.SeekCount != seeks)
+            return null;
+        return shown.Position == told ? told : MediaPlaybackPolicy.PreviousFrame(shown.Position, rate);
+    }
+
+    private bool TryCopyFrame()
+    {
+        if (!IsActive || _shown is not { ShowsPicture: true } shown)
+            return false;
+        CopyFrame(shown);
+        return true;
+    }
+
+    /// <summary>Copies what is on screen, which after a pause is a few frames later than the player tells.</summary>
+    private async void CopyFrame(MediaSlot shown)
+    {
+        string? path = shown.Path;
+        TimeSpan at = shown.Position;
+        double rate = shown.CanSeek ? _ready?.FrameRate ?? 0 : 0;
+        if (shown.IsPaused && !_knowsFrame && _frameSearch is null && rate > 0)
         {
-            TimeSpan picture = stepped ? MediaPlaybackPolicy.PreviousFrame(shown.Position, rate) : told;
-            shown.SeekTo(MediaPlaybackPolicy.PreviousFrame(picture, rate));
+            TimeSpan? picture = await FindPictureAsync(shown, rate);
+            if (shown != _shown || shown.Path != path)
+                return;
+            if (picture is { } found)
+            {
+                if (shown.Position != at)
+                    shown.SeekTo(found);
+                _knowsFrame = true;
+                at = found;
+            }
         }
-        else if (!stepped)
-        {
-            shown.SeekTo(MediaPlaybackPolicy.NextFrame(told, shown.Duration, rate));
-        }
-        _knowsFrame = true;
-        ShowChange();
+        _bar.CopyFrame(at);
     }
 
     private void ChangeRate(MediaSlot shown, int steps)

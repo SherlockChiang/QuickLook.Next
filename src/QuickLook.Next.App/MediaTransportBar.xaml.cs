@@ -86,16 +86,15 @@ internal sealed partial class MediaTransportBar : UserControl
     }
 
     public event Action? FullscreenRequested;
+    public event Action? CopyClicked;
     public event Action<VideoFrameReader, TimeSpan, MediaFacts>? CopyRequested;
 
-    public bool CopyFrame()
+    public void CopyFrame(TimeSpan position)
     {
-        if (_slot is not { ShowsPicture: true, Path: { } path, Facts: { } facts } slot)
-            return false;
-        var position = slot.Position;
+        if (_slot is not { ShowsPicture: true, Path: { } path, Facts: { } facts })
+            return;
         _hover.Hide();
         CopyRequested?.Invoke(_frames ??= new(path), position, facts);
-        return true;
     }
 
     private TimeSpan Duration => _slot?.Duration ?? TimeSpan.Zero;
@@ -386,7 +385,7 @@ internal sealed partial class MediaTransportBar : UserControl
                 KeyboardAcceleratorTextOverride = "Ctrl+C",
                 Icon = new SymbolIcon(Symbol.Copy),
             };
-            copy.Click += (_, _) => CopyFrame();
+            copy.Click += (_, _) => CopyClicked?.Invoke();
             MoreMenu.Items.Add(copy);
             AddSwitch(
                 "MediaFillLabel",

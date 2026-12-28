@@ -60,6 +60,8 @@ internal sealed class MediaSlot
     public bool ShowsPicture => Facts is { Width: > 0, LacksVideoDecoder: false };
     public bool IsPlaying => PlaybackState == MediaPlaybackState.Playing;
     public bool IsPaused => PlaybackState == MediaPlaybackState.Paused;
+    /// <summary>Tells whether someone chose another picture in the meantime.</summary>
+    public int SeekCount { get; private set; }
     /// <summary>Whether the player waits for the file.</summary>
     public bool IsBusy => PlaybackState is MediaPlaybackState.Opening or MediaPlaybackState.Buffering;
     /// <summary>Reads back as the last target right after a seek.</summary>
@@ -113,7 +115,11 @@ internal sealed class MediaSlot
             Player.Play();
     }
 
-    public void SeekTo(TimeSpan position) => Player.PlaybackSession.Position = position;
+    public void SeekTo(TimeSpan position)
+    {
+        SeekCount++;
+        Player.PlaybackSession.Position = position;
+    }
 
     public void Open(string path, bool isVideo)
     {
