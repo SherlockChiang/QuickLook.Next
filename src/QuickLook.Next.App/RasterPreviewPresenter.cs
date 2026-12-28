@@ -123,8 +123,10 @@ internal sealed class RasterPreviewPresenter(Border previewRoot, Image fallbackI
         }
     }
 
+    public bool IsHdr => PreviewSurfaceFormats.IsHdr(_surfaceFormat);
+
     public long MaxDetailPixels
-        => PreviewSurfaceFormats.IsHdr(_surfaceFormat) ? ImageRegion.MaxPixels / 2 : ImageRegion.MaxPixels;
+        => IsHdr ? ImageRegion.MaxPixels / 2 : ImageRegion.MaxPixels;
 
     public bool AttachDetail(PreviewSurface surface, ImageRegion region)
     {

@@ -61,13 +61,14 @@ internal sealed class PreviewImageInput(
     }
 
     private PreviewFileTransfer _transfer = null!;
-    private FileTransferOffer? _pressedFile;
+    private PreparedFileDrag? _pressedFile;
 
     public void Attach(PreviewFileTransfer transfer)
     {
         _transfer = transfer;
+        transfer.ImageDrag = offer => PrepareImage(offer);
         ImageFilmstripList.DragStarting += (_, args) => transfer.Start(args, _pressedFile);
-        ImageFilmstripList.DropCompleted += (_, _) => transfer.FinishDrag();
+        ImageFilmstripList.DropCompleted += (_, args) => transfer.Ended(args.DropResult);
         foreach (var (root, image) in _images)
             AttachTarget(root, image);
         ImageFilmstripList.Loaded += OnImageFilmstripListLoaded;
@@ -96,7 +97,7 @@ internal sealed class PreviewImageInput(
                 target.OnPointerMoved(e);
         };
         root.DragStarting += (_, args) => _transfer.Start(args, _pressedFile);
-        root.DropCompleted += (_, _) => _transfer.FinishDrag();
+        root.DropCompleted += (_, args) => _transfer.Ended(args.DropResult);
         root.PointerReleased += (_, e) => target.OnPointerReleased(e);
         root.PointerCanceled += (_, _) => target.OnPointerCaptureLost();
         root.PointerCaptureLost += (_, _) => target.OnPointerCaptureLost();
@@ -110,9 +111,10 @@ internal sealed class PreviewImageInput(
         if (!ReferenceEquals(target, Active) || !target.ShownWhole || IsShown(compared.Surface, compared.Image)
             || e.Pointer.PointerDeviceType == Microsoft.UI.Input.PointerDeviceType.Touch
             || !point.Properties.IsLeftButtonPressed
-            || _transfer.Capture() is not { } offer)
+            || _transfer.Capture() is not { } offer
+            || PrepareImage(offer, e.GetCurrentPoint(null).Position) is not { } drag)
             return false;
-        _pressedFile = offer;
+        _pressedFile = drag;
         _imageDrag.Begin(e.Pointer.PointerId, point.Position.X, point.Position.Y);
         return true;
     }
@@ -125,18 +127,46 @@ internal sealed class PreviewImageInput(
             _imageDrag.End();
             return false;
         }
-        if (_pressedFile is not { } offer || !_imageDrag.TryStart(e.Pointer.PointerId, point.Position.X, point.Position.Y))
+        if (_pressedFile is not { Ready: true } drag || !_imageDrag.TryStart(e.Pointer.PointerId, point.Position.X, point.Position.Y))
             return false;
         e.Handled = true;
-        _ = DragFileAsync(root, point, offer);
+        _ = _transfer.RunAsync(root, point, drag);
         return true;
     }
 
-    private async Task DragFileAsync(UIElement source, Microsoft.UI.Input.PointerPoint point, FileTransferOffer offer)
+    /// <summary>Null if the mouse is beside the image, or no image is shown.</summary>
+    private PreparedFileDrag? PrepareImage(FileTransferOffer offer, Windows.Foundation.Point? held = null)
     {
-        try { _transfer.Ended(await source.StartDragAsync(point)); }
-        catch (Exception ex) { _transfer.Failed(offer, ex); }
-        finally { _transfer.FinishDrag(); }
+        var area = ShownImage();
+        if (area.IsEmpty || held is { } at && !area.Contains(at))
+            return null;
+        // A picture of an HDR image is darker than the image, so it would flicker on its way.
+        bool sameColors = !raster.IsHdr || !ReferenceEquals(Active, raster);
+        return Prepare(offer, area, held, sameColors ? ShownImage : null);
+    }
+
+    private PreparedFileDrag Prepare(
+        FileTransferOffer offer, Windows.Foundation.Rect area, Windows.Foundation.Point? held, Func<Windows.Foundation.Rect>? place = null)
+    {
+        double scale = layout.RasterizationScale;
+        nint window = layout.WindowHandle;
+        int left = (int)Math.Round(area.X * scale), top = (int)Math.Round(area.Y * scale);
+        int width = (int)Math.Round(area.Width * scale), height = (int)Math.Round(area.Height * scale);
+        return _transfer.Prepare(
+            offer, () => WindowPicture.Read(window, left, top, width, height), scale,
+            held is { } x ? (x.X - area.X) / area.Width : 0.5, held is { } y ? (y.Y - area.Y) / area.Height : 0.5, place);
+    }
+
+    /// <summary>The visible part of the active image in the window.</summary>
+    private Windows.Foundation.Rect ShownImage()
+    {
+        if (Active is not ImageViewPresenter image || RootOf(image) is not { ActualWidth: > 0, ActualHeight: > 0 } root)
+            return Windows.Foundation.Rect.Empty;
+        ImageViewLayout at = image.View.Layout();
+        var area = new Windows.Foundation.Rect(at.Left, at.Top, at.Width, at.Height);
+        area.Intersect(new Windows.Foundation.Rect(0, 0, root.ActualWidth, root.ActualHeight));
+        return area.IsEmpty || area.Width < 1 || area.Height < 1
+            ? Windows.Foundation.Rect.Empty : root.TransformToVisual(null).TransformBounds(area);
     }
 
     /// <summary>A held key keeps moving the picture, but turns and copies it only once.</summary>
@@ -216,12 +246,21 @@ internal sealed class PreviewImageInput(
         if (!_drag.Begin(e.Pointer.PointerId, point.Position.X, _scrollViewer.HorizontalOffset, point.Position.Y))
             return;
         _pressedFile = e.OriginalSource is FrameworkElement { DataContext: ImageFilmstripItem item }
-            && ImageFilmstripList.Items.Contains(item) ? _transfer.Capture(item.Path) : null;
+            && ImageFilmstripList.ContainerFromItem(item) is FrameworkElement tile
+            && _transfer.Capture(item.Path) is { } offer
+            ? Prepare(offer, tile, e.GetCurrentPoint(null).Position) : null;
         if (!e.Handled && !ImageFilmstripList.CapturePointer(e.Pointer))
             _drag.End(e.Pointer.PointerId);
     }
 
-    private async void OnImageFilmstripPointerMoved(object sender, PointerRoutedEventArgs e)
+    private PreparedFileDrag Prepare(FileTransferOffer offer, FrameworkElement tile, Windows.Foundation.Point held)
+    {
+        FrameworkElement shown = FindDescendant<Image>(tile) is { ActualWidth: > 0, ActualHeight: > 0 } image ? image : tile;
+        return Prepare(
+            offer, shown.TransformToVisual(null).TransformBounds(new Windows.Foundation.Rect(0, 0, shown.ActualWidth, shown.ActualHeight)), held);
+    }
+
+    private void OnImageFilmstripPointerMoved(object sender, PointerRoutedEventArgs e)
     {
         var point = e.GetCurrentPoint(ImageFilmstripList);
         if (!point.Properties.IsLeftButtonPressed)
@@ -230,11 +269,11 @@ internal sealed class PreviewImageInput(
             _drag.End(e.Pointer.PointerId);
             return;
         }
-        if (_pressedFile is { } offer && _drag.TryExport(e.Pointer.PointerId, point.Position.X, point.Position.Y))
+        if (_pressedFile is { Ready: true } drag && _drag.TryExport(e.Pointer.PointerId, point.Position.X, point.Position.Y))
         {
             e.Handled = true;
             ImageFilmstripList.ReleasePointerCapture(e.Pointer);
-            await DragFileAsync(ImageFilmstripList, point, offer);
+            _ = _transfer.RunAsync(ImageFilmstripList, point, drag);
             return;
         }
         if (_scrollViewer is null || _drag.Move(e.Pointer.PointerId, point.Position.X) is not { } offset)

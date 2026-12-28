@@ -110,6 +110,8 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
             ShowStatus);
         _share = new PreviewShare(this, _transfer, ShowStatus);
         FileCommands.Share = _share;
+        _transfer.Lift = new FileDragLift(
+            DragLift, DragGhost, scale => MouseMotion.Position(_layout.WindowHandle, scale), () => PrefersReducedMotion);
         _transfer.Attach(FileGrip);
         ToolTipService.SetToolTip(FileGrip, UiStrings.Get("DragOriginal"));
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(FileGrip, UiStrings.Get("DragOriginal"));

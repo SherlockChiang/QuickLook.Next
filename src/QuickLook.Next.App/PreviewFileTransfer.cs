@@ -1,6 +1,9 @@
+using System.Runtime.InteropServices.WindowsRuntime;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Input;
 using QuickLook.Next.Core;
 using Windows.ApplicationModel.DataTransfer;
+using Windows.Graphics.Imaging;
 using Windows.Storage;
 
 namespace QuickLook.Next.App;
@@ -10,61 +13,126 @@ internal sealed class PreviewFileTransfer(PreviewSession session, Func<bool> blo
 {
     public bool Dragging { get; private set; }
 
+    /// <summary>A drag that carries the shown image, or null while no image is shown.</summary>
+    public Func<FileTransferOffer, PreparedFileDrag?>? ImageDrag { private get; set; }
+    public FileDragLift? Lift { private get; set; }
+
     public FileTransferOffer? Capture(string? item = null, bool group = false)
         => FileTransferOffer.Capture(session, blocked(), item, group);
 
+    /// <summary>Lets an element that is no image itself hand out the shown file.</summary>
     public void Attach(UIElement source)
     {
-        source.DragStarting += (_, args) => Start(args, Capture());
-        source.DropCompleted += (_, args) =>
-        {
-            Dragging = false;
-            Ended(args.DropResult);
-        };
+        PreparedFileDrag? pressed = null;
+        source.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, _) => pressed = PrepareShown()), true);
+        source.DragStarting += (_, args) => Start(args, pressed is { Offer.Current: true } ? pressed : PrepareShown());
+        source.DropCompleted += (_, args) => Ended(args.DropResult);
     }
 
-    public async void Start(DragStartingEventArgs args, FileTransferOffer? offer, bool ownVisual = false)
+    private PreparedFileDrag? PrepareShown()
+        => Capture() is { } offer ? ImageDrag?.Invoke(offer) ?? Prepare(offer) : null;
+
+    /// <param name="read">Reads the pixels to show at the mouse. An element shows itself without it.</param>
+    /// <param name="place">Where the picture belongs in the window, if the way to the mouse shall be seen.</param>
+    public PreparedFileDrag Prepare(
+        FileTransferOffer offer, Func<WindowPicture?>? read = null, double scale = 1,
+        double fractionX = 0.5, double fractionY = 0.5, Func<Windows.Foundation.Rect>? place = null)
     {
-        DiagLog.Write("App", $"file drag begin; items={offer?.Paths.Count ?? 0}; busy={Dragging}");
-        if (offer is null || Dragging)
+        var items = PrepareAsync(offer);
+        // Most presses are clicks, whose result nobody asks for.
+        _ = items.ContinueWith(static task => task.Exception, TaskContinuationOptions.OnlyOnFaulted);
+        return new PreparedFileDrag(
+            offer, items, read is null ? Task.FromResult<DragLook?>(null) : Task.Run(() => Look(read, scale)),
+            fractionX, fractionY, place);
+    }
+
+    private static DragLook? Look(Func<WindowPicture?> read, double scale)
+    {
+        try
+        {
+            long start = Environment.TickCount64;
+            DragLook? look = read() is { } shown
+                && DragPicture.Create(shown.Bgra, shown.Width, shown.Height, scale) is { } small ? new(shown, small) : null;
+            DiagLog.Write("App", $"file drag picture; size={look?.Small.Width ?? 0}x{look?.Small.Height ?? 0}; {Environment.TickCount64 - start}ms");
+            return look;
+        }
+        catch (Exception ex)
+        {
+            DiagLog.Write("App", $"file drag picture failed: {ex.HResult:X8}");
+            return null;
+        }
+    }
+
+    public async void Start(DragStartingEventArgs args, PreparedFileDrag? drag)
+    {
+        DiagLog.Write("App", $"file drag begin; items={drag?.Offer.Paths.Count ?? 0}; ready={drag?.Ready}; busy={Dragging}");
+        if (drag is null || Dragging)
         {
             args.Cancel = true;
             return;
         }
-        var deferral = args.GetDeferral();
+        var deferral = drag.Ready ? null : args.GetDeferral();
         Dragging = true;
         try
         {
             args.AllowedOperations = DataPackageOperation.Copy;
             args.Data.RequestedOperation = DataPackageOperation.Copy;
-            var items = await PrepareAsync(offer);
-            if (items is null)
+            var items = await drag.Items;
+            if (items is null || blocked() || !drag.Offer.Current)
                 args.Cancel = true;
             else
             {
                 args.Data.SetStorageItems(items, readOnly: true);
-                // An element shows itself under the mouse otherwise, which is the whole preview or strip.
-                if (!ownVisual)
-                    args.DragUI.SetContentFromDataPackage();
+                if (drag.Look?.Small is { } picture)
+                {
+                    var (x, y) = picture.Anchor(drag.Fraction.X, drag.Fraction.Y);
+                    // Not SetContentFromDataPackage: WinUI refuses it once a waiting drag has begun.
+                    args.DragUI.SetContentFromSoftwareBitmap(
+                        SoftwareBitmap.CreateCopyFromBuffer(
+                            picture.Bgra.AsBuffer(), BitmapPixelFormat.Bgra8, picture.Width, picture.Height, BitmapAlphaMode.Premultiplied),
+                        new Windows.Foundation.Point(x, y));
+                    Lift?.Lift(drag);
+                }
             }
             DiagLog.Write("App", $"file drag data; ready={!args.Cancel}");
         }
         catch (Exception ex)
         {
             args.Cancel = true;
-            Failed(offer, ex);
+            Failed(drag.Offer, ex);
         }
         finally
         {
             if (args.Cancel)
                 Dragging = false;
-            deferral.Complete();
+            deferral?.Complete();
         }
     }
 
-    public void FinishDrag() => Dragging = false;
+    /// <summary>For a drag that begins with a gesture of its own. Call it with the mouse still down.</summary>
+    public async Task RunAsync(UIElement source, Microsoft.UI.Input.PointerPoint point, PreparedFileDrag drag)
+    {
+        try { Ended(await source.StartDragAsync(point)); }
+        catch (OperationCanceledException) { Ended(DataPackageOperation.None); }
+        catch (Exception ex)
+        {
+            Ended(DataPackageOperation.None);
+            Failed(drag.Offer, ex);
+        }
+    }
 
-    public void Ended(DataPackageOperation result) => DiagLog.Write("App", $"file drag end; result={result}");
+    /// <summary>WinUI can report the end twice, by the event and by the result.</summary>
+    public void Ended(DataPackageOperation result)
+    {
+        if (!Dragging)
+            return;
+        Dragging = false;
+        DiagLog.Write("App", $"file drag end; result={result}");
+        if (result == DataPackageOperation.None)
+            Lift?.Return();
+        else
+            Lift?.Clear();
+    }
 
     public async Task<IStorageItem[]?> PrepareAsync(FileTransferOffer offer)
     {

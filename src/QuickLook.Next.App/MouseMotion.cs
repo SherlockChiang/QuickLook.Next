@@ -19,9 +19,18 @@ internal sealed class MouseMotion
         return true;
     }
 
+    /// <summary>Where the mouse is in the window, even while another program handles its moves.</summary>
+    public static Windows.Foundation.Point? Position(nint window, double scale)
+        => GetCursorPos(out NativePoint at) && ScreenToClient(window, ref at)
+            ? new Windows.Foundation.Point(at.X / scale, at.Y / scale) : null;
+
     private readonly record struct NativePoint(int X, int Y);
 
     [System.Runtime.InteropServices.DllImport("user32.dll")]
     [return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)]
     private static extern bool GetCursorPos(out NativePoint point);
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    [return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)]
+    private static extern bool ScreenToClient(nint window, ref NativePoint point);
 }

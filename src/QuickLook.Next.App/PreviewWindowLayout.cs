@@ -36,8 +36,10 @@ internal sealed class PreviewWindowLayout(
         return (width, Math.Max(1, height - selectionRowHeight()));
     }
 
+    public nint WindowHandle => WinRT.Interop.WindowNative.GetWindowHandle(window);
+
     public double WindowDpiScale
-        => PreviewWindowSizer.GetWindowScale(WinRT.Interop.WindowNative.GetWindowHandle(window), RasterizationScale);
+        => PreviewWindowSizer.GetWindowScale(WindowHandle, RasterizationScale);
 
     public double RasterizationScale
     {

@@ -1526,6 +1526,11 @@
         <local:SlideshowBar x:Name="Slideshow" Grid.Row="2" Visibility="Collapsed"
                             HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="8,0,8,28" />
 
+        <Canvas x:Name="DragLift" Grid.RowSpan="3" IsHitTestVisible="False" Visibility="Collapsed"
+                AutomationProperties.AccessibilityView="Raw">
+            <Border x:Name="DragGhost" />
+        </Canvas>
+
         <!-- Last, because Windows gives the focus to the first control when it activates the window.
              The window moves by its title. Everything beside that part takes clicks. -->
         <Grid x:Name="AppTitleBar"
