@@ -65,6 +65,8 @@ Lumpeek 是独立开发的 Windows 文件预览工具。选中照片按空格，
 | 视频逐帧前进或后退 | `,` / `.` |
 | 视频全屏 | 双击画面或按 `F11`；`Esc` 返回窗口 |
 | 切换 PDF 页面 | `Left` / `Up` / `Page Up` 和 `Right` / `Down` / `Page Down` |
+| 跳转到 PDF、Word 或 PowerPoint 的指定页 | 点击页码或按 `Ctrl+G`，输入页码后按 `Enter` |
+| 搜索 PDF 文字 | 按 `Ctrl+F` 搜索，按 `F3` / `Shift+F3` 切换到下一处 / 上一处。可在命中摘要中选择和复制文字 |
 | 缩放 PDF | `Ctrl` + 鼠标滚轮、`Ctrl` + `+` / `-` 或双指捏合；`Ctrl+0` 恢复适应窗口 |
 | 移动放大后的 PDF | 拖动页面、`Shift` + 方向键，或 `Shift` + 鼠标滚轮左右移动 |
 

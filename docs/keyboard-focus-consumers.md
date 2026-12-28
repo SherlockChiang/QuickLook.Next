@@ -79,6 +79,7 @@ session's focus policy. A replacement error or an Explorer switch invalidates th
 | M, P | — | Media: mute, play or pause (as Space) |
 | R / Shift+R | — | Image: rotate clockwise / counterclockwise, for this view only |
 | Ctrl+C | — | Selected text in the details rail copies itself; otherwise image: copy the picture as shown |
+| Ctrl+G | — | Open the page number editor for a multi-page PDF, Word document or PowerPoint presentation. Enter confirms a valid page and Escape dismisses the editor. The preview must own focus. |
 | Page Up / Page Down | — | PDF, Word, PowerPoint: previous/next page |
 | Mouse click on an Explorer item | Delayed selection switch (`mouse_proc`) | Ownership transfer to the preview window |
 | Right click, Shift+F10, Menu key | Shell menu | Image or detail row: its context menu. An open menu consumes Esc, arrows and Space, and closing it returns focus to the image or value rather than to the first button |

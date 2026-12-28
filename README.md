@@ -66,6 +66,8 @@ The installer contains a signed MSIX and its project development certificate. Wi
 | Step through a video by one frame | `,` / `.` |
 | Show a video in full screen | Double-click the picture or `F11`; `Esc` returns to the window |
 | Move between PDF pages | `Left` / `Up` / `Page Up` and `Right` / `Down` / `Page Down` |
+| Jump to a page in a multi-page PDF, Word document, or PowerPoint presentation | Click the page number or press `Ctrl+G`, type the page number and press `Enter` |
+| Find text in a PDF | `Ctrl+F`, then `F3` / `Shift+F3` for the next / previous match. Select and copy text from the match excerpt |
 | Zoom a PDF | `Ctrl` + mouse wheel, `Ctrl` + `+` / `-`, or pinch; `Ctrl+0` fits the window again |
 | Move a zoomed PDF | Drag the page, `Shift` + arrow keys, or `Shift` + mouse wheel sideways |
 
