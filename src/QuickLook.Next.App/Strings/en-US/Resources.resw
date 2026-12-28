@@ -170,6 +170,8 @@
   <data name="ListingBack" xml:space="preserve"><value>Back to listing (Alt+Left)</value></data>
   <data name="ListingTiles" xml:space="preserve"><value>Thumbnail view</value></data>
   <data name="ListingDetails" xml:space="preserve"><value>List view</value></data>
+  <data name="PinPreviewWindow" xml:space="preserve"><value>Pin this preview on top and pause Explorer selection updates</value></data>
+  <data name="UnpinPreviewWindow" xml:space="preserve"><value>Unpin this preview and resume following Explorer</value></data>
   <data name="PageIndicatorFormat" xml:space="preserve">
     <value>{0:N0} / {1:N0}</value>
   </data>

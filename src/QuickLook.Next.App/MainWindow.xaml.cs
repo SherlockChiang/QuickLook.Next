@@ -96,7 +96,7 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
             this,
             () => WinRT.Interop.WindowNative.GetWindowHandle(this),
             () => _trayShell is null || !_trayShell.IsSettingsWindowOpen
-                ? PreviewWindowPolicy.ParseLevel(AppSettings.Current.PreviewWindowLevel)
+                ? PreviewWindowPolicy.ParseLevel(AppSettings.Current.PreviewWindowLevel, _navigation.IsPinned)
                 : PreviewWindowLevel.Standard);
         _layout = new PreviewWindowLayout(
             this, RootGrid, AppTitleBar, _windowController, () => _reveal?.IsVisible == true, () => _reveal?.IsRevealPending == true,
@@ -626,12 +626,17 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
             args.Cancel = true;
             _ = _navigation.CloseAsync();
         };
+        FileCommands.PinChanged += pinned =>
+        {
+            _navigation.SetPinned(pinned);
+            _windowController.ApplyConfiguredLevel(_reveal.IsVisible);
+        };
         var focusLoss = new PreviewFocusLossController(
             _previewSession,
             action => DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () => action()),
             () => new PreviewFocusState(
                 AppSettings.Current.ClosePreviewOnFocusLoss, _reveal.IsVisible,
-                _dialogs.IsOpen || _files.IsChoosingApp || _transfer.Dragging || _share.IsOpen, _trayShell.IsSettingsWindowOpen),
+                _dialogs.IsOpen || _files.IsChoosingApp || _transfer.Dragging || _share.IsOpen, _trayShell.IsSettingsWindowOpen, _navigation.IsPinned),
             _navigation.QueueCloseIntent);
         Activated += (_, args) => focusLoss.OnActivationChanged(args.WindowActivationState != WindowActivationState.Deactivated);
         Activated += (_, args) =>

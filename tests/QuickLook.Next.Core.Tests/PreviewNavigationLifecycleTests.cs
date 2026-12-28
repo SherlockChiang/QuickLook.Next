@@ -24,6 +24,33 @@ public sealed class PreviewNavigationLifecycleTests
     }
 
     [Fact]
+    public async Task Pin_stops_queued_and_live_selection_changes_until_unpinned_or_closed()
+    {
+        await _navigation.HandleAsync(new(PreviewIntent.Open, ["a.txt"]));
+        _navigation.Post(new(PreviewIntent.Switch, ["stale.txt"]));
+        (await NextCallbackAsync())();
+        Action stale = await NextCallbackAsync();
+        _navigation.SetPinned(true);
+        await _navigation.HandleAsync(new(PreviewIntent.Switch, ["a.txt", "b.txt"]));
+        Assert.False(_coordinator.Session.BrowsingSelection);
+        await _navigation.HandleAsync(new(PreviewIntent.Switch, ["b.txt"]));
+        Assert.Equal("a.txt", _coordinator.Session.ActivePath);
+        _navigation.SetPinned(false);
+        stale();
+        Assert.Equal("a.txt", _coordinator.Session.ActivePath);
+        await _navigation.HandleAsync(new(PreviewIntent.Switch, ["b.txt"]));
+        Assert.Equal("b.txt", _coordinator.Session.ActivePath);
+        _navigation.SetPinned(true);
+        await _navigation.OpenWindowAsync("manual.txt");
+        Assert.Equal("manual.txt", _coordinator.Session.ActivePath);
+        Assert.True(_navigation.IsPinned);
+        await _navigation.CloseAsync();
+        Assert.False(_navigation.IsPinned);
+        await _navigation.HandleAsync(new(PreviewIntent.Open, ["new.txt"]));
+        Assert.False(_navigation.IsPinned);
+    }
+
+    [Fact]
     public async Task Selecting_original_path_while_switch_is_pending_supersedes_the_intermediate_preview()
     {
         await _navigation.HandleAsync(new(PreviewIntent.Open, ["a.txt"]));

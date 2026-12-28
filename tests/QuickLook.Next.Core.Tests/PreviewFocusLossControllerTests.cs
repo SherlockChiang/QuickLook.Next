@@ -31,6 +31,21 @@ public sealed class PreviewFocusLossControllerTests
     }
 
     [Fact]
+    public void Pin_is_checked_at_dispatch_and_unpin_restores_normal_deactivation()
+    {
+        var controller = CreateController();
+        controller.OnActivationChanged(false);
+        _state = _state with { Pinned = true };
+        _queue.Dequeue()();
+        Assert.Equal(0, _closes);
+        controller.OnActivationChanged(true);
+        _state = _state with { Pinned = false };
+        controller.OnActivationChanged(false);
+        _queue.Dequeue()();
+        Assert.Equal(1, _closes);
+    }
+
+    [Fact]
     public void Owned_window_opening_before_dispatch_prevents_close()
     {
         var controller = CreateController();

@@ -5,6 +5,15 @@ namespace QuickLook.Next.App;
 public sealed class PreviewWindowPolicyTests
 {
     [Theory]
+    [InlineData("standard", false)]
+    [InlineData("always-on-top", true)]
+    public void Pin_overrides_only_the_current_level(string setting, bool normallyOnTop)
+    {
+        Assert.Equal(PreviewWindowLevel.AlwaysOnTop, PreviewWindowPolicy.ParseLevel(setting, pinned: true));
+        Assert.Equal(normallyOnTop, PreviewWindowPolicy.ParseLevel(setting, pinned: false) == PreviewWindowLevel.AlwaysOnTop);
+    }
+
+    [Theory]
     [InlineData("standard", (int)PreviewWindowLevel.Standard)]
     [InlineData("always-on-top", (int)PreviewWindowLevel.AlwaysOnTop)]
     public void Supported_window_levels_parse_deterministically(string setting, int expectedLevel)

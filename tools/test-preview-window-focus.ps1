@@ -180,13 +180,13 @@ if ($mainWindow.Length -gt 0 -and $reveal.Length -gt 0 -and $trayShell.Length -g
         "Only a preview that is still opening may raise the window while resizing."
     Require-Pattern $reveal 'if\s*\(opening\s*\|\|\s*activate\)\s*windowController\.Raise\(activate\)' `
         "A late reveal must not raise a preview that is already shown."
-    Require-Pattern $mainWindow 'PreviewWindowPolicy\.ParseLevel\(AppSettings\.Current\.PreviewWindowLevel\)' `
+    Require-Pattern $mainWindow 'PreviewWindowPolicy\.ParseLevel\(AppSettings\.Current\.PreviewWindowLevel, _navigation\.IsPinned\)' `
         "MainWindow must supply the validated window-level policy to PreviewWindowController."
     $focusLoss = Read-RequiredFile "src/QuickLook.Next.App/PreviewFocusLossController.cs"
     Require-Pattern $mainWindow 'new PreviewFocusLossController\(\s*_previewSession,\s*action => DispatcherQueue\.TryEnqueue\(DispatcherQueuePriority\.Low, \(\) => action\(\)\),' `
         "Focus-loss checks must run at low priority on the preview dispatcher."
-    Require-Pattern $mainWindow '\(\) => new PreviewFocusState\(\s*AppSettings\.Current\.ClosePreviewOnFocusLoss, _reveal\.IsVisible,\s*_dialogs\.IsOpen \|\| _files\.IsChoosingApp \|\| _transfer\.Dragging \|\| _share\.IsOpen, _trayShell\.IsSettingsWindowOpen\),\s*_navigation\.QueueCloseIntent\);' `
-        "Focus-loss checks must read current visibility, dialogs, the program question, outbound drag, sharing and settings at confirmation time."
+    Require-Pattern $mainWindow '\(\) => new PreviewFocusState\(\s*AppSettings\.Current\.ClosePreviewOnFocusLoss, _reveal\.IsVisible,\s*_dialogs\.IsOpen \|\| _files\.IsChoosingApp \|\| _transfer\.Dragging \|\| _share\.IsOpen, _trayShell\.IsSettingsWindowOpen, _navigation\.IsPinned\),\s*_navigation\.QueueCloseIntent\);' `
+        "Focus-loss checks must read the pin, current visibility, dialogs, the program question, outbound drag, sharing and settings at confirmation time."
     Require-Pattern $mainWindow 'Activated \+= [^\r\n]*focusLoss\.OnActivationChanged\(args\.WindowActivationState != WindowActivationState\.Deactivated\)' `
         "Window activation and deactivation must both reach the focus-loss controller."
     Require-Pattern $focusLoss 'enqueueLowPriority\(\(\) => ConfirmFocusLoss\(generation\)\)[\s\S]*?session\.Generation != generation[\s\S]*?readState\(\)[\s\S]*?PreviewWindowPolicy\.ShouldCloseAfterDeactivation\([\s\S]*?queueCloseIntent\(\);' `

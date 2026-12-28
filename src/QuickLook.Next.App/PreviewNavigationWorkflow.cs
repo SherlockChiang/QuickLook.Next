@@ -36,6 +36,15 @@ internal sealed class PreviewNavigationWorkflow(
     private int _closingGeneration;
     private bool _stopped;
 
+    public bool IsPinned { get; private set; }
+
+    public void SetPinned(bool pinned)
+    {
+        IsPinned = pinned && !_stopped && target.IsVisible;
+        if (IsPinned)
+            _switchDebouncer.Cancel();
+    }
+
     public void Post(NativeIntent intent)
     {
         long receivedAt = Stopwatch.GetTimestamp();
@@ -46,7 +55,7 @@ internal sealed class PreviewNavigationWorkflow(
             DiagLog.Write("App", $"native intent={intent.Intent}; path={intent.PrimaryPath ?? "<none>"}; visible={target.IsVisible}; uiQueue={queueDelayMs:0.0}ms");
             if (intent.Intent == PreviewIntent.Switch)
             {
-                if (target.IsVisible)
+                if (target.IsVisible && !IsPinned)
                 {
                     _switchDebouncer.Schedule(
                         (intent, receivedAt),
@@ -91,6 +100,7 @@ internal sealed class PreviewNavigationWorkflow(
     {
         if (_stopped) return _closing?.Task ?? Task.CompletedTask;
         _stopped = stopping;
+        IsPinned = false;
         _switchDebouncer.Cancel();
         if (_closing is { Task.IsCompleted: false } && Session.Generation == _closingGeneration)
             return _closing.Task;
@@ -194,7 +204,7 @@ internal sealed class PreviewNavigationWorkflow(
             bool sameGroup = group && Session.IsSelection(intent.Paths, intent.PartialSelection);
             bool changedGroup = (group || Session.BrowsingSelection) && !sameGroup;
             // Explorer still owns the entire selection while the window moves through its members.
-            if (isExplorerSwitch && (!target.IsVisible || sameGroup
+            if (isExplorerSwitch && (IsPinned || !target.IsVisible || sameGroup
                 || (!changedGroup && !Session.ShouldAcceptExplorerSwitch(path, target.IsVisible))))
                 return;
 

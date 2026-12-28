@@ -14,8 +14,8 @@ internal static class PreviewWindowPolicy
     public static bool IsSupportedLevel(string? value)
         => value is StandardLevelSetting or AlwaysOnTopLevelSetting;
 
-    public static PreviewWindowLevel ParseLevel(string? value)
-        => value == AlwaysOnTopLevelSetting
+    public static PreviewWindowLevel ParseLevel(string? value, bool pinned = false)
+        => pinned || value == AlwaysOnTopLevelSetting
             ? PreviewWindowLevel.AlwaysOnTop
             : PreviewWindowLevel.Standard;
 

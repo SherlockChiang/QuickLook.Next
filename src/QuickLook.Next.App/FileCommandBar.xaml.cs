@@ -29,6 +29,7 @@ internal sealed partial class FileCommandBar : UserControl
     private string? _app;
     private double _headerWidth;
 
+    public event Action<bool>? PinChanged;
     public PreviewShare Share { private get; set; } = null!;
     public ImageBackgroundController Backgrounds { get; set; } = null!;
     private readonly (ImageBackground Background, RadioMenuFlyoutItem Item)[] _backgroundItems;
@@ -38,6 +39,7 @@ internal sealed partial class FileCommandBar : UserControl
     public FileCommandBar()
     {
         InitializeComponent();
+        ShowPin(false);
         _copyImageText = CopyImageItem.Text;
         string more = UiStrings.Get("FileCommandsMore");
         AutomationProperties.SetName(MoreButton, more);
@@ -81,6 +83,22 @@ internal sealed partial class FileCommandBar : UserControl
         };
     }
 
+    private void OnPinClick(object sender, RoutedEventArgs e)
+    {
+        bool pinned = PinButton.IsChecked == true;
+        ShowPin(pinned);
+        PinChanged?.Invoke(pinned);
+    }
+
+    private void ShowPin(bool pinned)
+    {
+        PinButton.IsChecked = pinned;
+        PinIcon.Glyph = pinned ? "\uE77A" : "\uE718";
+        string label = UiStrings.Get(pinned ? "UnpinPreviewWindow" : "PinPreviewWindow");
+        AutomationProperties.SetName(PinButton, label);
+        ToolTipService.SetToolTip(PinButton, label + " (Ctrl+Shift+P)");
+    }
+
     public void Dismiss() => FileMenu.Hide();
 
     /// <summary>The program is looked up while the file loads. The registry can take 20 ms.</summary>
@@ -91,7 +109,10 @@ internal sealed partial class FileCommandBar : UserControl
         _app = null;
         Visibility = path is null ? Visibility.Collapsed : Visibility.Visible;
         if (path is null)
+        {
+            ShowPin(false);
             return;
+        }
         (bool isFile, string? app) = await Task.Run<(bool, string?)>(() =>
         {
             try { return File.Exists(path) ? (true, ShellFileLauncher.FindDefaultApp(path)) : (false, null); }

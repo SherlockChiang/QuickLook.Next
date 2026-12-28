@@ -8,6 +8,15 @@
     <!-- A click leaves the focus alone, so Space still closes the preview afterwards. The keyboard opens the
          file with Enter from anywhere; with the focus on this button, Space would do it by accident. -->
     <StackPanel Orientation="Horizontal" Spacing="4">
+        <ToggleButton x:Name="PinButton"
+                      Width="34" Height="30" Padding="0" CornerRadius="6"
+                      AllowFocusOnInteraction="False"
+                      Click="OnPinClick">
+            <ToggleButton.KeyboardAccelerators>
+                <KeyboardAccelerator Key="P" Modifiers="Control,Shift" />
+            </ToggleButton.KeyboardAccelerators>
+            <FontIcon x:Name="PinIcon" Glyph="&#xE718;" FontSize="14" />
+        </ToggleButton>
         <Button x:Name="OpenButton"
                 Height="30"
                 MinWidth="36"

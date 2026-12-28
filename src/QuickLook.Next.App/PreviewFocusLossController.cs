@@ -3,7 +3,7 @@ using QuickLook.Next.Core;
 namespace QuickLook.Next.App;
 
 internal readonly record struct PreviewFocusState(
-    bool CloseOnFocusLoss, bool PreviewVisible, bool ModalDialogOpen, bool OwnedWindowOpen);
+    bool CloseOnFocusLoss, bool PreviewVisible, bool ModalDialogOpen, bool OwnedWindowOpen, bool Pinned = false);
 
 internal sealed class PreviewFocusLossController(
     PreviewSession session,
@@ -36,7 +36,7 @@ internal sealed class PreviewFocusLossController(
             return;
 
         PreviewFocusState state = readState();
-        if (!PreviewWindowPolicy.ShouldCloseAfterDeactivation(
+        if (state.Pinned || !PreviewWindowPolicy.ShouldCloseAfterDeactivation(
                 state.CloseOnFocusLoss, state.PreviewVisible, _active, state.ModalDialogOpen, state.OwnedWindowOpen))
             return;
 
