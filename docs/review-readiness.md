@@ -122,6 +122,24 @@ failure. 240 frames out of 4K videos did not trigger the driver crash described 
 The probes ran with generated files on a desktop that is not displayed. Selecting in a real Explorer
 window, dropping files, the pointer over the timeline and pasting have to be tried by hand.
 
+## 2026-12-28 open button and file menu (not yet accepted by hand)
+
+Built on `84a6412`. The title bar names the default program and opens the file in it, and one menu replaces
+the More tab of the details rail and the separate image menu. Enter opens, Ctrl+Shift+C copies the path and
+Delete asks before it uses the Recycle Bin. `ShellFileLauncher` runs the Shell calls on a thread of their own.
+
+Probes on a desktop that is not displayed covered images, PDF, Word, CSV, text, video, audio, archives,
+folders and broken files, window widths from 480 to 1200, keys with and without a focused control, a second
+Enter while the program starts, a file deleted meanwhile and a file from an archive. Whether the opened
+program comes to the front, the question which program to use, a confirmed deletion and right clicks with a
+real mouse have to be tried by hand.
+
+Known issue, older than this batch: files inside an archive do not open. The App makes the output file in
+the temporary folder, and the restricted ParserHost may not reopen it for writing, so
+`ql_extract_archive_entry_to_output_handle` returns -5 and the preview stays on the listing without a
+message. With write access to that folder granted in a probe, the same entry opened. The other probes made
+the extracted copy themselves.
+
 ## 2026-11-06 release validation for 1.0.3
 
 The clean `ad7c0382e45edddbcffe7c1257ca30c7ba9d66fc` checkout passed the
@@ -493,8 +511,8 @@ items remain open.
   with fallback values for unpackaged/debug resource loading failures.
 - Stable visible XAML labels use `x:Uid` resource entries for the title brand,
   preview detail labels, image zoom presets, and preview chrome actions.
-- Preview chrome actions are wired: copy path, open file, reveal in Explorer,
-  and image zoom presets no longer appear as non-functional visual controls.
+- The title bar opens the shown file and holds one menu for every kind of preview
+  (`FileCommandBar`). A right click on the preview opens the same menu.
 - Folder/listing previews use reusable theme-aware multi-layer vector folder/archive icons in both
   rows and Hero surfaces, while asynchronously replacing real filesystem rows with Shell
   thumbnail/icon cache images when available.

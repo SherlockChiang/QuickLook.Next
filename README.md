@@ -51,6 +51,10 @@ The installer contains a signed MSIX and its project development certificate. Wi
 | --- | --- |
 | Open or close preview | `Space`. After using playback controls, Space plays or pauses and `Esc` closes the preview |
 | Close preview | `Esc` |
+| Open the file in its program | `Enter`, or the Open button in the title bar |
+| Copy the path of the file | `Ctrl+Shift+C` |
+| Move the file to the Recycle Bin | `Delete`, after a confirmation |
+| More commands: copy the file, open with another program, reveal in Explorer | The `…` button in the title bar, or right-click the preview |
 | Reload current preview | `F5` |
 | Enter or leave fullscreen | `F11` |
 | Follow the previous or next Explorer item | Arrow keys |
@@ -62,7 +66,7 @@ The installer contains a signed MSIX and its project development certificate. Wi
 | Seek in audio or video | `Left` / `Right` (5 s), `Shift+Left` / `Shift+Right` (30 s) |
 | Play or pause, mute | `P` or click the picture. Space also works after interacting with the player. Press `M` to mute |
 | Change playback speed | `[` / `]` |
-| Copy the current video frame (up to 4096 px per side) | `Ctrl+C` or the More menu |
+| Copy the current video frame (up to 4096 px per side) | `Ctrl+C` or right-click the picture |
 | Step through a video by one frame | `,` / `.` |
 | Show a video in full screen | Double-click the picture or `F11`; `Esc` returns to the window |
 | Move between PDF pages | `Left` / `Up` / `Page Up` and `Right` / `Down` / `Page Down` |
@@ -71,7 +75,7 @@ The installer contains a signed MSIX and its project development certificate. Wi
 | Zoom a PDF | `Ctrl` + mouse wheel, `Ctrl` + `+` / `-`, or pinch; `Ctrl+0` fits the window again |
 | Move a zoomed PDF | Drag the page, `Shift` + arrow keys, or `Shift` + mouse wheel sideways |
 
-Space activates buttons reached with Tab. Hovering over a video does not change the shortcut. Switching files restores Space to closing the preview. Closing a preview hides the window; Lumpeek remains available from the system tray.
+Space and Enter activate buttons reached with Tab. Hovering over a video does not change the shortcut. Switching files restores Space to closing the preview. Closing a preview hides the window; Lumpeek remains available from the system tray.
 
 Hover over the video timeline to preview a frame without seeking. If Windows cannot extract the picture, the time is still shown.
 

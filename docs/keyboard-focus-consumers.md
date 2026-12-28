@@ -71,7 +71,7 @@ session's focus policy. A replacement error or an Explorer switch invalidates th
 
 | Input | Explorer owns keyboard focus | Preview window owns keyboard focus |
 | --- | --- | --- |
-| Space | Hook toggles the preview: close when visible, open otherwise (`WM_QL_PREVIEW` / `WM_QL_CLOSE`) | `PreviewKeyboardRouter.CloseFromKeyboard` unless the focused element uses Space. A button that only got the focus from a click or a closed menu does not. For a new audio or video file, Space closes until an explicit player action such as a click, seek or P. Then it controls playback. Hover and autoplay never switch modes. Tab-focused buttons keep Space. Esc closes. While a held video waits up to 700 ms for the next file, Space still closes, or does nothing once the player was used |
+| Space | Hook toggles the preview: close when visible, open otherwise (`WM_QL_PREVIEW` / `WM_QL_CLOSE`) | `PreviewKeyboardRouter.CloseFromKeyboard` unless the focused element uses Space. Only a button that Tab or an arrow key led to does. The router remembers it (`OnRootGridGettingFocus`), so a click, a closed menu or an activated window that leaves the focus on a button does not turn Space into a press. For a new audio or video file, Space closes until an explicit player action such as a click, seek or P. Then it controls playback. Hover and autoplay never switch modes. Tab-focused buttons keep Space. Esc closes. While a held video waits up to 700 ms for the next file, Space still closes, or does nothing once the player was used |
 | Ctrl+Page Up/Down | Explorer shortcut | Previous/next file in a multi-selection, independent of the page or playback position. Browsing a group leaves the Explorer selection intact. |
 | Arrow keys | Delayed selection switch: generation-checked 80 ms timer re-reads the active Explorer tab or desktop selection (`WM_QL_SWITCH_DELAYED`) | In PDF, Word and PowerPoint previews Left/Up and Right/Down move by whole pages (`IPagedPreview`), when there is more than one; bare Left/Right during image preview tunnel at `RootGrid.PreviewKeyDown` (unless modal, search, or text input is active) so filmstrip/rail controls cannot swallow image switching; other arrow keys navigate neighboring images or files when unhandled by the focused control. While media plays, bare Left/Right seek 5 seconds and Shift+Left/Right 30 seconds, so only Up/Down switch files; Shift+arrows pan a zoomed image or PDF |
 | [ / ] | — | Media: slower / faster |
@@ -80,9 +80,12 @@ session's focus policy. A replacement error or an Explorer switch invalidates th
 | R / Shift+R | — | Image: rotate clockwise / counterclockwise, for this view only |
 | Ctrl+C | — | Selected text in the details rail copies itself; otherwise image: copy the picture as shown |
 | Ctrl+G | — | Open the page number editor for a multi-page PDF, Word document or PowerPoint presentation. Enter confirms a valid page and Escape dismisses the editor. The preview must own focus. |
+| Enter | Shell opens the file | Open the shown file in its program (`FileCommandBar.TryRun`), then close the preview. A chosen row of a listing, a filmstrip item, a text field, an error's button and a button reached with Tab keep Enter. A file from an archive stays in the preview, because closing deletes its temporary copy |
+| Ctrl+Shift+C | Shell copies the path | Copy the path of the shown file |
+| Delete | Shell deletes the selection | Ask, then move the shown file to the Recycle Bin. Does nothing in a listing, where the key could be meant for the chosen row, nor for a file from an archive |
 | Page Up / Page Down | — | PDF, Word, PowerPoint: previous/next page |
 | Mouse click on an Explorer item | Delayed selection switch (`mouse_proc`) | Ownership transfer to the preview window |
-| Right click, Shift+F10, Menu key | Shell menu | Image or detail row: its context menu. An open menu consumes Esc, arrows and Space, and closing it returns focus to the image or value rather than to the first button |
+| Right click, Shift+F10, Menu key | Shell menu | The same menu as the `…` button in the title bar for every preview except listings and the filmstrip; a detail row has its own. An open menu consumes Esc, arrows and Space, and closing it returns focus to the preview or value rather than to the first button |
 | Esc | Close a visible preview (`WM_QL_CLOSE`) unless an Explorer text input has focus | WinUI controls/search bars dismiss themselves first; the root event or HWND-only focus fallback calls `PreviewKeyboardRouter.TryHandleWindowEscape` |
 | Ctrl+F | — (the hook ignores chords) | Text or PDF search (`OpenTextSearch` or `OpenPdfSearch`) or listing filter (`FocusFilter`) |
 | F3 / Shift+F3 | — | Search next/previous |
@@ -125,6 +128,12 @@ session's focus policy. A replacement error or an Explorer switch invalidates th
 - Space belongs to a button of the bar only if Tab led there. XAML keeps that focus state when the same
   button is clicked afterwards, so the fader remembers the click (`HasKeyboardFocus`) and Space goes back
   to playing and pausing.
+- `FileCommandBar` binds each command to the path it was opened for, and `PreviewFileActionWorkflow` to the
+  generation, so a program that starts late never closes the next preview. A second Enter for the same file
+  is ignored until the program has been started. The window does not close for lost focus while Windows asks
+  which program to use.
+- `PreviewKeyboardHook` tells a new Space from a held one by the message alone. The release of the key that
+  closes the window goes to Explorer, so a remembered press would swallow the next one.
 - Esc first leaves a video's full screen (`MediaPreviewPresenter.TryLeaveFullscreen`), and closes the
   preview only from the window. Other previews close at once, as before.
 - Preview-owned sibling navigation follows the source Shell view's display order (its sort,
