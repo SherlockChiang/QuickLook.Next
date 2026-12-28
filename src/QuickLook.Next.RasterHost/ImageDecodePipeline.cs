@@ -70,24 +70,31 @@ internal sealed class ImageDecodePipeline(
             : Task.FromResult<NativeDecodedImage?>(null);
 
     /// <summary>
-    /// The whole image for the clipboard, up to <see cref="ImageCopyBudget"/>. Formats that only the
-    /// native decoder reads keep the preview budget.
+    /// The whole image or a part of it for the clipboard, up to <see cref="ImageCopyBudget"/>. Formats
+    /// that only the native decoder reads keep the preview budget, and a part is cut from that.
     /// </summary>
-    public static async Task<NativeDecodedImage?> DecodeFullSizeAsync(RetainedRasterSourceLease source, CancellationToken token)
+    public static async Task<NativeDecodedImage?> DecodeFullSizeAsync(
+        RetainedRasterSourceLease source, ImageRegion? region, CancellationToken token)
     {
         if (PreferSystemImageDecoder(source.LogicalName))
         {
             NativeDecodedImage? image = await WithSystemTimeoutAsync(
                 ct => SystemImageDecoder.TryDecodeHandleAsync(
-                    source.Handle, source.Length, source.LogicalName, ct, fullSize: true),
+                    source.Handle, source.Length, source.LogicalName, ct, region: region, fullSize: true),
                 token, systemOnly: true);
             if (image is not null
                 || NativeImageDecoder.RequiresSystemDecoderHandle(source.Handle, source.Length, source.LogicalName))
                 return image;
         }
-        return await NativeImageDecoder.TryDecodeHandleAsync(
-            source.Handle, source.Length, source.LogicalName, NativeTimeout, token,
-            PreviewRasterBudget.DefaultBoxEdge, PreviewRasterBudget.DefaultBoxEdge);
+        uint box = (uint)(region is null ? PreviewRasterBudget.DefaultBoxEdge : PreviewRasterBudget.MaxEdge);
+        NativeDecodedImage? whole = await NativeImageDecoder.TryDecodeHandleAsync(
+            source.Handle, source.Length, source.LogicalName, NativeTimeout, token, box, box);
+        if (whole is null || region is null)
+            return whole;
+        if (whole.OriginalWidth > 0 && !region.Matches(whole.OriginalWidth, whole.OriginalHeight, copy: true))
+            return null;
+        (byte[] bgra, int width, int height) = region.CutFrom(whole.Bgra, whole.Width, whole.Height);
+        return new NativeDecodedImage(bgra, width, height, whole.OriginalWidth, whole.OriginalHeight);
     }
 
     public Task<NativeDecodedImage?> DecodePathAsync(RasterOpen open, bool enableHdr, CancellationToken token)

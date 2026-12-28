@@ -487,8 +487,9 @@ public sealed record PreviewAnimationFramesReady(
 /// <summary>App → RasterHost: release an animation section after consumption.</summary>
 public sealed record PreviewAnimationFramesClose(string RequestId) : ControlMessage;
 
-/// <summary>App → RasterHost: decode the displayed image at full size for the clipboard.</summary>
-public sealed record PreviewImagePixelsOpen(string RequestId, string PreviewRequestId) : ControlMessage;
+/// <summary>App → RasterHost: decode the displayed image, or a part of it, at full size for the clipboard.</summary>
+public sealed record PreviewImagePixelsOpen(
+    string RequestId, string PreviewRequestId, ImageRegion? Region = null) : ControlMessage;
 
 /// <summary>
 /// RasterHost → App: premultiplied BGRA rows, top first, in a host-owned anonymous section of

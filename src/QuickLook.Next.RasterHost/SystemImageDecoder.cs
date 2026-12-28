@@ -294,7 +294,7 @@ internal static class SystemImageDecoder
         if (originalWidth == 0 || originalHeight == 0)
             return null;
 
-        if (region is not null && !region.Matches(originalWidth, originalHeight))
+        if (region is not null && !region.Matches(originalWidth, originalHeight, copy: fullSize))
             return null;
         (BitmapTransform transform, int width, int height) = BuildTransform(
             decoder, originalWidth, originalHeight, targetWidth, targetHeight, region, fullSize);

@@ -3,13 +3,13 @@ using QuickLook.Next.Core;
 namespace QuickLook.Next.RasterHost;
 
 /// <summary>
-/// Decodes one image at full size for the clipboard. A newer request replaces the older one, and
+/// Decodes one image, or a part of it, at full size for the clipboard. A newer request replaces the older one, and
 /// its section lives only until the App acknowledges it. A copy may outlive its preview, because
 /// the lease keeps the source open.
 /// </summary>
 internal sealed class ImagePixelsScheduler(
     Func<ControlMessage, Task> send,
-    Func<RetainedRasterSourceLease, CancellationToken, Task<NativeDecodedImage?>> decode,
+    Func<RetainedRasterSourceLease, ImageRegion?, CancellationToken, Task<NativeDecodedImage?>> decode,
     Action<Task> trackWorker)
 {
     private sealed class Request(string id) : IDisposable
@@ -76,7 +76,7 @@ internal sealed class ImagePixelsScheduler(
         {
             NativeDecodedImage? image;
             using (source)
-                image = await decode(source, request.Token);
+                image = await decode(source, open.Region, request.Token);
             request.Token.ThrowIfCancellationRequested();
             if (image is null || !ImageCopyBudget.IsValid(image.Width, image.Height)
                 || image.Bgra.Length != image.Width * image.Height * 4)

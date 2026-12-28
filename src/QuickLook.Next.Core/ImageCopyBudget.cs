@@ -23,4 +23,20 @@ public static class ImageCopyBudget
             scale *= Math.Sqrt(MaxPixels / pixels);
         return (Math.Max(1, (int)(width * scale)), Math.Max(1, (int)(height * scale)));
     }
+
+    /// <summary>Part of an image at the resolution of the file, or smaller if the part alone is too large.</summary>
+    public static ImageRegion Region(int sourceWidth, int sourceHeight, int x, int y, int width, int height)
+    {
+        (int fitWidth, int fitHeight) = Fit(width, height);
+        if (fitWidth == width && fitHeight == height)
+            return new ImageRegion(sourceWidth, sourceHeight, x, y, width, height);
+        double scale = Math.Min((double)fitWidth / width, (double)fitHeight / height);
+        int scaledWidth = Math.Max(1, (int)(sourceWidth * scale));
+        int scaledHeight = Math.Max(1, (int)(sourceHeight * scale));
+        int left = Math.Min((int)(x * scale), scaledWidth - 1);
+        int top = Math.Min((int)(y * scale), scaledHeight - 1);
+        return new ImageRegion(
+            scaledWidth, scaledHeight, left, top,
+            Math.Min(fitWidth, scaledWidth - left), Math.Min(fitHeight, scaledHeight - top));
+    }
 }

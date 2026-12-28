@@ -171,7 +171,8 @@ internal sealed class RasterControlDispatcher(
                 break;
 
             case PreviewImagePixelsOpen copy when IsValidRequestId(copy.RequestId) && IsValidRequestId(copy.PreviewRequestId):
-                if (sessions.ActiveOpen is { } copyParent
+                if (copy.Region?.IsValidCopy() != false
+                    && sessions.ActiveOpen is { } copyParent
                     && copyParent.Probe.Kind.Equals("image", StringComparison.OrdinalIgnoreCase)
                     && sessions.SourceFor(copy.PreviewRequestId) is { } copySource
                     && copySource.TryAcquire(RetainedRasterOperations.StaticImage, out RetainedRasterSourceLease? copyLease)

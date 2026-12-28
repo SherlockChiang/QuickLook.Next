@@ -70,6 +70,14 @@ SDR, up to 50 megapixels, into a host-owned section that the App maps read-only.
 The App turns it the way the view is rotated and hands a copy to the clipboard, so
 the picture outlives the preview. A newer copy cancels the older one.
 
+A selected part travels in the same request as an `ImageRegion` in pixels of the upright
+source. Windows decoders then decode only that part, at the resolution of the file; a part
+larger than 50 megapixels is scaled down to that budget. For formats that only the native
+decoder reads, RasterHost cuts the part out of the largest decode the preview budget allows,
+so an SVG part has fewer pixels than its nominal size. Host and App both check the region
+against the budget, the host also against the real size of the source. The part of an
+animation is cut from the frame on screen.
+
 HLG metadata is recognized and preserved, but HLG output remains fail-closed to
 SDR until the required OOTF/mastering-luminance mapping is implemented. No
 physical HDR panel or visual golden result is claimed by the current automated
