@@ -135,6 +135,37 @@ internal sealed class ShellNavigationController(
         return await PeekImageAsync(currentPath, delta, token);
     }
 
+    /// <summary>Keep the right image if still selected, otherwise pick the next one after the left.</summary>
+    public string? ComparisonAfterSelectionChange(string? right)
+    {
+        if (!BrowsingSelection || _session.ActivePath is not { } left)
+            return null;
+        string[] paths = _session.Selection;
+        if (IsImagePath(right) && !IsSamePath(right, left) && paths.Contains(right, StringComparer.OrdinalIgnoreCase))
+            return right;
+        return FindSelectedImage(left, left, 1);
+    }
+
+    private string? FindSelectedImage(string shown, string from, int delta)
+    {
+        string[] paths = _session.Selection;
+        int index = Array.FindIndex(paths, path => IsSamePath(path, from));
+        if (index < 0)
+        {
+            index = Array.FindIndex(paths, path => IsSamePath(path, shown));
+        }
+        if (index < 0 || delta == 0)
+            return null;
+        for (int i = 1; i < paths.Length; i++)
+        {
+            index = (index + Math.Sign(delta) + paths.Length) % paths.Length;
+            string candidate = paths[index];
+            if (!IsSamePath(candidate, shown) && IsImagePath(candidate))
+                return candidate;
+        }
+        return null;
+    }
+
     /// <summary>The next image in that direction, from any image of the folder or selection, but not the shown one.</summary>
     public async Task<string?> FindOtherImageAsync(string from, int delta, CancellationToken token)
     {
@@ -142,15 +173,10 @@ internal sealed class ShellNavigationController(
             return null;
 
         bool IsOther(string? path) => IsImagePath(path) && !IsSamePath(path, shown) && !IsSamePath(path, from);
-        string? next = from;
         if (_session.BrowsingSelection)
-        {
-            do next = _session.SelectionNeighbor(next, delta);
-            while (next is not null && !IsSamePath(next, from) && !IsOther(next));
-            return IsOther(next) ? next : null;
-        }
+            return FindSelectedImage(shown, from, delta);
 
-        next = await PeekImageAsync(from, delta, token);
+        string? next = await PeekImageAsync(from, delta, token);
         if (IsSamePath(next, shown) && !IsSamePath(from, shown))
             next = await PeekImageAsync(shown, delta, token);
         return IsOther(next) ? next : null;

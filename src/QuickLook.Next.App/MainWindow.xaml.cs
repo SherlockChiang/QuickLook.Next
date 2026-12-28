@@ -640,6 +640,7 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
     void IPreviewNavigationTarget.ShowSelection()
     {
         SelectedFiles.FollowSelection();
+        _compare.FollowSelection();
         _files.RefreshFilmstrip();
     }
 

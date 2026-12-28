@@ -143,6 +143,33 @@ public sealed class ShellNavigationControllerTests
     }
 
     [Fact]
+    public async Task Comparison_reconciles_a_changed_group_without_moving_the_left_preview_or_Explorer()
+    {
+        var source = new Source(() => throw new InvalidOperationException("Unexpected Shell lookup"));
+        var coordinator = new PreviewCoordinator();
+        var session = coordinator.Session;
+        session.SetSelection(["a.png", "b.png", "c.png"]);
+        session.CommitPath("a.png");
+        var navigation = CreateNavigation(coordinator, source);
+        string? right = await navigation.FindOtherImageAsync("a.png", 1, default);
+        Assert.Equal("b.png", right);
+
+        session.SetSelection(["c.png", "a.png", "B.PNG"]);
+        Assert.Equal(right, navigation.ComparisonAfterSelectionChange(right));
+        session.SetSelection(["c.png", "a.png", "note.txt"]);
+        Assert.Equal("c.png", navigation.ComparisonAfterSelectionChange(right));
+        Assert.Equal("c.png", await navigation.FindOtherImageAsync("b.png", 1, default));
+        Assert.Equal("c.png", await navigation.FindOtherImageAsync("b.png", -1, default));
+        session.SetSelection(["a.png", "note.txt"]);
+        Assert.Null(navigation.ComparisonAfterSelectionChange("c.png"));
+        session.SetSelection([]);
+        Assert.Null(navigation.ComparisonAfterSelectionChange("c.png"));
+        Assert.Equal("a.png", session.ActivePath);
+        Assert.Null(source.Previewed);
+        Assert.Null(source.Synced);
+    }
+
+    [Fact]
     public async Task Comparing_a_folder_follows_Explorer_and_steps_over_the_shown_image()
     {
         string[] folder = ["a.png", "b.png", "shown.png", "d.png"];

@@ -83,9 +83,10 @@ internal sealed class ImageCompareController
         _view.Button.IsChecked = false;
         return LookAsync(async session =>
         {
+            string[] selection = Session.Selection;
             string? other = await _navigation.FindOtherImageAsync(session.Path, 1, session.Token)
                 ?? await _navigation.FindOtherImageAsync(session.Path, -1, session.Token);
-            if (!Session.IsCurrentContent(session) || !IsAvailable)
+            if (!Session.IsCurrentContent(session) || !IsAvailable || !ReferenceEquals(selection, Session.Selection))
                 return;
             if (other is null)
                 _showStatus(UiStrings.Get("CompareNoImage"));
@@ -103,10 +104,23 @@ internal sealed class ImageCompareController
             return Task.CompletedTask;
         return LookAsync(async session =>
         {
+            string[] selection = Session.Selection;
             string? next = await _navigation.FindOtherImageAsync(from, delta, session.Token);
-            if (next is not null && IsActive && _other == from && Session.IsCurrentContent(session))
+            if (next is not null && IsActive && _other == from && Session.IsCurrentContent(session)
+                && ReferenceEquals(selection, Session.Selection))
                 Show(next);
         });
+    }
+
+    public void FollowSelection()
+    {
+        if (!IsActive)
+            return;
+        string? next = _navigation.ComparisonAfterSelectionChange(_other);
+        if (next is null)
+            End();
+        else if (!string.Equals(next, _other, StringComparison.OrdinalIgnoreCase))
+            Show(next);
     }
 
     public Task SelectAsync(string path)
