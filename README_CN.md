@@ -75,8 +75,10 @@ Lumpeek 是独立开发的 Windows 文件预览工具。选中照片按空格，
 | 切换 PDF 页面 | `Left` / `Up` / `Page Up` 和 `Right` / `Down` / `Page Down` |
 | 跳转到 PDF、Word 或 PowerPoint 的指定页 | 点击页码或按 `Ctrl+G`，输入页码后按 `Enter` |
 | 搜索 PDF 文字 | 按 `Ctrl+F` 搜索，按 `F3` / `Shift+F3` 切换到下一处 / 上一处。可在命中摘要中选择和复制文字 |
+| 复制 PDF 文字 | 在文字上拖动选择，双击选词，三击选行，按 `Ctrl+C` 复制。`Shift` + 点击扩大选区，`Ctrl+A` 全选整份文档。扫描件没有可选的文字 |
+| PDF 目录 | 文档带目录时，按 `O` 或点页码旁的列表按钮，点击标题跳转 |
 | 缩放 PDF | `Ctrl` + 鼠标滚轮、`Ctrl` + `+` / `-` 或双指捏合；`Ctrl+0` 恢复适应窗口 |
-| 移动放大后的 PDF | 拖动页面、`Shift` + 方向键，或 `Shift` + 鼠标滚轮左右移动 |
+| 移动放大后的 PDF | 在文字以外的地方拖动、按住鼠标中键拖动、`Shift` + 方向键，或 `Shift` + 鼠标滚轮左右移动 |
 
 通过 Tab 聚焦按钮后，空格键和 Enter 激活按钮。悬停查看视频缩略图不改变空格键的功能。每次切换文件后，空格键恢复为关闭预览。关闭预览只会隐藏窗口，Lumpeek 仍在系统托盘中等待使用。
 
@@ -89,7 +91,7 @@ Lumpeek 是独立开发的 Windows 文件预览工具。选中照片按空格，
 | 类别 | 预览体验 |
 | --- | --- |
 | 图片 | JPEG、PNG、APNG、GIF、WebP、BMP、TIFF；HEIC、AVIF 等格式可使用系统解码器；相机 RAW（CR2、CR3、NEF、ARW、DNG、RAF、ORF、RW2、PEF）显示文件内嵌的预览图 |
-| PDF 和 Office | 可缩放、支持不同页面尺寸的 PDF，以及 DOCX、XLSX、PPTX 的近似预览 |
+| PDF 和 Office | 可缩放、可选取文字、带目录导航、支持不同页面尺寸的 PDF，以及 DOCX、XLSX、PPTX 的近似预览 |
 | 文本和数据 | 纯文本、源代码、配置文件、Markdown、CSV、TSV 和 SQLite 表格工作表 |
 | 压缩包和软件包 | 有安全边界的文件列表、元数据摘要、软件包图标和受支持容器的内部文件预览 |
 | 音视频 | Windows Media Foundation 支持的格式，包括摄像机的 AVCHD 录像（MTS、M2TS），并显示时长、帧率和编码；音频显示随播放滚动的声波，点击或拖动可跳转 |

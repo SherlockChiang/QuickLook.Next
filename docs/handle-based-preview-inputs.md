@@ -317,6 +317,7 @@ bit 20 DIRECT_GIF_ANIMATION_OUTPUT (optional exact-size callback output; stable 
 bit 21 HANDLE_MAIL (bounded RFC 5322/EML and seek-based Outlook MSG metadata)
 bit 22 HANDLE_PDF_TEXT (lazy bounded page-mapped text for PDF search and copy)
 bit 23 HANDLE_OFFICE_PAGES (parent-bound further pages of a Word or PowerPoint preview)
+bit 24 HANDLE_PDF_DOCUMENT (an open PDF for its table of contents and the places of its text)
 ```
 
 The cross-language ABI inventory has one reviewed source of truth:
@@ -365,11 +366,19 @@ packets, `ql_decode_image_with_waveform_handle` for single-pass RGB density, and
 same pinned PDF object. Rust caps input at 128 MiB, object count at 250,000, extraction at 2,048
 pages, per-page decompression at 8 MiB, per-page text at 64 KiB, and aggregate text at 1 MiB.
 It uses `lopdf 0.47` with default features disabled: the crate is MIT licensed, actively
-maintained, adds no native runtime, and provides the decompression-limited page extraction API
-needed to avoid an ad-hoc PDF parser. Brotli streams use the same decompressed output limits.
+maintained, adds no native runtime, and provides the decompression-limited object parser
+needed to avoid an ad-hoc one; the text of the pages is read by `preview::pdf_text`. Brotli streams
+use the same decompressed output limits.
 The tradeoff is additional Rust code size and transient
 ParserHost memory only after a user invokes PDF search or copy; the raster first-page path is
 unchanged.
+`ql_open_pdf_document_handle` parses the same file once more for selecting text and the table of
+contents, from a second App-retained reopen of the pinned object. It returns an ID, and
+`ql_pdf_document_info`, `ql_pdf_document_pages` and `ql_close_pdf_document` take that ID instead of a
+HANDLE, which ParserHost closes as soon as the document is parsed. At most three documents are open,
+each with at most 64 MiB of unpacked streams, and one answer holds at most 8 pages and 256 KiB of text.
+The App lets ParserHost hold one parsed PDF at a time
+([PDF text and table of contents](pdf-text-and-outline.md)).
 `ql_extract_archive_entry_handle` remains as an ABI-compatible legacy temp-path export but is not
 used by ParserHost.
 `ql_decode_gif_frames_handle` and `ql_decode_gif_frames_sized_cancelable` remain the stable GIF

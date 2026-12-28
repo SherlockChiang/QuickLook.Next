@@ -76,8 +76,10 @@ The installer contains a signed MSIX and its project development certificate. Wi
 | Move between PDF pages | `Left` / `Up` / `Page Up` and `Right` / `Down` / `Page Down` |
 | Jump to a page in a multi-page PDF, Word document, or PowerPoint presentation | Click the page number or press `Ctrl+G`, type the page number and press `Enter` |
 | Find text in a PDF | `Ctrl+F`, then `F3` / `Shift+F3` for the next / previous match. Select and copy text from the match excerpt |
+| Copy text from a PDF | Drag over the text, double-click a word or triple-click a line, then press `Ctrl+C`. `Shift` + click extends the selection, `Ctrl+A` selects the whole document. Scanned pages have no text to select |
+| Table of contents of a PDF | `O` or the list button beside the page number, once the PDF has one. Click a title to go there |
 | Zoom a PDF | `Ctrl` + mouse wheel, `Ctrl` + `+` / `-`, or pinch; `Ctrl+0` fits the window again |
-| Move a zoomed PDF | Drag the page, `Shift` + arrow keys, or `Shift` + mouse wheel sideways |
+| Move a zoomed PDF | Drag beside the text or with the middle mouse button, `Shift` + arrow keys, or `Shift` + mouse wheel sideways |
 
 Space and Enter activate buttons reached with Tab. Hovering over a video does not change the shortcut. Switching files restores Space to closing the preview. Closing a preview hides the window; Lumpeek remains available from the system tray.
 
@@ -90,7 +92,7 @@ Select multiple files in Explorer or on the desktop and press Space. Cycle throu
 | Category | Preview experience |
 | --- | --- |
 | Images | JPEG, PNG, APNG, GIF, WebP, BMP, and TIFF; system-codec fallback for formats such as HEIC and AVIF; the embedded preview of camera RAW files (CR2, CR3, NEF, ARW, DNG, RAF, ORF, RW2, PEF) |
-| PDF and Office | Zoomable PDF pages of any size, and approximate DOCX, XLSX, and PPTX previews |
+| PDF and Office | Zoomable PDF pages of any size with selectable text and table of contents, and approximate DOCX, XLSX, and PPTX previews |
 | Text and data | Plain text, source code, configuration files, Markdown, CSV, TSV, and SQLite table sheets |
 | Archives and packages | Bounded listings, metadata summaries, package icons, and safe nested-entry previews for supported containers |
 | Audio and video | Formats supported by Windows Media Foundation, including AVCHD camera recordings (MTS, M2TS), with length, frame rate and codecs; audio shows a waveform that runs along with playback, click or drag it to seek |

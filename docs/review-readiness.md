@@ -187,6 +187,24 @@ held as much memory and as many handles as before. Core 1151, RasterHost 174, Pa
 did not use a mouse or the clipboard: selecting by hand, touch and pasting have to be tried, and so do
 photographed documents, a Windows with only one recognizer and other languages.
 
+## 2026-12-28 text and table of contents of a PDF (not yet tried by hand)
+
+The text of a PDF can be selected across lines, columns and pages and copied, and `O` or a button in the page
+bar opens its table of contents ([how it works, limits](pdf-text-and-outline.md)). ParserHost reads both with
+the Rust parser that serves the search, behind capability bit 24. No dependency was added. A left drag on text
+selects now and no longer moves the pages; beside the text and with the middle button it still does. Jumps
+over more than five views go straight there, because scrolling past hundreds of pages drew many of them first.
+
+Checked with probes of the staged App and PDFs from a browser, TeX and two layout programs, in Chinese,
+Japanese, Korean, German and English: columns, tables, vertical and turned text, mixed sizes, zoom, a narrow
+window, a scan, 466 pages with 720 titles, 3,985 pages, and a file of 63 MB. Copying the 3,985 pages stopped
+at its limit of 4 million characters after 2.1 seconds, during which the window waited at most 45 ms. The
+probes found that a search beside an open document could exceed the 512 MiB of ParserHost with that file; since
+ParserHost holds one parsed PDF at a time, it peaked at 374 MiB. Rust 478, Core 1199, RasterHost 178,
+ParserHost 61 and ShellBroker 13 tests passed, with Clippy, the architecture `-SkipDist` rules, the image
+corpus and the format check. The probes did not use a mouse or the clipboard: dragging by hand, touch and
+pasting have to be tried.
+
 ## 2026-11-06 release validation for 1.0.3
 
 The clean `ad7c0382e45edddbcffe7c1257ca30c7ba9d66fc` checkout passed the
@@ -526,7 +544,8 @@ items remain open.
      HANDLE probe (13), general raster image input (14), general GIF/WebP/APNG animation (15),
      Office layout image decode (16), Rust image waveform packets (17), caller-owned archive
      entry output (18), optional retained-HANDLE image metadata (19), optional direct GIF output
-     (20), ParserHost mail input (21), PDF text (22), and further Office pages (23).
+     (20), ParserHost mail input (21), PDF text (22), further Office pages (23), and open PDF
+     documents (24).
      Bit 8 remains the published ICO-only static-image capability; bit 14 gates
      PNG/JPEG/BMP/TIFF/WebP native HANDLE fallback. Bit 15 is additive and optional for ABI 3
      consumers; the stable GIF export and bit 10 remain available as a compatibility fallback.
