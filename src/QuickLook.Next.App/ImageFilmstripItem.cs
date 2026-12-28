@@ -13,6 +13,8 @@ public sealed class ImageFilmstripItem : INotifyPropertyChanged
 
     public required string Path { get; init; }
     public required string Name { get; init; }
+    /// <summary>Tells files without a picture apart.</summary>
+    public string Kind => System.IO.Path.GetExtension(Path).TrimStart('.').ToUpperInvariant();
 
     public ImageSource? Thumbnail
     {

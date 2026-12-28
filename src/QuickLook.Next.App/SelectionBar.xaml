@@ -14,6 +14,13 @@
             </StackPanel>
             <Button.Flyout>
                 <Flyout x:Name="IndexFlyout" Placement="Bottom" Opening="OnOpening" Closed="OnClosed">
+                    <Flyout.FlyoutPresenterStyle>
+                        <!-- The default is too narrow for four columns. -->
+                        <Style TargetType="FlyoutPresenter" BasedOn="{StaticResource DefaultFlyoutPresenterStyle}">
+                            <Setter Property="MaxWidth" Value="600" />
+                            <Setter Property="Padding" Value="12" />
+                        </Style>
+                    </Flyout.FlyoutPresenterStyle>
                     <GridView x:Name="Files" IsItemClickEnabled="True" SelectionMode="Single"
                               IsSwipeEnabled="False" ItemClick="OnItemClick" ContainerContentChanging="OnContainerChanged"
                               ScrollViewer.HorizontalScrollMode="Disabled" ScrollViewer.VerticalScrollMode="Enabled">
@@ -22,8 +29,13 @@
                                 <StackPanel Width="116" Spacing="5" Margin="5">
                                     <Border Height="76" Background="{ThemeResource ControlFillColorSecondaryBrush}" CornerRadius="5">
                                         <Grid>
-                                            <FontIcon Glyph="&#xE8A5;" FontSize="26" Visibility="{Binding PlaceholderVisibility}"
-                                                      Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                            <StackPanel Spacing="4" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                        Visibility="{Binding PlaceholderVisibility}">
+                                                <FontIcon Glyph="&#xE8A5;" FontSize="24"
+                                                          Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                                <TextBlock Text="{Binding Kind}" FontSize="11" MaxLines="1" HorizontalAlignment="Center"
+                                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                            </StackPanel>
                                             <Image Source="{Binding Thumbnail}" Stretch="Uniform" />
                                         </Grid>
                                     </Border>

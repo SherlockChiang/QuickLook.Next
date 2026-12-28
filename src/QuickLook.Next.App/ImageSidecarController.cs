@@ -79,6 +79,8 @@ internal sealed class ImageSidecarController : IFilmstripNavigation
         NativeRasterImage? raster = await _loadThumbnail(path, 96, token);
         if (raster is null && _isImagePath(path))
             raster = await _makeThumbnail(file, token);
+        else if (raster is null && FallbackFileProbe.CreateMetadataOnlyProbe(path).Kind == "video")
+            raster = await new VideoFrameReader(path).ReadThumbnailAsync(96, token);
         token.ThrowIfCancellationRequested();
         if (raster is null || _createBitmapSource(raster) is not { } image)
             return null;
