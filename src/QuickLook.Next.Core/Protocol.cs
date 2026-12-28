@@ -51,6 +51,11 @@ namespace QuickLook.Next.Core;
 [JsonDerivedType(typeof(PdfTextOpenHandle), "pdf.text.open.handle")]
 [JsonDerivedType(typeof(PdfTextReady), "pdf.text.ready")]
 [JsonDerivedType(typeof(PdfTextClose), "pdf.text.close")]
+[JsonDerivedType(typeof(PdfDocumentOpenHandle), "pdf.document.open.handle")]
+[JsonDerivedType(typeof(PdfDocumentReady), "pdf.document.ready")]
+[JsonDerivedType(typeof(PdfDocumentClose), "pdf.document.close")]
+[JsonDerivedType(typeof(PdfPagesOpen), "pdf.pages.open")]
+[JsonDerivedType(typeof(PdfPagesReady), "pdf.pages.ready")]
 [JsonDerivedType(typeof(PreviewClose), "preview.close")]
 [JsonDerivedType(typeof(ArchiveEntryExtract), "archive.entry.extract")]
 [JsonDerivedType(typeof(ArchiveEntryExtracted), "archive.entry.extracted")]
@@ -378,6 +383,53 @@ public sealed record PdfTextDocument(
     int FailedPages);
 
 public sealed record PdfTextPage(int PageIndex, string Text, bool Truncated);
+
+/// <summary>
+/// App → ParserHost: keep a PDF parsed for its table of contents and the places of its text. The
+/// receiving host adopts SourceHandle before validating the remaining fields, and closes it as soon
+/// as the document is parsed.
+/// </summary>
+public sealed record PdfDocumentOpenHandle(
+    string RequestId, long SourceHandle, long SourceLength, string LogicalPath) : ControlMessage;
+
+/// <summary>ParserHost → App: the document is open until the App closes this request.</summary>
+public sealed record PdfDocumentReady(string RequestId, PdfDocumentInfo Document) : ControlMessage;
+
+/// <summary>App → ParserHost: free an open PDF, or stop loading it.</summary>
+public sealed record PdfDocumentClose(string RequestId) : ControlMessage;
+
+/// <summary>App → ParserHost: read the text of some pages of an open PDF.</summary>
+public sealed record PdfPagesOpen(
+    string RequestId, string DocumentRequestId, int FirstPageIndex, int PageCount) : ControlMessage;
+
+/// <summary>
+/// ParserHost → App: the pages, from the first one asked for. There may be fewer than asked for when
+/// they have much text, and none when the document ends before them.
+/// </summary>
+public sealed record PdfPagesReady(string RequestId, PdfPageText[] Pages) : ControlMessage;
+
+public sealed record PdfDocumentInfo(int PageCount, PdfOutlineItem[] Outline, bool IsOutlineTruncated);
+
+/// <summary>A title in the table of contents.</summary>
+/// <param name="PageIndex">Null when the title leads nowhere in this document.</param>
+/// <param name="Top">How far down that page, in points.</param>
+/// <param name="IsOpen">Whether the document wants the titles below it to be seen at first.</param>
+public sealed record PdfOutlineItem(string Title, int Level, int? PageIndex, double? Top, bool IsOpen);
+
+/// <summary>The text of a page, which is the same that <see cref="PdfTextPage"/> has for search.</summary>
+/// <param name="Width">In points, as the page is shown.</param>
+public sealed record PdfPageText(
+    int PageIndex, double Width, double Height, string Text, PdfTextLine[] Lines, bool Truncated, bool Failed);
+
+/// <summary>
+/// Text on one line of a page. All sizes are in hundredths of a point from the top left corner of the
+/// page. The box of the line starts at X, Y and goes along the direction, with its height to the right
+/// hand of it, which is down for ordinary text.
+/// </summary>
+/// <param name="Start">Where the line starts in the text of the page.</param>
+/// <param name="Advances">How wide each UTF-16 code unit is.</param>
+/// <param name="Direction">Ten thousand long. Null for ordinary text, which goes to the right.</param>
+public sealed record PdfTextLine(int Start, int X, int Y, int Height, int[] Advances, int[]? Direction);
 
 /// <summary>App → Host: tear down a preview.</summary>
 public sealed record PreviewClose(string RequestId) : ControlMessage;

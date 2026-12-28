@@ -50,6 +50,7 @@ var officeImageHandoffGates = new ConcurrentDictionary<string, SemaphoreSlim>();
 var officeImageParents = new ConcurrentDictionary<string, string>();
 var retainedPreviewSources = new ConcurrentDictionary<string, RetainedPreviewSource>();
 var officePages = new OfficePageRequests(channel, requests, retainedPreviewSources);
+var pdfDocuments = new PdfDocumentRequests(channel, requests);
 bool authenticated = false;
 string? activePreviewRequestId = null;
 
@@ -571,6 +572,39 @@ while (true)
 
         case PdfTextClose close when IsValidRequestId(close.RequestId):
             Cancel(close.RequestId);
+            break;
+
+        case PdfDocumentOpenHandle open:
+            Microsoft.Win32.SafeHandles.SafeFileHandle pdfDocumentHandle;
+            try
+            {
+                pdfDocumentHandle = WindowsHandleTransfer.TakeLocalFileHandle(
+                    open.SourceHandle,
+                    open.SourceLength);
+            }
+            catch (Exception ex)
+            {
+                DiagLog.Write("ParserHost", $"PDF document HANDLE adoption failed request={open.RequestId}: {ex}");
+                if (IsValidRequestId(open.RequestId))
+                    await channel.SendAsync(PreviewError.InternalFailure(open.RequestId, "adopt-pdf-document"));
+                break;
+            }
+            if (!IsValidRequestId(open.RequestId))
+            {
+                pdfDocumentHandle.Dispose();
+                DiagLog.Write("ParserHost", "rejected invalid PDF document request");
+                break;
+            }
+            await pdfDocuments.OpenAsync(open, pdfDocumentHandle);
+            break;
+
+        case PdfPagesOpen open when IsValidRequestId(open.RequestId)
+                                    && IsValidRequestId(open.DocumentRequestId):
+            await pdfDocuments.OpenPagesAsync(open);
+            break;
+
+        case PdfDocumentClose close when IsValidRequestId(close.RequestId):
+            pdfDocuments.Close(close.RequestId);
             break;
 
         case PreviewClose close when IsValidRequestId(close.RequestId):

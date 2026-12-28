@@ -467,6 +467,17 @@ if (Test-Path $protocolPath) {
         $protocolText -notmatch 'record\s+PdfTextPage\(int PageIndex,\s*string Text,\s*bool Truncated\);') {
         Add-Failure "PDF text IPC must keep its exact HANDLE-open, bounded result, and close contracts"
     }
+    if ($protocolText -notmatch 'JsonDerivedType\(typeof\(PdfDocumentOpenHandle\),\s*"pdf\.document\.open\.handle"\)' -or
+        $protocolText -notmatch 'JsonDerivedType\(typeof\(PdfDocumentReady\),\s*"pdf\.document\.ready"\)' -or
+        $protocolText -notmatch 'JsonDerivedType\(typeof\(PdfDocumentClose\),\s*"pdf\.document\.close"\)' -or
+        $protocolText -notmatch 'JsonDerivedType\(typeof\(PdfPagesOpen\),\s*"pdf\.pages\.open"\)' -or
+        $protocolText -notmatch 'JsonDerivedType\(typeof\(PdfPagesReady\),\s*"pdf\.pages\.ready"\)' -or
+        $protocolText -notmatch 'record\s+PdfDocumentOpenHandle\(\s*string\s+RequestId,\s*long\s+SourceHandle,\s*long\s+SourceLength,\s*string\s+LogicalPath\)\s*:\s*ControlMessage;' -or
+        $protocolText -notmatch 'record\s+PdfDocumentClose\(string RequestId\)\s*:\s*ControlMessage;' -or
+        $protocolText -notmatch 'record\s+PdfPagesOpen\([^;]*string\s+DocumentRequestId,[^;]*int\s+FirstPageIndex,[^;]*int\s+PageCount\)\s*:\s*ControlMessage;' -or
+        $protocolText -match 'record\s+(?:PdfPages(?:Open|Ready)|PdfDocumentReady)\([^;]*(?:Path|Handle)\b') {
+        Add-Failure "PDF document IPC must open an exact HANDLE once, and ask for pages by document ID only"
+    }
 }
 
 $pdfTextJsonPath = Join-Path $Root "src/QuickLook.Next.Core/PdfTextJson.cs"

@@ -20,6 +20,8 @@ internal static class ParserNativePreview
     private const int InitialJsonBytes = 64 * 1024;
     // Holds any Office layout, so that no document is laid out a second time for a larger buffer.
     private const int InitialOfficeJsonBytes = 2 * 1024 * 1024;
+    // Holds eight ordinary pages of text, so that most are read only once.
+    private const int InitialPdfPagesJsonBytes = 512 * 1024;
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     [return: MarshalAs(UnmanagedType.I1)]
@@ -34,6 +36,9 @@ internal static class ParserNativePreview
         nuint outCap,
         out nuint outRequired,
         NativeCancelCallback? cancelCb);
+
+    private delegate int NativeJsonCall(
+        byte[] outBuf, nuint outCap, out nuint outRequired, NativeCancelCallback cancelCb);
 
     private delegate int NativeHandleRasterCall(
         nint sourceHandle,
@@ -98,6 +103,31 @@ internal static class ParserNativePreview
             nuint outCap,
             out nuint outRequired,
             NativeCancelCallback? cancelCb);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    private static extern int ql_open_pdf_document_handle(
+            nint sourceHandle,
+            ulong expectedLength,
+            [In] byte[] logicalNameUtf8,
+            nuint logicalNameLen,
+            out ulong outDocument,
+            NativeCancelCallback? cancelCb);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    private static extern int ql_pdf_document_info(
+            ulong document,
+            [In, Out] byte[] outBuf,
+            nuint outCap,
+            out nuint outRequired);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    private static extern int ql_pdf_document_pages(
+            ulong document,
+            uint firstPage,
+            uint pageCount,
+            [In, Out] byte[] outBuf,
+            nuint outCap,
+            out nuint outRequired,
+            NativeCancelCallback? cancelCb);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    private static extern void ql_close_pdf_document(ulong document);
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
     private static extern int ql_preview_package_handle(
             nint sourceHandle,
@@ -459,6 +489,76 @@ internal static class ParserNativePreview
             InitialJsonBytes,
             cancellationToken);
 
+    /// <summary>
+    /// Parses a PDF and keeps it, without using the HANDLE any longer. End it with
+    /// <see cref="ClosePdfDocument"/>.
+    /// </summary>
+    public static int TryOpenPdfDocumentHandle(
+        SafeFileHandle sourceHandle,
+        long sourceLength,
+        string logicalPath,
+        out ulong document,
+        CancellationToken cancellationToken)
+    {
+        document = 0;
+        int status = TryDescribeSource(
+            sourceHandle, sourceLength, logicalPath, NativeAbi.MaxPdfTextInputBytes, out byte[] logicalName);
+        if (status != NativeAbi.StatusOk)
+            return status;
+
+        NativeCancelCallback cancel = () => cancellationToken.IsCancellationRequested;
+        bool addRef = false;
+        try
+        {
+            sourceHandle.DangerousAddRef(ref addRef);
+            return ql_open_pdf_document_handle(
+                sourceHandle.DangerousGetHandle(),
+                checked((ulong)sourceLength),
+                logicalName,
+                (nuint)logicalName.Length,
+                out document,
+                cancel);
+        }
+        finally
+        {
+            if (addRef) sourceHandle.DangerousRelease();
+            GC.KeepAlive(cancel);
+        }
+    }
+
+    public static void ClosePdfDocument(ulong document) => ql_close_pdf_document(document);
+
+    /// <summary>The number of pages and the table of contents.</summary>
+    public static (int Status, string? Json) TryGetPdfDocumentInfo(ulong document)
+        => TryReadJson(
+            (byte[] outBuf, nuint outCap, out nuint outRequired, NativeCancelCallback _) =>
+                ql_pdf_document_info(document, outBuf, outCap, out outRequired),
+            InitialJsonBytes,
+            CancellationToken.None);
+
+    /// <summary>The text of some pages and where it is. The first page is number zero.</summary>
+    public static (int Status, string? Json) TryGetPdfDocumentPages(
+        ulong document,
+        int firstPageIndex,
+        int pageCount,
+        CancellationToken cancellationToken)
+    {
+        if (!PdfDocumentJson.IsValidPageRequest(firstPageIndex, pageCount))
+            return (NativeAbi.StatusInvalidArgument, null);
+        return TryReadJson(
+            (byte[] outBuf, nuint outCap, out nuint outRequired, NativeCancelCallback cancelCb) =>
+                ql_pdf_document_pages(
+                    document,
+                    (uint)firstPageIndex,
+                    (uint)pageCount,
+                    outBuf,
+                    outCap,
+                    out outRequired,
+                    cancelCb),
+            InitialPdfPagesJsonBytes,
+            cancellationToken);
+    }
+
     private static (int Status, string? Json) TryHandleJson(
         NativeHandlePreviewCall handleCall,
         SafeFileHandle sourceHandle,
@@ -468,22 +568,67 @@ internal static class ParserNativePreview
         int initialCapacity,
         CancellationToken cancellationToken)
     {
-        if (sourceLength < 0 || sourceHandle.IsInvalid || sourceHandle.IsClosed)
-            return (NativeAbi.StatusInvalidArgument, null);
-        if (sourceLength > maxSourceLength)
-            return (NativeAbi.StatusLimitExceeded, null);
+        int status = TryDescribeSource(
+            sourceHandle, sourceLength, logicalPath, maxSourceLength, out byte[] logicalName);
+        if (status != NativeAbi.StatusOk)
+            return (status, null);
 
-        string logicalName = Path.GetFileName(logicalPath);
-        if (string.IsNullOrEmpty(logicalName))
-            return (NativeAbi.StatusInvalidArgument, null);
-        byte[] logicalNameBytes = Encoding.UTF8.GetBytes(logicalName);
-        if (logicalNameBytes.Length > NativeAbi.MaxLogicalNameUtf8Bytes)
-            return (NativeAbi.StatusInvalidArgument, null);
-        NativeCancelCallback cancel = () => cancellationToken.IsCancellationRequested;
         bool addRef = false;
         try
         {
             sourceHandle.DangerousAddRef(ref addRef);
+            return TryReadJson(
+                (byte[] outBuf, nuint outCap, out nuint outRequired, NativeCancelCallback cancelCb) =>
+                    handleCall(
+                        sourceHandle.DangerousGetHandle(),
+                        checked((ulong)sourceLength),
+                        logicalName,
+                        (nuint)logicalName.Length,
+                        outBuf,
+                        outCap,
+                        out outRequired,
+                        cancelCb),
+                initialCapacity,
+                cancellationToken);
+        }
+        finally
+        {
+            if (addRef) sourceHandle.DangerousRelease();
+        }
+    }
+
+    /// <summary>Checks what a native call gets to know about its file.</summary>
+    private static int TryDescribeSource(
+        SafeFileHandle sourceHandle,
+        long sourceLength,
+        string logicalPath,
+        long maxSourceLength,
+        out byte[] logicalNameUtf8)
+    {
+        logicalNameUtf8 = [];
+        if (sourceLength < 0 || sourceHandle.IsInvalid || sourceHandle.IsClosed)
+            return NativeAbi.StatusInvalidArgument;
+        if (sourceLength > maxSourceLength)
+            return NativeAbi.StatusLimitExceeded;
+
+        string logicalName = Path.GetFileName(logicalPath);
+        if (string.IsNullOrEmpty(logicalName))
+            return NativeAbi.StatusInvalidArgument;
+        logicalNameUtf8 = Encoding.UTF8.GetBytes(logicalName);
+        return logicalNameUtf8.Length > NativeAbi.MaxLogicalNameUtf8Bytes
+            ? NativeAbi.StatusInvalidArgument
+            : NativeAbi.StatusOk;
+    }
+
+    /// <summary>Repeats a call whose answer does not fit with a buffer of the size it asks for.</summary>
+    private static (int Status, string? Json) TryReadJson(
+        NativeJsonCall call,
+        int initialCapacity,
+        CancellationToken cancellationToken)
+    {
+        NativeCancelCallback cancel = () => cancellationToken.IsCancellationRequested;
+        try
+        {
             int capacity = initialCapacity;
             while (capacity <= MaxPreviewJsonBytes)
             {
@@ -491,15 +636,7 @@ internal static class ParserNativePreview
                 byte[] buffer = ArrayPool<byte>.Shared.Rent(capacity);
                 try
                 {
-                    int status = handleCall(
-                        sourceHandle.DangerousGetHandle(),
-                        checked((ulong)sourceLength),
-                        logicalNameBytes,
-                        (nuint)logicalNameBytes.Length,
-                        buffer,
-                        (nuint)capacity,
-                        out nuint required,
-                        cancel);
+                    int status = call(buffer, (nuint)capacity, out nuint required, cancel);
                     cancellationToken.ThrowIfCancellationRequested();
                     if (status == NativeAbi.StatusOk && required > 0 && required <= (nuint)capacity)
                         return (status, Encoding.UTF8.GetString(buffer, 0, checked((int)required)));
@@ -521,7 +658,6 @@ internal static class ParserNativePreview
         }
         finally
         {
-            if (addRef) sourceHandle.DangerousRelease();
             GC.KeepAlive(cancel);
         }
 
