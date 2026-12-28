@@ -15,6 +15,8 @@ so new keys can be added against the same contract instead of reverse-engineerin
    click can still focus it.
 3. Clicking the preview window transfers keyboard focus to the preview. Explorer-driven switching
    stops afterwards because the native hook only acts while Explorer is the foreground window.
+   Explorer here also stands for the desktop and for the list of files in an Open, Save or folder
+   dialog of any program (see [File dialogs](#file-dialogs)).
 4. `PreviewSession.ShouldActivateWindow` / `ShouldFocusContent` allow initial `ExplorerOpen` and
    `WindowNavigation` focus; `ExplorerSwitch` never calls `Activate()` or moves element focus.
 5. The standard window-level mode raises with `HWND_NOTOPMOST` and then `HWND_TOP`. The first keeps
@@ -109,9 +111,9 @@ session's focus policy. A replacement error or an Explorer switch invalidates th
 ## Guardrails
 
 - Hook-driven keys require no modifiers, suppress Shell text inputs
-  (`foreground_text_input_active` class check for Edit/RichEdit on the foreground window's
-  focus), and — except F5/F11 — additionally require Explorer to be the foreground
-  window or the desktop Shell view. The hook never emits Esc close outside those views: Win32 class names do not identify
+  (`foreground_keeps_keys` class check for Edit/RichEdit on the foreground window's
+  focus), and — except F5/F11 — additionally require Explorer, the desktop Shell view or a file
+  dialog to be the foreground window. In a file dialog the focus has to be in the list of files. The hook never emits Esc close outside those views: Win32 class names do not identify
   text input focus inside XAML. Preview-window Esc is owned by the App: XAML routes control
   dismissal, while `PreviewKeyboardHook` handles HWND-only focus after image transitions. A
   handled HWND Esc is consumed (including repeats) so it cannot dismiss both search and preview.
@@ -170,6 +172,31 @@ session's focus policy. A replacement error or an Explorer switch invalidates th
   focus. When Explorer reports a selection that contains the shown file as its focused one,
   `PreviewNavigationWorkflow` only replaces the group and keeps the preview open. The same files in
   another order count as the same group.
+
+## File dialogs
+
+`win32/file_dialog.rs` reads the selection of the common item dialog (Open, Save, choose a folder)
+of other programs. Such a dialog is not among the Shell windows, and its `IFolderView` cannot be
+reached from another process. Nothing is injected into the program, and its memory is not touched.
+
+- **Which window.** Class `#32770` with a `DUIViewWndClassName` child. The hook only looks at window
+  classes. Keys act while the focus is in the `DirectUIHWND` below `SHELLDLL_DefView`, so Space
+  stays a space in the name and search boxes and a press on the buttons. A click counts only there.
+- **Which folder.** The text of the address bar: a path, or the name of the desktop, Downloads,
+  Documents, Pictures, Music, Videos, the profile or OneDrive. Search results, Home, This PC and
+  libraries have no certain folder, and dialogs from before Windows Vista have no address bar.
+  These have no selection, and nothing opens.
+- **Which files.** UI Automation gives the names of the selected items. A name becomes a file only if
+  a file in that folder is shown under exactly that name. When extensions are hidden, `photo` can be
+  `photo.jpg` and `photo.png`: the type column decides, and without one the preview gets both as a
+  group instead of guessing.
+- **Neighbors.** `ql_shell_neighbor` and `ql_select_shell_item` work as in Explorer, including sort,
+  grouping and the file type filter of the dialog. Items after the view are known; those before it
+  only once it is scrolled there, so a lookahead for the previous image may find nothing.
+- **Limits.** 512 selected items within 600 ms, 400 ms for one answer of the other program, 20,000
+  items and the 600 ms of the neighbor search. A dialog that shows another folder has another view
+  HWND, which the App's request names, so an old preview does not change its selection.
+- A program that runs as administrator does not send its keys to the hook, so nothing happens there.
 
 ## Code pointers
 

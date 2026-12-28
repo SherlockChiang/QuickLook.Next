@@ -36,7 +36,7 @@ The installer contains a signed MSIX and its project development certificate. Wi
 
 ## Why Lumpeek?
 
-- **One-key previews:** open or close the preview with `Space`, then follow Explorer selections with the arrow keys.
+- **One-key previews:** open or close the preview with `Space`, then follow Explorer selections with the arrow keys. It also works in the Open and Save dialogs of other programs.
 - **Rich image viewing:** zoom to the original pixels and pan, rotate the view, compare two images side by side, copy the picture or a part of it, select and copy the text in it, inspect EXIF and color details, view waveforms, and browse neighboring images in a filmstrip.
 - **Useful document views:** read PDF, Markdown, source code, virtualized CSV tables, and approximate Office layouts.
 - **Structured data:** browse bounded SQLite table data in switchable sheets with sticky headers and honest partial-data labels.
@@ -149,6 +149,7 @@ The package includes the required Windows App SDK runtime components. Optional i
 - Confirm Lumpeek is running and its tray icon is present.
 - Bring Windows Explorer to the foreground and select a file.
 - Finish renaming files or typing in an Explorer text field; Lumpeek intentionally leaves Space alone there.
+- In an Open or Save dialog, click a file in the list first: while you type the file name, Space is a space. Lumpeek cannot tell where files are in search results, Home, libraries and old-style or custom dialogs, so it does nothing there.
 - Exit other preview tools that may also be listening for Space.
 
 ### A preview shows metadata or a partial result

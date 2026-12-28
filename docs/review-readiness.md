@@ -221,6 +221,27 @@ ShellBroker 13 tests passed, with the architecture `-SkipDist` rules and the for
 use a mouse; clicking and scrolling by hand, pages that take seconds to draw, a second display with another
 scale and files in the cloud have to be tried.
 
+## 2026-12-28 file dialogs of other programs (not yet tried by hand)
+
+Space previews the selected file in the Open, Save and folder dialogs of other programs, and the arrow keys
+follow or move the selection there as in Explorer. The rules and bounds are in
+[keyboard focus and key consumers](keyboard-focus-consumers.md#file-dialogs). The `windows` crate gained the
+feature for UI Automation, a part of Windows; no dependency was added. The App did not change.
+
+Checked on a separate desktop with the release DLL and real dialogs: 10 and 405 files, sorted both ways, grouped
+by type, filtered, in the details, icon and list views, with one, three and all files selected. The first Space
+named the file after about 80 ms and later ones after 45 ms; all 405 took up to 0.5 seconds. The next file took
+up to 40 ms, the previous one up to 0.35 seconds when it was far outside the view. All 400 images were passed
+once, in the order of the dialog. A program that was frozen cost at most 0.5 seconds and worked again
+afterwards; old-style dialogs did nothing. The staged App and a real dialog stayed on the same file through six
+steps, a second Space and a third, and went on in the order of names once the dialog was closed. Rust 482, Core
+1274, RasterHost 179, ParserHost 61 and ShellBroker 13 tests passed, with Clippy, the architecture `-SkipDist`
+rules and the format check.
+
+That desktop has no foreground window and takes no keys, so the test named the dialog as the foreground window
+and sent the message of the hook itself. Pressing Space by hand, typing in the name and search boxes, the focus
+after closing, dialogs with hidden extensions, and other languages than English have to be tried.
+
 ## 2026-11-06 release validation for 1.0.3
 
 The clean `ad7c0382e45edddbcffe7c1257ca30c7ba9d66fc` checkout passed the

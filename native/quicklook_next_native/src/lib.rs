@@ -4,7 +4,8 @@
 //!   1. C ABI export + Rust→C# function-pointer callback (string intents).
 //!   2. WH_KEYBOARD_LL hook on a dedicated pumped thread; the hook proc stays cheap and posts a
 //!      thread message, so the (latency-critical) COM selection read happens off the hook callback.
-//!   3. Explorer current selection via COM (IShellWindows → IShellBrowser → IFolderView).
+//!   3. Explorer current selection via COM (IShellWindows → IShellBrowser → IFolderView), and that
+//!      of a file dialog via UI Automation.
 
 #![deny(unsafe_op_in_unsafe_fn)]
 #![deny(clippy::undocumented_unsafe_blocks)]
@@ -105,6 +106,8 @@ use windows::Win32::System::Variant::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
+
+use win32::file_dialog::FileDialog;
 
 const VK_SPACE_U32: u32 = 0x20;
 const VK_ESCAPE_U32: u32 = 0x1B;
@@ -653,9 +656,11 @@ unsafe extern "system" fn keyboard_proc(code: i32, wparam: WPARAM, lparam: LPARA
         // SAFETY: These queries run on the hook thread and use only Win32 handles and local buffers.
         let bare_key = !unsafe { modifier_key_down() };
         // SAFETY: The queried HWND is used only for synchronous window-class lookup.
-        let explorer_foreground = unsafe { foreground_is_shell_view() };
+        let shell_view = unsafe { foreground_shell_view() };
+        let explorer_foreground = shell_view.is_some();
         // SAFETY: Focus queries write to bounded local GUITHREADINFO/class-name buffers.
-        let text_input_active = explorer_foreground && unsafe { foreground_text_input_active() };
+        let text_input_active =
+            shell_view.is_some_and(|kind| unsafe { foreground_keeps_keys(kind) });
 
         if kb.vkCode == VK_SPACE_U32 {
             if is_down
@@ -704,13 +709,21 @@ unsafe extern "system" fn keyboard_proc(code: i32, wparam: WPARAM, lparam: LPARA
                 let _ = unsafe { PostThreadMessageW(tid, WM_QL_CLOSE, WPARAM(0), LPARAM(0)) };
             }
         } else if matches!(kb.vkCode, VK_OEM_PLUS_U32 | VK_ADD_U32) {
-            if is_down && explorer_foreground && bare_key && PREVIEW_VISIBLE.load(Ordering::SeqCst)
+            if is_down
+                && explorer_foreground
+                && bare_key
+                && !text_input_active
+                && PREVIEW_VISIBLE.load(Ordering::SeqCst)
             {
                 // SAFETY: This private message has no pointer payload.
                 let _ = unsafe { PostThreadMessageW(tid, WM_QL_ZOOM_IN, WPARAM(0), LPARAM(0)) };
             }
         } else if matches!(kb.vkCode, VK_OEM_MINUS_U32 | VK_SUBTRACT_U32) {
-            if is_down && explorer_foreground && bare_key && PREVIEW_VISIBLE.load(Ordering::SeqCst)
+            if is_down
+                && explorer_foreground
+                && bare_key
+                && !text_input_active
+                && PREVIEW_VISIBLE.load(Ordering::SeqCst)
             {
                 // SAFETY: This private message has no pointer payload.
                 let _ = unsafe { PostThreadMessageW(tid, WM_QL_ZOOM_OUT, WPARAM(0), LPARAM(0)) };
@@ -743,14 +756,14 @@ unsafe extern "system" fn keyboard_proc(code: i32, wparam: WPARAM, lparam: LPARA
     unsafe { CallNextHookEx(None, code, wparam, lparam) }
 }
 
-unsafe fn foreground_is_shell_view() -> bool {
+unsafe fn foreground_shell_view() -> Option<ShellViewKind> {
     // SAFETY: GetForegroundWindow takes no pointers and transfers no HWND ownership.
     let foreground = unsafe { GetForegroundWindow() };
     if foreground.0.is_null() {
-        return false;
+        return None;
     }
     // SAFETY: The HWND is only passed back to Win32 for synchronous Shell-window checks.
-    unsafe { shell_view_kind(foreground) }.is_some()
+    unsafe { shell_view_kind(foreground) }
 }
 
 unsafe fn modifier_key_down() -> bool {
@@ -763,17 +776,30 @@ unsafe fn key_down(vk: u32) -> bool {
     (unsafe { GetAsyncKeyState(vk as i32) } as u16 & 0x8000) != 0
 }
 
-unsafe fn foreground_text_input_active() -> bool {
+/// Whether the keys belong to what has the focus. In a file dialog only the list of files leaves
+/// them to the preview: its other controls are typed into or pressed with Space.
+unsafe fn foreground_keeps_keys(kind: ShellViewKind) -> bool {
+    // SAFETY: The focus query writes to a bounded local buffer and returns a borrowed HWND.
+    let focus = unsafe { foreground_focus() };
+    match kind {
+        ShellViewKind::FileDialog => !focus.is_some_and(win32::file_dialog::is_file_list),
+        ShellViewKind::Explorer | ShellViewKind::Desktop => {
+            focus.is_some_and(|focus| is_text_input_class_name(&window_class_name(focus)))
+        }
+    }
+}
+
+unsafe fn foreground_focus() -> Option<HWND> {
     // SAFETY: This query has no pointer arguments and returns a borrowed HWND.
     let foreground = unsafe { GetForegroundWindow() };
     if foreground.0.is_null() {
-        return false;
+        return None;
     }
 
     // SAFETY: Win32 validates the borrowed HWND; no process-ID output pointer is supplied.
     let thread_id = unsafe { GetWindowThreadProcessId(foreground, None) };
     if thread_id == 0 {
-        return false;
+        return None;
     }
 
     let mut info = GUITHREADINFO {
@@ -789,7 +815,7 @@ unsafe fn foreground_text_input_active() -> bool {
     };
     // SAFETY: info is initialized with the required cbSize and remains writable for this call.
     if unsafe { GetGUIThreadInfo(thread_id, &mut info) }.is_err() {
-        return false;
+        return None;
     }
 
     let focus = if !info.hwndFocus.0.is_null() {
@@ -797,19 +823,15 @@ unsafe fn foreground_text_input_active() -> bool {
     } else {
         info.hwndCaret
     };
-    if focus.0.is_null() {
-        return false;
-    }
+    (!focus.0.is_null()).then_some(focus)
+}
 
+/// Empty for a window that is gone.
+fn window_class_name(window: HWND) -> String {
     let mut class_name = [0u16; 128];
     // SAFETY: Win32 receives the bounded mutable array and does not retain it.
-    let len = unsafe { GetClassNameW(focus, &mut class_name) };
-    if len <= 0 {
-        return false;
-    }
-
-    let name = String::from_utf16_lossy(&class_name[..len as usize]);
-    is_text_input_class_name(&name)
+    let len = unsafe { GetClassNameW(window, &mut class_name) };
+    String::from_utf16_lossy(&class_name[..len.max(0) as usize])
 }
 
 fn is_text_input_class_name(name: &str) -> bool {
@@ -896,12 +918,17 @@ unsafe fn mouse_up_target_is_shell_view(lparam: LPARAM) -> bool {
     // SAFETY: Win32 validates this borrowed HWND; no pointer payload is passed.
     let root = unsafe { GetAncestor(hwnd, GA_ROOT) };
     // SAFETY: The root HWND is used only for synchronous Shell-window checks.
-    unsafe { shell_view_kind(root) }.is_some()
+    unsafe { shell_view_kind(root) }.is_some_and(|kind| {
+        !matches!(kind, ShellViewKind::FileDialog) || win32::file_dialog::is_file_list(hwnd)
+    })
 }
 
+#[derive(Clone, Copy)]
 enum ShellViewKind {
     Explorer,
     Desktop,
+    /// An Open, Save or folder dialog of any program.
+    FileDialog,
 }
 
 unsafe fn shell_view_kind(root: HWND) -> Option<ShellViewKind> {
@@ -909,15 +936,12 @@ unsafe fn shell_view_kind(root: HWND) -> Option<ShellViewKind> {
         return None;
     }
 
-    let mut class_name = [0u16; 128];
-    // SAFETY: The bounded local array is writable and not retained by Win32.
-    let len = unsafe { GetClassNameW(root, &mut class_name) };
-    if len <= 0 {
-        return None;
-    }
-    let name = String::from_utf16_lossy(&class_name[..len as usize]);
+    let name = window_class_name(root);
     if is_explorer_window_class_name(&name) {
         return Some(ShellViewKind::Explorer);
+    }
+    if win32::file_dialog::is_file_dialog(root, &name) {
+        return Some(ShellViewKind::FileDialog);
     }
     if !matches!(name.as_str(), "Progman" | "WorkerW") {
         return None;
@@ -1205,8 +1229,17 @@ fn do_selection_and_emit(tag: &str) {
     }
 }
 
-/// Only the foreground desktop or active Explorer tab may supply the selected item.
+/// Only the foreground desktop, active Explorer tab or file dialog may supply the selected item.
 unsafe fn get_shell_selection(foreground: HWND) -> Result<(HWND, ShellSelection)> {
+    // SAFETY: The HWND is borrowed for a synchronous window-class lookup.
+    let kind = unsafe { shell_view_kind(foreground) };
+    if matches!(kind, Some(ShellViewKind::FileDialog)) {
+        let Some(dialog) = FileDialog::open(foreground) else {
+            return Ok((HWND::default(), ShellSelection::default()));
+        };
+        let selection = dialog.selection(Instant::now() + SHELL_NEIGHBOR_TIMEOUT);
+        return Ok((dialog.view, selection));
+    }
     // SAFETY: The view lookup and read run on the same initialized Shell STA.
     let Some((view, hwnd)) = (unsafe { find_shell_view(foreground) })? else {
         return Ok((HWND::default(), ShellSelection::default()));
@@ -1220,6 +1253,9 @@ unsafe fn find_shell_view(foreground: HWND) -> Result<Option<(IShellView, HWND)>
     let Some(kind) = (unsafe { shell_view_kind(foreground) }) else {
         return Ok(None);
     };
+    if matches!(kind, ShellViewKind::FileDialog) {
+        return Ok(None);
+    }
     // SAFETY: The caller runs in an initialized STA; the cache is thread-local.
     let mut shell_windows = unsafe { cached_shell_windows() }?;
     if matches!(kind, ShellViewKind::Desktop) {
@@ -1333,6 +1369,16 @@ unsafe fn find_shell_neighbor(request: &NeighborRequest) -> Result<ShellNeighbor
         return Ok(ShellNeighbor::Unavailable);
     }
     let frame = HWND(request.frame as *mut _);
+    // SAFETY: The borrowed frame is revalidated before its view is used.
+    if let Some(dialog) = unsafe { file_dialog_with_view(frame, request.view) } {
+        return Ok(dialog.neighbor(
+            &request.path,
+            request.step,
+            |path| neighbor_matches_filter(path, &request.extensions),
+            peek,
+            still_current,
+        ));
+    }
     // SAFETY: The borrowed frame is revalidated on the Shell STA before a view is used.
     let Some((view, hwnd)) = (unsafe { find_shell_view(frame) })? else {
         return Ok(ShellNeighbor::Unavailable);
@@ -1415,6 +1461,18 @@ unsafe fn find_shell_neighbor(request: &NeighborRequest) -> Result<ShellNeighbor
     Ok(ShellNeighbor::None)
 }
 
+/// The dialog that still shows the folder a preview came from. Another folder has another view.
+unsafe fn file_dialog_with_view(frame: HWND, view: isize) -> Option<FileDialog> {
+    // SAFETY: The HWND is borrowed for a synchronous window-class lookup.
+    matches!(
+        unsafe { shell_view_kind(frame) },
+        Some(ShellViewKind::FileDialog)
+    )
+    .then(|| FileDialog::open(frame))
+    .flatten()
+    .filter(|dialog| dialog.view.0 as isize == view)
+}
+
 unsafe fn find_shell_item_index(
     folder_view: &IFolderView,
     folder: &IShellFolder,
@@ -1462,6 +1520,11 @@ unsafe fn apply_shell_selection(update: SelectionUpdate) -> Result<()> {
         return Ok(());
     }
     let frame = HWND(update.frame as *mut _);
+    // SAFETY: The borrowed frame is revalidated before its view is used.
+    if let Some(dialog) = unsafe { file_dialog_with_view(frame, update.view) } {
+        dialog.select(&update.path);
+        return Ok(());
+    }
     // SAFETY: The borrowed frame is revalidated on the Shell STA before a view is used.
     let Some((view, hwnd)) = (unsafe { find_shell_view(frame) })? else {
         return Ok(());
