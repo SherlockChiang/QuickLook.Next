@@ -157,19 +157,33 @@
               x:Uid="PreviewContentHost"
               Grid.Row="2"
               AutomationProperties.Name="Preview content">
-            <Border x:Name="PreviewRoot"
-                    x:Uid="PreviewRoot"
-                    Margin="14,0,14,14"
-                    Background="Transparent"
-                    AutomationProperties.Name="Image preview surface"
-                    AutomationProperties.HelpText="Use the mouse wheel to zoom, drag to pan, or hold Shift and press an arrow key to pan.">
-                <Image x:Name="RasterFallbackImage"
-                       HorizontalAlignment="Stretch"
-                       VerticalAlignment="Stretch"
-                       IsHitTestVisible="False"
-                       Stretch="Uniform"
-                       Visibility="Collapsed" />
-            </Border>
+            <Grid x:Name="ImagePanes" Margin="14,0,14,14">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="0" />
+                </Grid.ColumnDefinitions>
+                <Border x:Name="CompareCaptionRow" Height="30" Visibility="Collapsed">
+                    <TextBlock x:Name="CompareCaption" VerticalAlignment="Center" FontSize="12" TextTrimming="CharacterEllipsis" />
+                </Border>
+                <Border x:Name="PreviewRoot"
+                        x:Uid="PreviewRoot"
+                        Grid.Row="1"
+                        Background="Transparent"
+                        AutomationProperties.Name="Image preview surface"
+                        AutomationProperties.HelpText="Use the mouse wheel to zoom, drag to pan, or hold Shift and press an arrow key to pan.">
+                    <Image x:Name="RasterFallbackImage"
+                           HorizontalAlignment="Stretch"
+                           VerticalAlignment="Stretch"
+                           IsHitTestVisible="False"
+                           Stretch="Uniform"
+                           Visibility="Collapsed" />
+                </Border>
+                <local:ImageComparePane x:Name="ComparedImage" Grid.RowSpan="2" Grid.Column="1" />
+            </Grid>
             <Border x:Name="AnimatedImagePreviewRoot"
                     x:Uid="AnimatedImagePreviewRoot"
                     Visibility="Collapsed"
@@ -967,6 +981,13 @@
                                 AutomationProperties.Name="Rotate clockwise">
                             <FontIcon Glyph="&#xE7AD;" FontSize="15" />
                         </Button>
+                        <ToggleButton x:Name="CompareImagesButton"
+                                      x:Uid="CompareImagesButton"
+                                      Click="OnCompareImagesClick"
+                                      Style="{StaticResource PreviewIconToggleButtonStyle}"
+                                      AutomationProperties.Name="Compare with another image">
+                            <FontIcon Glyph="&#xE89A;" FontSize="15" />
+                        </ToggleButton>
                         <ToggleButton x:Name="CompactInfoRailToggle"
                                       Visibility="Collapsed"
                                       Click="OnCompactInfoRailToggleClick"

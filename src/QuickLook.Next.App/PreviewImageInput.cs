@@ -25,13 +25,17 @@ internal sealed class PreviewImageInput(
     FrameworkElement RootGrid, FrameworkElement PreviewContentHost,
     FrameworkElement PreviewRoot, FrameworkElement AnimatedImagePreviewRoot,
     FrameworkElement ImageFilmstrip, ListView ImageFilmstripList,
-    RasterPreviewPresenter raster, AnimatedImagePreviewPresenter animated,
+    RasterPreviewPresenter raster, AnimatedImagePreviewPresenter animated, ImageComparePane compared,
     PreviewWindowLayout layout, FrameworkElement InfoRail)
 {
+    // Whatever is visible under the mouse takes its wheel.
+    private readonly (FrameworkElement Root, ImageViewPresenter Image)[] _images =
+        [(PreviewRoot, raster), (AnimatedImagePreviewRoot, animated), (compared.Surface, compared.Image)];
     private readonly FilmstripDrag _drag = new();
     private ScrollViewer? _scrollViewer;
 
     public Action? CopyRequested { get; set; }
+    public Action? CompareRequested { get; set; }
 
     public IImageInputTarget? Active
         => animated.HasImage && AnimatedImagePreviewRoot.Visibility == Visibility.Visible ? animated
@@ -39,8 +43,8 @@ internal sealed class PreviewImageInput(
 
     public void Attach()
     {
-        AttachTarget(PreviewRoot, raster);
-        AttachTarget(AnimatedImagePreviewRoot, animated);
+        foreach (var (root, image) in _images)
+            AttachTarget(root, image);
         ImageFilmstripList.Loaded += OnImageFilmstripListLoaded;
         ImageFilmstripList.PointerPressed += OnImageFilmstripPointerPressed;
         ImageFilmstripList.PointerMoved += OnImageFilmstripPointerMoved;
@@ -84,6 +88,13 @@ internal sealed class PreviewImageInput(
         {
             if (!repeat)
                 target.Rotate(shiftDown ? -1 : 1);
+            return true;
+        }
+
+        if (key == VirtualKey.C && !controlDown && !shiftDown)
+        {
+            if (!repeat)
+                CompareRequested?.Invoke();
             return true;
         }
 
@@ -159,18 +170,23 @@ internal sealed class PreviewImageInput(
         if (InfoRail.Visibility == Visibility.Visible && IsPointInside(e.GetCurrentPoint(InfoRail).Position, InfoRail))
             return;
 
-        if (PreviewRoot.Visibility == Visibility.Visible
-            && IsPointInside(e.GetCurrentPoint(PreviewRoot).Position, PreviewRoot))
-            raster.OnPointerWheelChanged(e);
-        else if (AnimatedImagePreviewRoot.Visibility == Visibility.Visible
-            && IsPointInside(e.GetCurrentPoint(AnimatedImagePreviewRoot).Position, AnimatedImagePreviewRoot))
-            animated.OnPointerWheelChanged(e);
+        foreach (var (root, image) in _images)
+        {
+            if (IsShown(root, image) && IsPointInside(e.GetCurrentPoint(root).Position, root))
+            {
+                image.OnPointerWheelChanged(e);
+                return;
+            }
+        }
     }
+
+    private static bool IsShown(FrameworkElement root, ImageViewPresenter image)
+        => image.HasContent && root.Visibility == Visibility.Visible;
 
     private static bool IsPointInside(Windows.Foundation.Point point, FrameworkElement element)
         => point.X >= 0 && point.Y >= 0 && point.X < element.ActualWidth && point.Y < element.ActualHeight;
 
-    public bool OnWindowMouseWheel(int delta, int clientPixelX, int clientPixelY)
+    public bool OnWindowMouseWheel(int delta, int clientPixelX, int clientPixelY, bool controlDown)
     {
         double scale = layout.RasterizationScale;
         var rootPoint = new Windows.Foundation.Point(clientPixelX / scale, clientPixelY / scale);
@@ -183,16 +199,12 @@ internal sealed class PreviewImageInput(
         if (InfoRail.Visibility == Visibility.Visible && TryGetPointInElement(rootPoint, InfoRail, out _))
             return false;
 
-        if (PreviewRoot.Visibility == Visibility.Visible && TryGetPointInElement(rootPoint, PreviewRoot, out var imagePoint))
+        foreach (var (root, image) in _images)
         {
-            raster.OnMouseWheel(delta, imagePoint);
-            return raster.HasSurface;
-        }
-        if (AnimatedImagePreviewRoot.Visibility == Visibility.Visible
-            && TryGetPointInElement(rootPoint, AnimatedImagePreviewRoot, out imagePoint))
-        {
-            animated.OnMouseWheel(delta, imagePoint);
-            return animated.HasImage;
+            if (!IsShown(root, image) || !TryGetPointInElement(rootPoint, root, out var imagePoint))
+                continue;
+            image.OnMouseWheel(delta, imagePoint, controlDown);
+            return true;
         }
         return false;
     }

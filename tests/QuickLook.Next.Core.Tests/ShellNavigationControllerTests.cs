@@ -112,6 +112,60 @@ public sealed class ShellNavigationControllerTests
         session.CancelOperation();
     }
 
+    [Theory]
+    [InlineData("first.png", 1, "second.jpg")]
+    [InlineData("second.jpg", 1, "third.png")]
+    [InlineData("third.png", 1, "second.jpg")]
+    [InlineData("first.png", -1, "third.png")]
+    [InlineData("second.jpg", -1, "third.png")]
+    public async Task Comparing_a_selection_skips_other_files_and_the_shown_image(string from, int delta, string expected)
+    {
+        var source = new Source(() => throw new InvalidOperationException("Unexpected Shell lookup"));
+        var coordinator = new PreviewCoordinator();
+        coordinator.Session.SetSelection(["first.png", "report.pdf", "second.jpg", "third.png"]);
+        coordinator.Session.CommitPath("first.png");
+        Assert.Equal(expected, await CreateNavigation(coordinator, source).FindOtherImageAsync(from, delta, default));
+        Assert.Null(source.Previewed);
+        Assert.Null(source.Synced);
+    }
+
+    [Fact]
+    public async Task Comparing_two_selected_images_has_no_third_one()
+    {
+        var source = new Source(() => throw new InvalidOperationException("Unexpected Shell lookup"));
+        var coordinator = new PreviewCoordinator();
+        coordinator.Session.SetSelection(["first.png", "second.jpg"]);
+        coordinator.Session.CommitPath("first.png");
+        var navigation = CreateNavigation(coordinator, source);
+        Assert.Equal("second.jpg", await navigation.FindOtherImageAsync("first.png", 1, default));
+        Assert.Null(await navigation.FindOtherImageAsync("second.jpg", 1, default));
+        Assert.Null(await navigation.FindOtherImageAsync("second.jpg", -1, default));
+    }
+
+    [Fact]
+    public async Task Comparing_a_folder_follows_Explorer_and_steps_over_the_shown_image()
+    {
+        string[] folder = ["a.png", "b.png", "shown.png", "d.png"];
+        var source = new Source(() => throw new InvalidOperationException("Only a preview moves the selection"))
+        {
+            Peek = (path, delta) =>
+            {
+                int next = Array.IndexOf(folder, path) + delta;
+                return next >= 0 && next < folder.Length
+                    ? new(ShellNeighborStatus.Found, folder[next])
+                    : new(ShellNeighborStatus.None, null);
+            },
+        };
+        var coordinator = new PreviewCoordinator();
+        coordinator.Session.CommitPath("shown.png");
+        var navigation = CreateNavigation(coordinator, source);
+        Assert.Equal("d.png", await navigation.FindOtherImageAsync("shown.png", 1, default));
+        Assert.Equal("b.png", await navigation.FindOtherImageAsync("d.png", -1, default));
+        Assert.Equal("d.png", await navigation.FindOtherImageAsync("b.png", 1, default));
+        Assert.Null(await navigation.FindOtherImageAsync("d.png", 1, default));
+        Assert.Null(await navigation.FindOtherImageAsync("a.png", -1, default));
+    }
+
     [Fact]
     public async Task A_partial_selection_with_one_usable_file_still_preserves_Explorer_selection()
     {
@@ -196,11 +250,12 @@ public sealed class ShellNavigationControllerTests
         public string? Selected { get; private set; }
         public string? Synced { get; private set; }
         public ShellNeighborResult Peeked { get; init; } = ShellNeighborResult.Unavailable;
+        public Func<string, int, ShellNeighborResult>? Peek { get; init; }
 
         public ShellNeighborResult FindShellNeighbor(
             nint frame, nint view, nint preview, string path, int delta, string extensionFilter) => lookup();
         public ShellNeighborResult PeekShellNeighbor(
-            nint frame, nint view, string path, int delta, string extensionFilter) => Peeked;
+            nint frame, nint view, string path, int delta, string extensionFilter) => Peek?.Invoke(path, delta) ?? Peeked;
         public void SyncShellSelection(nint frame, nint view, nint preview, string path) => Synced = path;
         public string? GetRelativePath(string currentPath, int delta) => "fallback.png";
         public void SelectCurrent(string path) => Selected = path;

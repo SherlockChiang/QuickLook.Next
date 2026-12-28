@@ -397,7 +397,7 @@ Require-Pattern $rasterPresenter 'class RasterPreviewPresenter\([^)]*\)\s*: Imag
     "Static images must use the shared zoom, pan and rotation presenter."
 Require-Pattern $rasterPresenter 'ScaleTo\(_sprite, width, height\)[\s\S]*ScaleTo\(_detail, [\s\S]*sprite\.Scale = new Vector3\([\s\S]*sprite\.Size = new Vector2\(surface\.Width, surface\.Height\);' `
     "Shared image surfaces must be scaled, because a resized sprite crops them."
-Require-Pattern $imageViewPresenter 'OnMouseWheel\(int delta, Windows\.Foundation\.Point point\)[\s\S]*Zoom\(delta > 0 \? 1\.15 : 1\.0 / 1\.15, point\)[\s\S]*View\.ZoomBy\(factor, point\?\.X, point\?\.Y\)' `
+Require-Pattern $imageViewPresenter 'OnMouseWheel\(int delta, Windows\.Foundation\.Point point, bool controlDown\)[\s\S]*Zoom\(delta > 0 \? 1\.15 : 1\.0 / 1\.15, point, alone: controlDown\)[\s\S]*View\.ZoomBy\(factor, point\?\.X, point\?\.Y\)' `
     "Image wheel zoom must remain anchored at the pointer."
 Require-Pattern (Join-Path $Root "src/QuickLook.Next.Core/ImageRegion.cs") 'MaxPixels = 12L \* 1024 \* 1024;[\s\S]*MaxEdge = PreviewRasterBudget\.MaxEdge;[\s\S]*\(long\)Width \* Height <= MaxPixels[\s\S]*X <= ScaledWidth - Width' `
     "Sharp image regions must keep their pixel, edge and in-image bounds."
@@ -528,8 +528,12 @@ Require-Pattern $mainWindowXaml '<Border\s+[^>]*x:Name="AnimatedImagePreviewRoot
     "Animated images must show the same window background as static images."
 Require-Pattern $mainWindowXaml '<Border\s+[^>]*x:Name="PreviewInfoRail"[^>]*Width="246"[^>]*Margin="0,0,14,82"' `
     "The docked rail width and outer margin must match the image layout budget."
-Require-Pattern (Join-Path $Root "src/QuickLook.Next.App/PreviewPanelController.cs") 'rightMargin = PreviewWindowBounds\.RasterRightMargin\(show, compact\);[\s\S]*?_previewRoot\.Margin = new Thickness\(ContentMargin, 0, rightMargin, bottomMargin\);\s*_animatedImagePreviewRoot\.Margin = _previewRoot\.Margin;[\s\S]*?_imagePreviewToolbar\.Margin = new Thickness\(ContentMargin, 0, rightMargin,[\s\S]*?_imageFilmstrip\.Margin = new Thickness\(ContentMargin, 0, rightMargin,' `
+Require-Pattern (Join-Path $Root "src/QuickLook.Next.App/PreviewPanelController.cs") 'rightMargin = PreviewWindowBounds\.RasterRightMargin\(show, compact\);[\s\S]*?_imagePanes\.Margin = new Thickness\(ContentMargin, 0, rightMargin, bottomMargin\);\s*_animatedImagePreviewRoot\.Margin = _imagePanes\.Margin;[\s\S]*?_imagePreviewToolbar\.Margin = new Thickness\(ContentMargin, 0, rightMargin,[\s\S]*?_imageFilmstrip\.Margin = new Thickness\(ContentMargin, 0, rightMargin,' `
     "Image viewports, toolbar and filmstrip must share the docked rail gap."
+Require-Pattern $mainWindowXaml '<Grid x:Name="ImagePanes"[^>]*>(?:(?!</Grid>)[\s\S])*x:Name="PreviewRoot"(?:(?!</Grid>)[\s\S])*<local:ImageComparePane ' `
+    "The preview and the image compared with it must share one area beside the rail."
+Require-Pattern (Join-Path $Root "src/QuickLook.Next.App/ImageComparePane.xaml.cs") 'public void Close\(\)\s*\{\s*_host!\.Stop\(\);' `
+    "The second image decoder must end with the comparison."
 $appearanceController = Join-Path $Root "src/QuickLook.Next.App/PreviewAppearanceController.cs"
 Require-Pattern $mainWindow '_appearance\s*=\s*new\s+PreviewAppearanceController\([\s\S]*_appearance\.Attach\(\)' `
     "MainWindow must attach PreviewAppearanceController for theme and accessibility visuals."
@@ -571,10 +575,10 @@ Require-Pattern $mainWindow '_imageInput\.Attach\(\)[\s\S]*_imageInput\.OnWindow
     "MainWindow must wire image wheel handling, preview-key tunneling, and global keyboard routing."
 Require-Pattern $keyboardRouter 'OnRootGridPreviewKeyDown[\s\S]*ShouldInterceptPreviewNavigation[\s\S]*OnRootGridKeyDown[\s\S]*TryHandleNavigation\(e\.Key, modifierDown\)[\s\S]{0,200}imageInput\.TryHandleKey\(e\.Key, controlDown, shiftDown, e\.KeyStatus\.WasKeyDown\)' `
     "Image pointer and keyboard routing must preserve navigation priority."
-Require-Pattern $imageInput 'AttachTarget\(PreviewRoot, raster\)[\s\S]*root\.PointerCanceled\s*\+=[^\r\n]*target\.OnPointerCaptureLost' `
-    "Static image drag must recover from pointer cancellation."
-Require-Pattern $imageInput 'AttachTarget\(AnimatedImagePreviewRoot, animated\)[\s\S]*root\.PointerCaptureLost\s*\+=[^\r\n]*target\.OnPointerCaptureLost' `
-    "Animated image drag must recover from pointer capture loss."
+Require-Pattern $imageInput '\[\(PreviewRoot, raster\), \(AnimatedImagePreviewRoot, animated\), \(compared\.Surface, compared\.Image\)\];[\s\S]*foreach \(var \(root, image\) in _images\)\s*AttachTarget\(root, image\);[\s\S]*root\.PointerCanceled\s*\+=[^\r\n]*target\.OnPointerCaptureLost' `
+    "Static, animated and compared image drags must recover from pointer cancellation."
+Require-Pattern $imageInput 'foreach \(var \(root, image\) in _images\)\s*AttachTarget\(root, image\);[\s\S]*root\.PointerCaptureLost\s*\+=[^\r\n]*target\.OnPointerCaptureLost' `
+    "Static, animated and compared image drags must recover from pointer capture loss."
 Require-Pattern $imageInput 'if \(!shiftDown\)\s*return false;[\s\S]{0,150}VirtualKey\.Left: target\.PanBy' `
     "Image keyboard panning must remain available without replacing arrow-key sibling navigation."
 Require-Pattern $imageInput 'PreviewContentHost\.AddHandler\([\s\S]*PointerWheelChangedEvent[\s\S]*handledEventsToo:\s*true' `

@@ -17,6 +17,8 @@ internal sealed class PreviewHostServices(
     private bool? _backgroundEfficiencyEnabled;
 
     public RasterHostSupervisor Raster { get; } = new(Resolve(PreviewHostKind.Raster), dispatcherQueue);
+    /// <summary>For the second image of a comparison. Its process runs only while there is one.</summary>
+    public RasterHostSupervisor Comparison { get; } = new(Resolve(PreviewHostKind.Raster), dispatcherQueue);
     public ParserHostSupervisor? Parser => _parser;
 
     public void Attach(PreviewSurfaceReceiver receiver, ImageRefreshController refresh, ImageDetailController detail)
@@ -118,10 +120,11 @@ internal sealed class PreviewHostServices(
         }
         ProcessPowerMode.SetCurrentBackgroundEfficiency(enabled, "App");
         Raster.SetBackgroundEfficiency(enabled);
+        Comparison.SetBackgroundEfficiency(enabled);
     }
 
     public void Stop()
-        => new PreviewCleanup(Raster.Stop, () => _parser?.Stop(), () => _shellBroker?.Stop()).Run();
+        => new PreviewCleanup(Raster.Stop, Comparison.Stop, () => _parser?.Stop(), () => _shellBroker?.Stop()).Run();
 
     private static string Resolve(PreviewHostKind kind)
         => HostExecutablePath.Resolve(kind, AppContext.BaseDirectory);

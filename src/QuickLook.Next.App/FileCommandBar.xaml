@@ -54,6 +54,7 @@
                             </FontIcon>
                         </MenuFlyoutItem.Icon>
                     </MenuFlyoutItem>
+                    <ToggleMenuFlyoutItem x:Name="CompareItem" x:Uid="CompareImagesText" Text="Compare side by side" KeyboardAcceleratorTextOverride="C" Click="OnCompareClick" />
                     <ToggleMenuFlyoutItem x:Name="KeepViewItem" x:Uid="KeepImageViewText" Text="Keep zoom between images" Click="OnKeepViewClick" />
                     <MenuFlyoutSeparator />
                     <MenuFlyoutItem x:Name="OpenItem" KeyboardAcceleratorTextOverride="Enter" Click="OnOpenClick">

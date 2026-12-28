@@ -653,6 +653,13 @@
   <data name="RotateImageButton.AutomationProperties.Name" xml:space="preserve"><value>Rotate clockwise</value></data>
   <data name="RotateImageTooltip" xml:space="preserve"><value>Rotate clockwise (R), counterclockwise (Shift+R)</value></data>
   <data name="KeepImageViewText.Text" xml:space="preserve"><value>Keep zoom between images</value></data>
+  <data name="CompareImagesButton.AutomationProperties.Name" xml:space="preserve"><value>Compare with another image</value></data>
+  <data name="CompareImagesTooltip" xml:space="preserve"><value>Compare side by side (C). The arrow keys change the image on the right; hold Ctrl to move only one image</value></data>
+  <data name="CompareImagesText.Text" xml:space="preserve"><value>Compare side by side</value></data>
+  <data name="CompareNoImage" xml:space="preserve"><value>There is no other image to compare with.</value></data>
+  <data name="CompareImageFailed" xml:space="preserve"><value>This image can't be shown here. Open it on its own to see why.</value></data>
+  <data name="CompareShowOnly" xml:space="preserve"><value>Show only this image</value></data>
+  <data name="CompareShownFormat" xml:space="preserve"><value>{0} is shown on the right</value></data>
   <data name="PlaybackSpeedFormat" xml:space="preserve"><value>Speed {0}×</value></data>
   <data name="MediaUnsupportedTitle" xml:space="preserve"><value>Windows can’t play this file</value></data>
   <data name="MediaUnsupportedMessageFormat" xml:space="preserve"><value>Its format ({0}) may need a video extension that is not installed, or the file is damaged. Open it in another player, or look for the extension in the Microsoft Store.</value></data>

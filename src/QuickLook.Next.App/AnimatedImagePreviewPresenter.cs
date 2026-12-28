@@ -57,7 +57,7 @@ internal sealed class AnimatedImagePreviewPresenter : ImageViewPresenter
     }
 
     public bool HasImage => _image.Source is not null;
-    protected override bool HasContent => HasImage;
+    public override bool HasContent => HasImage;
     public bool CanTogglePlayback => _nativeFrames?.FrameCount > 1 && _nativeFrameClock is not null;
     public bool IsPlaybackPaused { get; private set; }
     public Action<ImageWaveform>? WaveformChanged { get; init; }
@@ -130,7 +130,7 @@ internal sealed class AnimatedImagePreviewPresenter : ImageViewPresenter
         _originalWidth = 0;
         SyncSource();
         View.ResetRotation();
-        ResetView();
+        FitView();
     }
 
     public void TogglePlayback()

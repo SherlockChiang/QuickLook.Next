@@ -45,6 +45,19 @@ public sealed class PreviewWindowBoundsTests
     }
 
     [Theory]
+    [InlineData(6000, 4000, 6000, 4000, 1612, 725.333)] // each gets 800 of the width
+    [InlineData(6000, 4000, 2000, 3000, 1612, 892)]     // the higher one decides the height
+    [InlineData(100, 80, 200, 50, 412, 272)]
+    [InlineData(0, 0, 0, 0, 12, 192)]
+    public void Two_images_get_equal_halves_as_large_as_both_need(
+        double leftWidth, double leftHeight, double rightWidth, double rightHeight, double width, double height)
+    {
+        var size = PreviewWindowBounds.FitPair((leftWidth, leftHeight), (rightWidth, rightHeight), (1612, 892));
+        Assert.Equal(width, size.Width, precision: 3);
+        Assert.Equal(height, size.Height, precision: 3);
+    }
+
+    [Theory]
     [InlineData(true, false, 274)]
     [InlineData(true, true, 14)]
     [InlineData(false, false, 14)]

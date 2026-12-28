@@ -61,6 +61,7 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
     private readonly PreviewSearchController _search;
     private readonly PreviewWindowLayout _layout;
     private readonly PreviewImageInput _imageInput;
+    private readonly ImageCompareController _compare;
     private readonly ImageCopyController _imageCopy;
     private readonly PreviewDialogs _dialogs;
     private readonly PreviewFileActions _files;
@@ -153,9 +154,17 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
             WaveformChanged = waveform => _imageWaveformPresenter.Show(waveform),
             ZoomPresetChanged = ApplyZoomPreset,
         };
+        ComparedImage.Attach(
+            _hosts.Comparison, _inputs, _layout.GetRasterDecodeTargetSize,
+            () =>
+            {
+                EnsureCompositor();
+                return _compositor;
+            },
+            _lifetimeCts.Token);
         _imageInput = new PreviewImageInput(
             RootGrid, PreviewContentHost, PreviewRoot, AnimatedImagePreviewRoot, ImageFilmstrip, ImageFilmstripList,
-            _rasterPresenter, _animatedImagePresenter, _layout, PreviewInfoRail);
+            _rasterPresenter, _animatedImagePresenter, ComparedImage, _layout, PreviewInfoRail);
         _imageCopy = new ImageCopyController(
             _previewSession, _lifetimeCts.Token, _imageInput, _animatedImagePresenter, () => _hosts.Raster,
             () => WinRT.Interop.WindowNative.GetWindowHandle(this), ShowStatus);
@@ -201,8 +210,13 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
         var frameCopy = new VideoFrameCopyController(
             _previewSession, () => WinRT.Interop.WindowNative.GetWindowHandle(this), ShowStatus);
         MediaBar.CopyRequested += (reader, position, facts) => _ = frameCopy.CopyAsync(reader, position, facts);
+        _compare = new ImageCompareController(
+            _previewCoordinator, _rasterPresenter,
+            new(ImagePanes, ComparedImage, CompareCaptionRow, CompareCaption, ImagePreviewToolbar, CompareImagesButton),
+            _shellNavigation, _imageSidecarController, _layout, _infoRail, ShowStatus, _revealView.AnnounceLifecycle);
+        _imageInput.CompareRequested = () => _ = _compare.ToggleAsync();
         FileCommands.Attach(
-            _files, _dialogs, _imageInput, _mediaPresenter, () => _ = _imageCopy.CopyAsync(),
+            _files, _dialogs, _imageInput, _compare, _mediaPresenter, () => _ = _imageCopy.CopyAsync(),
             keep => _rasterPresenter.KeepView = _animatedImagePresenter.KeepView = keep, AppTitleBar,
             PreviewContentHost, ListingPanel, [PreviewRoot, AnimatedImagePreviewRoot, PdfScrollViewer, OfficeScrollViewer,
                 TextPreviewContainer, TablePreviewContainer, MediaPreviewPanel, AudioWaveform]);
@@ -233,13 +247,14 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
         _reset = new PreviewCleanup(
             _imageRefresh.Clear, _imageDetail.Clear, _cloudPreview.ResetCloudProgressUi,
             _search.ResetTextSearchUi, _search.ResetPdfSearchUi, _contentView.ResetUnlessHeld,
-            FileCommands.Dismiss, UpdateImageAnimationPlaybackButton);
+            () => _compare.End(restoreWindow: false), FileCommands.Dismiss, UpdateImageAnimationPlaybackButton);
         _keyboard = new PreviewKeyboardRouter(
             _dialogs,
             _search,
             _pagerBar,
             _imageInput,
             _shellNavigation,
+            _compare,
             () => _reveal.IsActiveForClose,
             () => PreviewKeyboardPolicy.IsImagePreviewActive(
                 _imageInput.Active is not null,
@@ -350,11 +365,13 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
         AutomationProperties.SetName(ListingFilterBox, UiStrings.ListingFilterAccessibleName);
         ZoomFit.Content = UiStrings.FitZoom;
         ToolTipService.SetToolTip(RotateImageButton, UiStrings.Get("RotateImageTooltip"));
+        ToolTipService.SetToolTip(CompareImagesButton, UiStrings.Get("CompareImagesTooltip"));
         InfoDetailsList.ShowStatus = ExifDetailsList.ShowStatus = ShowStatus;
     }
 
     private PreviewPanelController CreatePreviewPanelController()
         => new PreviewPanelController(
+            ImagePanes,
             PreviewRoot,
             AnimatedImagePreviewRoot,
             PdfScrollViewer,
@@ -489,7 +506,7 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
             _keyboard.CloseFromKeyboard,
             () => SelectedFiles.Dismiss() || _keyboard.TryHandleWindowEscape(),
             _keyboard.TryHandleWindowKey,
-            (delta, x, y, controlDown) => _imageInput.OnWindowMouseWheel(delta, x, y)
+            (delta, x, y, controlDown) => _imageInput.OnWindowMouseWheel(delta, x, y, controlDown)
                 || (controlDown && _pdfInput.ZoomFromWindow(delta, x, y)));
         PreviewRoot.SizeChanged += OnRootSizeChanged;
         AnimatedImagePreviewRoot.SizeChanged += OnAnimatedImageRootSizeChanged;
@@ -736,6 +753,7 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
             bool enabled = capability == DisplayColorCapability.HighDynamicRange;
             bool changed = _hosts.Raster.HdrDisplayEnabled != enabled;
             _hosts.Raster.HdrDisplayEnabled = enabled;
+            ComparedImage.FollowDisplay(enabled);
             DiagLog.Write("App", $"display advanced-color capability={capability}; hdrEnabled={enabled}");
             if (changed)
                 _ = _imageRefresh.ScheduleDisplayAsync();
@@ -836,6 +854,7 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
 
     private void UpdateImageAnimationPlaybackButton()
     {
+        _compare?.FollowPlayback(_animatedImagePresenter?.HasImage == true);
         bool canToggle = !PrefersReducedMotion && _animatedImagePresenter?.CanTogglePlayback == true;
         ImageAnimationPlaybackButton.Visibility = canToggle ? Visibility.Visible : Visibility.Collapsed;
         bool paused = _animatedImagePresenter?.IsPlaybackPaused == true;
@@ -860,10 +879,10 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
     }
 
     private async void OnPreviousImageClick(object sender, RoutedEventArgs e)
-        => await _shellNavigation.NavigateAsync(-1, imagesOnly: true);
+        => await _compare.BrowseAsync(-1, imagesOnly: true);
 
     private async void OnNextImageClick(object sender, RoutedEventArgs e)
-        => await _shellNavigation.NavigateAsync(1, imagesOnly: true);
+        => await _compare.BrowseAsync(1, imagesOnly: true);
 
     private async void OnImageFilmstripItemClick(object sender, ItemClickEventArgs e)
     {
@@ -871,7 +890,7 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
             return;
 
         if (e.ClickedItem is ImageFilmstripItem item)
-            await _shellNavigation.SelectImageAsync(item.Path);
+            await _compare.SelectAsync(item.Path);
     }
 
     private void OnPreviewInfoTabClick(object sender, RoutedEventArgs e)
@@ -977,6 +996,7 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
     }
 
     private void OnImageRotateClick(object sender, RoutedEventArgs e) => _imageInput.Active?.Rotate(1);
+    private void OnCompareImagesClick(object sender, RoutedEventArgs e) => _ = _compare.ToggleAsync();
 
     private void EnsureCompositor()
     {

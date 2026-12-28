@@ -26,7 +26,9 @@ internal sealed class RasterPreviewPresenter(Border previewRoot, Image fallbackI
     private int _sourceHeight;
 
     public bool HasSurface => _sprite is not null || fallbackImage.Source is not null;
-    protected override bool HasContent => HasSurface;
+    public override bool HasContent => HasSurface;
+    /// <summary>Zero while the host has not reported it.</summary>
+    public (int Width, int Height) SourceSize => (_sourceWidth, _sourceHeight);
 
     public PreviewRenderResult Render(PreviewReady ready, (double Width, double Height) maxContent)
     {
@@ -95,7 +97,7 @@ internal sealed class RasterPreviewPresenter(Border previewRoot, Image fallbackI
         _sourceHeight = 0;
         SyncSource();
         View.ResetRotation();
-        ResetView();
+        FitView();
     }
 
     /// <summary>

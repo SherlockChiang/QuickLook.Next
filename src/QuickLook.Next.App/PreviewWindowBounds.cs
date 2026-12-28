@@ -12,6 +12,8 @@ internal readonly record struct PreviewWindowBounds(double MaxWidth, double MaxH
     private const double InfoRailWidth = 246;
     private const double DockedRailSpace = InfoRailWidth + ContentMargin;
     public const double ToolbarHeight = 162;
+    private const double PaneCaptionHeight = 30;
+    public const double PaneGap = 12;
     private const double MinRasterChromeContentWidth = 760;
 
     public static PreviewWindowBounds Text => new(1440, 1000);
@@ -27,6 +29,27 @@ internal readonly record struct PreviewWindowBounds(double MaxWidth, double MaxH
     };
 
     public double ContentWidth(double width) => Math.Max(width, MinContentWidth);
+
+    /// <summary>Two images side by side, with a caption above each and without the info rail.</summary>
+    public static PreviewWindowBounds Comparison => new(1760, 1000, MinRasterChromeContentWidth);
+
+    public static (double Width, double Height) FitPair(
+        (double Width, double Height) left, (double Width, double Height) right,
+        (double Width, double Height) maxContent)
+    {
+        double chrome = ToolbarHeight + PaneCaptionHeight;
+        double maxWidth = Math.Max(1, (maxContent.Width - PaneGap) / 2);
+        double maxHeight = Math.Max(1, maxContent.Height - chrome);
+        (double Width, double Height) Fit((double Width, double Height) image)
+        {
+            double scale = image.Width > 0 && image.Height > 0
+                ? Math.Min(1, Math.Min(maxWidth / image.Width, maxHeight / image.Height))
+                : 1;
+            return (image.Width * scale, image.Height * scale);
+        }
+        var (a, b) = (Fit(left), Fit(right));
+        return (2 * Math.Max(a.Width, b.Width) + PaneGap, Math.Max(a.Height, b.Height) + chrome);
+    }
 
     public static double RasterRightMargin(bool show, bool compact)
         => ContentMargin + (show && !compact ? DockedRailSpace : 0);

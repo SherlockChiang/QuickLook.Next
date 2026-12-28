@@ -13,6 +13,7 @@ internal sealed partial class FileCommandBar : UserControl
 {
     private PreviewFileActions? _files;
     private PreviewImageInput? _images;
+    private ImageCompareController? _compare;
     private MediaPreviewPresenter? _media;
     private Action? _copyImage;
     private Action<bool>? _keepView;
@@ -38,11 +39,12 @@ internal sealed partial class FileCommandBar : UserControl
     /// <param name="content">Takes the focus after the menu if nothing had it before.</param>
     /// <param name="surfaces">Where a right click opens the same menu.</param>
     public void Attach(
-        PreviewFileActions files, PreviewDialogs dialogs, PreviewImageInput images, MediaPreviewPresenter media,
+        PreviewFileActions files, PreviewDialogs dialogs, PreviewImageInput images, ImageCompareController compare,
+        MediaPreviewPresenter media,
         Action copyImage, Action<bool> keepView, FrameworkElement header, UIElement content, UIElement listing,
         UIElement[] surfaces)
     {
-        _listing = listing;
+        (_listing, _compare) = (listing, compare);
         (_files, _dialogs, _images, _media, _copyImage, _keepView) = (files, dialogs, images, media, copyImage, keepView);
         _content = content;
         foreach (UIElement surface in surfaces)
@@ -112,6 +114,8 @@ internal sealed partial class FileCommandBar : UserControl
         bool image = _images!.Active is not null;
         foreach (UIElement item in (ReadOnlySpan<UIElement>)[CopyImageItem, ImageSeparator, RotateRightItem, RotateLeftItem, KeepViewItem])
             Show(item, image);
+        Show(CompareItem, image && _compare!.IsAvailable);
+        CompareItem.IsChecked = _compare!.IsActive;
         Show(CopyFrameItem, _media!.CanCopyFrame);
         foreach (UIElement item in (ReadOnlySpan<UIElement>)[CopyFileItem, OpenWithItem, DeleteSeparator, DeleteItem])
             Show(item, _isFile);
@@ -178,6 +182,7 @@ internal sealed partial class FileCommandBar : UserControl
     private void OnCopyPathClick(object sender, RoutedEventArgs e) => _files!.CopyPath();
     private void OnRotateRightClick(object sender, RoutedEventArgs e) => _images!.Active?.Rotate(1);
     private void OnRotateLeftClick(object sender, RoutedEventArgs e) => _images!.Active?.Rotate(-1);
+    private void OnCompareClick(object sender, RoutedEventArgs e) => _ = _compare!.ToggleAsync();
     private void OnKeepViewClick(object sender, RoutedEventArgs e) => _keepView!(KeepViewItem.IsChecked);
     private void OnDeleteClick(object sender, RoutedEventArgs e) => Delete();
 }

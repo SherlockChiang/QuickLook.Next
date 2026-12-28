@@ -132,7 +132,35 @@ internal sealed class ShellNavigationController(
             var next = _session.SelectionNeighbor(currentPath, delta);
             return IsImagePath(next) ? next : null;
         }
+        return await PeekImageAsync(currentPath, delta, token);
+    }
 
+    /// <summary>The next image in that direction, from any image of the folder or selection, but not the shown one.</summary>
+    public async Task<string?> FindOtherImageAsync(string from, int delta, CancellationToken token)
+    {
+        if (!CanNavigate || _session.ActivePath is not { } shown)
+            return null;
+
+        bool IsOther(string? path) => IsImagePath(path) && !IsSamePath(path, shown) && !IsSamePath(path, from);
+        string? next = from;
+        if (_session.BrowsingSelection)
+        {
+            do next = _session.SelectionNeighbor(next, delta);
+            while (next is not null && !IsSamePath(next, from) && !IsOther(next));
+            return IsOther(next) ? next : null;
+        }
+
+        next = await PeekImageAsync(from, delta, token);
+        if (IsSamePath(next, shown) && !IsSamePath(from, shown))
+            next = await PeekImageAsync(shown, delta, token);
+        return IsOther(next) ? next : null;
+    }
+
+    private static bool IsSamePath(string? left, string? right)
+        => string.Equals(left, right, StringComparison.OrdinalIgnoreCase);
+
+    private async Task<string?> PeekImageAsync(string currentPath, int delta, CancellationToken token)
+    {
         (nint frame, nint view) = (_frame, _view);
         if (frame != 0 && view != 0)
         {

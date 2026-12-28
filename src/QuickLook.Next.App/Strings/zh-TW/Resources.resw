@@ -1081,6 +1081,13 @@
   <data name="RotateImageButton.AutomationProperties.Name" xml:space="preserve"><value>順時針旋轉</value></data>
   <data name="RotateImageTooltip" xml:space="preserve"><value>順時針旋轉 (R)，逆時針旋轉 (Shift+R)</value></data>
   <data name="KeepImageViewText.Text" xml:space="preserve"><value>切換影像時保持縮放</value></data>
+  <data name="CompareImagesButton.AutomationProperties.Name" xml:space="preserve"><value>與另一張影像對比</value></data>
+  <data name="CompareImagesTooltip" xml:space="preserve"><value>並排對比 (C)。方向鍵切換右邊的影像，按住 Ctrl 只移動一張</value></data>
+  <data name="CompareImagesText.Text" xml:space="preserve"><value>並排對比</value></data>
+  <data name="CompareNoImage" xml:space="preserve"><value>沒有其他影像可以對比。</value></data>
+  <data name="CompareImageFailed" xml:space="preserve"><value>無法在這裡顯示這張影像，單獨開啟它可以查看原因。</value></data>
+  <data name="CompareShowOnly" xml:space="preserve"><value>只看這張影像</value></data>
+  <data name="CompareShownFormat" xml:space="preserve"><value>右邊顯示的是 {0}</value></data>
   <data name="PlaybackSpeedFormat" xml:space="preserve"><value>播放速度 {0}×</value></data>
   <data name="MediaUnsupportedTitle" xml:space="preserve"><value>Windows 無法播放此檔案</value></data>
   <data name="MediaUnsupportedMessageFormat" xml:space="preserve"><value>系統可能缺少此格式（{0}）的解碼器，或者檔案已損毀。可以用其他播放程式開啟，或在 Microsoft Store 中尋找對應的影片延伸模組。</value></data>

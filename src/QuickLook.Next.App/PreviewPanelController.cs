@@ -5,6 +5,7 @@ namespace QuickLook.Next.App;
 
 internal sealed class PreviewPanelController
 {
+    private readonly FrameworkElement _imagePanes;
     private readonly FrameworkElement _previewRoot;
     private readonly FrameworkElement _animatedImagePreviewRoot;
     private readonly FrameworkElement _pdfScrollViewer;
@@ -24,6 +25,7 @@ internal sealed class PreviewPanelController
     private readonly Panel _officePagesPanel;
 
     public PreviewPanelController(
+        FrameworkElement imagePanes,
         FrameworkElement previewRoot,
         FrameworkElement animatedImagePreviewRoot,
         FrameworkElement pdfScrollViewer,
@@ -42,6 +44,7 @@ internal sealed class PreviewPanelController
         FrameworkElement imageFilmstrip,
         Panel officePagesPanel)
     {
+        _imagePanes = imagePanes;
         _previewRoot = previewRoot;
         _animatedImagePreviewRoot = animatedImagePreviewRoot;
         _pdfScrollViewer = pdfScrollViewer;
@@ -120,8 +123,8 @@ internal sealed class PreviewPanelController
         bool showPreviewInfoRail = !compact || compactRailOpen;
         double rightMargin = PreviewWindowBounds.RasterRightMargin(show, compact);
         double bottomMargin = show ? PreviewWindowBounds.ToolbarHeight : ContentMargin;
-        _previewRoot.Margin = new Thickness(ContentMargin, 0, rightMargin, bottomMargin);
-        _animatedImagePreviewRoot.Margin = _previewRoot.Margin;
+        _imagePanes.Margin = new Thickness(ContentMargin, 0, rightMargin, bottomMargin);
+        _animatedImagePreviewRoot.Margin = _imagePanes.Margin;
         _imagePreviewToolbar.Margin = new Thickness(ContentMargin, 0, rightMargin, ContentMargin);
         _imageFilmstrip.Margin = new Thickness(ContentMargin, 0, rightMargin, 78);
         // A docked rail ends level with the toolbar beside it; a compact one opens above it.

@@ -28,12 +28,20 @@ internal sealed class PreviewInfoRailPresenter(
     private const double CompactWidth = 720;
     private bool _enabled;
     private bool _compactOpen;
+    private bool _comparing;
     private InfoRailTabView? _selected;
 
     /// <summary>The open tab stays, so that the same details of several images can be compared.</summary>
     public void SetEnabled(bool enabled)
     {
         _enabled = enabled;
+        ApplyLayout();
+    }
+
+    /// <summary>Two images need the width, and the rail describes only one of them.</summary>
+    public void SetComparing(bool comparing)
+    {
+        _comparing = comparing;
         ApplyLayout();
     }
 
@@ -70,11 +78,11 @@ internal sealed class PreviewInfoRailPresenter(
 
     public void ApplyLayout()
     {
-        bool compact = IsCompact(host.ActualWidth);
-        if (!compact)
+        bool compact = _comparing || IsCompact(host.ActualWidth);
+        if (_comparing || !compact)
             _compactOpen = false;
         panels.ApplyRasterLayout(_enabled, compact, _compactOpen);
-        toggle.Visibility = _enabled && compact ? Visibility.Visible : Visibility.Collapsed;
+        toggle.Visibility = _enabled && compact && !_comparing ? Visibility.Visible : Visibility.Collapsed;
         toggle.IsChecked = _compactOpen;
         string action = _compactOpen ? UiStrings.HidePreviewDetails : UiStrings.ShowPreviewDetails;
         AutomationProperties.SetName(toggle, action);

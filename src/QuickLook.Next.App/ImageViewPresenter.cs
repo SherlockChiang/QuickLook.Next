@@ -2,6 +2,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using Windows.System;
 
 namespace QuickLook.Next.App;
 
@@ -23,12 +24,17 @@ internal abstract class ImageViewPresenter : IImageInputTarget
     }
 
     protected Border PreviewRoot { get; }
-    protected ImageViewState View { get; } = new();
-    protected abstract bool HasContent { get; }
+    public ImageViewState View { get; } = new();
+    public abstract bool HasContent { get; }
 
     public Action<ImageZoomPreset>? ZoomPresetChanged { get; init; }
     /// <summary>Raised whenever a different part or scale of the image may be visible.</summary>
     public event Action? ViewChanged;
+    /// <summary>
+    /// Raised after the user, and not a new image or another window size, moved the view. True means that
+    /// Ctrl was held, which leaves the other image of a comparison where it is.
+    /// </summary>
+    public event Action<bool>? Moved;
     /// <summary>Carry zoom and position over to the next image instead of fitting it.</summary>
     public bool KeepView { get; set; }
     public int QuarterTurns => View.QuarterTurns;
@@ -56,9 +62,25 @@ internal abstract class ImageViewPresenter : IImageInputTarget
 
     public void ResetView()
     {
+        FitView();
+        Moved?.Invoke(false);
+    }
+
+    protected void FitView()
+    {
         View.Fit();
         UpdateLayout();
         UpdateZoomLabel();
+    }
+
+    /// <summary>Brings another view in line with one the user moved.</summary>
+    public void Follow(Action change)
+    {
+        if (!HasContent)
+            return;
+        SyncViewport();
+        change();
+        UpdateLayout();
     }
 
     public void Rotate(int quarterTurns)
@@ -66,7 +88,13 @@ internal abstract class ImageViewPresenter : IImageInputTarget
         if (!HasContent)
             return;
         View.Rotate(quarterTurns);
+        ShowMove();
+    }
+
+    private void ShowMove(bool alone = false)
+    {
         UpdateLayout();
+        Moved?.Invoke(alone);
     }
 
     /// <summary>Call before the current image goes away; a preview without an image keeps the last view.</summary>
@@ -88,7 +116,7 @@ internal abstract class ImageViewPresenter : IImageInputTarget
     /// <summary>Closing the preview ends the comparison, so the next one opens fitted.</summary>
     public void ForgetKeptView() => _kept = null;
 
-    public void ZoomBy(double factor) => Zoom(factor, null);
+    public void ZoomBy(double factor) => Zoom(factor, null, alone: false);
 
     /// <param name="zoom">Physical screen pixels per source pixel.</param>
     public void SetZoom(double zoom)
@@ -97,7 +125,7 @@ internal abstract class ImageViewPresenter : IImageInputTarget
             return;
         SyncViewport();
         View.SetScale(zoom);
-        UpdateLayout();
+        ShowMove();
     }
 
     public void SetActualSize() => SetZoom(1.0);
@@ -108,7 +136,7 @@ internal abstract class ImageViewPresenter : IImageInputTarget
             return;
         var (panX, panY) = View.Pan;
         View.SetPan(panX + x, panY + y);
-        UpdateLayout();
+        ShowMove();
     }
 
     public void OnPointerPressed(PointerRoutedEventArgs e)
@@ -127,7 +155,7 @@ internal abstract class ImageViewPresenter : IImageInputTarget
             return;
         var point = e.GetCurrentPoint(PreviewRoot).Position;
         View.SetPan(_panOrigin.X + (point.X - _panStart.X), _panOrigin.Y + (point.Y - _panStart.Y));
-        UpdateLayout();
+        ShowMove(e.KeyModifiers.HasFlag(VirtualKeyModifiers.Control));
     }
 
     public void OnPointerReleased(PointerRoutedEventArgs e)
@@ -148,14 +176,14 @@ internal abstract class ImageViewPresenter : IImageInputTarget
         int delta = point.Properties.MouseWheelDelta;
         if (delta == 0)
             return;
-        OnMouseWheel(delta, point.Position);
+        OnMouseWheel(delta, point.Position, e.KeyModifiers.HasFlag(VirtualKeyModifiers.Control));
         e.Handled = true;
     }
 
-    public void OnMouseWheel(int delta, Windows.Foundation.Point point)
+    public void OnMouseWheel(int delta, Windows.Foundation.Point point, bool controlDown)
     {
         if (delta != 0)
-            Zoom(delta > 0 ? 1.15 : 1.0 / 1.15, point);
+            Zoom(delta > 0 ? 1.15 : 1.0 / 1.15, point, alone: controlDown);
     }
 
     public void OnDoubleTapped(DoubleTappedRoutedEventArgs e)
@@ -168,13 +196,13 @@ internal abstract class ImageViewPresenter : IImageInputTarget
 
     private bool CanInteract => HasContent && PreviewRoot.Visibility == Visibility.Visible;
 
-    private void Zoom(double factor, Windows.Foundation.Point? point)
+    private void Zoom(double factor, Windows.Foundation.Point? point, bool alone)
     {
         if (!HasContent)
             return;
         SyncViewport();
         View.ZoomBy(factor, point?.X, point?.Y);
-        UpdateLayout();
+        ShowMove(alone);
     }
 
     private void SyncViewport()

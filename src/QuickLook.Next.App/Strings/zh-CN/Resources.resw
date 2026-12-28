@@ -495,6 +495,13 @@
   <data name="RotateImageButton.AutomationProperties.Name" xml:space="preserve"><value>顺时针旋转</value></data>
   <data name="RotateImageTooltip" xml:space="preserve"><value>顺时针旋转 (R)，逆时针旋转 (Shift+R)</value></data>
   <data name="KeepImageViewText.Text" xml:space="preserve"><value>切换图片时保持缩放</value></data>
+  <data name="CompareImagesButton.AutomationProperties.Name" xml:space="preserve"><value>与另一张图片对比</value></data>
+  <data name="CompareImagesTooltip" xml:space="preserve"><value>并排对比 (C)。方向键切换右边的图片，按住 Ctrl 只移动一张</value></data>
+  <data name="CompareImagesText.Text" xml:space="preserve"><value>并排对比</value></data>
+  <data name="CompareNoImage" xml:space="preserve"><value>没有其他图片可以对比。</value></data>
+  <data name="CompareImageFailed" xml:space="preserve"><value>无法在这里显示这张图片，单独打开它可以查看原因。</value></data>
+  <data name="CompareShowOnly" xml:space="preserve"><value>只看这张图片</value></data>
+  <data name="CompareShownFormat" xml:space="preserve"><value>右边显示的是 {0}</value></data>
   <data name="PlaybackSpeedFormat" xml:space="preserve"><value>播放速度 {0}×</value></data>
   <data name="MediaUnsupportedTitle" xml:space="preserve"><value>Windows 无法播放此文件</value></data>
   <data name="MediaUnsupportedMessageFormat" xml:space="preserve"><value>系统可能缺少此格式（{0}）的解码器，或者文件已损坏。可以用其他播放器打开，或在 Microsoft Store 中查找对应的视频扩展。</value></data>

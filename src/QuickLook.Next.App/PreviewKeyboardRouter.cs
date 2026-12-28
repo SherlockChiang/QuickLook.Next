@@ -18,6 +18,7 @@ internal sealed class PreviewKeyboardRouter(
     PreviewPagerBar pager,
     PreviewImageInput imageInput,
     ShellNavigationController shellNavigation,
+    ImageCompareController compare,
     Func<bool> isPreviewActiveForClose,
     Func<bool> isImagePreviewActive,
     Func<IPagedPreview?> activePages,
@@ -241,7 +242,7 @@ internal sealed class PreviewKeyboardRouter(
             return activePages() is not null && pager.TryOpenJump();
         if (key is not (VirtualKey.PageUp or VirtualKey.PageDown) || !shellNavigation.BrowsingSelection)
             return false;
-        _ = shellNavigation.NavigateAsync(key == VirtualKey.PageUp ? -1 : 1, imagesOnly: false);
+        _ = compare.BrowseAsync(key == VirtualKey.PageUp ? -1 : 1, imagesOnly: false);
         return true;
     }
 
@@ -270,16 +271,16 @@ internal sealed class PreviewKeyboardRouter(
             case PreviewNavigationAction.NextPage:
                 return activePages()?.GoToNextPage() == true;
             case PreviewNavigationAction.PreviousImage:
-                _ = shellNavigation.NavigateAsync(-1, imagesOnly: true);
+                _ = compare.BrowseAsync(-1, imagesOnly: true);
                 return true;
             case PreviewNavigationAction.NextImage:
-                _ = shellNavigation.NavigateAsync(1, imagesOnly: true);
+                _ = compare.BrowseAsync(1, imagesOnly: true);
                 return true;
             case PreviewNavigationAction.PreviousFile:
-                _ = shellNavigation.NavigateAsync(-1, imagesOnly: false);
+                _ = compare.BrowseAsync(-1, imagesOnly: false);
                 return true;
             case PreviewNavigationAction.NextFile:
-                _ = shellNavigation.NavigateAsync(1, imagesOnly: false);
+                _ = compare.BrowseAsync(1, imagesOnly: false);
                 return true;
             default:
                 return false;
@@ -290,7 +291,7 @@ internal sealed class PreviewKeyboardRouter(
     {
         if (pager.TryDismissJump())
             return true;
-        if (isPreviewActiveForClose() && !dialogs.IsOpen && mediaPresenter.TryLeaveFullscreen())
+        if (isPreviewActiveForClose() && !dialogs.IsOpen && (mediaPresenter.TryLeaveFullscreen() || compare.TryEnd()))
             return true;
         switch (PreviewKeyboardPolicy.ResolveEscape(
             isPreviewActiveForClose(),

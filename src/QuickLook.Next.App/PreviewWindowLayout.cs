@@ -13,6 +13,9 @@ internal sealed class PreviewWindowLayout(
     Window window, FrameworkElement root, FrameworkElement titleBar,
     PreviewWindowController controller, Func<bool> isVisible, Func<bool> isPending, Func<double> selectionRowHeight)
 {
+    private (RectInt32 Before, RectInt32 After)? _widened;
+    private bool _restoreAfterFullscreen;
+
     public (uint Width, uint Height) GetRasterDecodeTargetSize()
         => PreviewWindowBounds.DecodeTarget(GetMaxContentSize(PreviewWindowBounds.Raster), WindowDpiScale);
 
@@ -54,6 +57,7 @@ internal sealed class PreviewWindowLayout(
         if (IsFullscreen)
             return;
 
+        _widened = null;
         SizeInt32 size = PreviewWindowSizer.GetWindowSizeForContent(
             GetWindowId(),
             contentWidth,
@@ -76,12 +80,50 @@ internal sealed class PreviewWindowLayout(
             controller.Raise(activate: false);
     }
 
+    /// <summary>Makes room for a second image. The window only grows, and goes back afterwards.</summary>
+    public void Widen((double Width, double Height) content)
+    {
+        _restoreAfterFullscreen = false;
+        AppWindow appWindow = GetAppWindow();
+        if (IsFixed(appWindow))
+            return;
+        PreviewWindowBounds bounds = PreviewWindowBounds.Comparison;
+        RectInt32 now = RectOf(appWindow);
+        SizeInt32 size = PreviewWindowSizer.GetWindowSizeForContent(
+            GetWindowId(), bounds.ContentWidth(content.Width), content.Height + selectionRowHeight(),
+            bounds.MaxWidth, bounds.MaxHeight, WindowDpiScale);
+        size = new SizeInt32(Math.Max(size.Width, now.Width), Math.Max(size.Height, now.Height));
+        if (size.Width == now.Width && size.Height == now.Height)
+            return;
+        PointInt32 position = PreviewWindowSizer.GetCenteredPosition(GetWindowId(), size) ?? appWindow.Position;
+        // A window the user has moved since then starts from its new place.
+        RectInt32 before = _widened is { } last && last.After.Equals(now) ? last.Before : now;
+        appWindow.MoveAndResize(new RectInt32(position.X, position.Y, size.Width, size.Height));
+        _widened = (before, RectOf(appWindow));
+    }
+
+    public void EndWidening(bool restore)
+    {
+        _restoreAfterFullscreen = restore && IsFullscreen;
+        if (_restoreAfterFullscreen)
+            return;
+        AppWindow appWindow = GetAppWindow();
+        if (restore && _widened is { } widened && !IsFixed(appWindow) && widened.After.Equals(RectOf(appWindow)))
+            appWindow.MoveAndResize(widened.Before);
+        _widened = null;
+    }
+
+    private static RectInt32 RectOf(AppWindow window)
+        => new(window.Position.X, window.Position.Y, window.Size.Width, window.Size.Height);
+
+    private bool IsFixed(AppWindow window)
+        => IsFullscreen || window.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Maximized };
+
     /// <summary>Keeps the size of the content when the row above it comes or goes.</summary>
     public void GrowBy(double height)
     {
         AppWindow appWindow = GetAppWindow();
-        if (height == 0 || IsFullscreen
-            || appWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Maximized })
+        if (height == 0 || IsFixed(appWindow))
             return;
         SizeInt32 size = appWindow.Size;
         appWindow.Resize(new SizeInt32(size.Width, size.Height + (int)Math.Round(height * WindowDpiScale)));
@@ -127,6 +169,8 @@ internal sealed class PreviewWindowLayout(
             GetAppWindow().SetPresenter(AppWindowPresenterKind.Default);
             titleBar.Visibility = Visibility.Visible;
             IsFullscreen = false;
+            if (_restoreAfterFullscreen)
+                EndWidening(restore: true);
             FullscreenChanged?.Invoke(false);
         }
         catch (Exception ex)
