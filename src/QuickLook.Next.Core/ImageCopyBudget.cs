@@ -28,15 +28,21 @@ public static class ImageCopyBudget
     public static ImageRegion Region(int sourceWidth, int sourceHeight, int x, int y, int width, int height)
     {
         (int fitWidth, int fitHeight) = Fit(width, height);
-        if (fitWidth == width && fitHeight == height)
+        return Region(
+            sourceWidth, sourceHeight, x, y, width, height, Math.Min((double)fitWidth / width, (double)fitHeight / height));
+    }
+
+    internal static ImageRegion Region(int sourceWidth, int sourceHeight, int x, int y, int width, int height, double scale)
+    {
+        if (scale >= 1)
             return new ImageRegion(sourceWidth, sourceHeight, x, y, width, height);
-        double scale = Math.Min((double)fitWidth / width, (double)fitHeight / height);
         int scaledWidth = Math.Max(1, (int)(sourceWidth * scale));
         int scaledHeight = Math.Max(1, (int)(sourceHeight * scale));
         int left = Math.Min((int)(x * scale), scaledWidth - 1);
         int top = Math.Min((int)(y * scale), scaledHeight - 1);
         return new ImageRegion(
             scaledWidth, scaledHeight, left, top,
-            Math.Min(fitWidth, scaledWidth - left), Math.Min(fitHeight, scaledHeight - top));
+            Math.Min(Math.Max(1, (int)(width * scale)), scaledWidth - left),
+            Math.Min(Math.Max(1, (int)(height * scale)), scaledHeight - top));
     }
 }

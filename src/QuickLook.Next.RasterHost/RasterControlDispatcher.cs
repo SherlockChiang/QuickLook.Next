@@ -20,6 +20,7 @@ internal sealed class RasterControlDispatcher(
     ImagePrefetcher thumbnails,
     AudioWaveformScheduler waveforms,
     ImagePixelsScheduler pixels,
+    ImageTextScheduler texts,
     Action<RasterOpen, SafeFileHandle?, long> startOpen,
     Action<Task> trackTerminalWorker)
 {
@@ -184,6 +185,23 @@ internal sealed class RasterControlDispatcher(
 
             case PreviewImagePixelsClose copyClose when IsValidRequestId(copyClose.RequestId):
                 pixels.Close(copyClose.RequestId);
+                break;
+
+            case PreviewImageTextOpen text when IsValidRequestId(text.RequestId) && IsValidRequestId(text.PreviewRequestId):
+                if (text.Region?.IsValidCopy() == true
+                    && text.QuarterTurns is >= 0 and <= 3
+                    && sessions.ActiveOpen is { } textParent
+                    && textParent.Probe.Kind.Equals("image", StringComparison.OrdinalIgnoreCase)
+                    && sessions.SourceFor(text.PreviewRequestId) is { } textSource
+                    && textSource.TryAcquire(RetainedRasterOperations.StaticImage, out RetainedRasterSourceLease? textLease)
+                    && textLease is not null)
+                    texts.Start(text, textLease);
+                else
+                    await channel.SendAsync(new PreviewError(text.RequestId, "Image source is no longer available."));
+                break;
+
+            case PreviewImageTextClose textClose when IsValidRequestId(textClose.RequestId):
+                texts.Close(textClose.RequestId);
                 break;
 
             case PreviewImagePrefetch prefetch:

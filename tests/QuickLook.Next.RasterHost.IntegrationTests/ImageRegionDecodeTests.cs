@@ -169,6 +169,22 @@ public sealed class ImageRegionDecodeTests
             await channel.SendAsync(new PreviewImagePixelsClose(copyId), timeout.Token);
             await channel.SendAsync(new PreviewImagePixelsOpen(copyId, other), timeout.Token);
             Assert.Equal(copyId, Assert.IsType<PreviewError>(await NextReplyAsync()).RequestId);
+
+            // So does reading its text, of which this photo has none.
+            await channel.SendAsync(new PreviewImageTextOpen(copyId, id, new ImageRegion(3000, 4000, 0, 0, 600, 400), 0), timeout.Token);
+            var read = Assert.IsType<PreviewImageTextReady>(await NextReplyAsync());
+            Assert.Equal((copyId, id), (read.RequestId, read.PreviewRequestId));
+            foreach (var refused in new PreviewImageTextOpen[]
+            {
+                new(copyId, other, new ImageRegion(3000, 4000, 0, 0, 600, 400), 0),
+                new(copyId, id, new ImageRegion(3000, 4000, 2900, 0, 600, 400), 0),
+                new(copyId, id, new ImageRegion(3000, 4000, 0, 0, 600, 400), 4),
+                new(copyId, id, null!, 0),
+            })
+            {
+                await channel.SendAsync(refused, timeout.Token);
+                Assert.Equal(copyId, Assert.IsType<PreviewError>(await NextReplyAsync()).RequestId);
+            }
             await channel.SendAsync(new PreviewClose(id), timeout.Token);
 
             // The native decoder has no partial decode; the App then asks for a larger whole image.
@@ -236,7 +252,7 @@ public sealed class ImageRegionDecodeTests
                     if (message is PreviewImageThumbnail { RequestId: var late } && late == svgId
                         || message is PreviewImageWaveform { RequestId: var later } && later == svgId)
                         continue;
-                    if (strict || message is PreviewSurface { RegionGeneration: > 0 } or PreviewImageRegionError or PreviewImagePixelsReady or PreviewError)
+                    if (strict || message is PreviewSurface { RegionGeneration: > 0 } or PreviewImageRegionError or PreviewImagePixelsReady or PreviewImageTextReady or PreviewError)
                         return message;
                 }
             }

@@ -67,6 +67,9 @@ namespace QuickLook.Next.Core;
 [JsonDerivedType(typeof(PreviewImagePixelsOpen), "preview.image.pixels.open")]
 [JsonDerivedType(typeof(PreviewImagePixelsReady), "preview.image.pixels.ready")]
 [JsonDerivedType(typeof(PreviewImagePixelsClose), "preview.image.pixels.close")]
+[JsonDerivedType(typeof(PreviewImageTextOpen), "preview.image.text.open")]
+[JsonDerivedType(typeof(PreviewImageTextReady), "preview.image.text.ready")]
+[JsonDerivedType(typeof(PreviewImageTextClose), "preview.image.text.close")]
 [JsonDerivedType(typeof(PreviewAnimationFramesOpen), "preview.animation.open")]
 [JsonDerivedType(typeof(PreviewAnimationFramesReady), "preview.animation.ready")]
 [JsonDerivedType(typeof(PreviewAnimationFramesClose), "preview.animation.close")]
@@ -500,6 +503,18 @@ public sealed record PreviewImagePixelsReady(
 
 /// <summary>App → RasterHost: release the copied pixels or stop decoding them.</summary>
 public sealed record PreviewImagePixelsClose(string RequestId) : ControlMessage;
+
+/// <summary>App → RasterHost: recognize the text in a part of the displayed image.</summary>
+/// <param name="QuarterTurns">How the image is turned clockwise on screen, so that its text is upright.</param>
+public sealed record PreviewImageTextOpen(
+    string RequestId, string PreviewRequestId, ImageRegion Region, int QuarterTurns) : ControlMessage;
+
+/// <summary>RasterHost → App: the text, or null when Windows has no language to recognize text in.</summary>
+public sealed record PreviewImageTextReady(
+    string RequestId, string PreviewRequestId, ImageText? Text) : ControlMessage;
+
+/// <summary>App → RasterHost: stop recognizing text.</summary>
+public sealed record PreviewImageTextClose(string RequestId) : ControlMessage;
 
 /// <summary>App → ShellBroker: request one bounded thumbnail for an explicit compatibility path.</summary>
 public sealed record ShellThumbnailOpen(string RequestId, string Path, int Size) : ControlMessage;
