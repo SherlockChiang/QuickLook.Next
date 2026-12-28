@@ -10,6 +10,7 @@ public sealed class ListingRow : INotifyPropertyChanged
 {
     public ListingRow(PreviewListingItem item)
     {
+        Size = item.Size;
         Name = item.Name;
         Path = item.Path;
         NativePath = item.NativePath;
@@ -28,6 +29,7 @@ public sealed class ListingRow : INotifyPropertyChanged
             : Name;
     }
 
+    public long Size { get; }
     public string Name { get; }
     public string Path { get; }
     public string? NativePath { get; }
@@ -46,6 +48,7 @@ public sealed class ListingRow : INotifyPropertyChanged
         => IconSource is null && IsArchive ? Visibility.Visible : Visibility.Collapsed;
     public Visibility NeutralGlyphVisibility
         => IconSource is null && !IsFolder && !IsArchive ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility PlaceholderVisibility => IconSource is null ? Visibility.Visible : Visibility.Collapsed;
     public Visibility RasterIconVisibility
         => IconSource is not null ? Visibility.Visible : Visibility.Collapsed;
 
@@ -63,6 +66,7 @@ public sealed class ListingRow : INotifyPropertyChanged
             OnPropertyChanged(nameof(ArchiveGlyphVisibility));
             OnPropertyChanged(nameof(NeutralGlyphVisibility));
             OnPropertyChanged(nameof(RasterIconVisibility));
+            OnPropertyChanged(nameof(PlaceholderVisibility));
         }
     }
 

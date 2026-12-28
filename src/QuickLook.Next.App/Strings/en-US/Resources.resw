@@ -165,6 +165,9 @@
   <data name="ShareCurrent" xml:space="preserve"><value>Share current item…</value></data>
   <data name="ShareSelection" xml:space="preserve"><value>Share all {0} selected items</value></data>
   <data name="ShareFailed" xml:space="preserve"><value>Couldn’t share. Check that all items are available locally.</value></data>
+  <data name="ListingBack" xml:space="preserve"><value>Back to listing (Alt+Left)</value></data>
+  <data name="ListingTiles" xml:space="preserve"><value>Thumbnail view</value></data>
+  <data name="ListingDetails" xml:space="preserve"><value>List view</value></data>
   <data name="PageIndicatorFormat" xml:space="preserve">
     <value>{0:N0} / {1:N0}</value>
   </data>

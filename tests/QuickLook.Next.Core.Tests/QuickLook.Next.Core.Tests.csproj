@@ -29,6 +29,8 @@
              Link="AppModel\DispatcherHeartbeat.cs" />
     <Compile Include="..\..\src\QuickLook.Next.App\UpdateChecker.cs"
              Link="AppModel\UpdateChecker.cs" />
+    <Compile Include="..\..\src\QuickLook.Next.App\ListingHistory.cs"
+             Link="AppModel\ListingHistory.cs" />
     <Compile Include="..\..\src\QuickLook.Next.App\PreviewNavigationWorkflow.cs"
              Link="AppModel\PreviewNavigationWorkflow.cs" />
     <Compile Include="..\..\src\QuickLook.Next.App\PreviewCoordinator.cs"

@@ -1,0 +1,239 @@
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Media;
+using QuickLook.Next.Contracts;
+using QuickLook.Next.Core;
+
+namespace QuickLook.Next.App;
+
+internal sealed partial class ListingPreviewPresenter : IListingView
+{
+    private readonly List<ListingPosition> _parents = [];
+    // RasterHost keeps only the latest neighbor decode. Parallel tile requests would cancel one another.
+    private readonly SemaphoreSlim _readers = new(1, 1);
+    private readonly Dictionary<SelectorItem, CancellationTokenSource> _pending = [];
+    private GridView _tiles = null!;
+    private ScrollViewer _details = null!;
+    private ToggleButton _toggle = null!;
+    private Button _back = null!;
+    private Func<PreviewListing, ListingRow, CancellationToken, Task<ImageSource?>> _loadTile = null!;
+    private ListingLocation? _opening;
+    private ListingRow? _openingRow;
+    private bool GridMode => _toggle.IsChecked == true;
+    private ListViewBase Active => GridMode ? _tiles : _listView;
+    public ListingHistory History { get; private set; } = null!;
+    public bool InSubdirectory => _currentListing is not null && _currentPath.Length > 0;
+
+    public void AttachBrowser(ListingHistory history, Button back, ToggleButton toggle, GridView tiles, ScrollViewer details,
+        Func<PreviewListing, ListingRow, CancellationToken, Task<ImageSource?>> loadTile)
+    {
+        (History, _back, _toggle, _tiles, _details, _loadTile) = (history, back, toggle, tiles, details, loadTile);
+        history.Changed += UpdateBack;
+        back.Click += (_, _) => _ = history.ReturnAsync();
+        Label(back, "ListingBack");
+        AutomationProperties.SetName(tiles, UiStrings.Get("ListingTiles"));
+        toggle.Click += (_, _) =>
+        {
+            var old = GridMode ? (ListViewBase)_listView : _tiles;
+            RenderListing((old.SelectedItem as ListingRow)?.Path);
+        };
+        _tiles.ContainerContentChanging += OnContainerChanged;
+        _listView.ContainerContentChanging += OnContainerChanged;
+    }
+
+    private void UpdateBack() => _back.Visibility = History.CanGoBack ? Visibility.Visible : Visibility.Collapsed;
+
+    private static void Label(FrameworkElement button, string key)
+    {
+        string text = UiStrings.Get(key);
+        ToolTipService.SetToolTip(button, text);
+        AutomationProperties.SetName(button, text);
+    }
+
+    private ListingPosition Position() => new(_currentPath, _filterBox.Text, _sortColumn, _sortAscending,
+        GridMode, (Active.SelectedItem as ListingRow)?.Path, FindScroll(Active)?.VerticalOffset ?? 0);
+
+    private static ScrollViewer? FindScroll(DependencyObject parent)
+    {
+        if (parent is ScrollViewer scroll)
+            return scroll;
+        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)
+            if (FindScroll(VisualTreeHelper.GetChild(parent, i)) is { } child)
+                return child;
+        return null;
+    }
+
+    public Task OpenChildAsync(string path, IDisposable? entry)
+    {
+        // Extraction can finish after a breadcrumb, filter or another row changed in the same session.
+        if (_opening is not { } location || !ReferenceEquals(Active.SelectedItem, _openingRow)
+            || location.Position.Filter != _filterBox.Text)
+        {
+            entry?.Dispose();
+            return Task.CompletedTask;
+        }
+        _opening = null;
+        _openingRow = null;
+        return History.OpenChildAsync(location, path, entry);
+    }
+
+    private static bool IsImage(ListingRow row)
+        => !row.IsFolder && !row.IsEncrypted && ShellNavigationController.IsImagePath(row.Name);
+
+    private async Task PreviewFileAsync(ListingRow row)
+    {
+        if (_opening is not null || !Active.Items.Contains(row))
+            return;
+        var location = new ListingLocation(Position() with { Selected = row.Path }, [.. _parents],
+            IsImage(row) && Active.Items.OfType<ListingRow>().Where(IsImage).Take(2).Count() == 2);
+        _openingRow = row;
+        _opening = location;
+        try { await _previewItem(_currentListing, row); }
+        catch (OperationCanceledException) { }
+        catch (Exception ex)
+        {
+            DiagLog.Write("App", $"listing open failed: {ex.HResult:X8}");
+            if (_opening == location)
+                _summary.Text = UiStrings.Get("ArchiveEntryPreviewFailed");
+        }
+        finally
+        {
+            if (ReferenceEquals(_opening, location))
+            {
+                _opening = null;
+                _openingRow = null;
+            }
+        }
+    }
+
+    public Task OpenSelectedAsync(int direction)
+    {
+        if (_currentListing is null || Active.SelectedItem is not ListingRow row)
+            return Task.CompletedTask;
+        if (direction != 0)
+        {
+            var images = Active.Items.OfType<ListingRow>().Where(IsImage).ToArray();
+            int index = Array.IndexOf(images, row);
+            if (images.Length < 2 || index < 0)
+                return Task.CompletedTask;
+            Active.SelectedItem = row = images[(index + Math.Sign(direction) + images.Length) % images.Length];
+            Active.ScrollIntoView(row);
+        }
+        return PreviewOrNavigateAsync(row);
+    }
+
+    public void Restore(ListingLocation location)
+    {
+        if (_currentListing is null)
+            return;
+        _parents.Clear();
+        _parents.AddRange(location.Parents);
+        Apply(location.Position);
+    }
+
+    private void Apply(ListingPosition position)
+    {
+        CancelAndDispose(ref _filterDebounceCancellation);
+        _currentPath = position.Directory;
+        (_sortColumn, _sortAscending) = (position.Sort, position.Ascending);
+        _toggle.IsChecked = position.Grid;
+        SetFilterText(position.Filter);
+        RenderListing(position.Selected, position.Scroll);
+    }
+
+    public void Up()
+    {
+        if (!InSubdirectory)
+            return;
+        string current = _currentPath.TrimEnd('/');
+        GoToDirectory(current[..(current.LastIndexOf('/') + 1)]);
+    }
+
+    private void GoToDirectory(string directory)
+    {
+        if (directory == _currentPath)
+            return;
+        int index = _parents.FindLastIndex(p => p.Directory == directory);
+        if (index >= 0)
+        {
+            var position = _parents[index];
+            _parents.RemoveRange(index, _parents.Count - index);
+            Apply(position);
+            return;
+        }
+        _currentPath = directory;
+        SetFilterText("");
+        RenderListing();
+    }
+
+    private void ShowRows(List<ListingRow> rows, string? selected, double? scroll)
+    {
+        ClearRows();
+        UpdateBack();
+        _details.Visibility = GridMode ? Visibility.Collapsed : Visibility.Visible;
+        _tiles.Visibility = GridMode ? Visibility.Visible : Visibility.Collapsed;
+        Label(_toggle, GridMode ? "ListingDetails" : "ListingTiles");
+        var view = Active;
+        view.ItemsSource = rows;
+        view.SelectedItem = selected is null ? null : rows.FirstOrDefault(row => row.Path == selected);
+        view.DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        {
+            if (!ReferenceEquals(view.ItemsSource, rows) || !ReferenceEquals(Active, view))
+                return;
+            view.UpdateLayout();
+            if ((scroll.HasValue || selected is null) && FindScroll(view) is { } viewer)
+                viewer.ChangeView(null, scroll ?? 0, null, disableAnimation: true);
+            if (view.SelectedItem is ListingRow row && view.ContainerFromItem(row) is null)
+                view.ScrollIntoView(row);
+        });
+    }
+
+    private void ClearRows()
+    {
+        _listView.ItemsSource = _tiles.ItemsSource = null;
+        foreach (var work in _pending.Values.ToArray())
+            work.Cancel();
+        _pending.Clear();
+    }
+
+    // A recycled container no longer owns its image or its place in the queue.
+    private async void OnContainerChanged(ListViewBase sender, ContainerContentChangingEventArgs args)
+    {
+        var container = args.ItemContainer;
+        if (_pending.Remove(container, out var previous))
+            previous.Cancel();
+        if (args.InRecycleQueue)
+        {
+            if (container.Content is ListingRow recycled)
+                recycled.IconSource = null;
+            return;
+        }
+        if (args.Item is not ListingRow row || _currentListing is not { } listing
+            || sender != Active || (row.NativePath is null && sender == _listView))
+            return;
+        int generation = _getGeneration();
+        using var work = CancellationTokenSource.CreateLinkedTokenSource(_getCancellationToken());
+        _pending[container] = work;
+        try
+        {
+            await _readers.WaitAsync(work.Token);
+            try
+            {
+                var image = sender == _tiles ? await _loadTile(listing, row, work.Token)
+                    : await _loadIconAsync(row, generation, work.Token);
+                if (!work.IsCancellationRequested && _isGenerationCurrent(generation) && container.Content == row)
+                    row.IconSource = image;
+            }
+            finally { _readers.Release(); }
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex) { DiagLog.Write("App", $"listing thumbnail failed: {ex.HResult:X8}"); }
+        finally
+        {
+            if (_pending.TryGetValue(container, out var current) && current == work)
+                _pending.Remove(container);
+        }
+    }
+}

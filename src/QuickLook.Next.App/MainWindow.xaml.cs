@@ -134,7 +134,7 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
             });
         var childResources = new PreviewChildResourceLoader(
             _previewCoordinator, thumbnailScheduler, _hosts.EnsureParserStartedAsync,
-            () => _hosts.Parser, _navigation.OpenWindowAsync, ShowStatus);
+            () => _hosts.Parser, OpenListingChildAsync, ShowStatus);
         _previewDisplayTracker = new PreviewDisplayTracker(
             DispatcherQueue, _layout.GetAppWindow, () => _layout.IsFullscreen, OnPreviewDisplayChanged);
 
@@ -254,6 +254,10 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
                 TextPreviewContainer, TablePreviewContainer, MediaPreviewPanel, AudioWaveform]);
         _contentLoader = new PreviewContentLoader(_native, _mediaPresenter.PrepareAsync);
         _listingPresenter = CreateListingPreviewPresenter(folderCache, childResources);
+        _listingPresenter.AttachBrowser(
+            new ListingHistory(_previewSession, _listingPresenter, _navigation.OpenWindowAsync, () => _previewCoordinator.HasArchiveEntry),
+            ListingBack, ListingGridToggle, ListingTiles, ListingDetails,
+            (listing, row, token) => childResources.LoadTileAsync(listing, row, _imageSidecarController, token));
 
         _reveal = new PreviewRevealController(
             _previewCoordinator, _native, _windowController, _layout,
@@ -489,6 +493,9 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
             () => _compositor,
             () => _hosts.Raster);
 
+    private Task OpenListingChildAsync(string path, ArchiveEntryHandoff? entry)
+        => _listingPresenter.OpenChildAsync(path, entry);
+
     private ListingPreviewPresenter CreateListingPreviewPresenter(FolderListingCache folderCache, PreviewChildResourceLoader childResources)
         => new ListingPreviewPresenter(
             ListingTitle,
@@ -561,7 +568,10 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
             () => SelectedFiles.Dismiss() || _keyboard.TryHandleWindowEscape(),
             _keyboard.TryHandleWindowKey,
             (delta, x, y, controlDown) => _imageInput.OnWindowMouseWheel(delta, x, y, controlDown)
-                || (controlDown && _pdfInput.ZoomFromWindow(delta, x, y)));
+                || (controlDown && _pdfInput.ZoomFromWindow(delta, x, y)))
+        {
+            OnAltLeft = repeat => _keyboard.TryListingBack(Windows.System.VirtualKey.Left, repeat, null),
+        };
         PreviewRoot.SizeChanged += OnRootSizeChanged;
         AnimatedImagePreviewRoot.SizeChanged += OnAnimatedImageRootSizeChanged;
         PreviewContentHost.SizeChanged += OnPreviewContentHostSizeChanged;
@@ -689,6 +699,7 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
     void IPreviewNavigationTarget.ShowSelection()
     {
         Slideshow.Stop();
+        _listingPresenter.History.Clear();
         SelectedFiles.FollowSelection();
         _compare.FollowSelection();
         _files.RefreshFilmstrip();
@@ -712,6 +723,7 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
         _previewDisplayTracker.Stop();
         _reveal.HideWindow();
         _share.Reset();
+        _listingPresenter.History.Clear();
         Slideshow.Stop();
         SelectedFiles.Follow(null);
         FileCommands.Follow(null);
@@ -728,6 +740,7 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
     void IPreviewOpenTarget.ShowLoading(string path)
     {
         _share.Reset();
+        _listingPresenter.History.OnLoading();
         Slideshow.OnLoading(path);
         _reveal.BeginTransition(keepContent: _mediaPresenter.TryHold());
         ResetPreview();

@@ -23,6 +23,7 @@ internal sealed class PreviewKeyboardHook : IDisposable
     private readonly nint _hwnd;
     private readonly Func<bool> _shouldHandleSpace;
     private readonly Action _onSpace;
+    public Func<bool, bool>? OnAltLeft { get; init; }
     private readonly Func<bool> _onEscape;
     private readonly Func<VirtualKey, bool, bool, bool, bool> _onKey;
     private readonly Func<int, int, int, bool, bool> _onMouseWheel;
@@ -85,6 +86,10 @@ internal sealed class PreviewKeyboardHook : IDisposable
             if (handled)
                 return 0;
         }
+
+        if (msg == WM_SYSKEYDOWN && wParam == (int)VirtualKey.Left && KeyDown(VK_MENU)
+            && OnAltLeft?.Invoke(repeat) == true)
+            return 0;
 
         if (msg == WM_KEYDOWN && GetFocus() == hwnd && !KeyDown(VK_MENU)
             && _onKey((VirtualKey)(int)wParam, KeyDown(VK_CONTROL), KeyDown(VK_SHIFT), repeat))

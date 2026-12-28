@@ -469,6 +469,14 @@ After a valid direct HANDLE archive listing is published, ParserHost retains the
 handle under the preview request ID. This includes the reader-based archive fallback for an EPUB
 without a usable OPF. `ArchiveEntryExtract.ParentPreviewRequestId` is optional for protocol
 compatibility; a click in a direct HANDLE listing, identified by its empty `RootPath`, sends it.
+
+The thumbnail grid uses only that retained-parent route for archive images. A realized tile for an
+unencrypted image of up to 8 MiB may request one bounded extraction, with a single in-flight reader.
+The App disposes its read-only temporary anchor after the thumbnail attempt. Recycled containers
+cancel outstanding requests. Returning to the listing reopens its original input through the normal
+preview pipeline and resolves rows against the new listing. A nested archive is revisited through
+its parent entry. History never retains an extracted file or uses its temporary path to reopen it.
+
 Anchored compatibility listings remain parentless and path-based. ParserHost validates a supplied
 parent; only an absent parent ID may use the legacy `ArchivePath` fallback. Both branches call
 `ql_extract_archive_entry_to_output_handle`; the

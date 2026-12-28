@@ -466,6 +466,9 @@
   <data name="ShareCurrent" xml:space="preserve"><value>共用目前的項目…</value></data>
   <data name="ShareSelection" xml:space="preserve"><value>共用全部 {0} 個所選項目</value></data>
   <data name="ShareFailed" xml:space="preserve"><value>無法共用，請確認所有項目皆可在本機使用。</value></data>
+  <data name="ListingBack" xml:space="preserve"><value>返回目錄（Alt+←）</value></data>
+  <data name="ListingTiles" xml:space="preserve"><value>縮圖檢視</value></data>
+  <data name="ListingDetails" xml:space="preserve"><value>清單檢視</value></data>
   <data name="PageIndicatorFormat" xml:space="preserve">
     <value>{0:N0} / {1:N0}</value>
   </data>

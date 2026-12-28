@@ -170,6 +170,9 @@
   <data name="ShareCurrent" xml:space="preserve"><value>共享当前项目…</value></data>
   <data name="ShareSelection" xml:space="preserve"><value>共享全部 {0} 个所选项目</value></data>
   <data name="ShareFailed" xml:space="preserve"><value>无法共享，请确认所有项目均在本地可用。</value></data>
+  <data name="ListingBack" xml:space="preserve"><value>返回目录（Alt+←）</value></data>
+  <data name="ListingTiles" xml:space="preserve"><value>缩略图视图</value></data>
+  <data name="ListingDetails" xml:space="preserve"><value>列表视图</value></data>
   <data name="PageIndicatorFormat" xml:space="preserve"><value>{0:N0} / {1:N0}</value></data>
   <data name="PdfPageIndicatorPagedFormat" xml:space="preserve"><value>{0:N0} / {1:N0}（分页）</value></data>
   <data name="PageIndicatorEmpty" xml:space="preserve"><value>0 / 0</value></data>

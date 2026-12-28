@@ -7,7 +7,7 @@ using QuickLook.Next.Core;
 
 namespace QuickLook.Next.App;
 
-internal sealed class ListingPreviewPresenter
+internal sealed partial class ListingPreviewPresenter
 {
     private static readonly Microsoft.UI.Xaml.Media.SolidColorBrush UiGrayBrush = new(Microsoft.UI.Colors.Gray);
     private static readonly TimeSpan FilterDebounce = TimeSpan.FromMilliseconds(150);
@@ -33,8 +33,7 @@ internal sealed class ListingPreviewPresenter
     private string _sortColumn = "name";
     private bool _sortAscending = true;
     private CancellationTokenSource? _filterDebounceCancellation;
-    private CancellationTokenSource? _iconLoadCancellation;
-    private bool _suppressFilterChange;
+    private string _renderedFilter = "";
 
     public ListingPreviewPresenter(
         TextBlock title,
@@ -76,7 +75,7 @@ internal sealed class ListingPreviewPresenter
                 CancelAndDispose(ref _filterDebounceCancellation);
                 SetFilterText("");
                 RenderListing();
-                _listView.Focus(FocusState.Programmatic);
+                Active.Focus(FocusState.Programmatic);
                 e.Handled = true;
             }
         };
@@ -98,8 +97,11 @@ internal sealed class ListingPreviewPresenter
         _currentListing = null;
         _currentPath = "";
         CancelAndDispose(ref _filterDebounceCancellation);
-        CancelAndDispose(ref _iconLoadCancellation);
-        _listView.ItemsSource = null;
+        _parents.Clear();
+        _opening = null;
+        _openingRow = null;
+        ClearRows();
+        UpdateBack();
         _breadcrumbPanel.Children.Clear();
         SetFilterText("");
     }
@@ -132,13 +134,13 @@ internal sealed class ListingPreviewPresenter
         if (e.ClickedItem is not ListingRow row)
             return;
 
-        _listView.SelectedItem = row;
+        Active.SelectedItem = row;
         await PreviewOrNavigateAsync(row);
     }
 
     public async Task OnDoubleTappedAsync()
     {
-        if (_listView.SelectedItem is not ListingRow row)
+        if (Active.SelectedItem is not ListingRow row)
             return;
 
         await PreviewOrNavigateAsync(row);
@@ -148,12 +150,12 @@ internal sealed class ListingPreviewPresenter
     {
         if (e.Key == Windows.System.VirtualKey.Back)
         {
-            NavigateBack();
             e.Handled = true;
+            await History.ReturnAsync();
             return;
         }
 
-        if (e.Key == Windows.System.VirtualKey.Enter && _listView.SelectedItem is ListingRow row)
+        if (e.Key == Windows.System.VirtualKey.Enter && Active.SelectedItem is ListingRow row)
         {
             // Once this waits, the key goes on to the window, which would open the whole archive.
             e.Handled = true;
@@ -170,13 +172,13 @@ internal sealed class ListingPreviewPresenter
         }
         if (!string.IsNullOrWhiteSpace(row.NativePath))
         {
-            await _previewItem(_currentListing, row);
+            await PreviewFileAsync(row);
             return;
         }
 
         if (!row.IsFolder && _currentListing?.CanPreviewEntries == true)
         {
-            await _previewItem(_currentListing, row);
+            await PreviewFileAsync(row);
             return;
         }
 
@@ -186,7 +188,7 @@ internal sealed class ListingPreviewPresenter
             _summary.Text = UiStrings.ListingEntriesCannotBePreviewed;
     }
 
-    private void RenderListing()
+    private void RenderListing(string? selected = null, double? scroll = null)
     {
         if (_currentListing is null)
             return;
@@ -212,46 +214,17 @@ internal sealed class ListingPreviewPresenter
             .ToList();
 
         _title.Text = title;
+        _renderedFilter = _filterBox.Text;
         _summary.Text = BuildSummary(_currentListing, levelItems, visibleItems);
-        _listView.ItemsSource = rows;
         UpdateSortHeaders();
-        StartIconLoads(rows);
-    }
-
-    private void StartIconLoads(IReadOnlyList<ListingRow> rows)
-    {
-        CancelAndDispose(ref _iconLoadCancellation);
-        _iconLoadCancellation = CancellationTokenSource.CreateLinkedTokenSource(_getCancellationToken());
-        CancellationToken cancellationToken = _iconLoadCancellation.Token;
-        int generation = _getGeneration();
-        foreach (ListingRow row in rows.Take(240))
-        {
-            if (string.IsNullOrWhiteSpace(row.NativePath))
-                continue;
-
-            _ = LoadRowIconAsync(row, generation, cancellationToken);
-        }
-    }
-
-    private async Task LoadRowIconAsync(ListingRow row, int generation, CancellationToken cancellationToken)
-    {
-        try
-        {
-            ImageSource? source = await _loadIconAsync(row, generation, cancellationToken);
-            if (source is not null && !cancellationToken.IsCancellationRequested && _isGenerationCurrent(generation))
-                row.IconSource = source;
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-        }
+        ShowRows(rows, selected, scroll);
     }
 
     private void ScheduleFilterRender()
     {
-        if (_suppressFilterChange)
-            return;
-
         CancelAndDispose(ref _filterDebounceCancellation);
+        if (_currentListing is null || _filterBox.Text == _renderedFilter)
+            return;
         _filterDebounceCancellation = CancellationTokenSource.CreateLinkedTokenSource(_getCancellationToken());
         _ = RenderFilterAfterDelayAsync(_filterDebounceCancellation.Token);
     }
@@ -271,9 +244,8 @@ internal sealed class ListingPreviewPresenter
 
     private void SetFilterText(string text)
     {
-        _suppressFilterChange = true;
-        try { _filterBox.Text = text; }
-        finally { _suppressFilterChange = false; }
+        _renderedFilter = text;
+        _filterBox.Text = text;
     }
 
     private static void CancelAndDispose(ref CancellationTokenSource? cancellation)
@@ -345,27 +317,20 @@ internal sealed class ListingPreviewPresenter
     {
         if (sender is Button { Tag: string path })
         {
-            _currentPath = NormalizePath(path);
-            RenderListing();
+            GoToDirectory(NormalizePath(path));
         }
     }
 
     private async Task NavigateIntoFolderAsync(ListingRow row)
     {
+        if (_parents.Count == 64)
+            _parents.RemoveAt(0);
+        _parents.Add(Position() with { Selected = row.Path });
+        CancelAndDispose(ref _filterDebounceCancellation);
+        SetFilterText("");
         _currentPath = NormalizePath(row.Path);
         RenderListing();
         await TryLoadPhysicalFolderLevelAsync(row, _currentPath, _getGeneration());
-    }
-
-    private void NavigateBack()
-    {
-        if (string.IsNullOrEmpty(_currentPath))
-            return;
-
-        string current = _currentPath.TrimEnd('/');
-        int slash = current.LastIndexOf('/');
-        _currentPath = slash < 0 ? "" : current[..(slash + 1)];
-        RenderListing();
     }
 
     private async Task TryLoadPhysicalFolderLevelAsync(ListingRow row, string parentPath, int generation)
@@ -466,7 +431,7 @@ internal sealed class ListingPreviewPresenter
         }
         else if (string.IsNullOrEmpty(_currentPath))
         {
-            summary = BuildRootSummary(listing);
+            summary = BuildRootSummary(listing with { Items = levelItems.ToArray() });
         }
         else
         {
