@@ -234,7 +234,8 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
             _revealView.AnnounceLifecycle,
             new(TextSearchBar, TextSearchBox, TextSearchCountText, TextSearchPreviousButton, TextSearchNextButton),
             new(PdfSearchBar, PdfSearchBox, PdfSearchCountText, PdfSearchPreviousButton, PdfSearchNextButton),
-            PdfSearchProgressRing, PdfSearchStatusText, PdfCopyPageTextButton, PdfMatchContext);
+            PdfSearchProgressRing, PdfSearchStatusText, PdfCopyPageTextButton, PdfMatchContext,
+            new PdfSearchHighlights(pdfTextController, _pdfPresenter, _pdfText, PdfSearchMarks, PdfCurrentMark));
         _mediaPresenter = new MediaPreviewPresenter(
             MediaPreviewPanel, MediaBar, AudioWaveform, _hosts.Raster, ShowStatus, _layout.ToggleFullscreen);
         var frameCopy = new VideoFrameCopyController(
@@ -548,7 +549,7 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
     {
         _imageInput.Attach(_transfer);
         _search.Attach();
-        _search.AttachPdfLayout(PreviewContentHost, PagerBar);
+        _search.AttachPdfLayout(PreviewContentHost, PagerBar, _pdfSide);
         Slideshow.Attach(SelectedFiles, RootGrid, _previewSession, _layout, _shellNavigation,
             () => !_dialogs.IsOpen && _currentProbe?.Kind == "image" && !_reveal.IsRevealPending,
             SetSlideshow, ShowStatus);

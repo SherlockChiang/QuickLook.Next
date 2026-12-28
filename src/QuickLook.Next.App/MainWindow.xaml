@@ -225,6 +225,8 @@
                                 Spacing="16" />
                     <!-- Above the pictures of the pages. A canvas takes no room, wherever the mark is. -->
                     <Canvas IsHitTestVisible="False">
+                        <Path x:Name="PdfSearchMarks" Fill="#72FFE100" />
+                        <Path x:Name="PdfCurrentMark" Fill="#88FF9721" Stroke="#C75A00" StrokeThickness="1.5" />
                         <Path x:Name="PdfSelectionMark" Fill="{ThemeResource AccentFillColorDefaultBrush}" Opacity="0.45" />
                     </Canvas>
                 </local:PdfPagesView>

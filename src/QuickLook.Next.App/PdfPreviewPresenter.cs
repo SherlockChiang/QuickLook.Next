@@ -601,6 +601,24 @@ internal sealed class PdfPreviewPresenter : IPagedPreview
     public bool GoToPage(int pageIndex)
         => ScrollToPage(pageIndex);
 
+    public bool GoToPage(int pageIndex, bool animate)
+        => ScrollToPage(pageIndex, animate);
+
+    public void RevealMatch(Windows.Foundation.Rect bounds)
+    {
+        double zoom = Zoom;
+        double x = PdfSearchPosition.Offset(bounds.Left * zoom, bounds.Right * zoom,
+            _scrollViewer.HorizontalOffset, _scrollViewer.ViewportWidth, _scrollViewer.ScrollableWidth, 8);
+        double y = PdfSearchPosition.Offset(bounds.Top * zoom, bounds.Bottom * zoom,
+            ScrollOffset, _scrollViewer.ViewportHeight, _scrollViewer.ScrollableHeight, 8);
+        if (x == _scrollViewer.HorizontalOffset && y == ScrollOffset && _turn.Page is null)
+            return;
+
+        _startAtTop = false;
+        _turn.Clear();
+        _scrollViewer.ChangeView(x, y, null, disableAnimation: true);
+    }
+
     public int CurrentPageIndex => _currentPageIndex;
 
     /// <summary>The page at a height of the panel of pages. The gap below a page belongs to it.</summary>
@@ -701,7 +719,7 @@ internal sealed class PdfPreviewPresenter : IPagedPreview
         _lastScrollOffset = 0;
     }
 
-    private bool ScrollToPage(int pageIndex)
+    private bool ScrollToPage(int pageIndex, bool animate = true)
     {
         if (_pageCount == 0 || pageIndex < 0 || pageIndex >= _pageCount)
             return false;
@@ -709,7 +727,10 @@ internal sealed class PdfPreviewPresenter : IPagedPreview
         _startAtTop = false;
         _turn.TurnTo(pageIndex);
         SetCurrentPage(pageIndex);
-        ScrollTo(ScrollOffsetOf(pageIndex));
+        if (animate)
+            ScrollTo(ScrollOffsetOf(pageIndex));
+        else
+            _scrollViewer.ChangeView(null, ScrollOffsetOf(pageIndex), null, disableAnimation: true);
         RequestVisiblePages();
         return true;
     }

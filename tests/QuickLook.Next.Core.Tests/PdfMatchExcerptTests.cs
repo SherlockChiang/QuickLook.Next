@@ -15,6 +15,51 @@ public sealed class PdfMatchExcerptTests
     }
 
     [Fact]
+    public void Page_hits_follow_the_active_utf16_range_across_wrap_clear_and_file_switch()
+    {
+        var search = Loaded("😀Ab aB", "other", "ab");
+        search.SetSearchQuery(" ab ");
+        Assert.Equal([new PdfSearchHit(0, 2, 4), new PdfSearchHit(0, 5, 7)], search.HitsOnPage(0));
+        Assert.Empty(search.HitsOnPage(1));
+        search.MoveSearch(1);
+        Assert.Equal(new PdfSearchHit(0, 5, 7), search.CurrentHit);
+        search.MoveSearch(1);
+        Assert.Equal(new PdfSearchHit(2, 0, 2), search.CurrentHit);
+        search.MoveSearch(1);
+        Assert.Equal(new PdfSearchHit(0, 2, 4), search.CurrentHit);
+        search.ClearSearch();
+        Assert.Empty(search.HitsOnPage(2));
+        Assert.Null(search.CurrentHit);
+        search.SetSearchQuery("other");
+        search.Clear();
+        Assert.Empty(search.HitsOnPage(1));
+    }
+
+    [Fact]
+    public void Rotated_matches_use_their_own_character_widths()
+    {
+        var search = Loaded("abcabc");
+        search.SetSearchQuery("bc");
+        var lines = new PdfPageLines(new PdfPageText(0, 100, 100, "abcabc",
+            [new PdfTextLine(0, 300, 100, 40, [10, 20, 30, 10, 20, 30], [0, 10000])], false, false));
+        var hits = search.HitsOnPage(0).SelectMany(hit => lines.Boxes(hit.Start, hit.End)).ToArray();
+        Assert.Equal((300d, 110d), hits[0][0]);
+        Assert.Equal((260d, 220d), hits[1][2]);
+        Assert.True(PdfSearchPosition.Corresponds("abc", lines.Text));
+        Assert.False(PdfSearchPosition.Corresponds("zbcabc", lines.Text));
+    }
+
+    [Theory]
+    [InlineData(200, 220, 100, 100)]
+    [InlineData(110, 130, 100, 0)]
+    [InlineData(800, 820, 100, 610)]
+    [InlineData(390, 410, 100, 200)]
+    [InlineData(1400, 1440, 100, 900)]
+    [InlineData(200, 900, 100, 100)]
+    public void Only_scroll_for_obscured_or_offscreen_matches(double start, double end, double offset, double expected)
+        => Assert.Equal(expected, PdfSearchPosition.Offset(start, end, offset, 400, 900, 100));
+
+    [Fact]
     public void Repeated_hits_keep_their_own_offset_case_and_page_ordinal()
     {
         var controller = Loaded("One needle then NEEDLE", "next Needle");

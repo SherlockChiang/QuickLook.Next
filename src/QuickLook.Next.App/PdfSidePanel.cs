@@ -27,6 +27,7 @@ internal sealed class PdfSidePanel
     private readonly PreviewPagerBar _pagerBar;
     private readonly Thickness _viewerMargin;
     private readonly Thickness _pagerMargin;
+    private double _searchHeight;
 
     /// <param name="panel">The surface with the lists.</param>
     /// <param name="host">What the panel, the pages and the pager bar are in.</param>
@@ -58,6 +59,16 @@ internal sealed class PdfSidePanel
     /// <summary>The preview was closed, or the reader closed the list.</summary>
     public void Close() => Show(PdfSideView.None);
 
+    // Keep the first line of the first page reachable even when there is no room to
+    // scroll it down from under the search controls.
+    public void ReserveSearchHeight(double height)
+    {
+        if (_searchHeight == height)
+            return;
+        _searchHeight = height;
+        Arrange();
+    }
+
     public void Arrange()
     {
         Entry? open = _lists.GetValueOrDefault(Open);
@@ -73,7 +84,8 @@ internal sealed class PdfSidePanel
         }
         _panel.Visibility = isShown ? Visibility.Visible : Visibility.Collapsed;
         _presenter.SideRoom = room;
-        _viewer.Margin = Shift(_viewerMargin, room);
+        _viewer.Margin = new Thickness(_viewerMargin.Left + room, _viewerMargin.Top + _searchHeight,
+            _viewerMargin.Right, _viewerMargin.Bottom);
         // Other pages have the same bar.
         _pager.Margin = Shift(_pagerMargin, isShown ? room : 0);
         _pagerBar.Room = _host.ActualWidth - _viewerMargin.Right - _pager.Margin.Left

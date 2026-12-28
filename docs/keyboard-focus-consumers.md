@@ -102,7 +102,7 @@ session's focus policy. A replacement error or an Explorer switch invalidates th
 | Right click, Shift+F10, Menu key | Shell menu | The same menu as the `…` button in the title bar for every preview except listings and the filmstrip; a detail row has its own. An open menu consumes Esc, arrows and Space, and closing it returns focus to the preview or value rather than to the first button |
 | Esc | Close a visible preview (`WM_QL_CLOSE`) unless an Explorer text input has focus | WinUI controls/search bars dismiss themselves first, then a video's full screen, an image comparison and, unless its search is open, the selected text of a PDF; the root event or HWND-only focus fallback calls `PreviewKeyboardRouter.TryHandleWindowEscape` |
 | Ctrl+F | — (the hook ignores chords) | Text or PDF search (`OpenTextSearch` or `OpenPdfSearch`) or listing filter (`FocusFilter`) |
-| F3 / Shift+F3 | — | Search next/previous |
+| F3 / Shift+F3 | — | Search next/previous. In PDFs, Enter and Shift+Enter in the search box do the same. The active match has an orange outline and scrolls into view. Other matches on visible pages are yellow (up to 1,500 line boxes). Pages without reliable text positions retain page navigation and the excerpt. |
 | + / - (OEM or numpad) | Zoom in/out (`WM_QL_ZOOM_IN` / `WM_QL_ZOOM_OUT`), image or PDF | — |
 | Ctrl + / Ctrl - / Ctrl 0 | — (the hook ignores chords) | PDF: zoom in, zoom out, fit the window (`PdfPreviewPresenter.TryHandleKey`). Ctrl 0 also resets an image |
 | Mouse wheel | — | Image: zoom. PDF: scroll; with Ctrl zoom around the pointer, with Shift move sideways (`PdfViewInput`) |

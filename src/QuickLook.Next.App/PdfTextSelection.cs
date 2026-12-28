@@ -63,6 +63,9 @@ internal sealed class PdfTextSelection
         presenter.ViewUpdated += FollowView;
     }
 
+    public int LoadCount => _loads;
+    public event Action? LayoutChanged;
+
     public bool HasSelection => _selector?.HasSelection == true;
 
     /// <summary>Whether there may be text to select.</summary>
@@ -277,6 +280,7 @@ internal sealed class PdfTextSelection
                 DragToPointer();
             Show();
             ShowCursor();
+            LayoutChanged?.Invoke();
         }
         _isLoading = false;
     }
@@ -289,6 +293,7 @@ internal sealed class PdfTextSelection
         if (_isSelecting && _scrolling.IsRunning)
             DragToPointer();
         Show();
+        LayoutChanged?.Invoke();
         _ = LoadAsync();
     }
 
@@ -342,11 +347,11 @@ internal sealed class PdfTextSelection
         return (page, (point.X - place.X) / scale, (point.Y - place.Y) / scale);
     }
 
-    private static double ScaleOf(PdfPageLines lines, Rect place)
+    internal static double ScaleOf(PdfPageLines lines, Rect place)
         => place.Width / (lines.Page.Width * PdfDocumentJson.UnitsPerPoint);
 
     /// <summary>The text of a page if it is known and fits what is shown.</summary>
-    private PdfPageLines? TextOf(int page)
+    internal PdfPageLines? TextOf(int page)
     {
         if (page < 0 || page >= _presenter.PageCount || _document.Page(page) is not { } lines)
             return null;

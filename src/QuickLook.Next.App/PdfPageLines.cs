@@ -157,6 +157,7 @@ internal sealed class PdfPageLines
     private sealed class Line
     {
         private readonly int[] _advances;
+        private double[]? _positions;
 
         public Line(PdfTextLine line)
         {
@@ -183,10 +184,14 @@ internal sealed class PdfPageLines
 
         public double PlaceOf(int offset)
         {
-            double place = 0;
-            for (int index = 0; index < offset - Start; index++)
-                place += _advances[index];
-            return place;
+            // Dense searches can ask for every character on the same line.
+            if (_positions is null)
+            {
+                _positions = new double[_advances.Length + 1];
+                for (int index = 0; index < _advances.Length; index++)
+                    _positions[index + 1] = _positions[index] + _advances[index];
+            }
+            return _positions[offset - Start];
         }
 
         public int OffsetAt(double along)

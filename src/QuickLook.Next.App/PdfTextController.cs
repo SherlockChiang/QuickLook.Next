@@ -26,6 +26,8 @@ internal readonly record struct PdfTextSearchState(
 internal readonly record struct PdfMatchExcerpt(
     int PageIndex, int PageOccurrence, int Offset, string Before, string Match, string After);
 
+internal readonly record struct PdfSearchHit(int PageIndex, int Start, int End);
+
 internal sealed class PdfTextController
 {
     public const int MaxQueryChars = 256;
@@ -33,6 +35,7 @@ internal sealed class PdfTextController
 
     private readonly Func<SafeFileHandle, long, string, CancellationToken, Task<PdfTextDocument?>> _extract;
     private readonly List<PdfTextMatch> _matches = [];
+    private readonly Dictionary<int, int> _pageStarts = [];
     private SafeFileHandle? _source;
     private long _sourceLength;
     private string? _logicalPath;
@@ -125,9 +128,22 @@ internal sealed class PdfTextController
     {
         _query = "";
         _matches.Clear();
+        _pageStarts.Clear();
         _currentMatch = -1;
         return State;
     }
+
+    public PdfSearchHit? CurrentHit => _currentMatch < 0 ? null : Hit(_matches[_currentMatch]);
+
+    public IEnumerable<PdfSearchHit> HitsOnPage(int pageIndex)
+    {
+        if (!_pageStarts.TryGetValue(pageIndex, out int first))
+            yield break;
+        for (int index = first; index < _matches.Count && _matches[index].PageIndex == pageIndex; index++)
+            yield return Hit(_matches[index]);
+    }
+
+    private PdfSearchHit Hit(PdfTextMatch match) => new(match.PageIndex, match.Start, match.Start + _query.Length);
 
     // Offsets refer to extracted UTF-16 text, not coordinates on the raster page. Only allocate
     // context for the active match, even for a dense 10,000-result search.
@@ -256,6 +272,7 @@ internal sealed class PdfTextController
     private void RebuildMatches()
     {
         _matches.Clear();
+        _pageStarts.Clear();
         _currentMatch = -1;
         if (_document is null || _query.Length == 0)
             return;
@@ -265,6 +282,8 @@ internal sealed class PdfTextController
             int occurrence = 0;
             foreach (int start in TextSearchIndex.FindMatches(page.Text, _query))
             {
+                if (occurrence == 0)
+                    _pageStarts[page.PageIndex] = _matches.Count;
                 _matches.Add(new PdfTextMatch(page, start, ++occurrence));
                 if (_matches.Count >= MaxMatches)
                     break;

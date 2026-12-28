@@ -77,7 +77,7 @@ if ($xaml.Length -gt 0) {
 
 if ($mainWindow.Length -gt 0 -and $keyboardRouter.Length -gt 0 -and $keyboardPolicy.Length -gt 0 -and $search.Length -gt 0) {
     $mainWindowRequirements = @(
-        @('_search\.AttachPdfLayout\(PreviewContentHost,\s*PagerBar\)',
+        @('_search\.AttachPdfLayout\(PreviewContentHost,\s*PagerBar,\s*_pdfSide\)',
             "Position PDF search against the available preview area and the pager."),
         @('RootGrid\.KeyDown \+= _keyboard\.OnRootGridKeyDown;',
             "MainWindow must wire RootGrid key routing through PreviewKeyboardRouter."),
@@ -121,8 +121,8 @@ if ($mainWindow.Length -gt 0 -and $keyboardRouter.Length -gt 0 -and $keyboardPol
     $searchRequirements = @(
         @('matchPreview\.Show\(pdfBar\.IsOpen\s*\?\s*pdfTextController\.CurrentExcerpt\(\)\s*:\s*null\)',
             "Only an open PDF search may display an excerpt."),
-        @('state\.PageIndex\s*!=\s*pdfPresenter\.CurrentPageIndex\)\s*pdfPresenter\.GoToPage\(state\.PageIndex\)',
-            "Repeated matches on the same page must preserve the viewport."),
+        @('!highlights\.Navigate\(\)\s*&&\s*state\.PageIndex\s*!=\s*pdfPresenter\.CurrentPageIndex\)\s*pdfPresenter\.GoToPage\(state\.PageIndex, animate: false\)',
+            "Try exact placement first. Only fall back to a page jump for another page."),
         @('OnPdfSearchBoxKeyDown\([^\r\n]*\)[\s\S]{0,420}?VirtualKey\.Enter[\s\S]{0,120}?MovePdfSearch\(shiftDown\s*\?\s*-1\s*:\s*1\)',
             "Enter and Shift+Enter must navigate PDF matches in both directions."),
         @('OnPdfSearchBoxKeyDown\([^\r\n]*\)[\s\S]{0,620}?VirtualKey\.Escape[\s\S]{0,100}?ClosePdfSearch\(\)',
@@ -131,7 +131,7 @@ if ($mainWindow.Length -gt 0 -and $keyboardRouter.Length -gt 0 -and $keyboardPol
             "Opening PDF search must be the lazy text-extraction trigger."),
         @('Task<bool>\s+EnsurePdfSearchLoadedAsync\(bool navigateCurrent\)[\s\S]{0,820}?session\.Generation[\s\S]{0,220}?EnsureLoadedAsync\(cancellationToken\)[\s\S]{0,150}?await loadTask;\s*\}\s*catch \(OperationCanceledException\) when \(cancellationToken\.IsCancellationRequested\)\s*\{\s*return false;\s*\}\s*if \(!session\.IsCurrent\(generation,\s*cancellationToken\)[\s\S]{0,140}?return\s+false',
             "PDF text completion must remain bound to the current preview generation."),
-        @('NavigateToPdfSearchMatch\(PdfTextSearchState state\)[\s\S]{0,180}?state\.PageIndex\s*>=\s*0[\s\S]{0,100}?pdfPresenter\.GoToPage\(state\.PageIndex\)',
+        @('NavigateToPdfSearchMatch\(PdfTextSearchState state\)[\s\S]{0,180}?state\.PageIndex\s*>=\s*0[\s\S]{0,140}?pdfPresenter\.GoToPage\(state\.PageIndex, animate: false\)',
             "PDF search results must navigate through PdfPreviewPresenter.GoToPage."),
         @('CopyPdfPageTextAsync\(\)[\s\S]{0,520}?!await EnsurePdfSearchLoadedAsync\(navigateCurrent:\s*false\)[\s\S]{0,120}?return;[\s\S]{0,260}?CurrentPageIndex[\s\S]{0,120}?pdfTextController\.GetPageText\(pageIndex\)[\s\S]{0,450}?package\.SetText\(text\)',
             "PDF copy must use only extracted text for the presenter's current page."),

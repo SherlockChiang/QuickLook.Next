@@ -19,7 +19,8 @@ internal sealed class PreviewSearchController(
     ProgressRing PdfSearchProgressRing,
     TextBlock PdfSearchStatusText,
     Button PdfCopyPageTextButton,
-    PdfMatchPreview matchPreview)
+    PdfMatchPreview matchPreview,
+    PdfSearchHighlights highlights)
 {
     public bool TextPreviewVisible => textPresenter.IsVisible;
     public bool PdfPreviewVisible => pdfPresenter.IsVisible;
@@ -27,13 +28,14 @@ internal sealed class PreviewSearchController(
     public bool PdfSearchOpen => pdfBar.IsOpen;
     public bool IsPdfSearchBox(object? element) => pdfBar.IsQueryBox(element);
 
-    public void AttachPdfLayout(FrameworkElement content, FrameworkElement pager)
+    public void AttachPdfLayout(FrameworkElement content, FrameworkElement pager, PdfSidePanel side)
     {
         // Account for the details rail, DPI and translated labels using actual content sizes.
         Border search = pdfBar.Root;
         Thickness inset = search.Margin;
         content.SizeChanged += ArrangeSearch;
         pager.SizeChanged += ArrangeSearch;
+        search.SizeChanged += ArrangeSearch;
         pager.RegisterPropertyChangedCallback(FrameworkElement.MarginProperty, (_, _) => Arrange());
         search.RegisterPropertyChangedCallback(UIElement.VisibilityProperty, (_, _) => Arrange());
 
@@ -42,7 +44,10 @@ internal sealed class PreviewSearchController(
         void Arrange()
         {
             if (!pdfBar.IsOpen || content.ActualWidth <= 0)
+            {
+                side.ReserveSearchHeight(0);
                 return;
+            }
 
             double width = Math.Min(search.MaxWidth, Math.Max(0, content.ActualWidth - inset.Left - inset.Right));
             if (search.Width != width)
@@ -54,6 +59,8 @@ internal sealed class PreviewSearchController(
                 : inset.Top;
             if (search.Margin.Top != top)
                 search.Margin = new Thickness(inset.Left, top, inset.Right, inset.Bottom);
+            double available = Math.Max(0, content.ActualHeight - 100);
+            side.ReserveSearchHeight(Math.Min(available, top + search.ActualHeight + 8));
         }
     }
 
@@ -120,8 +127,9 @@ internal sealed class PreviewSearchController(
 
     private void NavigateToPdfSearchMatch(PdfTextSearchState state)
     {
-        if (state.PageIndex >= 0 && state.PageIndex != pdfPresenter.CurrentPageIndex)
-            pdfPresenter.GoToPage(state.PageIndex);
+        if (pdfBar.IsOpen && state.PageIndex >= 0 && !highlights.Navigate()
+            && state.PageIndex != pdfPresenter.CurrentPageIndex)
+            pdfPresenter.GoToPage(state.PageIndex, animate: false);
     }
 
     public async Task CopyPdfPageTextAsync()
@@ -189,6 +197,8 @@ internal sealed class PreviewSearchController(
 
     private void ApplyPdfSearchState(PdfTextSearchState state)
     {
+        if (!pdfBar.IsOpen || state.Count == 0)
+            highlights.Clear();
         pdfBar.ApplyMatches(state.Current, state.Count);
         matchPreview.Show(pdfBar.IsOpen ? pdfTextController.CurrentExcerpt() : null);
         PdfSearchProgressRing.IsActive = state.LoadStatus == PdfTextLoadStatus.Loading;
