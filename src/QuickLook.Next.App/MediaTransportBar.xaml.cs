@@ -222,7 +222,7 @@ internal sealed partial class MediaTransportBar : UserControl
             _busyTimer.Start();
         }
         // Dragging pauses in between, which is not what the button is about.
-        bool showsPause = plays || slot.IsBusy || _resumesAfterDrag;
+        bool showsPause = slot.WantsToPlay || _resumesAfterDrag;
         PlayIcon.Glyph = showsPause ? "\uF8AE" : "\uF5B0";
         Label(PlayButton, Engaged
             ? (showsPause ? "MediaPauseLabel" : "MediaPlayLabel")
@@ -292,7 +292,7 @@ internal sealed partial class MediaTransportBar : UserControl
             return;
         // Someone who drags to the end does not ask for the beginning, which is what would play next.
         if (resumes && slot.Position < slot.Duration)
-            slot.Player.Play();
+            slot.Play();
         else
             Refresh();
     }

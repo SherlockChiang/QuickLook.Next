@@ -60,6 +60,8 @@ internal sealed class MediaSlot
     public bool ShowsPicture => Facts is { Width: > 0, LacksVideoDecoder: false };
     public bool IsPlaying => PlaybackState == MediaPlaybackState.Playing;
     public bool IsPaused => PlaybackState == MediaPlaybackState.Paused;
+    /// <summary>Whether the file is meant to play. Waiting for it, which is no pause, does not change that.</summary>
+    public bool WantsToPlay { get; private set; }
     /// <summary>Tells whether someone chose another picture in the meantime.</summary>
     public int SeekCount { get; private set; }
     /// <summary>Whether the player waits for the file.</summary>
@@ -93,7 +95,13 @@ internal sealed class MediaSlot
                 {
                     if (session.PlaybackState == MediaPlaybackState.Playing)
                         Post(file => LogPhase(file, "playing"));
-                    Post(_ => PlaybackChanged?.Invoke(this));
+                    Post(_ =>
+                    {
+                        // Media keys reach the player without passing through here.
+                        if (IsPlaying || IsPaused)
+                            WantsToPlay = IsPlaying;
+                        PlaybackChanged?.Invoke(this);
+                    });
                 };
                 player.PlaybackSession.PositionChanged += (_, _) => Post(_ => PositionChanged?.Invoke(this));
             }
@@ -109,10 +117,19 @@ internal sealed class MediaSlot
 
     public void TogglePlayback()
     {
-        if (IsPlaying)
-            Player.Pause();
-        else
-            Player.Play();
+        if (!WantsToPlay)
+        {
+            Play();
+            return;
+        }
+        WantsToPlay = false;
+        Player.Pause();
+    }
+
+    public void Play()
+    {
+        WantsToPlay = true;
+        Player.Play();
     }
 
     public void SeekTo(TimeSpan position)
@@ -129,6 +146,7 @@ internal sealed class MediaSlot
         player.IsMuted = AppSettings.Current.MediaMuted;
         var file = new OpenFile(path, isVideo, new MediaPlaybackItem(MediaSource.CreateFromUri(new Uri(path))));
         _file = file;
+        WantsToPlay = true;
         // Out of sight, but laid out: a collapsed player would show its first picture too late.
         _element.Opacity = 0;
         _element.IsHitTestVisible = false;
