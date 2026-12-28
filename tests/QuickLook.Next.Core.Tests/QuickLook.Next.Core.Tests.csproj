@@ -93,6 +93,8 @@
              Link="AppModel\ImageRefreshController.cs" />
     <Compile Include="..\..\src\QuickLook.Next.App\ImagePrefetchController.cs"
              Link="AppModel\ImagePrefetchController.cs" />
+    <Compile Include="..\..\src\QuickLook.Next.App\FilmstripThumbnailLoader.cs"
+             Link="AppModel\FilmstripThumbnailLoader.cs" />
     <Compile Include="..\..\src\QuickLook.Next.App\NeighborThumbnailLoader.cs"
              Link="AppModel\NeighborThumbnailLoader.cs" />
     <Compile Include="..\..\src\QuickLook.Next.App\ImageDisplayRefreshState.cs"

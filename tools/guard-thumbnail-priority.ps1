@@ -85,6 +85,20 @@ if (Test-Path $sidecarPath) {
     if ($sidecarText -notmatch 'await\s+ThumbnailFileSnapshots\.ReadAsync') {
         Add-Failure "Filmstrip thumbnails must use bounded asynchronous file snapshots."
     }
+    if ($sidecarText -notmatch 'ContainerContentChanging \+= OnContainerContentChanging' -or
+        $sidecarText -notmatch 'OnContainerContentChanging\([\s\S]{0,500}DispatcherQueuePriority\.Low[\s\S]{0,120}_thumbnails\.Continue\(\)') {
+        Add-Failure "Images that scroll into the filmstrip must get thumbnails after the list is laid out."
+    }
+    $filmstripLoaderText = Get-Content -LiteralPath (Join-Path $appRoot "FilmstripThumbnailLoader.cs") -Raw
+    if ($filmstripLoaderText -notmatch 'NearbyRadius = 20;' -or $filmstripLoaderText -notmatch 'BatchSize = 12;' -or
+        $filmstripLoaderText -notmatch 'await ThumbnailFileSnapshots\.ReadAsync\(' -or
+        $filmstripLoaderText -match 'CloudFileStatus|new\s+FileInfo|Task\.WhenAll') {
+        Add-Failure "The filmstrip must load a bounded part of the folder, one thumbnail at a time, from file snapshots."
+    }
+    if ((Get-Content -LiteralPath (Join-Path $appRoot "MainWindow.xaml") -Raw) -notmatch
+        'x:Name="ImageFilmstripList"[\s\S]{0,1200}<ItemsStackPanel Orientation="Horizontal" CacheLength="2" />') {
+        Add-Failure "The filmstrip must bound the items, and so the thumbnails, that it keeps ready."
+    }
 }
 
 $cacheText = Get-Content -LiteralPath (Join-Path $appRoot "ImageThumbnailCache.cs") -Raw

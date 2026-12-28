@@ -723,8 +723,9 @@ The shared bounded-reader helpers now live in `preview/bounded.rs`. Its
   a native cancellation callback and prevents stale merge/update work, but some
   third-party codec calls still contain non-interruptible spans once entered.
 - Keep improving the primary image path:
-  - Thumbnail filmstrip loading should keep prioritizing the current image and
-    nearby siblings, with LRU eviction to bound memory in large folders.
+  - The filmstrip fills the part on screen first, then 20 images on each side of the
+    current one and one strip length around the visible part (`FilmstripThumbnailLoader`),
+    with LRU eviction to bound memory in large folders.
     RasterHost now sends an optional 96x96 (at most 36 KiB) thumbnail after the
     current image's surface and readiness, sampled from its existing SDR pixels.
     The App validates dimensions/length and the current request before applying

@@ -1073,7 +1073,8 @@
                               AutomationProperties.Name="Adjacent images">
                         <ListView.ItemsPanel>
                             <ItemsPanelTemplate>
-                                <ItemsStackPanel Orientation="Horizontal" />
+                                <!-- One strip length on each side is kept ready, with thumbnails. -->
+                                <ItemsStackPanel Orientation="Horizontal" CacheLength="2" />
                             </ItemsPanelTemplate>
                         </ListView.ItemsPanel>
                         <ListView.ItemTemplate>

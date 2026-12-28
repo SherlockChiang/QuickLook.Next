@@ -8,12 +8,10 @@ using QuickLook.Next.Core;
 
 namespace QuickLook.Next.App;
 
-internal sealed class ImageSidecarController : IFilmstripNavigation
+internal sealed class ImageSidecarController : IFilmstripNavigation, IFilmstripThumbnails
 {
     private const int MaxImageThumbnailCacheItems = 256;
     private const int MaxImageFilmstripItems = 600;
-    private const int ImmediateFilmstripThumbnailRadius = 20;
-    private const int FilmstripThumbnailBatchSize = 12;
     private const int AdjacentImagePrefetchRadius = 2;
 
     private readonly ListView _filmstripList;
@@ -26,6 +24,8 @@ internal sealed class ImageSidecarController : IFilmstripNavigation
     private readonly Func<ThumbnailFileSnapshot, CancellationToken, Task<NativeRasterImage?>> _makeThumbnail;
     private readonly Func<NativeRasterImage, ImageSource?> _createBitmapSource;
     private readonly ImageThumbnailCache<ImageSource> _thumbnailCache = new(MaxImageThumbnailCacheItems);
+    private readonly FilmstripThumbnailLoader _thumbnails;
+    private bool _continueQueued;
     private Dictionary<string, ImageFilmstripItem> _itemsByPath = new(StringComparer.OrdinalIgnoreCase);
     private string[] _siblingPaths = [];
     private string? _previewThumbnailPath;
@@ -51,7 +51,9 @@ internal sealed class ImageSidecarController : IFilmstripNavigation
         _loadThumbnail = loadThumbnail;
         _makeThumbnail = makeThumbnail;
         _createBitmapSource = createBitmapSource;
+        _thumbnails = new FilmstripThumbnailLoader(this);
         _filmstripList.ItemsSource = Items;
+        _filmstripList.ContainerContentChanging += OnContainerContentChanging;
     }
 
     public IReadOnlyList<string> Selection { get; set; } = [];
@@ -77,6 +79,7 @@ internal sealed class ImageSidecarController : IFilmstripNavigation
         _previewThumbnailPath = null;
         _previewThumbnail = null;
         _siblingPaths = [];
+        _thumbnails.Clear();
         _itemsByPath.Clear();
         Items.Clear();
         _filmstripList.SelectedItem = null;
@@ -160,67 +163,12 @@ internal sealed class ImageSidecarController : IFilmstripNavigation
                 _filmstripList.ItemsSource = Items;
                 SelectCurrent(ComparedPath() ?? path);
                 UpdateStripVisibility();
+                _thumbnails.Start(siblings, path, () => _isPathCurrent(path, generation, token), token);
             });
-            string[] thumbnailPaths = ImageFilmstripPlanner.PrioritizeWithDistance(siblings, path)
-                .TakeWhile(item => item.Distance <= ImmediateFilmstripThumbnailRadius)
-                .Select(item => item.Path).ToArray();
             string[] adjacentPaths = ImageFilmstripPlanner.AdjacentPaths(siblings, path, AdjacentImagePrefetchRadius).ToArray();
-            var snapshots = await ThumbnailFileSnapshots.ReadAsync(thumbnailPaths.Concat(adjacentPaths), token);
-            if (!_isPathCurrent(path, generation, token)) return;
-            _ = PrefetchAdjacentImagesAsync(path, adjacentPaths, snapshots, generation, token);
-
-            var thumbnailBatch = new List<(string Path, ImageSource Source)>(FilmstripThumbnailBatchSize);
-            var missing = new List<ThumbnailFileSnapshot>();
-            int thumbnailAttempts = 0;
-            foreach (string sibling in thumbnailPaths)
-            {
-                token.ThrowIfCancellationRequested();
-                if (!_isPathCurrent(path, generation, token))
-                    return;
-
-                thumbnailAttempts++;
-                if (!snapshots.TryGetValue(sibling, out var snapshot) || !snapshot.IsLocal) continue;
-                if (_thumbnailCache.TryGet(snapshot, 96, out ImageSource? cachedSource) && cachedSource is not null)
-                {
-                    thumbnailBatch.Add((sibling, cachedSource));
-                    FlushThumbnailBatchIfNeeded(path, generation, token, thumbnailBatch);
-                    continue;
-                }
-                NativeRasterImage? raster = await _loadThumbnail(sibling, 96, token);
-                if (!_isPathCurrent(path, generation, token))
-                    return;
-
-                if (raster is null)
-                {
-                    missing.Add(snapshot);
-                    continue;
-                }
-                ImageSource? source = _createBitmapSource(raster);
-                if (source is null)
-                    continue;
-                _thumbnailCache.Add(snapshot, 96, source);
-
-                thumbnailBatch.Add((sibling, source));
-                FlushThumbnailBatchIfNeeded(path, generation, token, thumbnailBatch);
-            }
-            FlushThumbnailBatch(path, generation, token, thumbnailBatch);
-
-            // Explorer has not drawn these yet. Decoding takes time, so show each one as it arrives.
-            // The current image has its own until the user leaves it, so it comes last.
-            int made = 0;
-            foreach (ThumbnailFileSnapshot file in missing.OrderBy(file => PreviewThumbnailFor(file.Path) is not null))
-            {
-                NativeRasterImage? raster = await _makeThumbnail(file, token);
-                if (!_isPathCurrent(path, generation, token))
-                    return;
-                if (raster is null || _createBitmapSource(raster) is not { } source)
-                    continue;
-                _thumbnailCache.Add(file, 96, source);
-                thumbnailBatch.Add((file.Path, source));
-                FlushThumbnailBatch(path, generation, token, thumbnailBatch);
-                made++;
-            }
-            DiagLog.Write("App", $"image filmstrip thumbnails done gen={generation}; siblings={siblings.Length}; attempted={thumbnailAttempts}; missing={missing.Count}; made={made}");
+            var snapshots = await ThumbnailFileSnapshots.ReadAsync(adjacentPaths, token);
+            if (_isPathCurrent(path, generation, token))
+                _ = PrefetchAdjacentImagesAsync(path, adjacentPaths, snapshots, generation, token);
         }
         catch (OperationCanceledException)
         {
@@ -261,6 +209,7 @@ internal sealed class ImageSidecarController : IFilmstripNavigation
     public void RemovePath(string path)
     {
         _thumbnailCache.Remove(path);
+        _thumbnails.Remove(path);
         _siblingPaths = _siblingPaths
             .Where(p => !string.Equals(p, path, StringComparison.OrdinalIgnoreCase))
             .ToArray();
@@ -271,37 +220,49 @@ internal sealed class ImageSidecarController : IFilmstripNavigation
         UpdateStripVisibility();
     }
 
-    private void FlushThumbnailBatchIfNeeded(
-        string currentPath,
-        int generation,
-        CancellationToken token,
-        List<(string Path, ImageSource Source)> batch)
+    private void OnContainerContentChanging(ListViewBase sender, ContainerContentChangingEventArgs args)
     {
-        if (batch.Count >= FilmstripThumbnailBatchSize)
-            FlushThumbnailBatch(currentPath, generation, token, batch);
+        // The list is still laying out its items. It knows which ones are on screen after that.
+        if (args.InRecycleQueue || _continueQueued)
+            return;
+        _continueQueued = _dispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>
+        {
+            _continueQueued = false;
+            _thumbnails.Continue();
+        });
     }
 
-    private void FlushThumbnailBatch(
-        string currentPath,
-        int generation,
-        CancellationToken token,
-        List<(string Path, ImageSource Source)> batch)
-    {
-        if (batch.Count == 0)
-            return;
+    FilmstripRange IFilmstripThumbnails.Range => _filmstripList.ItemsPanelRoot is ItemsStackPanel panel
+        ? new(panel.FirstVisibleIndex, panel.LastVisibleIndex, panel.FirstCacheIndex, panel.LastCacheIndex)
+        : FilmstripRange.None;
 
-        (string Path, ImageSource Source)[] updates = batch.ToArray();
-        batch.Clear();
-        _dispatcherQueue.TryEnqueue(() =>
-        {
-            if (!_isPathCurrent(currentPath, generation, token))
-                return;
-            foreach ((string path, ImageSource source) in updates)
-            {
-                if (_itemsByPath.TryGetValue(path, out ImageFilmstripItem? item))
-                    item.Thumbnail = PreviewThumbnailFor(path) ?? source;
-            }
-        });
+    bool IFilmstripThumbnails.HasPreviewThumbnail(string path) => PreviewThumbnailFor(path) is not null;
+
+    async Task<bool> IFilmstripThumbnails.TryShowStoredAsync(ThumbnailFileSnapshot file, CancellationToken token)
+    {
+        if (!_thumbnailCache.TryGet(file, 96, out ImageSource? cached) || cached is null)
+            return ShowThumbnail(file, await _loadThumbnail(file.Path, 96, token), token);
+        ShowThumbnail(file.Path, cached);
+        return true;
+    }
+
+    async Task<bool> IFilmstripThumbnails.TryMakeAsync(ThumbnailFileSnapshot file, CancellationToken token)
+        => ShowThumbnail(file, await _makeThumbnail(file, token), token);
+
+    private bool ShowThumbnail(ThumbnailFileSnapshot file, NativeRasterImage? raster, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        if (raster is null || _createBitmapSource(raster) is not { } source)
+            return false;
+        _thumbnailCache.Add(file, 96, source);
+        ShowThumbnail(file.Path, source);
+        return true;
+    }
+
+    private void ShowThumbnail(string path, ImageSource source)
+    {
+        if (_itemsByPath.TryGetValue(path, out ImageFilmstripItem? item))
+            item.Thumbnail = PreviewThumbnailFor(path) ?? source;
     }
 
     private async Task PrefetchAdjacentImagesAsync(
