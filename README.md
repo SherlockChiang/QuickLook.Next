@@ -37,7 +37,7 @@ The installer contains a signed MSIX and its project development certificate. Wi
 ## Why Lumpeek?
 
 - **One-key previews:** open or close the preview with `Space`, then follow Explorer selections with the arrow keys.
-- **Rich image viewing:** zoom to the original pixels and pan, rotate the view, copy the picture, inspect EXIF and color details, view waveforms, and browse neighboring images in a filmstrip.
+- **Rich image viewing:** zoom to the original pixels and pan, rotate the view, compare two images side by side, copy the picture, inspect EXIF and color details, view waveforms, and browse neighboring images in a filmstrip.
 - **Useful document views:** read PDF, Markdown, source code, virtualized CSV tables, and approximate Office layouts.
 - **Structured data:** browse bounded SQLite table data in switchable sheets with sticky headers and honest partial-data labels.
 - **Broad format coverage:** preview archives, media, fonts, certificates, executables, ebooks, mail, folders, and more.
@@ -62,6 +62,8 @@ The installer contains a signed MSIX and its project development certificate. Wi
 | Reset image view | `Home` or `Ctrl+0` |
 | Browse neighboring images | `Left` / `Right` while the image preview is focused |
 | Rotate the image view | `R` / `Shift+R` |
+| Compare two images side by side | `C`, or the button in the image toolbar. `Left` / `Right` change the image on the right, `Esc` ends the comparison |
+| Move only one of two compared images | Hold `Ctrl` while dragging or using the mouse wheel |
 | Copy the image | `Ctrl+C`, or right-click the image |
 | Seek in audio or video | `Left` / `Right` (5 s), `Shift+Left` / `Shift+Right` (30 s) |
 | Play or pause, mute | `P` or click the picture. Space also works after interacting with the player. Press `M` to mute |

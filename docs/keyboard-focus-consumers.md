@@ -78,6 +78,7 @@ session's focus policy. A replacement error or an Explorer switch invalidates th
 | , / . | — | Video: previous / next frame, which also pauses |
 | M, P | — | Media: mute, play or pause (as Space) |
 | R / Shift+R | — | Image: rotate clockwise / counterclockwise, for this view only |
+| C | — | Still image: show a second image beside it, or end the comparison (`ImageCompareController`). While two images are shown, Left/Right, Up/Down, Ctrl+Page Up/Down and the filmstrip choose the image on the right and leave the preview and the Explorer selection alone. Zoom, pan and rotation apply to both; Ctrl with the wheel or a drag moves only the image under the mouse |
 | Ctrl+C | — | Selected text in the details rail copies itself; otherwise image: copy the picture as shown |
 | Ctrl+G | — | Open the page number editor for a multi-page PDF, Word document or PowerPoint presentation. Enter confirms a valid page and Escape dismisses the editor. The preview must own focus. |
 | Enter | Shell opens the file | Open the shown file in its program (`FileCommandBar.TryRun`), then close the preview. A chosen row of a listing, a filmstrip item, a text field, an error's button and a button reached with Tab keep Enter. A file from an archive stays in the preview, because closing deletes its temporary copy |
@@ -86,7 +87,7 @@ session's focus policy. A replacement error or an Explorer switch invalidates th
 | Page Up / Page Down | — | PDF, Word, PowerPoint: previous/next page |
 | Mouse click on an Explorer item | Delayed selection switch (`mouse_proc`) | Ownership transfer to the preview window |
 | Right click, Shift+F10, Menu key | Shell menu | The same menu as the `…` button in the title bar for every preview except listings and the filmstrip; a detail row has its own. An open menu consumes Esc, arrows and Space, and closing it returns focus to the preview or value rather than to the first button |
-| Esc | Close a visible preview (`WM_QL_CLOSE`) unless an Explorer text input has focus | WinUI controls/search bars dismiss themselves first; the root event or HWND-only focus fallback calls `PreviewKeyboardRouter.TryHandleWindowEscape` |
+| Esc | Close a visible preview (`WM_QL_CLOSE`) unless an Explorer text input has focus | WinUI controls/search bars dismiss themselves first, then a video's full screen and an image comparison; the root event or HWND-only focus fallback calls `PreviewKeyboardRouter.TryHandleWindowEscape` |
 | Ctrl+F | — (the hook ignores chords) | Text or PDF search (`OpenTextSearch` or `OpenPdfSearch`) or listing filter (`FocusFilter`) |
 | F3 / Shift+F3 | — | Search next/previous |
 | + / - (OEM or numpad) | Zoom in/out (`WM_QL_ZOOM_IN` / `WM_QL_ZOOM_OUT`), image or PDF | — |

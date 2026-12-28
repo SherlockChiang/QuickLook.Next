@@ -15,7 +15,9 @@ The App owns the lifecycle of three purpose-specific background processes:
 
 - `ParserHost` adopts bounded inputs and calls Rust structured-preview APIs.
 - `RasterHost` owns Windows image/PDF/surface work that cannot live in portable
-  Rust. It is not a general parser.
+  Rust. It is not a general parser. A second one runs only while the user compares two
+  images, for the image beside the preview. It has the same token, job and limits, shares
+  no session or surface with the first, and is stopped when the comparison ends.
 - `ShellBroker` contains explicit Explorer COM/Shell compatibility operations.
 
 Each host is launched from an absolute executable path with a restricted token,

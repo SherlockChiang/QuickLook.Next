@@ -140,6 +140,25 @@ the temporary folder, and the restricted ParserHost may not reopen it for writin
 message. With write access to that folder granted in a probe, the same entry opened. The other probes made
 the extracted copy themselves.
 
+## 2026-12-28 two images side by side (not yet tried by hand)
+
+`C`, a toolbar button or the menu shows a second image beside the previewed one. Zoom, position and
+rotation follow each other; `ImageViewLink` holds the relation, so images of the same shape show the
+same part even when their sizes differ. The preview keeps the left side and every command still means
+that file. The right side has its own `PreviewCoordinator` and its own RasterHost, because a host
+serves one session at a time; that process starts with the comparison and ends with it.
+
+Known limits: an animated image is compared by its first frame and cannot be the left one. A file
+that is only in the cloud is not downloaded for a comparison. The details rail is hidden while two
+images are shown. In a toolbar narrower than 500 DIPs the button is hidden, not the key or the menu item.
+
+Checked with probes of the staged App: images of the same and of different sizes and shapes, GIF, SVG,
+DNG, a broken and a missing file, two selected files, full screen, and a decoder that was killed. After
+24 comparisons the App held about as many handles as after 6, and the second decoder was gone at most
+0.8 seconds after each end. Core 1104, RasterHost 161, ParserHost 56 and ShellBroker 13 tests passed, with
+the architecture `-SkipDist` rules, the image corpus and the format check. Dragging with a real mouse, HDR
+displays and photos from real cameras have not been tried.
+
 ## 2026-11-06 release validation for 1.0.3
 
 The clean `ad7c0382e45edddbcffe7c1257ca30c7ba9d66fc` checkout passed the
