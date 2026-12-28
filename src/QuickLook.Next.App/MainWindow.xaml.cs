@@ -522,6 +522,7 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
         Slideshow.Attach(SelectedFiles, RootGrid, _previewSession, _layout, _shellNavigation,
             () => !_dialogs.IsOpen && _currentProbe?.Kind == "image" && !_reveal.IsRevealPending,
             SetSlideshow, ShowStatus);
+        _dialogs.Opening += Slideshow.Pause;
         _mediaPresenter.MediaFailed += OnMediaPreviewFailed;
         _mediaPresenter.DetailsKnown += OnMediaDetailsKnown;
         _mediaPresenter.HoldExpired += () => _reveal.BeginTransition();

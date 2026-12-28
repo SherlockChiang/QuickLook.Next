@@ -10,6 +10,7 @@ internal sealed class PreviewDialogs(FrameworkElement root)
     private readonly SemaphoreSlim _modalDialogGate = new(1, 1);
 
     public bool IsOpen { get; private set; }
+    public event Action? Opening;
 
     public Task<bool> ConfirmCloudHydrationAsync(string path, CancellationToken token)
         => ConfirmAsync(
@@ -42,6 +43,7 @@ internal sealed class PreviewDialogs(FrameworkElement root)
                 DefaultButton = ContentDialogButton.Close,
                 XamlRoot = root.XamlRoot,
             };
+            Opening?.Invoke();
             IsOpen = true;
             var dispatcher = root.DispatcherQueue;
             var showOperation = dialog.ShowAsync();

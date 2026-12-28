@@ -21,7 +21,7 @@ internal sealed class MediaControlsFader
     private readonly Func<object?, bool> _isPicture;
     private readonly DispatcherQueueTimer _timer;
     private MediaSlot? _slot;
-    private NativePoint _lastPointer;
+    private readonly MouseMotion _mouse = new();
     private object? _passedFocus;
     private long _hidesAt;
     private bool _pointerDown;
@@ -125,14 +125,8 @@ internal sealed class MediaControlsFader
     private void OnPointerMoved(object sender, PointerRoutedEventArgs e)
     {
         _pointerDown = e.Pointer.IsInContact;
-        // The picture also reports a pointer that rests while the window changes below it.
-        if (e.Pointer.PointerDeviceType == Microsoft.UI.Input.PointerDeviceType.Mouse)
-        {
-            if (!GetCursorPos(out NativePoint at) || at == _lastPointer)
-                return;
-            _lastPointer = at;
-        }
-        Wake();
+        if (_mouse.IsReal(e))
+            Wake();
     }
 
     private void OnPointerPressed(object sender, PointerRoutedEventArgs e)
@@ -171,10 +165,4 @@ internal sealed class MediaControlsFader
 
     private bool HasOpenMenu()
         => VisualTreeHelper.GetOpenPopupsForXamlRoot(_panel.XamlRoot).Any(popup => popup.Child is not ToolTip);
-
-    private readonly record struct NativePoint(int X, int Y);
-
-    [System.Runtime.InteropServices.DllImport("user32.dll")]
-    [return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)]
-    private static extern bool GetCursorPos(out NativePoint point);
 }

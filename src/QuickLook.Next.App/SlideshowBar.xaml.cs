@@ -13,6 +13,7 @@ internal sealed partial class SlideshowBar : UserControl
     private readonly DispatcherTimer _hide = new() { Interval = TimeSpan.FromSeconds(2) };
     private SelectionSlideshow? _player;
     private CancellationTokenSource? _preparing;
+    private readonly MouseMotion _mouse = new();
     private bool _overControls;
 
     public SlideshowBar()
@@ -45,6 +46,7 @@ internal sealed partial class SlideshowBar : UserControl
         player.Exhausted += Unavailable;
         player.Changed += () =>
         {
+            DisplayAwake.Set(player is { Active: true, Paused: false });
             if (player.Active != (Visibility == Visibility.Visible))
             {
                 Visibility = player.Active ? Visibility.Visible : Visibility.Collapsed;
@@ -110,7 +112,12 @@ internal sealed partial class SlideshowBar : UserControl
                 || e.KeyModifiers.HasFlag(VirtualKeyModifiers.Shift)))
                 Pause();
         }), true);
-        root.AddHandler(UIElement.PointerMovedEvent, new PointerEventHandler((_, _) => Reveal()), true);
+        root.AddHandler(UIElement.PointerMovedEvent, new PointerEventHandler((_, e) =>
+        {
+            // Each slide reports the resting mouse again.
+            if (Active && _mouse.IsReal(e))
+                Reveal();
+        }), true);
     }
 
     public void Pause()
