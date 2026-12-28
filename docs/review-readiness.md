@@ -97,6 +97,31 @@ The probes ran with generated videos on one computer. Pointer input, real camera
 slow network drives have not been tried; the open rows are in the
 [desktop regression checklist](desktop-regression-checklist.md).
 
+## 2026-12-28 selection and video frame batch (not yet accepted by hand)
+
+Built on `3402fd6`. Several files selected in Explorer open as a group with a counter and a grid of
+thumbnails, files can be dropped on the window, the timeline shows the frame under the pointer, and the
+current frame can be copied.
+
+`get_shell_selection` reads the selection in the order of the view and marks the file with the focus, so
+the counter tells its real place. A hidden folder view with 600 files is read in 4 ms. When the selection
+changes around the shown file, only the counter, the grid and the filmstrip follow: a playing video goes
+on, and the window grows by the height of the counter instead of shrinking the picture. The same files in
+another order change nothing. A button that got the focus from a click no longer takes Space.
+
+Frames come from `MediaComposition`, one decoder at a time, and never move the player. Because the picture
+runs on after a pause, the frame to copy is found with the player's own step, as for single steps. In two
+videos that show their own frame numbers, 109 of 120 copies in four runs matched the picture on screen;
+before, copies after a pause were 3 to 8 frames early. Eight of the others were the last picture of the
+file, where the copy is one frame early: like the player, `MediaComposition` ignores the start offset that
+B-frames cause in MP4, but it ends at the nominal length. The other three came from a single run: one
+frame off while playing and just after a pause, and once the picture of the window itself had not changed. Rotated, anamorphic and HDR videos came out upright and in the right
+shape. Windows gives no frames of `.mts` files, so only the time appears there and copying reports a
+failure. 240 frames out of 4K videos did not trigger the driver crash described above.
+
+The probes ran with generated files on a desktop that is not displayed. Selecting in a real Explorer
+window, dropping files, the pointer over the timeline and pasting have to be tried by hand.
+
 ## 2026-11-06 release validation for 1.0.3
 
 The clean `ad7c0382e45edddbcffe7c1257ca30c7ba9d66fc` checkout passed the
