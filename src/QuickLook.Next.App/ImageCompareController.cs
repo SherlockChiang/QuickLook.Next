@@ -58,6 +58,9 @@ internal sealed class ImageCompareController
 
     public bool IsActive { get; private set; }
 
+    /// <summary>The image on the right, or null without a comparison.</summary>
+    public string? OtherPath => _other;
+
     /// <summary>An image that plays is drawn by another presenter and has no still picture to compare.</summary>
     public bool IsAvailable => _left.HasSurface && _navigation.CanNavigate;
 

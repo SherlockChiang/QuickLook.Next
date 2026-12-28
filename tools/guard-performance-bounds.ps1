@@ -550,6 +550,10 @@ Require-Pattern $mainWindowXaml '<Grid x:Name="ImagePanes"[^>]*>(?:(?!</Grid>)[\
     "The preview and the image compared with it must share one area beside the rail."
 Require-Pattern (Join-Path $Root "src/QuickLook.Next.App/ImageComparePane.xaml.cs") 'public void Close\(\)\s*\{\s*_host!\.Stop\(\);' `
     "The second image decoder must end with the comparison."
+Require-Pattern (Join-Path $Root "src/QuickLook.Next.App/ImageSidecarController.cs") '_filmstripList\.ItemsSource = Items;\s*SelectCurrent\(ComparedPath\(\) \?\? path\);' `
+    "A filmstrip that loads during a comparison must mark the image on the right."
+Require-Pattern $mainWindow '_imageSidecarController\.ComparedPath = \(\) => _compare\.OtherPath;' `
+    "The filmstrip must know the image on the right of a comparison."
 $appearanceController = Join-Path $Root "src/QuickLook.Next.App/PreviewAppearanceController.cs"
 Require-Pattern $mainWindow '_appearance\s*=\s*new\s+PreviewAppearanceController\([\s\S]*_appearance\.Attach\(\)' `
     "MainWindow must attach PreviewAppearanceController for theme and accessibility visuals."

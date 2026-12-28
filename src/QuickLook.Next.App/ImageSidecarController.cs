@@ -56,6 +56,9 @@ internal sealed class ImageSidecarController : IFilmstripNavigation
 
     public IReadOnlyList<string> Selection { get; set; } = [];
 
+    /// <summary>The image shown beside the preview, if there is one. The strip marks it instead of the preview.</summary>
+    public Func<string?> ComparedPath { get; set; } = static () => null;
+
     public ObservableCollection<ImageFilmstripItem> Items { get; private set; } = [];
 
     public void Clear()
@@ -144,7 +147,7 @@ internal sealed class ImageSidecarController : IFilmstripNavigation
                 foreach (ImageFilmstripItem item in siblingItems)
                     item.Thumbnail = PreviewThumbnailFor(item.Path);
                 _filmstripList.ItemsSource = Items;
-                SelectCurrent(path);
+                SelectCurrent(ComparedPath() ?? path);
                 _filmstrip.Visibility = siblings.Length > 1 ? Visibility.Visible : Visibility.Collapsed;
             });
             string[] thumbnailPaths = ImageFilmstripPlanner.PrioritizeWithDistance(siblings, path)

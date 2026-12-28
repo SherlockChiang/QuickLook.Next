@@ -222,6 +222,7 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
             _previewCoordinator, _rasterPresenter,
             new(ImagePanes, ComparedImage, CompareCaptionRow, CompareCaption, ImagePreviewToolbar, CompareImagesButton),
             _shellNavigation, _imageSidecarController, _layout, _infoRail, ShowStatus, _revealView.AnnounceLifecycle);
+        _imageSidecarController.ComparedPath = () => _compare.OtherPath;
         _imageInput.CompareRequested = () => _ = _compare.ToggleAsync();
         _imageInput.Selection = new ImageSelectionController(
             ImageSelection, PreviewContentHost, _imageInput, _rasterPresenter, _animatedImagePresenter,
