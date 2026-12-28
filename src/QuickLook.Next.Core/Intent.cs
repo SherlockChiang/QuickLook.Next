@@ -51,7 +51,9 @@ public sealed record NativeHookStatus(NativeHookState State, string? Component =
 /// <summary>A decoded native intent. <see cref="Paths"/> carries the current shell selection for Open/Switch.</summary>
 public sealed record NativeIntent(PreviewIntent Intent, IReadOnlyList<string> Paths)
 {
-    public string? PrimaryPath => Paths.Count > 0 ? Paths[0] : null;
+    /// <summary>The file to show first: the one with the focus. The paths themselves keep the order of the view.</summary>
+    public string? PrimaryPath => Paths.Count > 0 ? Paths[FirstIndex < Paths.Count ? FirstIndex : 0] : null;
+    public int FirstIndex { get; init; }
     public bool PartialSelection { get; init; }
     public nint SourceWindowHandle { get; init; }
     public nint SourceViewHandle { get; init; }
@@ -83,12 +85,24 @@ public sealed record NativeIntent(PreviewIntent Intent, IReadOnlyList<string> Pa
         {
             result = result with
             {
+                FirstIndex = ReadIndex(parts),
                 PartialSelection = parts.Contains("<partial>"),
                 SourceWindowHandle = ReadHandle(parts, 1, "<hwnd="),
                 SourceViewHandle = ReadHandle(parts, 2, "<view="),
             };
         }
         return result;
+    }
+
+    private static int ReadIndex(string[] parts)
+    {
+        const string prefix = "<first=";
+        string? field = Array.Find(parts, part => part.StartsWith(prefix, StringComparison.Ordinal) && part.EndsWith('>'));
+        return field is not null
+            && int.TryParse(field.AsSpan(prefix.Length, field.Length - prefix.Length - 1),
+                NumberStyles.None, CultureInfo.InvariantCulture, out int index)
+            ? index
+            : 0;
     }
 
     private static nint ReadHandle(string[] parts, int index, string prefix)

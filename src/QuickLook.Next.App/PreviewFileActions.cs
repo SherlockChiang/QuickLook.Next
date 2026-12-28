@@ -107,6 +107,12 @@ internal sealed class PreviewFileActions(
             UiStrings.Get("DeleteFileFailed"),
             static ex => DiagLog.Write("App", "delete preview file failed: " + ex.Message));
 
+    public void RefreshFilmstrip()
+    {
+        if (session.TryBeginFileAction(out var snapshot))
+            RefreshFilmstrip(snapshot);
+    }
+
     private void RefreshFilmstrip(PreviewSessionSnapshot snapshot)
     {
         if (ShellNavigationController.IsImagePath(snapshot.Path) && File.Exists(snapshot.Path))

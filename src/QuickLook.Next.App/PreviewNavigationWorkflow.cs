@@ -10,6 +10,7 @@ internal interface IPreviewNavigationTarget : IPreviewOpenTarget
     void ZoomBy(double factor);
     void ToggleFullscreen();
     void DetachExplorer();
+    void ShowSelection();
     void FollowExplorer(nint window, nint view, bool usePrimaryFallback);
     void CancelFrameCallbacks();
     void ResetPreview();
@@ -190,13 +191,23 @@ internal sealed class PreviewNavigationWorkflow(
         {
             bool isExplorerSwitch = intent.Intent == PreviewIntent.Switch;
             bool group = intent.Paths.Count > 1 || intent.PartialSelection;
-            bool sameGroup = group && intent.PartialSelection == Session.PartialSelection
-                && Session.Selection.SequenceEqual(intent.Paths, StringComparer.OrdinalIgnoreCase);
+            bool sameGroup = group && Session.IsSelection(intent.Paths, intent.PartialSelection);
             bool changedGroup = (group || Session.BrowsingSelection) && !sameGroup;
             // Explorer still owns the entire selection while the window moves through its members.
             if (isExplorerSwitch && (!target.IsVisible || sameGroup
                 || (!changedGroup && !Session.ShouldAcceptExplorerSwitch(path, target.IsVisible))))
                 return;
+
+            // The shown file keeps the focus in Explorer and only got other neighbors. A video plays on.
+            if (isExplorerSwitch && changedGroup
+                && string.Equals(Session.ActivePath, path, StringComparison.OrdinalIgnoreCase))
+            {
+                Session.SetSelection(intent.Paths, intent.PartialSelection);
+                Session.MoveExplorerAnchor(path);
+                target.FollowExplorer(intent.SourceWindowHandle, intent.SourceViewHandle, usePrimaryFallback: false);
+                target.ShowSelection();
+                return;
+            }
 
             if (intent.Intent == PreviewIntent.Open && target.IsVisible && !changedGroup
                 && (sameGroup || string.Equals(Session.ActivePath, path, StringComparison.OrdinalIgnoreCase)))

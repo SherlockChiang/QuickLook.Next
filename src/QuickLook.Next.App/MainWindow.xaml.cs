@@ -92,7 +92,8 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
                 ? PreviewWindowPolicy.ParseLevel(AppSettings.Current.PreviewWindowLevel)
                 : PreviewWindowLevel.Standard);
         _layout = new PreviewWindowLayout(
-            this, RootGrid, AppTitleBar, _windowController, () => _reveal?.IsVisible == true, () => _reveal?.IsRevealPending == true);
+            this, RootGrid, AppTitleBar, _windowController, () => _reveal?.IsVisible == true, () => _reveal?.IsRevealPending == true,
+            () => SelectedFiles.RowHeight);
         _hosts = new PreviewHostServices(DispatcherQueue, _previewCoordinator, _layout.GetRasterDecodeTargetSize);
         var pdfTextController = new PdfTextController(_hosts.LoadPdfTextDocumentAsync);
         _presentation = new PreviewPresentationController(_previewCoordinator, pdfTextController);
@@ -178,7 +179,7 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
             _previewCoordinator, _native, folderCache.Get, _imageSidecarController,
             () => WinRT.Interop.WindowNative.GetWindowHandle(this),
             path => _navigation.OpenWindowAsync(path));
-        SelectedFiles.Attach(_shellNavigation, _imageSidecarController);
+        SelectedFiles.Attach(_previewSession, _layout, _shellNavigation, _imageSidecarController);
         _exifPresenter = CreateExifPreviewPresenter();
 
         _pagerBar = new PreviewPagerBar(
@@ -455,8 +456,6 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
         _mediaPresenter.DetailsKnown += OnMediaDetailsKnown;
         _mediaPresenter.HoldExpired += () => _reveal.BeginTransition();
         _layout.FullscreenChanged += _mediaPresenter.FollowFullscreen;
-        _layout.FullscreenChanged += fullscreen => SelectedFiles.Update(
-            _previewSession.Selection, _previewSession.ActivePath, _previewSession.PartialSelection, fullscreen);
         var surfaceReceiver = new PreviewSurfaceReceiver(
             _previewCoordinator,
             _imageRefresh,
@@ -602,6 +601,12 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
         _previewDisplayTracker.Stop();
     }
 
+    void IPreviewNavigationTarget.ShowSelection()
+    {
+        SelectedFiles.FollowSelection();
+        _files.RefreshFilmstrip();
+    }
+
     void IPreviewNavigationTarget.FollowExplorer(nint window, nint view, bool usePrimaryFallback)
     {
         _shellNavigation.SetSource(window, view);
@@ -619,8 +624,7 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
     {
         _previewDisplayTracker.Stop();
         _reveal.HideWindow();
-        SelectedFiles.Update([], null, false, false);
-        _imageSidecarController.Selection = [];
+        SelectedFiles.Follow(null);
         _rasterPresenter.ForgetKeptView();
         _animatedImagePresenter.ForgetKeptView();
         _infoRail.Reset();
@@ -634,8 +638,7 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
     {
         _reveal.BeginTransition(keepContent: _mediaPresenter.TryHold());
         ResetPreview();
-        _imageSidecarController.Selection = _previewSession.Selection;
-        SelectedFiles.Update(_previewSession.Selection, path, _previewSession.PartialSelection, _layout.IsFullscreen);
+        SelectedFiles.Follow(path);
         _chrome.ShowLoading(path);
         _reveal.ShowLoadingShell();
     }

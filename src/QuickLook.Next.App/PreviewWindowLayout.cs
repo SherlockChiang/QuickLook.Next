@@ -11,7 +11,7 @@ namespace QuickLook.Next.App;
 // several display frames and makes the whole window blink on every switch.
 internal sealed class PreviewWindowLayout(
     Window window, FrameworkElement root, FrameworkElement titleBar,
-    PreviewWindowController controller, Func<bool> isVisible, Func<bool> isPending)
+    PreviewWindowController controller, Func<bool> isVisible, Func<bool> isPending, Func<double> selectionRowHeight)
 {
     public (uint Width, uint Height) GetRasterDecodeTargetSize()
         => PreviewWindowBounds.DecodeTarget(GetMaxContentSize(PreviewWindowBounds.Raster), WindowDpiScale);
@@ -27,7 +27,11 @@ internal sealed class PreviewWindowLayout(
     public bool IsFullscreen { get; private set; }
 
     public (double Width, double Height) GetMaxContentSize(PreviewWindowBounds bounds)
-        => PreviewWindowSizer.GetMaxContentSize(GetWindowId(), bounds.MaxWidth, bounds.MaxHeight, WindowDpiScale);
+    {
+        var (width, height) = PreviewWindowSizer.GetMaxContentSize(
+            GetWindowId(), bounds.MaxWidth, bounds.MaxHeight, WindowDpiScale);
+        return (width, Math.Max(1, height - selectionRowHeight()));
+    }
 
     public double WindowDpiScale
         => PreviewWindowSizer.GetWindowScale(WinRT.Interop.WindowNative.GetWindowHandle(window), RasterizationScale);
@@ -53,7 +57,7 @@ internal sealed class PreviewWindowLayout(
         SizeInt32 size = PreviewWindowSizer.GetWindowSizeForContent(
             GetWindowId(),
             contentWidth,
-            contentHeight,
+            contentHeight + selectionRowHeight(),
             bounds.MaxWidth,
             bounds.MaxHeight,
             WindowDpiScale);
@@ -70,6 +74,17 @@ internal sealed class PreviewWindowLayout(
         raiseWindow &= isPending();
         if (raiseWindow && isVisible())
             controller.Raise(activate: false);
+    }
+
+    /// <summary>Keeps the size of the content when the row above it comes or goes.</summary>
+    public void GrowBy(double height)
+    {
+        AppWindow appWindow = GetAppWindow();
+        if (height == 0 || IsFullscreen
+            || appWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Maximized })
+            return;
+        SizeInt32 size = appWindow.Size;
+        appWindow.Resize(new SizeInt32(size.Width, size.Height + (int)Math.Round(height * WindowDpiScale)));
     }
 
     public void CenterPreviewWindowInCurrentDisplay(AppWindow appWindow)

@@ -1151,21 +1151,48 @@ fn neighbor_indices(start: i32, step: i32, count: i32) -> impl Iterator<Item = i
     (1..count.max(1)).map(move |offset| (start + step * offset).rem_euclid(count))
 }
 
+/// The selected files in the order of the view.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct ShellSelection {
+    paths: Vec<String>,
+    /// Place of the focused file, which is the one to show first.
+    first: usize,
+    /// Whether virtual items or files over the limits are missing.
+    partial: bool,
+}
+
+impl ShellSelection {
+    /// Angle-bracket fields are ignored by App versions that only understand paths.
+    fn fields(&self) -> String {
+        let mut line = self.paths.join("\t");
+        if self.first > 0 {
+            line.push_str(&format!("\t<first={}>", self.first));
+        }
+        if self.partial {
+            line.push_str("\t<partial>");
+        }
+        line
+    }
+}
+
 fn do_selection_and_emit(tag: &str) {
     // SAFETY: The HWND is borrowed. Preserve the same foreground window used for the COM lookup.
     let foreground = unsafe { GetForegroundWindow() };
     // SAFETY: Only the initialized COM worker and the fresh selection STA call this function.
     match unsafe { get_shell_selection(foreground) } {
-        Ok((view, paths)) if !paths.is_empty() && matches!(tag, "OPEN" | "SWITCH") => {
-            // Angle-bracket fields are ignored by App versions that only understand paths.
+        Ok((view, selection))
+            if !selection.paths.is_empty() && matches!(tag, "OPEN" | "SWITCH") =>
+        {
             emit(&format!(
                 "{tag}\t<hwnd={}>\t<view={}>\t{}",
                 foreground.0 as usize,
                 view.0 as usize,
-                paths.join("\t")
+                selection.fields()
             ))
         }
-        Ok((_, paths)) if !paths.is_empty() => emit(&format!("{tag}\t{}", paths.join("\t"))),
+        Ok((_, selection)) if !selection.paths.is_empty() => {
+            emit(&format!("{tag}\t{}", selection.fields()))
+        }
         Ok(_) => emit(&format!(
             "{tag}\t<no filesystem selection in the foreground Shell view>"
         )),
@@ -1174,13 +1201,13 @@ fn do_selection_and_emit(tag: &str) {
 }
 
 /// Only the foreground desktop or active Explorer tab may supply the selected item.
-unsafe fn get_shell_selection(foreground: HWND) -> Result<(HWND, Vec<String>)> {
+unsafe fn get_shell_selection(foreground: HWND) -> Result<(HWND, ShellSelection)> {
     // SAFETY: The view lookup and read run on the same initialized Shell STA.
     let Some((view, hwnd)) = (unsafe { find_shell_view(foreground) })? else {
-        return Ok((HWND::default(), Vec::new()));
+        return Ok((HWND::default(), ShellSelection::default()));
     };
     // SAFETY: The owned view stays alive on this STA.
-    unsafe { read_view_selection(&view) }.map(|paths| (hwnd, paths))
+    unsafe { read_view_selection(&view) }.map(|selection| (hwnd, selection))
 }
 
 unsafe fn find_shell_view(foreground: HWND) -> Result<Option<(IShellView, HWND)>> {
@@ -1552,21 +1579,23 @@ unsafe fn query_shell_view(sp: &IServiceProvider) -> Result<IShellView> {
     unsafe { browser.QueryActiveShellView() }
 }
 
-unsafe fn read_view_selection(view: &IShellView) -> Result<Vec<String>> {
+unsafe fn read_view_selection(view: &IShellView) -> Result<ShellSelection> {
     let folder_view: IFolderView = view.cast()?;
-    // SAFETY: folder_view is an owned interface on this STA; the selection flag is valid.
-    let items: IShellItemArray = match unsafe { folder_view.Items(SVGIO_SELECTION) } {
+    // Without the view order the Shell puts the focused item first.
+    let flags = _SVGIO(SVGIO_SELECTION.0 | SVGIO_FLAG_VIEWORDER.0);
+    // SAFETY: folder_view is an owned interface on this STA; the selection flags are valid.
+    let items: IShellItemArray = match unsafe { folder_view.Items(flags) } {
         Ok(items) => items,
         // Desktop can report an empty selection as ERROR_NOT_FOUND instead of an empty array.
         Err(error) if error.code() == HRESULT::from_win32(ERROR_NOT_FOUND.0) => {
-            return Ok(Vec::new());
+            return Ok(ShellSelection::default());
         }
         Err(error) => return Err(error),
     };
     // SAFETY: items remains owned and local to this STA.
     let n = unsafe { items.GetCount() }?;
     if n == 0 {
-        return Ok(Vec::new());
+        return Ok(ShellSelection::default());
     }
     // Keep selection work bounded on the Shell STA. Virtual items have no filesystem path.
     const MAX_SELECTED: u32 = 512;
@@ -1596,6 +1625,7 @@ unsafe fn read_view_selection(view: &IShellView) -> Result<Vec<String>> {
         }
         paths.push(path);
     }
+    let mut first = 0;
     if paths.len() > 1 {
         // SAFETY: Both interfaces belong to this view and stay on its originating STA.
         let focus = unsafe {
@@ -1607,18 +1637,19 @@ unsafe fn read_view_selection(view: &IShellView) -> Result<Vec<String>> {
                     .flatten()
             })
         };
-        if let Some(index) = focus.and_then(|focused| {
-            paths
-                .iter()
-                .position(|path| path.eq_ignore_ascii_case(&focused))
-        }) {
-            paths.rotate_left(index);
-        }
+        first = focus
+            .and_then(|focused| {
+                paths
+                    .iter()
+                    .position(|path| path.eq_ignore_ascii_case(&focused))
+            })
+            .unwrap_or(0);
     }
-    if !paths.is_empty() && paths.len() < n as usize {
-        paths.push("<partial>".to_owned());
-    }
-    Ok(paths)
+    Ok(ShellSelection {
+        first,
+        partial: !paths.is_empty() && paths.len() < n as usize,
+        paths,
+    })
 }
 
 unsafe fn cached_shell_windows() -> Result<IShellWindows> {
@@ -3731,6 +3762,127 @@ mod tests {
         ));
         // SAFETY: COM interfaces are acquired and used on the initialized STA.
         let _selection = unsafe { get_shell_selection(desktop) }?;
+        Ok(())
+    }
+
+    #[test]
+    fn selection_line_marks_the_first_file_and_missing_ones() {
+        let selection = |first, partial| {
+            ShellSelection {
+                paths: vec![r"C:\a.png".to_owned(), r"C:\b.pdf".to_owned()],
+                first,
+                partial,
+            }
+            .fields()
+        };
+        assert_eq!(selection(0, false), "C:\\a.png\tC:\\b.pdf");
+        assert_eq!(selection(1, false), "C:\\a.png\tC:\\b.pdf\t<first=1>");
+        assert_eq!(
+            selection(1, true),
+            "C:\\a.png\tC:\\b.pdf\t<first=1>\t<partial>"
+        );
+    }
+
+    /// Hosts its own folder view in a window that is never shown, so no Explorer window is touched.
+    #[test]
+    #[ignore = "requires a desktop that can host a Shell folder view"]
+    fn selection_keeps_the_view_order_and_marks_the_focused_file() -> Result<()> {
+        let _apartment = win32::com::StaApartment::initialize()?;
+        let root = std::env::temp_dir().join(format!("ql-selection-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        for index in 0..600 {
+            std::fs::write(root.join(format!("{index:03}.txt")), b"x").unwrap();
+        }
+        let wide: Vec<u16> = root.to_str().unwrap().encode_utf16().chain([0]).collect();
+        // SAFETY: Every interface and the hidden host window stay on this initialized STA.
+        let result = unsafe {
+            (|| -> Result<(ShellSelection, ShellSelection, ShellSelection)> {
+                let host = CreateWindowExW(
+                    WINDOW_EX_STYLE(0),
+                    w!("STATIC"),
+                    PCWSTR::null(),
+                    WINDOW_STYLE(0),
+                    0,
+                    0,
+                    800,
+                    600,
+                    None,
+                    None,
+                    None,
+                    None,
+                )?;
+                let browser: IExplorerBrowser =
+                    CoCreateInstance(&ExplorerBrowser, None, CLSCTX_INPROC_SERVER)?;
+                let area = RECT {
+                    right: 800,
+                    bottom: 600,
+                    ..Default::default()
+                };
+                browser.Initialize(host, &area, None)?;
+                let item: IShellItem =
+                    SHCreateItemFromParsingName(PCWSTR(wide.as_ptr()), None::<&IBindCtx>)?;
+                browser.BrowseToObject(&item, 0)?;
+                let deadline = Instant::now() + Duration::from_secs(10);
+                let view = loop {
+                    let mut message = MSG::default();
+                    while PeekMessageW(&mut message, None, 0, 0, PM_REMOVE).as_bool() {
+                        DispatchMessageW(&message);
+                    }
+                    if let Ok(view) = browser.GetCurrentView::<IFolderView>() {
+                        if view.ItemCount(SVGIO_ALLVIEW).unwrap_or(0) == 600 {
+                            break view;
+                        }
+                    }
+                    assert!(Instant::now() < deadline, "the folder view did not fill");
+                    std::thread::sleep(Duration::from_millis(5));
+                };
+                let shell_view: IShellView = view.cast()?;
+                let select = |indexes: &[i32]| -> Result<()> {
+                    for (place, index) in indexes.iter().enumerate() {
+                        let mut flags = SVSI_SELECT.0;
+                        if place == 0 {
+                            flags |= SVSI_DESELECTOTHERS.0;
+                        }
+                        if place == indexes.len() - 1 {
+                            flags |= SVSI_FOCUSED.0;
+                        }
+                        view.SelectItem(*index, flags as u32)?;
+                    }
+                    Ok(())
+                };
+                select(&[5])?;
+                let single = read_view_selection(&shell_view)?;
+                select(&[9, 2, 4, 5])?;
+                let several = read_view_selection(&shell_view)?;
+                select(&(0..600).collect::<Vec<_>>())?;
+                let started = Instant::now();
+                let all = read_view_selection(&shell_view)?;
+                println!("600 selected files: {:?}", started.elapsed());
+                browser.Destroy()?;
+                DestroyWindow(host)?;
+                Ok((single, several, all))
+            })()
+        };
+        std::fs::remove_dir_all(&root).unwrap();
+        let (single, several, all) = result?;
+        let names = |selection: &ShellSelection| -> Vec<String> {
+            selection
+                .paths
+                .iter()
+                .map(|path| {
+                    Path::new(path)
+                        .file_stem()
+                        .unwrap()
+                        .to_str()
+                        .unwrap()
+                        .to_owned()
+                })
+                .collect()
+        };
+        assert_eq!((names(&single), single.first), (vec!["005".to_owned()], 0));
+        assert_eq!(names(&several), ["002", "004", "005", "009"]);
+        assert_eq!((several.first, several.partial), (2, false));
+        assert_eq!((all.paths.len(), all.first, all.partial), (512, 0, true));
         Ok(())
     }
 

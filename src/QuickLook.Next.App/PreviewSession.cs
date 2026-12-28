@@ -33,6 +33,11 @@ internal sealed class PreviewSession
         Selection = paths.Count > 1 || partial ? paths.Distinct(StringComparer.OrdinalIgnoreCase).ToArray() : [];
     }
 
+    /// <summary>Explorer may report the same files again, for example in another sort order.</summary>
+    public bool IsSelection(IReadOnlyList<string> paths, bool partial)
+        => BrowsingSelection && partial == PartialSelection
+            && new HashSet<string>(Selection, StringComparer.OrdinalIgnoreCase).SetEquals(paths);
+
     public string? SelectionNeighbor(string path, int delta)
     {
         int index = Array.FindIndex(Selection, item => string.Equals(item, path, StringComparison.OrdinalIgnoreCase));

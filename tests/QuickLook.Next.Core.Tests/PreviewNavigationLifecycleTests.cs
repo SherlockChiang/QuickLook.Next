@@ -162,6 +162,29 @@ public sealed class PreviewNavigationLifecycleTests
     }
 
     [Fact]
+    public async Task Selecting_more_files_around_the_shown_one_keeps_it_open()
+    {
+        var session = _coordinator.Session;
+        await _navigation.HandleAsync(new(PreviewIntent.Open, ["b.txt"]));
+        int generation = session.Generation;
+        await _navigation.HandleAsync(new(PreviewIntent.Switch, ["a.txt", "b.txt", "c.txt"]) { FirstIndex = 1 });
+        Assert.Equal((generation, 1), (session.Generation, _window.SelectionShownCount));
+        Assert.Equal("c.txt", session.SelectionNeighbor("b.txt", 1));
+
+        // The same files in another order are no news, wherever the window went in between.
+        await _navigation.OpenWindowAsync("c.txt");
+        generation = session.Generation;
+        await _navigation.HandleAsync(new(PreviewIntent.Switch, ["c.txt", "b.txt", "a.txt"]) { FirstIndex = 1 });
+        Assert.Equal((generation, 1, "c.txt"), (session.Generation, _window.SelectionShownCount, session.CurrentPath));
+
+        // Back to one file, which is the shown one.
+        await _navigation.HandleAsync(new(PreviewIntent.Switch, ["c.txt"]));
+        Assert.Equal((generation, 2), (session.Generation, _window.SelectionShownCount));
+        Assert.False(session.BrowsingSelection);
+        Assert.Equal("c.txt", session.ExplorerAnchorPath);
+    }
+
+    [Fact]
     public async Task Drop_replaces_Explorer_selection_and_a_late_drop_cannot_replace_newer_content()
     {
         await _navigation.HandleAsync(new(PreviewIntent.Open, ["a.txt", "b.txt"]));
@@ -428,6 +451,8 @@ public sealed class PreviewNavigationLifecycleTests
 
         public int DetachCount { get; private set; }
         public void DetachExplorer() => DetachCount++;
+        public int SelectionShownCount { get; private set; }
+        public void ShowSelection() => SelectionShownCount++;
         public void FollowExplorer(nint window, nint view, bool usePrimaryFallback) { }
         public PreviewCleanup? ResetSteps { get; set; }
         public void ShowLoading(string path)

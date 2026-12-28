@@ -9,6 +9,10 @@ namespace QuickLook.Next.App;
 /// <summary>File navigation is independent of document pages, playback controls and the image strip.</summary>
 internal sealed partial class SelectionBar : UserControl
 {
+    private const double MinRowHeight = 34;
+
+    private PreviewSession? _session;
+    private PreviewWindowLayout? _layout;
     private ShellNavigationController? _navigation;
     private ImageSidecarController? _thumbnails;
     private string[] _paths = [];
@@ -26,20 +30,39 @@ internal sealed partial class SelectionBar : UserControl
         AutomationProperties.SetName(Files, UiStrings.Get("SelectionGrid"));
     }
 
-    public void Attach(ShellNavigationController navigation, ImageSidecarController thumbnails)
-        => (_navigation, _thumbnails) = (navigation, thumbnails);
+    public void Attach(
+        PreviewSession session, PreviewWindowLayout layout,
+        ShellNavigationController navigation, ImageSidecarController thumbnails)
+    {
+        (_session, _layout, _navigation, _thumbnails) = (session, layout, navigation, thumbnails);
+        layout.FullscreenChanged += _ => Follow(session.ActivePath);
+    }
 
-    public void Update(string[] paths, string? current, bool partial, bool fullscreen)
+    /// <summary>What the bar takes from the height of the window. It is not laid out yet when it first appears.</summary>
+    public double RowHeight => Visibility == Visibility.Visible ? Math.Max(MinRowHeight, ActualHeight) : 0;
+
+    /// <summary>Shows the place of a file in the current selection, or nothing for a file on its own.</summary>
+    public void Follow(string? path)
     {
         Dismiss();
-        _paths = paths;
-        _index = Array.FindIndex(paths, p => string.Equals(p, current, StringComparison.OrdinalIgnoreCase));
-        Visibility = _index >= 0 && !fullscreen ? Visibility.Visible : Visibility.Collapsed;
+        _paths = path is null ? [] : _session!.Selection;
+        _thumbnails!.Selection = _paths;
+        _index = Array.FindIndex(_paths, p => string.Equals(p, path, StringComparison.OrdinalIgnoreCase));
+        Visibility = _index >= 0 && !_layout!.IsFullscreen ? Visibility.Visible : Visibility.Collapsed;
         if (_index < 0)
             return;
-        Previous.IsEnabled = Next.IsEnabled = paths.Length > 1;
-        Counter.Text = UiStrings.Format(UiStrings.Get(partial ? "SelectionPartial" : "SelectionCount"), _index + 1, paths.Length);
+        Previous.IsEnabled = Next.IsEnabled = _paths.Length > 1;
+        Counter.Text = UiStrings.Format(
+            UiStrings.Get(_session!.PartialSelection ? "SelectionPartial" : "SelectionCount"), _index + 1, _paths.Length);
         AutomationProperties.SetName(Browse, $"{UiStrings.Get("SelectionGrid")} {Counter.Text}");
+    }
+
+    /// <summary>The selection changed around the shown file, which keeps its place and its size.</summary>
+    public void FollowSelection()
+    {
+        double before = RowHeight;
+        Follow(_session!.ActivePath);
+        _layout!.GrowBy(RowHeight - before);
     }
 
     public bool Dismiss()

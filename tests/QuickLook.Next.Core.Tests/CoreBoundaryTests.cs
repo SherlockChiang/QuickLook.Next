@@ -230,6 +230,22 @@ public sealed class CoreBoundaryTests : IDisposable
         Assert.Equal(@"C:\one.png", intent.PrimaryPath);
     }
 
+    [Theory]
+    [InlineData("\t<first=1>", @"C:\two.png")]
+    [InlineData("\t<first=1>\t<partial>", @"C:\two.png")]
+    [InlineData("", @"C:\one.png")]
+    [InlineData("\t<first=2>", @"C:\one.png")]
+    [InlineData("\t<first=-1>", @"C:\one.png")]
+    [InlineData("\t<first=>", @"C:\one.png")]
+    [InlineData("\t<first=99999999999>", @"C:\one.png")]
+    public void Native_preview_intent_starts_with_the_focused_file(string marker, string expected)
+    {
+        NativeIntent intent = Assert.IsType<NativeIntent>(
+            NativeIntent.TryParse("OPEN\t<hwnd=1>\t<view=2>\tC:\\one.png\tC:\\two.png" + marker));
+        Assert.Equal(expected, intent.PrimaryPath);
+        Assert.Equal([@"C:\one.png", @"C:\two.png"], intent.Paths);
+    }
+
     [Fact]
     public void Native_capabilities_reject_missing_features()
     {

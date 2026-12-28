@@ -1054,7 +1054,7 @@ Require-Pattern $textPresenter 'ContentReady\s*=\s*RenderContentAsync\(ready,\s*
 Require-Pattern $textPresenter 'paragraph\.Inlines\.Add\(new Run \{ Text = code \}\)' `
     "Plain text must retain the complete bounded payload when syntax highlighting is disabled."
 Require-Pattern $bounds 'Text => new\(1440, 1000\);[\s\S]{0,580}PreviewRenderer\.Text or PreviewRenderer\.Office or PreviewRenderer\.Listing or PreviewRenderer\.Table => Text' "Text, Office, listings and tables must retain expanded window bounds."
-Require-Pattern $windowLayout 'GetMaxContentSize\(PreviewWindowBounds bounds\)\s*=> PreviewWindowSizer\.GetMaxContentSize\(GetWindowId\(\), bounds\.MaxWidth, bounds\.MaxHeight, WindowDpiScale\)' "Measure content using the selected bounds and current display DPI."
+Require-Pattern $windowLayout 'GetMaxContentSize\(PreviewWindowBounds bounds\)\s*\{\s*var \(width, height\) = PreviewWindowSizer\.GetMaxContentSize\(\s*GetWindowId\(\), bounds\.MaxWidth, bounds\.MaxHeight, WindowDpiScale\);\s*return \(width, Math\.Max\(1, height - selectionRowHeight\(\)\)\);' "Measure content using the selected bounds, the current display DPI and the height that the selection row leaves."
 Require-Pattern $contentView 'var bounds = PreviewWindowBounds\.For\(renderer\);\s*var maxContent = layout\.GetMaxContentSize\(bounds\);[\s\S]{0,200}documents\.Render\(renderer, ready, maxContent\);\s*layout\.ResizeForPreview\(bounds, result\)' "Use the same document bounds for measurement and resize."
 Require-Pattern $documents 'PreviewRenderer\.Text => RenderText\(ready, maxContent\)[\s\S]{0,800}text\.Render\(\s*ready, maxContent,' "Text rendering must use the measured content size."
 

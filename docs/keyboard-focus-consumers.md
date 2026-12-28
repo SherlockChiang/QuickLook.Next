@@ -145,6 +145,10 @@ session's focus policy. A replacement error or an Explorer switch invalidates th
   `ExplorerAnchorPath`: a click in Explorer may only report the selection it already had. When
   the navigation also moved Explorer's selection, `MoveExplorerAnchor` moves the anchor with it,
   so choosing the first file again in Explorer is a real switch.
+- A multi-selection arrives in the order of the view, with `<first=N>` for the file that has the
+  focus. When Explorer reports a selection that contains the shown file as its focused one,
+  `PreviewNavigationWorkflow` only replaces the group and keeps the preview open. The same files in
+  another order count as the same group.
 
 ## Code pointers
 
