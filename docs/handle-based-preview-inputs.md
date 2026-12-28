@@ -471,10 +471,12 @@ read-only handle and may finish; releasing that lease closes the last reference.
 
 `ArchiveEntryExtract` transfers an App-created, zero-length output disk HANDLE and a 64 MiB capacity.
 ParserHost adopts that HANDLE before validating any other field. Rust validates both raw handles
-before constructing Rust ownership wrappers, reopens each with an independent position, and streams
-ZIP bytes in 64 KiB chunks with checked cumulative length. The caller's source and output positions
-remain unchanged. Extraction errors, cancellation, and post-write length-validation failures make a
-best-effort truncation through Rust's reopened output and leave `out_written == 0`; panic containment
+before constructing Rust ownership wrappers. The source has an independent read cursor. A local
+same-access duplicate of the output shares the caller's cursor for the exclusive duration of the
+call. Rust streams ZIP bytes in 64 KiB chunks with checked cumulative length and checks that the
+cursor is restored before reporting success. Extraction errors, cancellation, and post-write
+length-validation failures trigger best-effort truncation and cursor restoration and leave
+`out_written == 0`. Panic containment
 is not transactional, so the App discards its anchor after every non-`OK` result. On success
 ParserHost closes its writable duplicate before returning only the exact byte length and logical
 entry name. The App then replaces its writer with a read-only pinned HANDLE and uses that same file

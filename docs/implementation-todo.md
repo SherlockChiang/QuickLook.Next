@@ -2139,7 +2139,8 @@ Completed entries move here with the verification commands and commit hash.
   final zero-length child anchor, duplicates write authority into ParserHost, and recycles the Host
   if that transferred value cannot be delivered. ParserHost adopts the HANDLE before validating the
   envelope, resolves a retained parent lease or bounded compatibility source, and calls capability
-  bit 18 `ql_extract_archive_entry_to_output_handle`. Rust validates/reopens both disk HANDLEs,
+  bit 18 `ql_extract_archive_entry_to_output_handle`. Rust validates both disk HANDLEs,
+  reopens the source and uses a same-access local duplicate of the output,
   streams checked 64 KiB chunks under the existing 64 MiB/1,000:1/four-second limits, and reports
   the exact byte count. ParserHost closes write authority before replying; the App transitions the
   same object to a strict read-only anchor. No Rust/ParserHost child temp path, Host-owned output
