@@ -27,7 +27,7 @@ internal sealed class PreviewFileDrop(PreviewNavigationWorkflow navigation, Prev
         if (transfer.Dragging)
         {
             // The picture has only just left its place. A sign that forbids the drop would hide it here.
-            e.AcceptedOperation = DataPackageOperation.None;
+            e.AcceptedOperation = transfer.OverShare ? DataPackageOperation.Copy : DataPackageOperation.None;
             e.DragUIOverride.IsGlyphVisible = e.DragUIOverride.IsCaptionVisible = false;
             e.Handled = true;
             return;
@@ -41,6 +41,13 @@ internal sealed class PreviewFileDrop(PreviewNavigationWorkflow navigation, Prev
 
     private async void OnDrop(object sender, DragEventArgs e)
     {
+        if (transfer.Dragging)
+        {
+            // The end of the drag does the sharing, also where Windows reports no drop.
+            e.AcceptedOperation = transfer.OverShare ? DataPackageOperation.Copy : DataPackageOperation.None;
+            e.Handled = true;
+            return;
+        }
         if (!Accepts(e))
             return;
         e.Handled = true;

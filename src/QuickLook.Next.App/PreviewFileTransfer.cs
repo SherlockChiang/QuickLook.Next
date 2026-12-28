@@ -16,6 +16,13 @@ internal sealed class PreviewFileTransfer(PreviewSession session, Func<bool> blo
     /// <summary>A drag that carries the shown image, or null while no image is shown.</summary>
     public Func<FileTransferOffer, PreparedFileDrag?>? ImageDrag { private get; set; }
     public FileDragLift? Lift { private get; set; }
+    public DragShareTray? ShareTray { private get; set; }
+    public Action<FileTransferOffer>? ShareRequested { private get; set; }
+
+    /// <summary>Letting go of the dragged file now shares it.</summary>
+    public bool OverShare => ShareTray?.Armed == true;
+
+    private FileTransferOffer? _dragged;
 
     public FileTransferOffer? Capture(string? item = null, bool group = false)
         => FileTransferOffer.Capture(session, blocked(), item, group);
@@ -95,6 +102,11 @@ internal sealed class PreviewFileTransfer(PreviewSession session, Func<bool> blo
                 }
             }
             DiagLog.Write("App", $"file drag data; ready={!args.Cancel}");
+            if (!args.Cancel)
+            {
+                _dragged = drag.Offer;
+                ShareTray?.Begin();
+            }
         }
         catch (Exception ex)
         {
@@ -127,8 +139,16 @@ internal sealed class PreviewFileTransfer(PreviewSession session, Func<bool> blo
         if (!Dragging)
             return;
         Dragging = false;
-        DiagLog.Write("App", $"file drag end; result={result}");
-        if (result == DataPackageOperation.None)
+        bool share = ShareTray?.End() == true;
+        var dragged = _dragged;
+        _dragged = null;
+        DiagLog.Write("App", $"file drag end; result={result}; share={share}");
+        if (share && dragged is not null)
+        {
+            Lift?.Clear();
+            ShareRequested?.Invoke(dragged);
+        }
+        else if (result == DataPackageOperation.None)
             Lift?.Return();
         else
             Lift?.Clear();

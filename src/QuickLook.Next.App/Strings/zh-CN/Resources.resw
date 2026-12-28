@@ -169,6 +169,8 @@
   <data name="FileTransferFailed" xml:space="preserve"><value>请确认所选项目仍在本地可用。</value></data>
   <data name="ShareCurrent" xml:space="preserve"><value>共享当前项目…</value></data>
   <data name="ShareSelection" xml:space="preserve"><value>共享全部 {0} 个所选项目</value></data>
+  <data name="ShareDragHint" xml:space="preserve"><value>拖到这里共享</value></data>
+  <data name="ShareDragRelease" xml:space="preserve"><value>松开即可共享</value></data>
   <data name="ShareFailed" xml:space="preserve"><value>无法共享，请确认所有项目均在本地可用。</value></data>
   <data name="ListingBack" xml:space="preserve"><value>返回目录（Alt+←）</value></data>
   <data name="ListingTiles" xml:space="preserve"><value>缩略图视图</value></data>

@@ -89,7 +89,7 @@ Select multiple files in Explorer or on the desktop and press Space. Cycle throu
 
 Drag an image that is shown whole, the file type badge in the title bar, an item in the selection grid, or a thumbnail vertically out of the filmstrip to copy the local original to another app or folder. An enlarged image is panned instead, and a horizontal drag scrolls the strip. Temporary previews inside archives cannot be dragged out.
 
-Use the title bar’s `…` menu or right-click the preview to open Windows Share for the current item or the complete local selection. Temporary archive entries are excluded.
+Use the title bar’s `…` menu or right-click the preview to open Windows Share for the current item or the complete local selection. While you drag a file upwards, a tray also appears at the top of the preview: let go there to share the file. Temporary archive entries are excluded.
 
 **Full-screen slideshow** — Select at least two local images, preview one of them and click Play beside the file count. Playback loops from the current image, skipping other file types and online-only images. Press Space to pause or resume, use Left and Right to change slides, and press Esc or F11 to return to the current image in the preview window. Move the pointer to show the controls and click the interval to cycle between 3, 5 (default) and 10 seconds.
 
