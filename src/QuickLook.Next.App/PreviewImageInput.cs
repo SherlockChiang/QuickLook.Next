@@ -166,6 +166,7 @@ internal sealed class PreviewImageInput(
         var point = e.GetCurrentPoint(ImageFilmstripList);
         if (_scrollViewer is null || !point.Properties.IsLeftButtonPressed)
             return;
+        _drag.End(e.Pointer.PointerId);
         if (!_drag.Begin(e.Pointer.PointerId, point.Position.X, _scrollViewer.HorizontalOffset, point.Position.Y))
             return;
         _pressedFile = e.OriginalSource is FrameworkElement { DataContext: ImageFilmstripItem item }
@@ -178,7 +179,11 @@ internal sealed class PreviewImageInput(
     {
         var point = e.GetCurrentPoint(ImageFilmstripList);
         if (!point.Properties.IsLeftButtonPressed)
+        {
+            // An item keeps its own press, so a release outside the strip may never arrive here.
+            _drag.End(e.Pointer.PointerId);
             return;
+        }
         if (_pressedFile is { } offer && _drag.TryExport(e.Pointer.PointerId, point.Position.X, point.Position.Y))
         {
             e.Handled = true;
