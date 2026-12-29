@@ -74,7 +74,9 @@ internal sealed class PreviewChildResourceLoader(
     public async Task<ImageSource?> LoadTileAsync(PreviewListing listing, ListingRow row,
         ImageSidecarController images, CancellationToken token)
     {
-        if (row.IsFolder || row.IsEncrypted || !ShellNavigationController.IsImagePath(row.Name))
+        if (row.IsFolder || row.IsEncrypted || !(ShellNavigationController.IsImagePath(row.Name)
+            || row.Name.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase)
+            || FallbackFileProbe.CreateMetadataOnlyProbe(row.Name).Kind == "video"))
             return await LoadListingIconAsync(row, Session.Generation, token);
         if (!string.IsNullOrWhiteSpace(row.NativePath))
             return await images.SelectionThumbnailAsync(row.NativePath, token);

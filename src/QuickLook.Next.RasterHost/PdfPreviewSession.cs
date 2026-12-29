@@ -168,7 +168,8 @@ internal sealed class PdfPreviewSession : IAsyncDisposable
     public static async Task<PdfPreviewSession> OpenHandleAsync(
         SafeFileHandle sourceHandle,
         long sourceLength,
-        string logicalName)
+        string logicalName,
+        bool firstPageOnly = false)
     {
         string name = System.IO.Path.GetFileName(logicalName);
         if (string.IsNullOrWhiteSpace(name) || sourceLength < 0)
@@ -187,7 +188,7 @@ internal sealed class PdfPreviewSession : IAsyncDisposable
             if (document.PageCount == 0)
                 throw new InvalidOperationException("PDF contains no pages.");
             using PdfPage first = document.GetPage(0);
-            PdfPageGeometry[]? geometries = ReadPageGeometries(document, first.Size);
+            PdfPageGeometry[]? geometries = firstPageOnly ? null : ReadPageGeometries(document, first.Size);
             watch.Stop();
             DiagLog.Write("RasterHost", $"pdf HANDLE open {watch.ElapsedMilliseconds}ms; pages={document.PageCount}; name={name}");
             return new PdfPreviewSession(

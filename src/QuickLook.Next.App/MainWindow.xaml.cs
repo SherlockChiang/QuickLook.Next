@@ -120,7 +120,7 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
         _transfer.Attach(FileGrip);
         ToolTipService.SetToolTip(FileGrip, UiStrings.Get("DragOriginal"));
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(FileGrip, UiStrings.Get("DragOriginal"));
-        SelectedFiles.Transfer = _transfer;
+        SelectedFiles.Index = FileIndex;
         new PreviewFileDrop(_navigation, _previewSession, _dialogs, _transfer).Attach(RootGrid);
         ConfigureControlLabels();
         var thumbnailScheduler = new NativeThumbnailScheduler(_native);
@@ -200,7 +200,8 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
             (path, size, token) => thumbnailScheduler.LoadAsync(path, size, NativeThumbnailPriority.Background, cacheOnly: true, token),
             // A thumbnail shows the first frame, so animated images are welcome here.
             new NeighborThumbnailLoader(
-                _hosts.Raster, path => Task.Run(() => ImagePrefetchController.OpenNeighbor(_native, path, reducedMotion: true))).LoadAsync,
+                _hosts.Raster, path => Task.Run(() => ImagePrefetchController.OpenNeighbor(_native, path, reducedMotion: true, allowPdf: true)),
+                _hosts.Raster.EnsureStartedAsync).LoadAsync,
             PreviewHeroPresenter.CreateBitmapSource);
         _files = new PreviewFileActions(
             _previewSession, _dialogs, _imageSidecarController,
@@ -245,6 +246,7 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
             _previewCoordinator, _rasterPresenter,
             new(ImagePanes, ComparedImage, CompareCaptionRow, CompareCaption, ImagePreviewToolbar, CompareImagesButton),
             _shellNavigation, _imageSidecarController, _layout, _infoRail, ShowStatus, _revealView.AnnounceLifecycle);
+        FileIndex.Attach(_imageSidecarController, _shellNavigation, _compare, _transfer);
         _imageSidecarController.ComparedPath = () => _compare.OtherPath;
         _imageInput.CompareRequested = () => _ = _compare.ToggleAsync();
         _imageInput.Selection = new ImageSelectionController(
@@ -315,7 +317,7 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
             _pagerBar,
             _imageInput,
             _shellNavigation,
-            _compare, Slideshow,
+            _compare, Slideshow, SelectedFiles, FileIndex,
             () => _reveal.IsActiveForClose,
             () => PreviewKeyboardPolicy.IsImagePreviewActive(
                 _imageInput.Active is not null,
@@ -600,8 +602,8 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
             _keyboard.CloseFromKeyboard,
             () => SelectedFiles.Dismiss() || _keyboard.TryHandleWindowEscape(),
             _keyboard.TryHandleWindowKey,
-            (delta, x, y, controlDown) => _imageInput.OnWindowMouseWheel(delta, x, y, controlDown)
-                || (controlDown && _pdfInput.ZoomFromWindow(delta, x, y)))
+            (delta, x, y, controlDown) => !FileIndex.IsOpen && (_imageInput.OnWindowMouseWheel(delta, x, y, controlDown)
+                || (controlDown && _pdfInput.ZoomFromWindow(delta, x, y))))
         {
             OnAltArrow = (key, repeat) => _keyboard.TryListingHistory(key, repeat, null),
         };

@@ -148,6 +148,21 @@ public sealed class RasterHostPdfTests
             await channel.SendAsync(new Hello(Environment.ProcessId, token), timeout.Token);
             Assert.IsType<HostReady>(await channel.ReceiveAsync(timeout.Token));
 
+            // A tile must be available even before any PDF is open. The logical path does not exist.
+            string tileId = RandomNumberGenerator.GetHexString(32).ToLowerInvariant();
+            var tile = WindowsHandleTransfer.OpenReadOnlyFile(physicalPath);
+            using (tile.Handle)
+            {
+                await channel.SendAsync(new PreviewNeighborThumbnail(tileId,
+                    WindowsHandleTransfer.DuplicateFileToProcess(tile.Handle, host.SafeHandle),
+                    tile.Length, logicalPath, new FileProbe(logicalPath, ".pdf", "%PDF"u8.ToArray())
+                    { Kind = "pdf", Size = tile.Length }), timeout.Token);
+            }
+            var cover = Assert.IsType<PreviewNeighborThumbnailReady>(await channel.ReceiveAsync(timeout.Token));
+            Assert.Equal(tileId, cover.RequestId);
+            Assert.True(cover.Thumbnail?.HasValidPixels());
+            Assert.True(cover.Thumbnail!.Width > cover.Thumbnail.Height);
+
             var pinned = WindowsHandleTransfer.OpenPinnedReadOnlyFile(physicalPath);
             long hostHandle = WindowsHandleTransfer.DuplicateFileToProcess(pinned.Handle, host.SafeHandle);
             pinned.Handle.Dispose();

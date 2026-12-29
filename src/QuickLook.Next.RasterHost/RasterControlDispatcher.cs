@@ -387,14 +387,27 @@ internal sealed class RasterControlDispatcher(
         PreviewImageThumbnail? thumbnail = null;
         using (source)
         {
-            if (IsValidNeighbor(neighbor.RequestId, neighbor.LogicalPath, neighbor.SourceLength, neighbor.Probe))
+            bool pdf = neighbor.Probe?.Kind == "pdf"
+                && IsValidRequestId(neighbor.RequestId)
+                && IsValidHandleInput(neighbor.LogicalPath, neighbor.SourceLength, neighbor.Probe)
+                && Path.GetExtension(neighbor.LogicalPath).Equals(".pdf", StringComparison.OrdinalIgnoreCase)
+                && ImagePrefetcher.AcceptsSource(neighbor.LogicalPath, neighbor.SourceLength);
+            if (pdf || IsValidNeighbor(neighbor.RequestId, neighbor.LogicalPath, neighbor.SourceLength, neighbor.Probe!))
             {
                 const uint edge = PreviewImageThumbnail.MaxEdge;
                 string name = Path.GetFileName(neighbor.LogicalPath);
                 // Requests never share pixels, so the request itself is the identity.
                 var key = new DecodedImageKey(neighbor.RequestId, name, edge, edge, Hdr: false);
-                if (await thumbnails.RunAsync(key, token => SystemImageDecoder.TryDecodeHandleAsync(
-                        source, neighbor.SourceLength, name, token, edge, edge))
+                if (await thumbnails.RunAsync(key, async token =>
+                    {
+                        if (!pdf)
+                            return await SystemImageDecoder.TryDecodeHandleAsync(
+                                source, neighbor.SourceLength, name, token, edge, edge);
+                        token.ThrowIfCancellationRequested();
+                        await using var document = await PdfPreviewSession.OpenHandleAsync(
+                            source, neighbor.SourceLength, name, firstPageOnly: true);
+                        return await document.DrawThumbnailAsync(0, (int)edge, (int)edge, token);
+                    })
                     && await thumbnails.FindAsync(key, CancellationToken.None) is { } image)
                     thumbnail = ImageThumbnailBuilder.Create(neighbor.RequestId, image, CancellationToken.None);
             }

@@ -75,6 +75,19 @@ internal sealed class ImageCompareController
         return string.Join("  |  ", parts);
     }
 
+    public bool CompareWith(string path)
+    {
+        if (!IsAvailable || !ShellNavigationController.IsImagePath(path)
+            || !Session.Selection.Contains(path, StringComparer.OrdinalIgnoreCase)
+            || string.Equals(Session.ActivePath, path, StringComparison.OrdinalIgnoreCase))
+            return false;
+        if (IsActive)
+            Show(path);
+        else
+            Begin(path);
+        return true;
+    }
+
     public Task ToggleAsync()
     {
         if (IsActive)

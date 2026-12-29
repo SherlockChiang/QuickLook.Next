@@ -1,0 +1,69 @@
+<UserControl
+    x:Class="QuickLook.Next.App.SelectionIndex"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    IsTabStop="False">
+    <Grid Background="{ThemeResource SolidBackgroundFillColorBaseBrush}" Padding="14,0,14,14" RowSpacing="8">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+        <Grid ColumnSpacing="8">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <TextBlock x:Name="Heading" Style="{ThemeResource BodyStrongTextBlockStyle}" VerticalAlignment="Center"
+                       Margin="6,0" TextTrimming="CharacterEllipsis" />
+            <Button x:Name="Compare" Grid.Column="1" Style="{ThemeResource SubtleButtonStyle}" Click="OnCompare">
+                <FontIcon Glyph="&#xE8A9;" FontSize="16" />
+            </Button>
+            <Slider Grid.Column="2" x:Name="TileSize" Width="118" Minimum="108" Maximum="240" Value="156"
+                    StepFrequency="12" VerticalAlignment="Center" IsThumbToolTipEnabled="False" />
+            <Button x:Name="CloseIndex" Grid.Column="3" Style="{ThemeResource SubtleButtonStyle}" Click="OnClose">
+                <FontIcon Glyph="&#xE711;" FontSize="14" />
+            </Button>
+        </Grid>
+        <GridView x:Name="Files" Grid.Row="1" IsItemClickEnabled="True" SelectionMode="Single"
+                  IsSwipeEnabled="False" ItemClick="OnItemClick" ContainerContentChanging="OnContainerChanged"
+                  ScrollViewer.HorizontalScrollMode="Disabled" ScrollViewer.VerticalScrollMode="Enabled">
+            <GridView.ItemsPanel>
+                <ItemsPanelTemplate>
+                    <ItemsWrapGrid Orientation="Horizontal" ItemWidth="156" ItemHeight="158" />
+                </ItemsPanelTemplate>
+            </GridView.ItemsPanel>
+            <GridView.ItemContainerStyle>
+                <Style TargetType="GridViewItem" BasedOn="{StaticResource DefaultGridViewItemStyle}">
+                    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                    <Setter Property="VerticalContentAlignment" Value="Stretch" />
+                </Style>
+            </GridView.ItemContainerStyle>
+            <GridView.ItemTemplate>
+                <DataTemplate>
+                    <Grid Padding="6" RowSpacing="3" CanDrag="True" Background="Transparent"
+                          DragStarting="OnTileDrag" DropCompleted="OnTileDropped" ToolTipService.ToolTip="{Binding Path}">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="*" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+                        <Border Background="{ThemeResource ControlFillColorSecondaryBrush}" CornerRadius="6" Padding="4">
+                            <Grid>
+                                <FontIcon Glyph="&#xE8A5;" FontSize="28" Visibility="{Binding PlaceholderVisibility}"
+                                          Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                <Image Source="{Binding Thumbnail}" Stretch="Uniform" />
+                            </Grid>
+                        </Border>
+                        <TextBlock Grid.Row="1" Text="{Binding Name}" TextAlignment="Center" MaxLines="1"
+                                   FontSize="12" TextTrimming="CharacterEllipsis" />
+                        <TextBlock Grid.Row="2" Text="{Binding Detail}" TextAlignment="Center" MaxLines="1"
+                                   FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                   TextTrimming="CharacterEllipsis" />
+                    </Grid>
+                </DataTemplate>
+            </GridView.ItemTemplate>
+        </GridView>
+    </Grid>
+</UserControl>

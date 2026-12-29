@@ -91,10 +91,18 @@ internal sealed class ImageSidecarController : IFilmstripNavigation, IFilmstripT
         var snapshots = await ThumbnailFileSnapshots.ReadAsync([path], token);
         if (!snapshots.TryGetValue(path, out var file) || !file.IsLocal)
             return null;
+        return await SelectionThumbnailAsync(file, token);
+    }
+
+    public async Task<ImageSource?> SelectionThumbnailAsync(ThumbnailFileSnapshot file, CancellationToken token)
+    {
+        if (!file.IsLocal)
+            return null;
+        string path = file.Path;
         if (_thumbnailCache.TryGet(file, 96, out ImageSource? cached))
             return cached;
         NativeRasterImage? raster = await _loadThumbnail(path, 96, token);
-        if (raster is null && _isImagePath(path))
+        if (raster is null && (_isImagePath(path) || path.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase)))
             raster = await _makeThumbnail(file, token);
         else if (raster is null && FallbackFileProbe.CreateMetadataOnlyProbe(path).Kind == "video")
             raster = await new VideoFrameReader(path).ReadThumbnailAsync(96, token);

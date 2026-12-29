@@ -20,6 +20,8 @@ internal sealed class PreviewKeyboardRouter(
     ShellNavigationController shellNavigation,
     ImageCompareController compare,
     SlideshowBar slideshow,
+    SelectionBar selection,
+    SelectionIndex index,
     Func<bool> isPreviewActiveForClose,
     Func<bool> isImagePreviewActive,
     Func<IPagedPreview?> activePages,
@@ -45,6 +47,19 @@ internal sealed class PreviewKeyboardRouter(
             || IsVirtualKeyDown(VirtualKey.Menu);
         // A desktop window only reports its focus for a given XamlRoot.
         object? focusedElement = FocusManager.GetFocusedElement(((UIElement)sender).XamlRoot);
+        if (e.Key == VirtualKey.Enter && IsVirtualKeyDown(VirtualKey.Control)
+            && !IsVirtualKeyDown(VirtualKey.Menu) && !IsVirtualKeyDown(VirtualKey.Shift) && !dialogs.IsOpen
+            && !IsEditor(focusedElement) && !e.KeyStatus.WasKeyDown && selection.TryToggleIndex())
+        {
+            e.Handled = true;
+            return;
+        }
+        if (index.IsOpen)
+        {
+            if (e.Key == VirtualKey.Escape)
+                e.Handled = index.Dismiss();
+            return;
+        }
         if (TryListingHistory(e.Key, e.KeyStatus.WasKeyDown, focusedElement)
             || (!modifierDown && !dialogs.IsOpen && slideshow.TryKey(e.Key, e.KeyStatus.WasKeyDown))
             || TryNavigationShortcut(e.Key, IsVirtualKeyDown(VirtualKey.Control),
@@ -114,6 +129,11 @@ internal sealed class PreviewKeyboardRouter(
 
     public void OnRootGridKeyDown(object sender, KeyRoutedEventArgs e)
     {
+        if (index.IsOpen)
+        {
+            e.Handled = true;
+            return;
+        }
         // The rows at either end leave an arrow unused. It must not open the next file of Explorer instead.
         if (listingPresenter.KeepsArrow(e.Key, FocusManager.GetFocusedElement(((UIElement)sender).XamlRoot)))
         {
@@ -241,7 +261,8 @@ internal sealed class PreviewKeyboardRouter(
 
     /// <summary>Keys that arrive while only the window itself, and no control, has the focus.</summary>
     public bool TryHandleWindowKey(VirtualKey key, bool controlDown, bool shiftDown, bool repeat)
-        => TryListingHistory(key, repeat, null)
+        => !dialogs.IsOpen && key == VirtualKey.Enter && controlDown && !shiftDown && !repeat && selection.TryToggleIndex()
+            || index.IsOpen || TryListingHistory(key, repeat, null)
             || (!controlDown && !shiftDown && !dialogs.IsOpen && slideshow.TryKey(key, repeat))
             || TryNavigationShortcut(key, controlDown, shiftDown)
             || (isPreviewActiveForClose() && !dialogs.IsOpen && mediaPresenter.TryHandleKey(key, controlDown, shiftDown, repeat))
@@ -327,6 +348,8 @@ internal sealed class PreviewKeyboardRouter(
 
     public bool TryHandleWindowEscape()
     {
+        if (index.Dismiss())
+            return true;
         if (slideshow.Stop() || pager.TryDismissJump())
             return true;
         if (isPreviewActiveForClose() && !dialogs.IsOpen && (mediaPresenter.TryLeaveFullscreen()
@@ -350,6 +373,8 @@ internal sealed class PreviewKeyboardRouter(
                 search.ClosePdfSearch();
                 return true;
             case PreviewEscapeAction.ClosePreview:
+                if (index.ReturnOnEscape && selection.TryToggleIndex())
+                    return true;
                 CloseFromKeyboard();
                 return true;
             default:

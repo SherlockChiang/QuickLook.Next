@@ -2,7 +2,6 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using QuickLook.Next.Core;
-using System.IO;
 
 namespace QuickLook.Next.App;
 
@@ -17,18 +16,8 @@ internal sealed partial class SelectionBar : UserControl
     private ImageSidecarController? _thumbnails;
     private string[] _paths = [];
     private int _index;
-    private CancellationTokenSource? _loading;
-    private readonly HashSet<string> _requested = new(StringComparer.OrdinalIgnoreCase);
-    private readonly SemaphoreSlim _workers = new(2);
-
-    public PreviewFileTransfer Transfer { private get; set; } = null!;
+    public SelectionIndex Index { private get; set; } = null!;
     public event Action? SlideshowRequested;
-
-    private void OnTileDrag(UIElement sender, DragStartingEventArgs args)
-        => Transfer.Start(args, sender is FrameworkElement { DataContext: ImageFilmstripItem item }
-            && Files.Items.Contains(item) && Transfer.Capture(item.Path) is { } offer ? Transfer.Prepare(offer) : null);
-
-    private void OnTileDropped(UIElement sender, DropCompletedEventArgs args) => Transfer.Ended(args.DropResult);
 
     public SelectionBar()
     {
@@ -36,7 +25,6 @@ internal sealed partial class SelectionBar : UserControl
         Label(PlaySlides, UiStrings.Get("SlideshowStart"));
         Label(Previous, UiStrings.Get("SelectionPrevious"));
         Label(Next, UiStrings.Get("SelectionNext"));
-        AutomationProperties.SetName(Files, UiStrings.Get("SelectionGrid"));
     }
 
     public void Attach(
@@ -55,6 +43,7 @@ internal sealed partial class SelectionBar : UserControl
     {
         Dismiss();
         _paths = path is null ? [] : _session!.Selection;
+        Index.Follow(_paths);
         // One item leaves the other images of the folder in the filmstrip.
         _thumbnails!.Selection = _session!.StaysInSelection ? _paths : [];
         _index = Array.FindIndex(_paths, p => string.Equals(p, path, StringComparison.OrdinalIgnoreCase));
@@ -75,7 +64,7 @@ internal sealed partial class SelectionBar : UserControl
         string hint = _session.Coverage is SelectionCoverage.SameName or SelectionCoverage.OneOf
             ? UiStrings.Get("SelectionSameNameHint") : "";
         AutomationProperties.SetHelpText(Browse, hint);
-        ToolTipService.SetToolTip(Browse, hint.Length > 0 ? hint : UiStrings.Get("SelectionGrid"));
+        ToolTipService.SetToolTip(Browse, hint.Length > 0 ? hint : UiStrings.Get("SelectionGrid") + " (Ctrl+Enter)");
     }
 
     /// <summary>The selection changed around the shown file, which keeps its place and its size.</summary>
@@ -86,14 +75,19 @@ internal sealed partial class SelectionBar : UserControl
         _layout!.GrowBy(RowHeight - before);
     }
 
-    public bool Dismiss()
+    public bool Dismiss() => Index.Dismiss();
+
+    public bool TryToggleIndex()
     {
-        if (_loading is null)
+        if (Dismiss())
+            return true;
+        if (_index < 0 || _navigation is not { BrowsingSelection: true } || _layout!.IsFullscreen)
             return false;
-        IndexFlyout.Hide();
-        StopLoading();
+        Index.Open(_index);
         return true;
     }
+
+    private void OnBrowse(object sender, RoutedEventArgs e) => TryToggleIndex();
 
     private static void Label(Button button, string text)
     {
@@ -101,69 +95,11 @@ internal sealed partial class SelectionBar : UserControl
         ToolTipService.SetToolTip(button, text);
     }
 
-    private void PlaySlidesClick(object sender, RoutedEventArgs e) => SlideshowRequested?.Invoke();
+    private void PlaySlidesClick(object sender, RoutedEventArgs e)
+    {
+        Dismiss();
+        SlideshowRequested?.Invoke();
+    }
     private void PreviousClick(object sender, RoutedEventArgs e) => _ = _navigation?.NavigateAsync(-1, imagesOnly: false);
     private void NextClick(object sender, RoutedEventArgs e) => _ = _navigation?.NavigateAsync(1, imagesOnly: false);
-
-    private void OnOpening(object sender, object e)
-    {
-        StopLoading();
-        if (_index < 0 || _navigation is not { BrowsingSelection: true })
-            return;
-        _loading = new CancellationTokenSource();
-        Files.Width = Math.Clamp(XamlRoot.Size.Width - 84, 136, 544);
-        Files.MaxHeight = Math.Clamp(XamlRoot.Size.Height - 156, 108, 450);
-        var items = _paths.Select(path => new ImageFilmstripItem
-        {
-            Path = path,
-            Name = Path.GetFileName(path) is { Length: > 0 } name ? name : path,
-        }).ToArray();
-        Files.ItemsSource = items;
-        Files.SelectedIndex = _index;
-        Files.ScrollIntoView(items[_index]);
-    }
-
-    private void OnClosed(object sender, object e) => StopLoading();
-
-    private void StopLoading()
-    {
-        _loading?.Cancel();
-        _loading?.Dispose();
-        _loading = null;
-        Files.ItemsSource = null;
-        _requested.Clear();
-    }
-
-    private void OnItemClick(object sender, ItemClickEventArgs e)
-    {
-        if (e.ClickedItem is ImageFilmstripItem item)
-        {
-            IndexFlyout.Hide();
-            _ = _navigation?.SelectFileAsync(item.Path);
-        }
-    }
-
-    private void OnContainerChanged(ListViewBase sender, ContainerContentChangingEventArgs args)
-    {
-        if (!args.InRecycleQueue && _loading is not null && args.Item is ImageFilmstripItem item
-            && _requested.Add(item.Path))
-            _ = LoadAsync(item, _loading.Token);
-    }
-
-    private async Task LoadAsync(ImageFilmstripItem item, CancellationToken token)
-    {
-        try
-        {
-            await _workers.WaitAsync(token);
-            try
-            {
-                var image = await _thumbnails!.SelectionThumbnailAsync(item.Path, token);
-                if (!token.IsCancellationRequested)
-                    item.Thumbnail = image;
-            }
-            finally { _workers.Release(); }
-        }
-        catch (OperationCanceledException) { }
-        catch (Exception ex) { DiagLog.Write("App", $"selection thumbnail unavailable: {ex.HResult:X8}"); }
-    }
 }

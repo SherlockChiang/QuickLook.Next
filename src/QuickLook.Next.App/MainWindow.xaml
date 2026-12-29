@@ -1544,6 +1544,8 @@
         <local:SlideshowBar x:Name="Slideshow" Grid.Row="2" Visibility="Collapsed"
                             HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="8,0,8,28" />
 
+        <local:SelectionIndex x:Name="FileIndex" Grid.Row="2" Visibility="Collapsed" />
+
         <local:DragShareTray x:Name="ShareTray" Grid.Row="1" Grid.RowSpan="2" Visibility="Collapsed"
                              HorizontalAlignment="Center" VerticalAlignment="Top" Margin="16,10,16,0" />
 

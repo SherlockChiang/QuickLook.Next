@@ -19,7 +19,8 @@ internal interface INeighborThumbnailHost
 /// running host makes the missing ones for the filmstrip.
 /// </summary>
 internal sealed class NeighborThumbnailLoader(
-    INeighborThumbnailHost host, Func<string, Task<PreparedPreviewInput?>> openNeighbor)
+    INeighborThumbnailHost host, Func<string, Task<PreparedPreviewInput?>> openNeighbor,
+    Func<CancellationToken, Task>? startHost = null)
 {
     private const int MaxSkippedFiles = 1024;
 
@@ -29,6 +30,8 @@ internal sealed class NeighborThumbnailLoader(
     public async Task<NativeRasterImage?> LoadAsync(ThumbnailFileSnapshot file, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
+        if (file.IsLocal && !host.NeighborThumbnailSupported && startHost is not null)
+            await startHost(CancellationToken.None).WaitAsync(token);
         if (!host.NeighborThumbnailSupported || !file.IsLocal)
             return null;
         if (_skipped.Count >= MaxSkippedFiles)

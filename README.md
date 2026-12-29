@@ -87,7 +87,7 @@ Space and Enter activate buttons reached with Tab. Hovering over a video does no
 
 Hover over the video timeline to preview a frame without seeking. If Windows cannot extract the picture, the time is still shown.
 
-Select multiple files in Explorer or on the desktop and press Space. Cycle through the selection with the arrows beside the file count or `Ctrl+PageUp` / `Ctrl+PageDown`. Click the count for a thumbnail grid. Up to 512 items are checked. A partial label indicates omissions such as virtual items or a selection over the limit. You can also drop one or more files onto an open preview window.
+Select multiple files in Explorer or on the desktop and press Space. Cycle through the selection with the arrows beside the file count or `Ctrl+PageUp` / `Ctrl+PageDown`. Click the count or press `Ctrl+Enter` for the file grid. Use the slider or Ctrl+wheel to resize tiles. Ctrl+click another picture to compare it with the current still image. Esc returns from a chosen file to the grid and closes the grid on the next press. Up to 512 items are checked. A partial label indicates omissions such as virtual items or a selection over the limit. You can also drop one or more files onto an open preview window.
 
 Drag an image that is shown whole, the file type badge in the title bar, an item in the selection grid, or a thumbnail vertically out of the filmstrip to copy the local original to another app or folder. An enlarged image is panned instead, and a horizontal drag scrolls the strip. Temporary previews inside archives cannot be dragged out.
 
@@ -95,7 +95,7 @@ Use the title bar’s `…` menu or right-click the preview to open Windows Shar
 
 **Full-screen slideshow** — Select at least two local images, preview one of them and click Play beside the file count. Playback loops from the current image, skipping other file types and online-only images. Press Space to pause or resume, use Left and Right to change slides, and press Esc or F11 to return to the current image in the preview window. Move the pointer to show the controls and click the interval to cycle between 3, 5 (default) and 10 seconds.
 
-**Folders and archives** — Use the button beside the filter to switch between list and thumbnail views. Click Back or press `Alt+Left` to restore the previous filter, sort, selection and scroll position. `Backspace` also works outside text fields. Left and Right cycle through images in the filtered, sorted directory. Use `Ctrl+PageUp` / `Ctrl+PageDown` to browse all file types in that order, skipping folders and encrypted entries. After going back, press `Alt+Right` or click Forward to revisit the child. For supported local archives, thumbnails are generated on demand for unencrypted images of up to 8 MiB. Other entries keep their type icons.
+**Folders and archives** — Use the button beside the filter to switch between list and thumbnail views. Click Back or press `Alt+Left` to restore the previous filter, sort, selection and scroll position. `Backspace` also works outside text fields. Left and Right cycle through images in the filtered, sorted directory. Use `Ctrl+PageUp` / `Ctrl+PageDown` to browse all file types in that order, skipping folders and encrypted entries. After going back, press `Alt+Right` or click Forward to revisit the child. For supported local archives, thumbnails are generated on demand for unencrypted images, PDFs and videos of up to 8 MiB. Other entries keep their type icons.
 
 ## Supported Content
 

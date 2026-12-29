@@ -95,7 +95,7 @@ internal sealed class ImagePrefetchController(
 
     // Runs off the UI thread. Null means a file that is not worth decoding early. Unlike a preview,
     // this shares delete access and has no path fallback: a guess must not get in anyone's way.
-    public static PreparedPreviewInput? OpenNeighbor(IPreviewFileProbe native, string path, bool reducedMotion)
+    public static PreparedPreviewInput? OpenNeighbor(IPreviewFileProbe native, string path, bool reducedMotion, bool allowPdf = false)
     {
         if (!native.SupportsHandleProbe || CloudFileStatus.MayRequireHydration(path))
             return null;
@@ -106,8 +106,9 @@ internal sealed class ImagePrefetchController(
         {
             if (native.ProbeFileHandle(source.Handle, source.Length, path) is { } probe
                 && probe.Size == source.Length
-                && probe.Kind.Equals("image", StringComparison.OrdinalIgnoreCase)
-                && !PreviewRoutePlanner.PlanForProbe(probe, mayRequireHydration: false, reducedMotion).PrepareAnimation)
+                && ((allowPdf && probe.Kind == "pdf" && source.Length is > 0 and <= 64L * 1024 * 1024)
+                    || (probe.Kind.Equals("image", StringComparison.OrdinalIgnoreCase)
+                        && !PreviewRoutePlanner.PlanForProbe(probe, mayRequireHydration: false, reducedMotion).PrepareAnimation)))
             {
                 input = new PreparedPreviewInput(path, probe, source.Handle, source.Length, "prefetch-handle");
             }

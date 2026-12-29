@@ -178,6 +178,10 @@
   <data name="PinPreviewWindow" xml:space="preserve"><value>临时置顶此预览，暂停跟随资源管理器选中项</value></data>
   <data name="UnpinPreviewWindow" xml:space="preserve"><value>取消固定，恢复跟随资源管理器</value></data>
   <data name="ListingForward" xml:space="preserve"><value>前进（Alt+→）</value></data>
+  <data name="IndexTileSize" xml:space="preserve"><value>缩略图大小（Ctrl+滚轮）</value></data>
+  <data name="CloseIndex" xml:space="preserve"><value>关闭文件索引（Esc）</value></data>
+  <data name="IndexCompare" xml:space="preserve"><value>与当前图片对比（Ctrl+单击）</value></data>
+  <data name="IndexChooseOther" xml:space="preserve"><value>选择另一张图片进行对比</value></data>
   <data name="PageIndicatorFormat" xml:space="preserve"><value>{0:N0} / {1:N0}</value></data>
   <data name="PdfPageIndicatorPagedFormat" xml:space="preserve"><value>{0:N0} / {1:N0}（分页）</value></data>
   <data name="PageIndicatorEmpty" xml:space="preserve"><value>0 / 0</value></data>

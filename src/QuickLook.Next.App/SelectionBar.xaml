@@ -8,47 +8,11 @@
         <Button x:Name="Previous" AllowFocusOnInteraction="False" Style="{ThemeResource SubtleButtonStyle}" Click="PreviousClick">
             <FontIcon Glyph="&#xE76B;" FontSize="12" />
         </Button>
-        <Button x:Name="Browse" AllowFocusOnInteraction="False" Padding="12,4" CornerRadius="14">
+        <Button x:Name="Browse" Click="OnBrowse" AllowFocusOnInteraction="False" Padding="12,4" CornerRadius="14">
             <StackPanel Orientation="Horizontal" Spacing="8">
                 <FontIcon Glyph="&#xE80A;" FontSize="14" />
                 <TextBlock x:Name="Counter" FontSize="13" Typography.NumeralAlignment="Tabular" />
             </StackPanel>
-            <Button.Flyout>
-                <Flyout x:Name="IndexFlyout" Placement="Bottom" Opening="OnOpening" Closed="OnClosed">
-                    <Flyout.FlyoutPresenterStyle>
-                        <!-- The default is too narrow for four columns. -->
-                        <Style TargetType="FlyoutPresenter" BasedOn="{StaticResource DefaultFlyoutPresenterStyle}">
-                            <Setter Property="MaxWidth" Value="600" />
-                            <Setter Property="Padding" Value="12" />
-                        </Style>
-                    </Flyout.FlyoutPresenterStyle>
-                    <GridView x:Name="Files" IsItemClickEnabled="True" SelectionMode="Single"
-                              IsSwipeEnabled="False" ItemClick="OnItemClick" ContainerContentChanging="OnContainerChanged"
-                              ScrollViewer.HorizontalScrollMode="Disabled" ScrollViewer.VerticalScrollMode="Enabled">
-                        <GridView.ItemTemplate>
-                            <DataTemplate>
-                                <StackPanel Width="116" Spacing="5" Margin="5" Background="Transparent"
-                                            CanDrag="True" DragStarting="OnTileDrag" DropCompleted="OnTileDropped">
-                                    <Border Height="76" Background="{ThemeResource ControlFillColorSecondaryBrush}" CornerRadius="5">
-                                        <Grid>
-                                            <StackPanel Spacing="4" HorizontalAlignment="Center" VerticalAlignment="Center"
-                                                        Visibility="{Binding PlaceholderVisibility}">
-                                                <FontIcon Glyph="&#xE8A5;" FontSize="24"
-                                                          Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                                <TextBlock Text="{Binding Kind}" FontSize="11" MaxLines="1" HorizontalAlignment="Center"
-                                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                            </StackPanel>
-                                            <Image Source="{Binding Thumbnail}" Stretch="Uniform" />
-                                        </Grid>
-                                    </Border>
-                                    <TextBlock Text="{Binding Name}" FontSize="12" TextAlignment="Center" MaxLines="1"
-                                               ToolTipService.ToolTip="{Binding Path}" TextTrimming="CharacterEllipsis" />
-                                </StackPanel>
-                            </DataTemplate>
-                        </GridView.ItemTemplate>
-                    </GridView>
-                </Flyout>
-            </Button.Flyout>
         </Button>
         <Button x:Name="Next" AllowFocusOnInteraction="False" Style="{ThemeResource SubtleButtonStyle}" Click="NextClick">
             <FontIcon Glyph="&#xE76C;" FontSize="12" />
