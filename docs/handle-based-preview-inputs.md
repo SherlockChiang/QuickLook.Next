@@ -131,6 +131,15 @@ request that is already in progress.
   its own, stops after 4 s or when another image is opened, and keeps no pixels. The App caches the
   result under the file's path, time and length, and does not send a failed file again until it
   changes. Cloud placeholders are never hydrated. Files without a result keep the placeholder.
+- The grid of a selection and the thumbnail view of a listing use the same message with an `Edge` of
+  256, for the tiles in view and one at a time together with the filmstrip. Only these grids start
+  RasterHost for it. `Edge` accepts 0 and 16 to 256, and 96 if it is missing. A reply then holds at
+  most 256x256 BGRA pixels, which are 256 KiB, and for an image also its full size. With 0 the host
+  reads only that size from the header, because Windows already had a picture. A PDF is accepted here
+  but not as a prefetch: the host opens the HANDLE for this one request, draws the first page and
+  closes the document. The App checks the pixels and the size, and keeps at most 128 tiles. Frames of
+  videos come from the App's own `VideoFrameReader`, as in the timeline. Inside archives, images and
+  PDFs of up to 8 MiB are extracted for a tile and deleted again; videos keep their symbol there.
 - While the list of pages of a PDF is open, the App sends `PreviewPageThumbnailOpen` for the pages in
   and near its visible part, one at a time and those in view first. It names the open document by its
   request ID and transfers no HANDLE. RasterHost waits until no page of the preview is due, draws at

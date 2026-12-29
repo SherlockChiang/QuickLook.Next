@@ -273,6 +273,24 @@ RasterHost 185, ParserHost 61 and ShellBroker 13 tests passed, with Clippy, the 
 `-SkipDist` rules and the format check. A Windows that really hides extensions, folders on a network and the
 mouse have to be tried.
 
+## 2026-12-30 grid of a selection (not yet tried by hand)
+
+`Ctrl+Enter` or the file count opens the files of a selection as pictures over the whole preview, in place of the
+small popup. Images, the first page of a PDF and a frame of a video have a picture; Office documents and text
+show their symbol, or what Windows has stored for them. The grid keeps its place while a file opened from it is
+shown, and Esc leads back to it. Two images chosen there are compared, and a slideshow starts with the marked one.
+The thumbnail view of folders and archives takes its pictures from the same loader.
+
+RasterHost makes at most one picture at a time and starts only when a grid is open. The rules and bounds are in
+[HANDLE-based preview inputs](handle-based-preview-inputs.md) and the keys in
+[keyboard focus and key consumers](keyboard-focus-consumers.md).
+
+Checked in the staged App with 17 files of different types, 120 images, a video that was playing and an audio file
+in a small window: opening, moving, Esc in every order, the size of the tiles, the scroll position, comparison
+including an animation, the slideshow, and the grids of a folder and a ZIP file. Core 1359, RasterHost 185,
+ParserHost 61 and ShellBroker 13 tests passed, with the architecture `-SkipDist` rules and the format check. The
+mouse wheel, Ctrl with a click and dragging from the grid have to be tried by hand.
+
 ## 2026-11-06 release validation for 1.0.3
 
 The clean `ad7c0382e45edddbcffe7c1257ca30c7ba9d66fc` checkout passed the

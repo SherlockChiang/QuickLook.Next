@@ -75,17 +75,18 @@ internal sealed class ImageCompareController
         return string.Join("  |  ", parts);
     }
 
-    public bool CompareWith(string path)
+    /// <summary>Puts a chosen image beside the shown one. That one has just been opened for it, or was shown before.</summary>
+    public void CompareWith(string left, string right)
     {
-        if (!IsAvailable || !ShellNavigationController.IsImagePath(path)
-            || !Session.Selection.Contains(path, StringComparer.OrdinalIgnoreCase)
-            || string.Equals(Session.ActivePath, path, StringComparison.OrdinalIgnoreCase))
-            return false;
-        if (IsActive)
-            Show(path);
+        if (!string.Equals(Session.ActivePath, left, StringComparison.OrdinalIgnoreCase)
+            || !Session.Selection.Contains(right, StringComparer.OrdinalIgnoreCase))
+            return;
+        if (!IsAvailable || _animated)
+            _showStatus(UiStrings.Get("CompareStillOnly"));
+        else if (IsActive)
+            Show(right);
         else
-            Begin(path);
-        return true;
+            Begin(right);
     }
 
     public Task ToggleAsync()
@@ -175,8 +176,11 @@ internal sealed class ImageCompareController
     /// <summary>The button belongs to still images. Playback can begin a moment after the first frame is shown.</summary>
     public void FollowPlayback(bool animated)
     {
-        if (animated)
+        if (animated && IsActive)
+        {
             End();
+            _showStatus(UiStrings.Get("CompareStillOnly"));
+        }
         _animated = animated;
         UpdateButton();
     }

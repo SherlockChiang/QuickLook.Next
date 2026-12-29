@@ -27,9 +27,9 @@ public sealed class NeighborThumbnailLoaderTests : IDisposable
     [Fact]
     public async Task FileWithoutThumbnailIsNotSentAgainUntilItChanges()
     {
-        _host.Reply = _ => Task.FromResult<NativeRasterImage?>(null);
+        _host.Reply = _ => Task.FromResult<NeighborThumbnail?>(null);
         Assert.Null(await _loader.LoadAsync(Snapshot(1), CancellationToken.None));
-        _host.Reply = _ => Task.FromResult<NativeRasterImage?>(Image);
+        _host.Reply = _ => Task.FromResult<NeighborThumbnail?>(new(Image));
         Assert.Null(await _loader.LoadAsync(Snapshot(1), CancellationToken.None));
         Assert.Equal(1, _opened);
         Assert.Same(Image, await _loader.LoadAsync(Snapshot(2), CancellationToken.None));
@@ -50,7 +50,7 @@ public sealed class NeighborThumbnailLoaderTests : IDisposable
         Task<NativeRasterImage?> load = _loader.LoadAsync(Snapshot(1), left.Token);
         left.Cancel();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => load.WaitAsync(TimeSpan.FromSeconds(10)));
-        _host.Reply = _ => Task.FromResult<NativeRasterImage?>(Image);
+        _host.Reply = _ => Task.FromResult<NeighborThumbnail?>(new(Image));
         Assert.Same(Image, await _loader.LoadAsync(Snapshot(1), CancellationToken.None));
     }
 
@@ -59,7 +59,7 @@ public sealed class NeighborThumbnailLoaderTests : IDisposable
     {
         _host.Reply = _ => throw new InvalidOperationException("RasterHost is unavailable.");
         Assert.Null(await _loader.LoadAsync(Snapshot(1), CancellationToken.None));
-        _host.Reply = _ => Task.FromResult<NativeRasterImage?>(Image);
+        _host.Reply = _ => Task.FromResult<NeighborThumbnail?>(new(Image));
         Assert.Same(Image, await _loader.LoadAsync(Snapshot(1), CancellationToken.None));
         Assert.All(_host.Sources, source => Assert.True(source.IsClosed));
     }
@@ -67,7 +67,7 @@ public sealed class NeighborThumbnailLoaderTests : IDisposable
     [Fact]
     public async Task FileInUseIsTriedAgain()
     {
-        _host.Reply = _ => Task.FromResult<NativeRasterImage?>(Image);
+        _host.Reply = _ => Task.FromResult<NeighborThumbnail?>(new(Image));
         using (File.Open(_path, FileMode.Open, FileAccess.Write, FileShare.None))
             Assert.Null(await _loader.LoadAsync(Snapshot(1), CancellationToken.None));
         Assert.Same(Image, await _loader.LoadAsync(Snapshot(1), CancellationToken.None));
@@ -76,7 +76,7 @@ public sealed class NeighborThumbnailLoaderTests : IDisposable
     [Fact]
     public async Task CloudFilesAndOldHostsAreLeftAlone()
     {
-        _host.Reply = _ => Task.FromResult<NativeRasterImage?>(Image);
+        _host.Reply = _ => Task.FromResult<NeighborThumbnail?>(new(Image));
         Assert.Null(await _loader.LoadAsync(Snapshot(1) with { IsLocal = false }, CancellationToken.None));
         _host.NeighborThumbnailSupported = false;
         Assert.Null(await _loader.LoadAsync(Snapshot(1), CancellationToken.None));
@@ -86,11 +86,63 @@ public sealed class NeighborThumbnailLoaderTests : IDisposable
     }
 
     [Fact]
+    public async Task HostGetsOneFileAtATimeAndEverySizeHasItsOwnResult()
+    {
+        var first = new TaskCompletionSource<NeighborThumbnail?>();
+        _host.Reply = _ => first.Task;
+        Task<NativeRasterImage?> strip = _loader.LoadAsync(Snapshot(1), CancellationToken.None);
+        Task<NeighborThumbnail?> tile = _loader.LoadAsync(Snapshot(1), PreviewImageThumbnail.TileEdge, CancellationToken.None);
+        await Task.Yield();
+        Assert.Single(_host.Sources);
+        _host.Reply = _ => Task.FromResult<NeighborThumbnail?>(new(Image, 40, 30));
+        // The strip has no thumbnail of this file. That says nothing about a larger one.
+        first.SetResult(null);
+        Assert.Null(await strip);
+        Assert.Equal(new NeighborThumbnail(Image, 40, 30), await tile);
+        Assert.Null(await _loader.LoadAsync(Snapshot(1), CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task WaitingFileCanBeCanceledWithoutBeingForgotten()
+    {
+        var first = new TaskCompletionSource<NeighborThumbnail?>();
+        _host.Reply = _ => first.Task;
+        Task<NativeRasterImage?> running = _loader.LoadAsync(Snapshot(1), CancellationToken.None);
+        using var left = new CancellationTokenSource();
+        Task<NativeRasterImage?> waiting = _loader.LoadAsync(Snapshot(2), left.Token);
+        left.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => waiting.WaitAsync(TimeSpan.FromSeconds(10)));
+        first.SetResult(new(Image));
+        Assert.Same(Image, await running);
+        _host.Reply = _ => Task.FromResult<NeighborThumbnail?>(new(Image));
+        Assert.Same(Image, await _loader.LoadAsync(Snapshot(2), CancellationToken.None));
+    }
+
+    [Theory]
+    [InlineData(256, 256, 1, 40, 30, true, 40)]  // picture and size
+    [InlineData(256, 256, 1, 0, 0, true, 0)]     // page of a PDF
+    [InlineData(96, 256, 1, 40, 30, false, 0)]   // more than was asked for
+    [InlineData(0, 0, 0, 40, 30, true, 40)]      // only the size
+    [InlineData(0, 0, 0, 40, -1, false, 0)]
+    [InlineData(0, 0, 0, int.MaxValue, 30, false, 0)]
+    [InlineData(256, 0, 0, 40, 30, false, 0)]
+    public void ReplyIsChecked(int asked, int width, int height, int sourceWidth, int sourceHeight, bool usable, int shownWidth)
+    {
+        var sent = width == 0 ? null : new PreviewImageThumbnail("id", width, height, new byte[width * height * 4]);
+        var reply = NeighborThumbnail.From(
+            new PreviewNeighborThumbnailReady("id", sent) { SourceWidth = sourceWidth, SourceHeight = sourceHeight }, asked);
+        Assert.Equal(usable, reply is not null);
+        Assert.Equal(shownWidth, reply?.SourceWidth ?? 0);
+        Assert.Equal(usable && asked > 0, reply?.Picture is not null);
+    }
+
+    [Fact]
     public void MessagesRoundTrip()
     {
         var request = new PreviewNeighborThumbnail("id", 5, 9, "a.png", new FileProbe("a.png", ".png", []) { Size = 9 });
         var parsed = Assert.IsType<PreviewNeighborThumbnail>(ProtocolJson.Deserialize(ProtocolJson.Serialize(request)));
         Assert.Equal(request with { Probe = parsed.Probe }, parsed);
+        Assert.Equal(PreviewImageThumbnail.MaxEdge, parsed.Edge);
         var none = new PreviewNeighborThumbnailReady("id", null);
         Assert.Equal(none, ProtocolJson.Deserialize(ProtocolJson.Serialize(none)));
         var ready = new PreviewNeighborThumbnailReady("id", new PreviewImageThumbnail("id", 1, 1, [1, 2, 3, 4]));
@@ -105,16 +157,20 @@ public sealed class NeighborThumbnailLoaderTests : IDisposable
     {
         public bool NeighborThumbnailSupported { get; set; } = true;
         public List<SafeFileHandle> Sources { get; } = [];
-        public Func<CancellationToken, Task<NativeRasterImage?>> Reply { get; set; } = _ => Task.FromResult<NativeRasterImage?>(null);
+        public Func<CancellationToken, Task<NeighborThumbnail?>> Reply { get; set; } = _ => Task.FromResult<NeighborThumbnail?>(null);
 
-        public async Task<NativeRasterImage?> MakeThumbnailAsync(
-            string path, FileProbe probe, SafeFileHandle source, CancellationToken cancellationToken)
+        public int Running { get; private set; }
+
+        public async Task<NeighborThumbnail?> MakeThumbnailAsync(
+            string path, FileProbe probe, SafeFileHandle source, int edge, CancellationToken cancellationToken)
         {
             using (source)
             {
                 Assert.False(source.IsClosed);
                 Sources.Add(source);
-                return await Reply(cancellationToken);
+                Assert.Equal(1, ++Running);
+                try { return await Reply(cancellationToken); }
+                finally { Running--; }
             }
         }
     }

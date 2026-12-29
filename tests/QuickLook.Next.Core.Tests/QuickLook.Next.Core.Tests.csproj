@@ -23,6 +23,10 @@
              Link="AppModel\ThumbnailFileSnapshot.cs" />
     <Compile Include="..\..\src\QuickLook.Next.App\ImageThumbnailCache.cs"
              Link="AppModel\ImageThumbnailCache.cs" />
+    <Compile Include="..\..\src\QuickLook.Next.App\FileTileLoader.cs"
+             Link="AppModel\FileTileLoader.cs" />
+    <Compile Include="..\..\src\QuickLook.Next.App\SelectionIndexSteps.cs"
+             Link="AppModel\SelectionIndexSteps.cs" />
     <Compile Include="..\..\src\QuickLook.Next.App\PreviewContentCompletion.cs"
              Link="AppModel\PreviewContentCompletion.cs" />
     <Compile Include="..\..\src\QuickLook.Next.App\DispatcherHeartbeat.cs"

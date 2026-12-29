@@ -86,33 +86,6 @@ internal sealed class ImageSidecarController : IFilmstripNavigation, IFilmstripT
         _filmstrip.Visibility = Visibility.Collapsed;
     }
 
-    public async Task<ImageSource?> SelectionThumbnailAsync(string path, CancellationToken token)
-    {
-        var snapshots = await ThumbnailFileSnapshots.ReadAsync([path], token);
-        if (!snapshots.TryGetValue(path, out var file) || !file.IsLocal)
-            return null;
-        return await SelectionThumbnailAsync(file, token);
-    }
-
-    public async Task<ImageSource?> SelectionThumbnailAsync(ThumbnailFileSnapshot file, CancellationToken token)
-    {
-        if (!file.IsLocal)
-            return null;
-        string path = file.Path;
-        if (_thumbnailCache.TryGet(file, 96, out ImageSource? cached))
-            return cached;
-        NativeRasterImage? raster = await _loadThumbnail(path, 96, token);
-        if (raster is null && (_isImagePath(path) || path.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase)))
-            raster = await _makeThumbnail(file, token);
-        else if (raster is null && FallbackFileProbe.CreateMetadataOnlyProbe(path).Kind == "video")
-            raster = await new VideoFrameReader(path).ReadThumbnailAsync(96, token);
-        token.ThrowIfCancellationRequested();
-        if (raster is null || _createBitmapSource(raster) is not { } image)
-            return null;
-        _thumbnailCache.Add(file, 96, image);
-        return image;
-    }
-
     public void SetPreviewThumbnail(string path, ImageSource source)
     {
         // Retain only the active request's surface thumbnail. Do not cache it under a fresh path

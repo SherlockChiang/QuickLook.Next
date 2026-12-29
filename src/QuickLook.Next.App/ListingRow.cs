@@ -17,7 +17,7 @@ public sealed class ListingRow : INotifyPropertyChanged
         IsFolder = item.IsFolder;
         IsEncrypted = item.IsEncrypted;
         IsArchive = !item.IsFolder && IsArchiveName(item.Name);
-        Glyph = ChooseGlyph(item);
+        Glyph = GlyphFor(item.Name, item.IsFolder);
         TypeDisplay = BuildTypeDisplay(item);
         SizeDisplay = item.IsFolder ? "" : PreviewMetadataFormatter.FormatBytes(item.Size);
         ModifiedDisplay = item.ModifiedUnix > 0
@@ -78,12 +78,13 @@ public sealed class ListingRow : INotifyPropertyChanged
     private void OnPropertyChanged([CallerMemberName] string? propertyName = null)
         => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
 
-    private static string ChooseGlyph(PreviewListingItem item)
+    /// <summary>Stands for a file that has no picture.</summary>
+    internal static string GlyphFor(string name, bool isFolder)
     {
-        if (item.IsFolder)
+        if (isFolder)
             return "\uE8B7";
 
-        string ext = System.IO.Path.GetExtension(item.Name).ToLowerInvariant();
+        string ext = System.IO.Path.GetExtension(name).ToLowerInvariant();
         return ext switch
         {
             ".png" or ".jpg" or ".jpeg" or ".gif" or ".bmp" or ".webp" or ".tif" or ".tiff" or ".ico" or ".svg" => "\uEB9F",

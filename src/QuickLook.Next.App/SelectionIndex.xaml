@@ -2,8 +2,9 @@
     x:Class="QuickLook.Next.App.SelectionIndex"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-    IsTabStop="False">
-    <Grid Background="{ThemeResource SolidBackgroundFillColorBaseBrush}" Padding="14,0,14,14" RowSpacing="8">
+    IsTabStop="False" TabFocusNavigation="Cycle">
+    <!-- Opaque, because the shown file stays open underneath. -->
+    <Grid Background="{ThemeResource SolidBackgroundFillColorBaseBrush}" Padding="14,6,14,0" RowSpacing="8">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
@@ -17,21 +18,24 @@
             </Grid.ColumnDefinitions>
             <TextBlock x:Name="Heading" Style="{ThemeResource BodyStrongTextBlockStyle}" VerticalAlignment="Center"
                        Margin="6,0" TextTrimming="CharacterEllipsis" />
-            <Button x:Name="Compare" Grid.Column="1" Style="{ThemeResource SubtleButtonStyle}" Click="OnCompare">
-                <FontIcon Glyph="&#xE8A9;" FontSize="16" />
-            </Button>
-            <Slider Grid.Column="2" x:Name="TileSize" Width="118" Minimum="108" Maximum="240" Value="156"
+            <ToggleButton x:Name="Compare" Grid.Column="1" Padding="10,5" Click="OnCompare">
+                <FontIcon Glyph="&#xE89A;" FontSize="15" />
+            </ToggleButton>
+            <Slider Grid.Column="2" x:Name="TileSize" Width="118" Minimum="108" Maximum="264" Value="156"
                     StepFrequency="12" VerticalAlignment="Center" IsThumbToolTipEnabled="False" />
             <Button x:Name="CloseIndex" Grid.Column="3" Style="{ThemeResource SubtleButtonStyle}" Click="OnClose">
                 <FontIcon Glyph="&#xE711;" FontSize="14" />
             </Button>
         </Grid>
-        <GridView x:Name="Files" Grid.Row="1" IsItemClickEnabled="True" SelectionMode="Single"
+        <GridView x:Name="Files" Grid.Row="1" IsItemClickEnabled="True" SelectionMode="Single" Padding="0,0,0,14"
                   IsSwipeEnabled="False" ItemClick="OnItemClick" ContainerContentChanging="OnContainerChanged"
                   ScrollViewer.HorizontalScrollMode="Disabled" ScrollViewer.VerticalScrollMode="Enabled">
+            <GridView.ItemContainerTransitions>
+                <TransitionCollection />
+            </GridView.ItemContainerTransitions>
             <GridView.ItemsPanel>
                 <ItemsPanelTemplate>
-                    <ItemsWrapGrid Orientation="Horizontal" ItemWidth="156" ItemHeight="158" />
+                    <ItemsWrapGrid Orientation="Horizontal" ItemWidth="156" ItemHeight="176" CacheLength="1" />
                 </ItemsPanelTemplate>
             </GridView.ItemsPanel>
             <GridView.ItemContainerStyle>
@@ -42,23 +46,36 @@
             </GridView.ItemContainerStyle>
             <GridView.ItemTemplate>
                 <DataTemplate>
-                    <Grid Padding="6" RowSpacing="3" CanDrag="True" Background="Transparent"
-                          DragStarting="OnTileDrag" DropCompleted="OnTileDropped" ToolTipService.ToolTip="{Binding Path}">
+                    <Grid Padding="6" RowSpacing="2" CanDrag="True" Background="Transparent"
+                          DragStarting="OnTileDrag" DropCompleted="OnTileDropped" ToolTipService.ToolTip="{Binding Path}"
+                          AutomationProperties.Name="{Binding AccessibleName}">
                         <Grid.RowDefinitions>
                             <RowDefinition Height="*" />
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
                         </Grid.RowDefinitions>
-                        <Border Background="{ThemeResource ControlFillColorSecondaryBrush}" CornerRadius="6" Padding="4">
+                        <Border Background="{ThemeResource ControlFillColorSecondaryBrush}" CornerRadius="6" Padding="4" Margin="0,0,0,2">
                             <Grid>
-                                <FontIcon Glyph="&#xE8A5;" FontSize="28" Visibility="{Binding PlaceholderVisibility}"
+                                <FontIcon Glyph="{Binding Glyph}" FontSize="28" Visibility="{Binding PlaceholderVisibility}"
                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                <Image Source="{Binding Thumbnail}" Stretch="Uniform" />
+                                <Image Source="{Binding Picture}" Stretch="Uniform" />
                             </Grid>
+                        </Border>
+                        <Border Visibility="{Binding PickVisibility}" CornerRadius="6" BorderThickness="3" Margin="0,0,0,2"
+                                BorderBrush="{ThemeResource AccentFillColorDefaultBrush}">
+                            <Border Background="{ThemeResource AccentFillColorDefaultBrush}" CornerRadius="0,0,6,0" Width="24" Height="24"
+                                    HorizontalAlignment="Left" VerticalAlignment="Top">
+                                <TextBlock Text="{Binding PickNumber}" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                           Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}" FontSize="13" />
+                            </Border>
                         </Border>
                         <TextBlock Grid.Row="1" Text="{Binding Name}" TextAlignment="Center" MaxLines="1"
                                    FontSize="12" TextTrimming="CharacterEllipsis" />
-                        <TextBlock Grid.Row="2" Text="{Binding Detail}" TextAlignment="Center" MaxLines="1"
+                        <TextBlock Grid.Row="2" Text="{Binding Facts}" TextAlignment="Center" MaxLines="1" MinHeight="15"
+                                   FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                   TextTrimming="CharacterEllipsis" />
+                        <TextBlock Grid.Row="3" Text="{Binding Dimensions}" TextAlignment="Center" MaxLines="1" MinHeight="15"
                                    FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                    TextTrimming="CharacterEllipsis" />
                     </Grid>

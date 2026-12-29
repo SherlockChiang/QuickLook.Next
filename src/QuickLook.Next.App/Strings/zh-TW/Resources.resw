@@ -475,9 +475,9 @@
   <data name="UnpinPreviewWindow" xml:space="preserve"><value>取消固定，恢復跟隨檔案總管</value></data>
   <data name="ListingForward" xml:space="preserve"><value>前進（Alt+→）</value></data>
   <data name="IndexTileSize" xml:space="preserve"><value>縮圖大小（Ctrl+滾輪）</value></data>
-  <data name="CloseIndex" xml:space="preserve"><value>關閉檔案索引（Esc）</value></data>
-  <data name="IndexCompare" xml:space="preserve"><value>與目前圖片比較（Ctrl+按一下）</value></data>
-  <data name="IndexChooseOther" xml:space="preserve"><value>選擇另一張圖片進行比較</value></data>
+  <data name="CloseIndex" xml:space="preserve"><value>關閉索引（Esc）</value></data>
+  <data name="IndexCompare" xml:space="preserve"><value>選兩張影像對比（C，Ctrl+按一下）</value></data>
+  <data name="IndexChoosePair" xml:space="preserve"><value>選擇兩張影像進行對比（已選 {0}/2）</value></data>
   <data name="ExportEntry" xml:space="preserve"><value>解壓縮至資料夾（Ctrl+S），也可直接拖出檔案</value></data>
   <data name="EntryExported" xml:space="preserve"><value>已解壓縮 {0}</value></data>
   <data name="EntryExportExists" xml:space="preserve"><value>已有同名檔案，請選擇其他資料夾。</value></data>
@@ -1142,6 +1142,7 @@
   <data name="CompareImagesTooltip" xml:space="preserve"><value>並排對比 (C)。方向鍵切換右邊的影像，按住 Ctrl 只移動一張</value></data>
   <data name="CompareImagesText.Text" xml:space="preserve"><value>並排對比</value></data>
   <data name="CompareNoImage" xml:space="preserve"><value>沒有其他影像可以對比。</value></data>
+  <data name="CompareStillOnly" xml:space="preserve"><value>只有靜態影像可以對比。</value></data>
   <data name="CompareImageFailed" xml:space="preserve"><value>無法在這裡顯示這張影像，單獨開啟它可以查看原因。</value></data>
   <data name="CompareShowOnly" xml:space="preserve"><value>只看這張影像</value></data>
   <data name="CompareShownFormat" xml:space="preserve"><value>右邊顯示的是 {0}</value></data>

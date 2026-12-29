@@ -187,6 +187,19 @@ public sealed class RasterHostStaticImageHandleTests(ITestOutputHelper output)
             Assert.Null(await MakeThumbnailAsync(next, lengthError: 1));
             PreviewImageThumbnail neighbor = Assert.IsType<PreviewImageThumbnail>(await MakeThumbnailAsync(next));
             Assert.Equal((64, 48), (neighbor.Width, neighbor.Height));
+            // A file grid asks for a larger picture, and for the size alone if Windows has a picture.
+            PreviewNeighborThumbnailReady tile = await AskAsync(next, PreviewImageThumbnail.TileEdge);
+            Assert.True(tile.Thumbnail?.HasValidPixels(PreviewImageThumbnail.TileEdge));
+            Assert.Equal((64, 48), (tile.SourceWidth, tile.SourceHeight));
+            PreviewNeighborThumbnailReady size = await AskAsync(next, 0);
+            Assert.Null(size.Thumbnail);
+            Assert.Equal((64, 48), (size.SourceWidth, size.SourceHeight));
+            foreach (var (path, edge) in new[] { (broken, 0), (vector, 0), (next, -1), (next, 8), (next, PreviewImageThumbnail.TileEdge + 1) })
+            {
+                PreviewNeighborThumbnailReady nothing = await AskAsync(path, edge);
+                Assert.Null(nothing.Thumbnail);
+                Assert.Equal(0, nothing.SourceWidth);
+            }
             await WaitUntilAsync(() => TryOverwriteFile(broken), timeout.Token);
 
             await channel.SendAsync(new PreviewClose(currentId), timeout.Token);
@@ -234,18 +247,25 @@ public sealed class RasterHostStaticImageHandleTests(ITestOutputHelper output)
             }
 
             async Task<PreviewImageThumbnail?> MakeThumbnailAsync(string path, long lengthError = 0)
+                => (await AskAsync(path, PreviewImageThumbnail.MaxEdge, lengthError)).Thumbnail;
+
+            async Task<PreviewNeighborThumbnailReady> AskAsync(string path, int edge, long lengthError = 0)
             {
                 string requestId = RandomNumberGenerator.GetHexString(32).ToLowerInvariant();
                 var source = WindowsHandleTransfer.OpenReadOnlyFile(path);
                 using (source.Handle)
                 {
-                    await channel.SendAsync(new PreviewNeighborThumbnail(
-                        requestId, WindowsHandleTransfer.DuplicateFileToProcess(source.Handle, host.SafeHandle),
-                        source.Length + lengthError, path, Probe(path, source.Length)), timeout.Token);
+                    long remote = WindowsHandleTransfer.DuplicateFileToProcess(source.Handle, host.SafeHandle);
+                    var request = new PreviewNeighborThumbnail(
+                        requestId, remote, source.Length + lengthError, path, Probe(path, source.Length))
+                    {
+                        Edge = edge,
+                    };
+                    await channel.SendAsync(request, timeout.Token);
                 }
                 var reply = Assert.IsType<PreviewNeighborThumbnailReady>(await channel.ReceiveAsync(timeout.Token));
                 Assert.Equal(requestId, reply.RequestId);
-                return reply.Thumbnail;
+                return reply;
             }
 
             static FileProbe Probe(string path, long length)

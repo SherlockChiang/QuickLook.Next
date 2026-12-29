@@ -120,7 +120,6 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
         _transfer.Attach(FileGrip);
         ToolTipService.SetToolTip(FileGrip, UiStrings.Get("DragOriginal"));
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(FileGrip, UiStrings.Get("DragOriginal"));
-        SelectedFiles.Index = FileIndex;
         ConfigureControlLabels();
         var thumbnailScheduler = new NativeThumbnailScheduler(_native);
         var folderCache = new FolderListingCache(_native.TryPreviewFolderListing);
@@ -190,6 +189,14 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
         _imageCopy = new ImageCopyController(
             _previewSession, _lifetimeCts.Token, _imageInput, _animatedImagePresenter, () => _hosts.Raster,
             () => WinRT.Interop.WindowNative.GetWindowHandle(this), ShowStatus);
+        // A thumbnail shows the first frame, so animated images are welcome here.
+        var neighborThumbnails = new NeighborThumbnailLoader(
+            _hosts.Raster, path => Task.Run(() => ImagePrefetchController.OpenNeighbor(_native, path, reducedMotion: true, allowPdf: true)));
+        Task<NativeRasterImage?> LoadStoredThumbnail(string path, int size, CancellationToken token)
+            => thumbnailScheduler.LoadAsync(path, size, NativeThumbnailPriority.Background, cacheOnly: true, token);
+        var fileTiles = new FileTileLoader<Microsoft.UI.Xaml.Media.ImageSource>(
+            LoadStoredThumbnail, _hosts.Raster.EnsureStartedAsync, neighborThumbnails.LoadAsync,
+            (path, token) => new VideoFrameReader(path).ReadThumbnailAsync(FileTiles.Edge, token), PreviewHeroPresenter.CreateBitmapSource);
         _imageSidecarController = new ImageSidecarController(
             ImageFilmstripList,
             ImageFilmstrip,
@@ -197,11 +204,8 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
             folderCache.Get,
             ShellNavigationController.IsImagePath,
             _previewSession.IsCurrentContent,
-            (path, size, token) => thumbnailScheduler.LoadAsync(path, size, NativeThumbnailPriority.Background, cacheOnly: true, token),
-            // A thumbnail shows the first frame, so animated images are welcome here.
-            new NeighborThumbnailLoader(
-                _hosts.Raster, path => Task.Run(() => ImagePrefetchController.OpenNeighbor(_native, path, reducedMotion: true, allowPdf: true)),
-                _hosts.Raster.EnsureStartedAsync).LoadAsync,
+            LoadStoredThumbnail,
+            neighborThumbnails.LoadAsync,
             PreviewHeroPresenter.CreateBitmapSource);
         _files = new PreviewFileActions(
             _previewSession, _dialogs, _imageSidecarController,
@@ -211,7 +215,7 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
             _previewCoordinator, _native, folderCache.Get, _imageSidecarController,
             () => WinRT.Interop.WindowNative.GetWindowHandle(this),
             path => _navigation.OpenWindowAsync(path));
-        SelectedFiles.Attach(_previewSession, _layout, _shellNavigation, _imageSidecarController);
+        SelectedFiles.Attach(_previewSession, _layout, _shellNavigation, _imageSidecarController, FileIndex);
         _exifPresenter = CreateExifPreviewPresenter();
 
         _pagerBar = new PreviewPagerBar(
@@ -246,7 +250,7 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
             _previewCoordinator, _rasterPresenter,
             new(ImagePanes, ComparedImage, CompareCaptionRow, CompareCaption, ImagePreviewToolbar, CompareImagesButton),
             _shellNavigation, _imageSidecarController, _layout, _infoRail, ShowStatus, _revealView.AnnounceLifecycle);
-        FileIndex.Attach(_imageSidecarController, _shellNavigation, _compare, _transfer);
+        FileIndex.Attach(fileTiles, _shellNavigation, _compare, _transfer, _layout, _mediaPresenter.PauseCovered);
         _imageSidecarController.ComparedPath = () => _compare.OtherPath;
         _imageInput.CompareRequested = () => _ = _compare.ToggleAsync();
         _imageInput.Selection = new ImageSelectionController(
@@ -285,7 +289,7 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
         _listingPresenter.AttachBrowser(
             new ListingHistory(_previewSession, _listingPresenter, _navigation.OpenWindowAsync, () => _previewCoordinator.HasArchiveEntry),
             ListingBack, ListingForward, ListingGridToggle, ListingTiles, ListingDetails,
-            (listing, row, token) => childResources.LoadTileAsync(listing, row, _imageSidecarController, token),
+            (listing, row, token) => childResources.LoadTileAsync(listing, row, fileTiles, token),
             () => _contentView!.RevealPassedListing());
         _shellNavigation.Listing = _listingPresenter.History;
 
@@ -603,7 +607,7 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
             WinRT.Interop.WindowNative.GetWindowHandle(this),
             _keyboard.ShouldHandleSpaceAsClose,
             _keyboard.CloseFromKeyboard,
-            () => SelectedFiles.Dismiss() || _keyboard.TryHandleWindowEscape(),
+            _keyboard.TryHandleWindowEscape,
             _keyboard.TryHandleWindowKey,
             (delta, x, y, controlDown) => !FileIndex.IsOpen && (_imageInput.OnWindowMouseWheel(delta, x, y, controlDown)
                 || (controlDown && _pdfInput.ZoomFromWindow(delta, x, y))))

@@ -382,37 +382,55 @@ internal sealed class RasterControlDispatcher(
            && ImagePrefetcher.AcceptsSource(logicalPath, length)
            && NativeImageDecoder.UsesHandleInput(logicalPath, probe);
 
+    // The first page stands for the document. The logical name only has to agree with the content.
+    private static bool IsValidPdfCover(PreviewNeighborThumbnail request)
+        => request.Probe?.Kind == "pdf"
+           && request.Edge > 0
+           && IsValidRequestId(request.RequestId)
+           && IsValidHandleInput(request.LogicalPath, request.SourceLength, request.Probe)
+           && Path.GetExtension(request.LogicalPath).Equals(".pdf", StringComparison.OrdinalIgnoreCase)
+           && ImagePrefetcher.AcceptsSource(request.LogicalPath, request.SourceLength);
+
     private async Task MakeThumbnailAsync(PreviewNeighborThumbnail neighbor, SafeFileHandle source)
     {
         PreviewImageThumbnail? thumbnail = null;
+        int width = 0, height = 0;
         using (source)
         {
-            bool pdf = neighbor.Probe?.Kind == "pdf"
-                && IsValidRequestId(neighbor.RequestId)
-                && IsValidHandleInput(neighbor.LogicalPath, neighbor.SourceLength, neighbor.Probe)
-                && Path.GetExtension(neighbor.LogicalPath).Equals(".pdf", StringComparison.OrdinalIgnoreCase)
-                && ImagePrefetcher.AcceptsSource(neighbor.LogicalPath, neighbor.SourceLength);
-            if (pdf || IsValidNeighbor(neighbor.RequestId, neighbor.LogicalPath, neighbor.SourceLength, neighbor.Probe!))
+            bool pdf = IsValidPdfCover(neighbor);
+            if (neighbor.Edge is 0 or (>= 16 and <= PreviewImageThumbnail.TileEdge)
+                && (pdf || IsValidNeighbor(neighbor.RequestId, neighbor.LogicalPath, neighbor.SourceLength, neighbor.Probe!)))
             {
-                const uint edge = PreviewImageThumbnail.MaxEdge;
+                uint edge = (uint)neighbor.Edge;
                 string name = Path.GetFileName(neighbor.LogicalPath);
                 // Requests never share pixels, so the request itself is the identity.
                 var key = new DecodedImageKey(neighbor.RequestId, name, edge, edge, Hdr: false);
-                if (await thumbnails.RunAsync(key, async token =>
-                    {
-                        if (!pdf)
-                            return await SystemImageDecoder.TryDecodeHandleAsync(
-                                source, neighbor.SourceLength, name, token, edge, edge);
-                        token.ThrowIfCancellationRequested();
-                        await using var document = await PdfPreviewSession.OpenHandleAsync(
-                            source, neighbor.SourceLength, name, firstPageOnly: true);
-                        return await document.DrawThumbnailAsync(0, (int)edge, (int)edge, token);
-                    })
+                if (await thumbnails.RunAsync(key, token => pdf ? DrawCoverAsync(source, neighbor, name, token)
+                        : edge == 0 ? SystemImageDecoder.TryReadSizeAsync(source, neighbor.SourceLength, name, token)
+                        : SystemImageDecoder.TryDecodeHandleAsync(source, neighbor.SourceLength, name, token, edge, edge))
                     && await thumbnails.FindAsync(key, CancellationToken.None) is { } image)
-                    thumbnail = ImageThumbnailBuilder.Create(neighbor.RequestId, image, CancellationToken.None);
+                {
+                    if (edge > 0)
+                        thumbnail = ImageThumbnailBuilder.Create(neighbor.RequestId, image, CancellationToken.None, neighbor.Edge);
+                    if (!pdf)
+                        (width, height) = (image.OriginalWidth, image.OriginalHeight);
+                }
             }
         }
-        await channel.SendAsync(new PreviewNeighborThumbnailReady(neighbor.RequestId, thumbnail));
+        await channel.SendAsync(new PreviewNeighborThumbnailReady(neighbor.RequestId, thumbnail)
+        {
+            SourceWidth = width,
+            SourceHeight = height,
+        });
+    }
+
+    private static async Task<NativeDecodedImage?> DrawCoverAsync(
+        SafeFileHandle source, PreviewNeighborThumbnail request, string name, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        await using var document = await PdfPreviewSession.OpenHandleAsync(
+            source, request.SourceLength, name, firstPageOnly: true);
+        return await document.DrawThumbnailAsync(0, request.Edge, request.Edge, token);
     }
 
     // Optional work: every refusal is an ordinary reply, never a preview error.

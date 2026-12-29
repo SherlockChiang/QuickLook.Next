@@ -200,6 +200,13 @@ internal sealed class MediaPreviewPresenter
         ShowFullscreenState();
     }
 
+    /// <summary>Something covers the player, which would otherwise be heard without being seen.</summary>
+    public void PauseCovered()
+    {
+        if (IsActive && _shown is { WantsToPlay: true } shown)
+            shown.TogglePlayback();
+    }
+
     /// <summary>Escape leads out of a full-screen video first, and out of the preview after that.</summary>
     public bool TryLeaveFullscreen()
     {

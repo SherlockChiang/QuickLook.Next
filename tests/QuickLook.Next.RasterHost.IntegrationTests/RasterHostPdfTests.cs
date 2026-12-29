@@ -162,6 +162,7 @@ public sealed class RasterHostPdfTests
             Assert.Equal(tileId, cover.RequestId);
             Assert.True(cover.Thumbnail?.HasValidPixels());
             Assert.True(cover.Thumbnail!.Width > cover.Thumbnail.Height);
+            Assert.Equal(0, cover.SourceWidth);
 
             var pinned = WindowsHandleTransfer.OpenPinnedReadOnlyFile(physicalPath);
             long hostHandle = WindowsHandleTransfer.DuplicateFileToProcess(pinned.Handle, host.SafeHandle);

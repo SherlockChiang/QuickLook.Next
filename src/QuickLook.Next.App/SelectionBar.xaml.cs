@@ -16,7 +16,8 @@ internal sealed partial class SelectionBar : UserControl
     private ImageSidecarController? _thumbnails;
     private string[] _paths = [];
     private int _index;
-    public SelectionIndex Index { private get; set; } = null!;
+    private SelectionIndex _grid = null!;
+
     public event Action? SlideshowRequested;
 
     public SelectionBar()
@@ -29,9 +30,10 @@ internal sealed partial class SelectionBar : UserControl
 
     public void Attach(
         PreviewSession session, PreviewWindowLayout layout,
-        ShellNavigationController navigation, ImageSidecarController thumbnails)
+        ShellNavigationController navigation, ImageSidecarController thumbnails, SelectionIndex grid)
     {
-        (_session, _layout, _navigation, _thumbnails) = (session, layout, navigation, thumbnails);
+        (_session, _layout, _navigation, _thumbnails, _grid) = (session, layout, navigation, thumbnails, grid);
+        grid.OpenChanged += OnGridChanged;
         layout.FullscreenChanged += _ => Follow(session.ActivePath);
     }
 
@@ -41,17 +43,15 @@ internal sealed partial class SelectionBar : UserControl
     /// <summary>Shows the place of a file in the current selection, or nothing for a file on its own.</summary>
     public void Follow(string? path)
     {
-        Dismiss();
         _paths = path is null ? [] : _session!.Selection;
-        Index.Follow(_paths);
+        _grid.Follow(_paths);
         // One item leaves the other images of the folder in the filmstrip.
         _thumbnails!.Selection = _session!.StaysInSelection ? _paths : [];
         _index = Array.FindIndex(_paths, p => string.Equals(p, path, StringComparison.OrdinalIgnoreCase));
         Visibility = _index >= 0 && !_layout!.IsFullscreen ? Visibility.Visible : Visibility.Collapsed;
         if (_index < 0)
             return;
-        PlaySlides.Visibility = _session.StaysInSelection && SelectionSlideshow.CanOffer(_paths, path) ? Visibility.Visible : Visibility.Collapsed;
-        Previous.IsEnabled = Next.IsEnabled = _paths.Length > 1;
+        OnGridChanged();
         Counter.Text = UiStrings.Format(
             UiStrings.Get(_session.Coverage switch
             {
@@ -71,23 +71,42 @@ internal sealed partial class SelectionBar : UserControl
     public void FollowSelection()
     {
         double before = RowHeight;
+        bool open = _grid.IsOpen;
         Follow(_session!.ActivePath);
         _layout!.GrowBy(RowHeight - before);
+        // Files were added in Explorer while the grid was open. It goes on with all of them.
+        if (open && CanOpenGrid)
+            _grid.Open(_index);
     }
 
-    public bool Dismiss() => Index.Dismiss();
+    private bool CanOpenGrid
+        => _index >= 0 && _navigation is { BrowsingSelection: true } && !_layout!.IsFullscreen;
 
-    public bool TryToggleIndex()
+    public bool TryToggleGrid()
     {
-        if (Dismiss())
+        if (_grid.Dismiss())
             return true;
-        if (_index < 0 || _navigation is not { BrowsingSelection: true } || _layout!.IsFullscreen)
+        if (!CanOpenGrid)
             return false;
-        Index.Open(_index);
-        return true;
+        _grid.Open(_index);
+        return _grid.IsOpen;
     }
 
-    private void OnBrowse(object sender, RoutedEventArgs e) => TryToggleIndex();
+    /// <summary>Escape in a file that was opened from the grid.</summary>
+    public bool TryReturnToGrid() => CanOpenGrid && _grid.TryLeadBack(_index);
+
+    private void OnGridChanged()
+    {
+        bool open = _grid.IsOpen;
+        // The grid has a marked file of its own. Moving the hidden preview would only close it.
+        Previous.Visibility = Next.Visibility = open ? Visibility.Collapsed : Visibility.Visible;
+        Previous.IsEnabled = Next.IsEnabled = _paths.Length > 1;
+        string? first = open ? _grid.FirstSlide : _session!.ActivePath;
+        PlaySlides.Visibility = _session!.StaysInSelection && SelectionSlideshow.CanOffer(_paths, first)
+            ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void OnBrowse(object sender, RoutedEventArgs e) => TryToggleGrid();
 
     private static void Label(Button button, string text)
     {
@@ -95,11 +114,19 @@ internal sealed partial class SelectionBar : UserControl
         ToolTipService.SetToolTip(button, text);
     }
 
-    private void PlaySlidesClick(object sender, RoutedEventArgs e)
+    private async void PlaySlidesClick(object sender, RoutedEventArgs e)
     {
-        Dismiss();
+        if (_grid.IsOpen)
+        {
+            if (_grid.FirstSlide is not { } first)
+                return;
+            await _grid.ShowAsync(first);
+            if (_navigation?.IsShown(first) != true)
+                return;
+        }
         SlideshowRequested?.Invoke();
     }
+
     private void PreviousClick(object sender, RoutedEventArgs e) => _ = _navigation?.NavigateAsync(-1, imagesOnly: false);
     private void NextClick(object sender, RoutedEventArgs e) => _ = _navigation?.NavigateAsync(1, imagesOnly: false);
 }

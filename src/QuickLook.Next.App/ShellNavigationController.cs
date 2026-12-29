@@ -52,6 +52,8 @@ internal sealed class ShellNavigationController(
 
     public bool BrowsingSelection => _session.BrowsingSelection && CanNavigate;
 
+    public bool IsShown(string path) => _session.IsCurrentPath(path);
+
     public Task SelectFileAsync(string path)
         => BrowsingSelection && _session.Selection.Contains(path, StringComparer.OrdinalIgnoreCase)
             ? PreviewSiblingPathAsync(path, imagesOnly: false)

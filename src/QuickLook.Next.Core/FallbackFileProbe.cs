@@ -165,16 +165,23 @@ public static class FallbackFileProbe
         [".o"] = "elf",
     };
 
-    public static FileProbe CreateMetadataOnlyProbe(string path)
+    /// <summary>What the name says about the content. The file is not looked at.</summary>
+    public static string KindFromName(string path)
     {
         string extension = Path.GetExtension(path);
         string fileName = Path.GetFileName(path);
-        string kind = TextExtensions.Contains(extension) || TextFileNames.Contains(fileName)
+        return TextExtensions.Contains(extension) || TextFileNames.Contains(fileName)
             ? "text"
             : fileName.EndsWith("-wal", StringComparison.OrdinalIgnoreCase)
                 || fileName.EndsWith("-shm", StringComparison.OrdinalIgnoreCase)
                 ? "database"
                 : MetadataKinds.GetValueOrDefault(extension, "unknown");
+    }
+
+    public static FileProbe CreateMetadataOnlyProbe(string path)
+    {
+        string extension = Path.GetExtension(path);
+        string kind = KindFromName(path);
         long size = 0;
         long modifiedUnix = 0;
         try

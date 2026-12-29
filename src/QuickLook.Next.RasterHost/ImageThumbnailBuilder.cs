@@ -6,7 +6,8 @@ namespace QuickLook.Next.RasterHost;
 internal static class ImageThumbnailBuilder
 {
     public static PreviewImageThumbnail? Create(
-        string requestId, NativeDecodedImage image, CancellationToken cancellationToken)
+        string requestId, NativeDecodedImage image, CancellationToken cancellationToken,
+        int maxEdge = PreviewImageThumbnail.MaxEdge)
     {
         cancellationToken.ThrowIfCancellationRequested();
         // Match the host's decoded surface bound before any multiplication or indexing.
@@ -14,7 +15,7 @@ internal static class ImageThumbnailBuilder
             || image.Bgra.Length != image.Width * image.Height * 4)
             return null;
 
-        double scale = Math.Min(1.0, (double)PreviewImageThumbnail.MaxEdge / Math.Max(image.Width, image.Height));
+        double scale = Math.Min(1.0, (double)maxEdge / Math.Max(image.Width, image.Height));
         int width = Math.Max(1, (int)(image.Width * scale));
         int height = Math.Max(1, (int)(image.Height * scale));
         byte[] pixels = new byte[width * height * 4];

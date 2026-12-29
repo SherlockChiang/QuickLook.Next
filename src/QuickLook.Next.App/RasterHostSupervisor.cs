@@ -674,13 +674,13 @@ internal sealed class RasterHostSupervisor : IImageRefreshHost, IImagePrefetchHo
                 HdrDisplayEnabled = HdrDisplayEnabled,
             }, cancellationToken, failIfNotSent: true) is PreviewImagePrefetchReady { Decoded: true };
 
-    public async Task<NativeRasterImage?> MakeThumbnailAsync(
-        string path, FileProbe probe, Microsoft.Win32.SafeHandles.SafeFileHandle source, CancellationToken cancellationToken)
+    public async Task<NeighborThumbnail?> MakeThumbnailAsync(
+        string path, FileProbe probe, Microsoft.Win32.SafeHandles.SafeFileHandle source, int edge, CancellationToken cancellationToken)
         => await SendOptionalAsync(
             NeighborThumbnailSupported, source, NeighborThumbnailTimeout,
-            (requestId, hostHandle) => new PreviewNeighborThumbnail(requestId, hostHandle, probe.Size, path, probe),
-            cancellationToken, failIfNotSent: true) is PreviewNeighborThumbnailReady { Thumbnail: { } thumbnail } && thumbnail.HasValidPixels()
-                ? new NativeRasterImage(thumbnail.Bgra, thumbnail.Width, thumbnail.Height)
+            (requestId, hostHandle) => new PreviewNeighborThumbnail(requestId, hostHandle, probe.Size, path, probe) { Edge = edge },
+            cancellationToken, failIfNotSent: true) is PreviewNeighborThumbnailReady ready
+                ? NeighborThumbnail.From(ready, edge)
                 : null;
 
     /// <summary>

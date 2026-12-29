@@ -175,10 +175,22 @@ if ($sidecarText -notmatch '(?s)void Clear\(\).*?_previewThumbnail = null' -or
 $dispatcherText = Get-Content -LiteralPath (Join-Path $Root 'src/QuickLook.Next.RasterHost/RasterControlDispatcher.cs') -Raw
 $neighborText = Get-Content -LiteralPath (Join-Path $appRoot 'NeighborThumbnailLoader.cs') -Raw
 if ($mainWindowText -notmatch 'new NeighborThumbnailLoader\(\s*_hosts\.Raster, path => Task\.Run\(\(\) => ImagePrefetchController\.OpenNeighbor\(' -or
-    $neighborText -notmatch '!file\.IsLocal\)\s*return null;[\s\S]*!_skipped\.Add\(file\)[\s\S]*host\.MakeThumbnailAsync\(' -or
+    $neighborText -notmatch '!file\.IsLocal\)\s*return null;[\s\S]*!_skipped\.Add\(\(file, edge\)\)[\s\S]*await _turn\.WaitAsync\(token\)[\s\S]*host\.MakeThumbnailAsync\(' -or
+    $neighborText -match 'EnsureStarted' -or
     $dispatcherText -notmatch 'case PreviewNeighborThumbnail neighbor:\s*if \(TryAdoptSource\([\s\S]*MakeThumbnailAsync\([\s\S]*IsValidNeighbor\([\s\S]*thumbnails\.RunAsync\([\s\S]*PreviewNeighborThumbnailReady' -or
     $dispatcherText -notmatch 'Task BeginAsync\([^)]*\)\s*\{\s*thumbnails\.Cancel\(\);') {
     Add-Failure 'Missing filmstrip thumbnails must be made by RasterHost from local HANDLEs, once per file, and yield to an open.'
+}
+
+# Only a file grid may start the host for pictures, and only for files that are on this computer.
+$tilesText = Get-Content -LiteralPath (Join-Path $appRoot 'FileTileLoader.cs') -Raw
+if ($tilesText -notmatch 'MaxTiles = 128;' -or
+    $tilesText -notmatch 'LoadAsync\(ThumbnailFileSnapshot file, CancellationToken token\)\s*\{\s*if \(!file\.IsLocal\)\s*return null;' -or
+    $tilesText -match '\bFile\.(Open|Read|Exists|Get)|new\s+FileInfo|CloudFileStatus' -or
+    $mainWindowText -notmatch 'NativeThumbnailPriority\.Background, cacheOnly: true, token\);\s*var fileTiles = new FileTileLoader<' -or
+    $protocolText -notmatch 'TileEdge = 256' -or
+    $dispatcherText -notmatch 'neighbor\.Edge is 0 or \(>= 16 and <= PreviewImageThumbnail\.TileEdge\)') {
+    Add-Failure 'Pictures for file grids must stay bounded, use the Shell cache only, and never read a cloud placeholder.'
 }
 
 if ($failures.Count -gt 0) {

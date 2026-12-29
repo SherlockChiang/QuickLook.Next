@@ -174,9 +174,9 @@
   <data name="UnpinPreviewWindow" xml:space="preserve"><value>Unpin this preview and resume following Explorer</value></data>
   <data name="ListingForward" xml:space="preserve"><value>Forward (Alt+→)</value></data>
   <data name="IndexTileSize" xml:space="preserve"><value>Thumbnail size (Ctrl+wheel)</value></data>
-  <data name="CloseIndex" xml:space="preserve"><value>Close file grid (Esc)</value></data>
-  <data name="IndexCompare" xml:space="preserve"><value>Compare with the current image (Ctrl+click)</value></data>
-  <data name="IndexChooseOther" xml:space="preserve"><value>Choose another image to compare</value></data>
+  <data name="CloseIndex" xml:space="preserve"><value>Close the grid (Esc)</value></data>
+  <data name="IndexCompare" xml:space="preserve"><value>Choose two images to compare (C, Ctrl+click)</value></data>
+  <data name="IndexChoosePair" xml:space="preserve"><value>Choose two images to compare ({0} of 2)</value></data>
   <data name="ExportEntry" xml:space="preserve"><value>Extract to folder (Ctrl+S) or drag the file out</value></data>
   <data name="EntryExported" xml:space="preserve"><value>Extracted {0}</value></data>
   <data name="EntryExportExists" xml:space="preserve"><value>A file with that name already exists. Choose another folder.</value></data>
@@ -714,6 +714,7 @@
   <data name="CompareImagesTooltip" xml:space="preserve"><value>Compare side by side (C). The arrow keys change the image on the right; hold Ctrl to move only one image</value></data>
   <data name="CompareImagesText.Text" xml:space="preserve"><value>Compare side by side</value></data>
   <data name="CompareNoImage" xml:space="preserve"><value>There is no other image to compare with.</value></data>
+  <data name="CompareStillOnly" xml:space="preserve"><value>Only still images can be compared.</value></data>
   <data name="CompareImageFailed" xml:space="preserve"><value>This image can't be shown here. Open it on its own to see why.</value></data>
   <data name="CompareShowOnly" xml:space="preserve"><value>Show only this image</value></data>
   <data name="CompareShownFormat" xml:space="preserve"><value>{0} is shown on the right</value></data>

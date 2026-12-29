@@ -16,13 +16,6 @@ public sealed class ImageFilmstripItem : INotifyPropertyChanged
     /// <summary>Tells files without a picture apart.</summary>
     public string Kind => System.IO.Path.GetExtension(Path).TrimStart('.').ToUpperInvariant();
 
-    private string? _detail;
-    public string Detail
-    {
-        get => _detail ?? Kind;
-        set { _detail = value; OnPropertyChanged(); }
-    }
-
     public ImageSource? Thumbnail
     {
         get => _thumbnail;

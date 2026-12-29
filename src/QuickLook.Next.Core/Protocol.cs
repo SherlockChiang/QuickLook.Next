@@ -230,14 +230,23 @@ public sealed record PreviewImagePrefetch(
 public sealed record PreviewImagePrefetchReady(string RequestId, bool Decoded) : ControlMessage;
 
 /// <summary>
-/// App → RasterHost: make a filmstrip thumbnail of a neighboring image that Windows has none for.
-/// Like a prefetch, this never replaces the active preview.
+/// App → RasterHost: make a thumbnail of an image that Windows has none for, or of the first page of a
+/// PDF. Like a prefetch, this never replaces the active preview.
 /// </summary>
 public sealed record PreviewNeighborThumbnail(
-    string RequestId, long SourceHandle, long SourceLength, string LogicalPath, FileProbe Probe) : ControlMessage;
+    string RequestId, long SourceHandle, long SourceLength, string LogicalPath, FileProbe Probe) : ControlMessage
+{
+    /// <summary>The longer side of the picture. Zero asks only for the size of the image itself.</summary>
+    public int Edge { get; init; } = PreviewImageThumbnail.MaxEdge;
+}
 
 /// <summary>RasterHost → App: the only reply to a thumbnail request; null when there is none.</summary>
-public sealed record PreviewNeighborThumbnailReady(string RequestId, PreviewImageThumbnail? Thumbnail) : ControlMessage;
+public sealed record PreviewNeighborThumbnailReady(string RequestId, PreviewImageThumbnail? Thumbnail) : ControlMessage
+{
+    /// <summary>The size of the image itself, or zero if it is not known or the file is no image.</summary>
+    public int SourceWidth { get; init; }
+    public int SourceHeight { get; init; }
+}
 
 /// <summary>
 /// App → RasterHost: measure the loudness of an audio file around the moment that the App plays. The
@@ -285,8 +294,11 @@ public sealed record PreviewImageThumbnail(string RequestId, int Width, int Heig
 {
     public const int MaxEdge = 96;
 
-    public bool HasValidPixels()
-        => Width is > 0 and <= MaxEdge && Height is > 0 and <= MaxEdge
+    /// <summary>The longer side of a picture for a file grid.</summary>
+    public const int TileEdge = 256;
+
+    public bool HasValidPixels(int maxEdge = MaxEdge)
+        => Width > 0 && Width <= maxEdge && Height > 0 && Height <= maxEdge
             && Bgra is not null && Bgra.Length == Width * Height * 4;
 }
 

@@ -3,6 +3,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
 using Windows.System;
 using Windows.UI.Core;
 using QuickLook.Next.Core;
@@ -21,7 +22,7 @@ internal sealed class PreviewKeyboardRouter(
     ImageCompareController compare,
     SlideshowBar slideshow,
     SelectionBar selection,
-    SelectionIndex index,
+    SelectionIndex grid,
     Func<bool> isPreviewActiveForClose,
     Func<bool> isImagePreviewActive,
     Func<IPagedPreview?> activePages,
@@ -49,15 +50,14 @@ internal sealed class PreviewKeyboardRouter(
         object? focusedElement = FocusManager.GetFocusedElement(((UIElement)sender).XamlRoot);
         if (e.Key == VirtualKey.Enter && IsVirtualKeyDown(VirtualKey.Control)
             && !IsVirtualKeyDown(VirtualKey.Menu) && !IsVirtualKeyDown(VirtualKey.Shift) && !dialogs.IsOpen
-            && !IsEditor(focusedElement) && !e.KeyStatus.WasKeyDown && selection.TryToggleIndex())
+            && !IsEditor(focusedElement) && !e.KeyStatus.WasKeyDown && selection.TryToggleGrid())
         {
             e.Handled = true;
             return;
         }
-        if (index.IsOpen)
+        if (grid.IsOpen)
         {
-            if (e.Key == VirtualKey.Escape)
-                e.Handled = index.Dismiss();
+            e.Handled = TryGridKey(e.Key, modifierDown, e.KeyStatus.WasKeyDown, focusedElement);
             return;
         }
         if (TryListingHistory(e.Key, e.KeyStatus.WasKeyDown, focusedElement)
@@ -102,6 +102,12 @@ internal sealed class PreviewKeyboardRouter(
     /// <summary>Remembers the control someone went to with Tab. A menu that closes gives the focus back to it.</summary>
     public void OnRootGridGettingFocus(UIElement sender, GettingFocusEventArgs e)
     {
+        // A file that finishes loading under the grid takes the focus as if it could be seen.
+        if (grid.IsOpen && e.FocusState == FocusState.Programmatic && !IsWithin(e.NewFocusedElement, grid))
+        {
+            e.TryCancel();
+            return;
+        }
         if (e.Direction != FocusNavigationDirection.None)
             _tabbedTo = e.NewFocusedElement;
         else if (e.FocusState == FocusState.Pointer)
@@ -129,8 +135,9 @@ internal sealed class PreviewKeyboardRouter(
 
     public void OnRootGridKeyDown(object sender, KeyRoutedEventArgs e)
     {
-        if (index.IsOpen)
+        if (grid.IsOpen)
         {
+            // Whatever the grid leaves unused must not reach the file underneath.
             e.Handled = true;
             return;
         }
@@ -233,6 +240,13 @@ internal sealed class PreviewKeyboardRouter(
         => IsEditor(focusedElement)
             || (key == VirtualKey.Enter && focusedElement is ButtonBase or ComboBox or Microsoft.UI.Xaml.Documents.Hyperlink);
 
+    private static bool IsWithin(DependencyObject? element, DependencyObject parent)
+    {
+        while (element is not null && !ReferenceEquals(element, parent))
+            element = VisualTreeHelper.GetParent(element);
+        return element is not null;
+    }
+
     private static bool IsEditor(object? focusedElement) => focusedElement is TextBox or PasswordBox or AutoSuggestBox;
 
     private bool TryHandleFileKey(VirtualKey key, bool controlDown, bool shiftDown, bool repeat)
@@ -261,8 +275,9 @@ internal sealed class PreviewKeyboardRouter(
 
     /// <summary>Keys that arrive while only the window itself, and no control, has the focus.</summary>
     public bool TryHandleWindowKey(VirtualKey key, bool controlDown, bool shiftDown, bool repeat)
-        => !dialogs.IsOpen && key == VirtualKey.Enter && controlDown && !shiftDown && !repeat && selection.TryToggleIndex()
-            || index.IsOpen || TryListingHistory(key, repeat, null)
+        => (!dialogs.IsOpen && key == VirtualKey.Enter && controlDown && !shiftDown && !repeat && selection.TryToggleGrid())
+            || (grid.IsOpen && (TryGridKey(key, controlDown || shiftDown, repeat, null) || true))
+            || TryListingHistory(key, repeat, null)
             || (!controlDown && !shiftDown && !dialogs.IsOpen && slideshow.TryKey(key, repeat))
             || TryNavigationShortcut(key, controlDown, shiftDown)
             || (isPreviewActiveForClose() && !dialogs.IsOpen && mediaPresenter.TryHandleKey(key, controlDown, shiftDown, repeat))
@@ -348,14 +363,9 @@ internal sealed class PreviewKeyboardRouter(
 
     public bool TryHandleWindowEscape()
     {
-        if (index.Dismiss())
+        if (grid.IsOpen && TryGridKey(VirtualKey.Escape, modifierDown: false, repeat: false, null))
             return true;
-        if (slideshow.Stop() || pager.TryDismissJump())
-            return true;
-        if (isPreviewActiveForClose() && !dialogs.IsOpen && (mediaPresenter.TryLeaveFullscreen()
-                || imageInput.Selection?.TryEnd() == true
-                || imageInput.Text?.TryEnd() == true || compare.TryEnd()
-                || (!search.PdfSearchOpen && clearPdfSelection())))
+        if (slideshow.Stop() || pager.TryDismissJump() || TryEndTool())
             return true;
         switch (PreviewKeyboardPolicy.ResolveEscape(
             isPreviewActiveForClose(),
@@ -373,9 +383,39 @@ internal sealed class PreviewKeyboardRouter(
                 search.ClosePdfSearch();
                 return true;
             case PreviewEscapeAction.ClosePreview:
-                if (index.ReturnOnEscape && selection.TryToggleIndex())
-                    return true;
-                CloseFromKeyboard();
+                if (!selection.TryReturnToGrid())
+                    CloseFromKeyboard();
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    // What Escape ends in the shown file before it leaves it.
+    private bool TryEndTool()
+        => isPreviewActiveForClose() && !dialogs.IsOpen && (mediaPresenter.TryLeaveFullscreen()
+            || imageInput.Selection?.TryEnd() == true
+            || imageInput.Text?.TryEnd() == true || compare.TryEnd()
+            || (!search.PdfSearchOpen && clearPdfSelection()));
+
+    // The arrows, Enter and the other keys of a list belong to the grid itself.
+    private bool TryGridKey(VirtualKey key, bool modifierDown, bool repeat, object? focusedElement)
+    {
+        if (modifierDown || dialogs.IsOpen || IsVirtualKeyDown(VirtualKey.Menu))
+            return false;
+        switch (key)
+        {
+            case VirtualKey.Escape:
+                if (!repeat && grid.Escape() == IndexEscape.ClosePreview)
+                    CloseFromKeyboard();
+                return true;
+            case VirtualKey.Space when focusedElement is not ButtonBase || !ReferenceEquals(focusedElement, _tabbedTo):
+                if (!repeat)
+                    CloseFromKeyboard();
+                return true;
+            case VirtualKey.C:
+                if (!repeat)
+                    grid.TogglePicking();
                 return true;
             default:
                 return false;

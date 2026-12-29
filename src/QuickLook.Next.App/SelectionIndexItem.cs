@@ -1,0 +1,104 @@
+using System.ComponentModel;
+using System.Runtime.CompilerServices;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Media;
+
+namespace QuickLook.Next.App;
+
+/// <summary>One file of the selection as the file grid shows it. Everything but the name arrives later.</summary>
+public sealed class SelectionIndexItem(string path) : INotifyPropertyChanged
+{
+    private ImageSource? _picture;
+    private string _glyph = ListingRow.GlyphFor(path, isFolder: false);
+    private string _facts = System.IO.Path.GetExtension(path).TrimStart('.').ToUpperInvariant();
+    private string _dimensions = "";
+    private int _pick;
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+
+    public string Path { get; } = path;
+    public string Name { get; } = System.IO.Path.GetFileName(path) is { Length: > 0 } name ? name : path;
+
+    /// <summary>The tile that shows this file now. While the list moves, the last one may be given up later.</summary>
+    internal object? Tile { get; set; }
+
+    /// <summary>The tile has everything there is to show. Closing the grid may stop it halfway.</summary>
+    internal bool Complete { get; set; }
+
+    /// <summary>Set once the file was looked at, so that scrolling back does not do it again.</summary>
+    public bool Known { get; private set; }
+
+    public ImageSource? Picture
+    {
+        get => _picture;
+        set
+        {
+            if (Set(ref _picture, value))
+                Changed(nameof(PlaceholderVisibility));
+        }
+    }
+
+    public string Glyph => _glyph;
+
+    /// <summary>The type and the size in bytes.</summary>
+    public string Facts => _facts;
+
+    /// <summary>Width and height of an image, or nothing.</summary>
+    public string Dimensions
+    {
+        get => _dimensions;
+        set
+        {
+            if (Set(ref _dimensions, value))
+                Changed(nameof(AccessibleName));
+        }
+    }
+
+    /// <summary>Place in a comparison: 1 is left, 2 is right, and 0 is not chosen.</summary>
+    public int Pick
+    {
+        get => _pick;
+        set
+        {
+            if (!Set(ref _pick, value))
+                return;
+            Changed(nameof(PickNumber));
+            Changed(nameof(PickVisibility));
+        }
+    }
+
+    public string PickNumber => _pick.ToString();
+    public Visibility PickVisibility => _pick > 0 ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility PlaceholderVisibility => Picture is null ? Visibility.Visible : Visibility.Collapsed;
+    public string AccessibleName => string.Join(", ", new[] { Name, Facts, Dimensions }.Where(part => part.Length > 0));
+
+    public void ShowFile(long length)
+    {
+        Known = true;
+        Set(ref _facts, string.Join(" · ", new[] { _facts, PreviewMetadataFormatter.FormatBytes(length) }
+            .Where(part => part.Length > 0)), nameof(Facts));
+        Changed(nameof(AccessibleName));
+    }
+
+    public void ShowFolder()
+    {
+        Known = true;
+        Set(ref _glyph, ListingRow.GlyphFor(Name, isFolder: true), nameof(Glyph));
+        Set(ref _facts, UiStrings.FolderTypeDisplay, nameof(Facts));
+        Changed(nameof(AccessibleName));
+    }
+
+    // The name that a screen reader finds for the row.
+    public override string ToString() => AccessibleName;
+
+    private bool Set<T>(ref T field, T value, [CallerMemberName] string? name = null)
+    {
+        if (EqualityComparer<T>.Default.Equals(field, value))
+            return false;
+        field = value;
+        Changed(name);
+        return true;
+    }
+
+    private void Changed(string? name) => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
+}

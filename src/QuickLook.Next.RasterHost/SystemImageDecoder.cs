@@ -114,6 +114,47 @@ internal static class SystemImageDecoder
         }
     }
 
+    /// <summary>The size of the image as it is shown, from its header. The result has no pixels.</summary>
+    public static async Task<NativeDecodedImage?> TryReadSizeAsync(
+        SafeFileHandle sourceHandle, long sourceLength, string logicalName, CancellationToken cancellationToken)
+    {
+        if (sourceLength is < 0 or > MaxInputImageBytes || sourceHandle.IsInvalid || sourceHandle.IsClosed)
+            return null;
+        try
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            CameraRawPreview? rawPreview = ImageCodecPolicy.IsCameraRaw(Path.GetExtension(logicalName))
+                ? CameraRawPreview.Locate(sourceHandle, sourceLength, logicalName, cancellationToken)
+                : null;
+            using SafeFileHandle readHandle = WindowsHandleTransfer.ReopenReadOnlyFile(sourceHandle, sourceLength);
+            using var fileStream = new FileStream(readHandle, FileAccess.Read, 64 * 1024, isAsync: false);
+            if (fileStream.Length != sourceLength)
+                return null;
+            using Stream content = rawPreview?.Open(fileStream) ?? fileStream;
+            using var stream = content.AsRandomAccessStream();
+            BitmapDecoder decoder = await BitmapDecoder.CreateAsync(stream).AsTask(cancellationToken);
+            (uint width, uint height) = ReadShownSize(decoder, rawPreview?.Orientation);
+            return width is 0 or > int.MaxValue || height is 0 or > int.MaxValue
+                ? null
+                : new NativeDecodedImage([], 0, 0, (int)width, (int)height);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            DiagLog.Write("RasterHost", $"system HANDLE image size failed: {ex.Message}");
+            return null;
+        }
+    }
+
+    private static (uint Width, uint Height) ReadShownSize(BitmapDecoder decoder, int? orientation)
+        => orientation is { } known
+            ? known >= 5 ? (decoder.PixelHeight, decoder.PixelWidth) : (decoder.PixelWidth, decoder.PixelHeight)
+            : (decoder.OrientedPixelWidth > 0 ? decoder.OrientedPixelWidth : decoder.PixelWidth,
+                decoder.OrientedPixelHeight > 0 ? decoder.OrientedPixelHeight : decoder.PixelHeight);
+
     private static async Task<NativeDecodedImage?> TryDecodeHdrHandleAsync(
         SafeFileHandle sourceHandle,
         long sourceLength,
@@ -283,14 +324,7 @@ internal static class SystemImageDecoder
         BitmapDecoder decoder = await BitmapDecoder.CreateAsync(stream).AsTask(cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
 
-        uint originalWidth = decoder.OrientedPixelWidth > 0 ? decoder.OrientedPixelWidth : decoder.PixelWidth;
-        uint originalHeight = decoder.OrientedPixelHeight > 0 ? decoder.OrientedPixelHeight : decoder.PixelHeight;
-        if (orientation is { } known)
-        {
-            (originalWidth, originalHeight) = known >= 5
-                ? (decoder.PixelHeight, decoder.PixelWidth)
-                : (decoder.PixelWidth, decoder.PixelHeight);
-        }
+        (uint originalWidth, uint originalHeight) = ReadShownSize(decoder, orientation);
         if (originalWidth == 0 || originalHeight == 0)
             return null;
 

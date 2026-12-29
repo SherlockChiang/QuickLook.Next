@@ -179,9 +179,9 @@
   <data name="UnpinPreviewWindow" xml:space="preserve"><value>取消固定，恢复跟随资源管理器</value></data>
   <data name="ListingForward" xml:space="preserve"><value>前进（Alt+→）</value></data>
   <data name="IndexTileSize" xml:space="preserve"><value>缩略图大小（Ctrl+滚轮）</value></data>
-  <data name="CloseIndex" xml:space="preserve"><value>关闭文件索引（Esc）</value></data>
-  <data name="IndexCompare" xml:space="preserve"><value>与当前图片对比（Ctrl+单击）</value></data>
-  <data name="IndexChooseOther" xml:space="preserve"><value>选择另一张图片进行对比</value></data>
+  <data name="CloseIndex" xml:space="preserve"><value>关闭索引（Esc）</value></data>
+  <data name="IndexCompare" xml:space="preserve"><value>选两张图片对比（C，Ctrl+单击）</value></data>
+  <data name="IndexChoosePair" xml:space="preserve"><value>选择两张图片进行对比（已选 {0}/2）</value></data>
   <data name="ExportEntry" xml:space="preserve"><value>提取到文件夹（Ctrl+S），也可直接拖出文件</value></data>
   <data name="EntryExported" xml:space="preserve"><value>已提取 {0}</value></data>
   <data name="EntryExportExists" xml:space="preserve"><value>已有同名文件，请选择其他文件夹。</value></data>
@@ -556,6 +556,7 @@
   <data name="CompareImagesTooltip" xml:space="preserve"><value>并排对比 (C)。方向键切换右边的图片，按住 Ctrl 只移动一张</value></data>
   <data name="CompareImagesText.Text" xml:space="preserve"><value>并排对比</value></data>
   <data name="CompareNoImage" xml:space="preserve"><value>没有其他图片可以对比。</value></data>
+  <data name="CompareStillOnly" xml:space="preserve"><value>只有静态图片可以对比。</value></data>
   <data name="CompareImageFailed" xml:space="preserve"><value>无法在这里显示这张图片，单独打开它可以查看原因。</value></data>
   <data name="CompareShowOnly" xml:space="preserve"><value>只看这张图片</value></data>
   <data name="CompareShownFormat" xml:space="preserve"><value>右边显示的是 {0}</value></data>
