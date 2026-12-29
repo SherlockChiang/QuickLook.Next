@@ -60,8 +60,8 @@ Require-Pattern $previewDialogs 'IsOpen\s*=\s*true;[\s\S]{0,200}dialog\.ShowAsyn
     'Modal dialog tracking must stay active while ContentDialog is open and always clear in finally.'
 Require-Pattern $keyboardPolicy 'ResolveEscape\([\s\S]{0,360}?if \(!previewActive \|\| modalDialogOpen\)[\s\S]{0,160}?CloseTextSearch[\s\S]{0,160}?ClosePdfSearch[\s\S]{0,120}?focusedEditor[\s\S]{0,120}?ClosePreview' `
     'The Escape policy must preserve modal, search, and focused editor ownership.'
-Require-Pattern $keyboardRouter 'public bool TryHandleWindowEscape\(\)[\s\S]{0,480}?PreviewKeyboardPolicy\.ResolveEscape\([\s\S]{0,260}?dialogs\.IsOpen[\s\S]{0,500}?IsEditor\(FocusManager\.GetFocusedElement\(\)\)[\s\S]{0,300}?search\.CloseTextSearch\(\)[\s\S]{0,200}?search\.ClosePdfSearch\(\)[\s\S]{0,200}?CloseFromKeyboard\(\)' `
-    'The window Escape fallback must preserve modal, search, and focused editor ownership.'
+Require-Pattern $keyboardRouter 'public bool TryHandleWindowEscape\(\)\s*\{\s*if \(index\.Dismiss\(\)\)\s*return true;[\s\S]{0,480}?PreviewKeyboardPolicy\.ResolveEscape\([\s\S]{0,260}?dialogs\.IsOpen[\s\S]{0,500}?IsEditor\(FocusManager\.GetFocusedElement\(\)\)[\s\S]{0,300}?search\.CloseTextSearch\(\)[\s\S]{0,200}?search\.ClosePdfSearch\(\);\s*return true;\s*case PreviewEscapeAction\.ClosePreview:\s*if \(index\.ReturnOnEscape && selection\.TryToggleIndex\(\)\)\s*return true;\s*CloseFromKeyboard\(\)' `
+    'Escape must dismiss the grid, preserve modal, search and editor ownership, and return to the grid before closing its preview.'
 Require-Pattern $keyboardRouter 'bool IsEditor\(object\? focusedElement\)\s*=>\s*focusedElement is TextBox or PasswordBox or AutoSuggestBox;' `
     'Every kind of text box must count as an editor.'
 Require-Pattern $keyboardRouter '!search\.PdfSearchOpen && clearPdfSelection\(\)' `
