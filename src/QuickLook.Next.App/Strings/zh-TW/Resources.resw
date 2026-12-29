@@ -478,6 +478,10 @@
   <data name="CloseIndex" xml:space="preserve"><value>關閉檔案索引（Esc）</value></data>
   <data name="IndexCompare" xml:space="preserve"><value>與目前圖片比較（Ctrl+按一下）</value></data>
   <data name="IndexChooseOther" xml:space="preserve"><value>選擇另一張圖片進行比較</value></data>
+  <data name="ExportEntry" xml:space="preserve"><value>解壓縮至資料夾（Ctrl+S），也可直接拖出檔案</value></data>
+  <data name="EntryExported" xml:space="preserve"><value>已解壓縮 {0}</value></data>
+  <data name="EntryExportExists" xml:space="preserve"><value>已有同名檔案，請選擇其他資料夾。</value></data>
+  <data name="EntryExportFailed" xml:space="preserve"><value>無法解壓縮此檔案。</value></data>
   <data name="PageIndicatorFormat" xml:space="preserve">
     <value>{0:N0} / {1:N0}</value>
   </data>

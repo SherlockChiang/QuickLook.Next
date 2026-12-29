@@ -29,6 +29,9 @@ public sealed class ListingRow : INotifyPropertyChanged
             : Name;
     }
 
+    public bool CanExport { get; internal set; }
+    public Visibility ExportVisibility => CanExport ? Visibility.Visible : Visibility.Collapsed;
+    public string ExportLabel => UiStrings.Get("ExportEntry");
     public long Size { get; }
     public string Name { get; }
     public string Path { get; }

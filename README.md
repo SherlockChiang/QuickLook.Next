@@ -89,7 +89,9 @@ Hover over the video timeline to preview a frame without seeking. If Windows can
 
 Select multiple files in Explorer or on the desktop and press Space. Cycle through the selection with the arrows beside the file count or `Ctrl+PageUp` / `Ctrl+PageDown`. Click the count or press `Ctrl+Enter` for the file grid. Use the slider or Ctrl+wheel to resize tiles. Ctrl+click another picture to compare it with the current still image. Esc returns from a chosen file to the grid and closes the grid on the next press. Up to 512 items are checked. A partial label indicates omissions such as virtual items or a selection over the limit. You can also drop one or more files onto an open preview window.
 
-Drag an image that is shown whole, the file type badge in the title bar, an item in the selection grid, or a thumbnail vertically out of the filmstrip to copy the local original to another app or folder. An enlarged image is panned instead, and a horizontal drag scrolls the strip. Temporary previews inside archives cannot be dragged out.
+Drag an image that is shown whole, the file type badge in the title bar, an item in the selection grid, or a thumbnail vertically out of the filmstrip to copy the local original to another app or folder. An enlarged image is panned instead, and a horizontal drag scrolls the strip. To extract an archive entry, return to its listing.
+
+**Extract a file** — In supported local archives, click the extract button next to a file or select it and press `Ctrl+S` to choose a destination folder. Saving leaves existing files untouched. You can also drag one file from the list or grid to Explorer. Both actions support unencrypted files up to 64 MiB with valid Windows filenames.
 
 Use the title bar’s `…` menu or right-click the preview to open Windows Share for the current item or the complete local selection. While you drag a file upwards, a tray also appears at the top of the preview: let go there to share the file. Temporary archive entries are excluded.
 

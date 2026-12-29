@@ -91,6 +91,25 @@ internal sealed partial class ListingPreviewPresenter : IListingView
         return History.OpenChildAsync(location, path, entry);
     }
 
+    public ArchiveEntryExporter Exporter { get; set; } = null!;
+
+    private bool StillListed(PreviewListing listing, ListingRow row)
+        => ReferenceEquals(_currentListing, listing) && Active.Items.Contains(row);
+
+    public Task SaveEntryAsync(ListingRow row)
+        => _currentListing is { } listing
+            ? Exporter.SaveAsync(listing, row, () => StillListed(listing, row)) : Task.CompletedTask;
+
+    public void DragEntry(object sender, DragStartingEventArgs args)
+    {
+        if (_currentListing is not { } listing || sender is not FrameworkElement { DataContext: ListingRow row })
+        {
+            args.Cancel = true;
+            return;
+        }
+        Exporter.Start(args, listing, row, () => StillListed(listing, row));
+    }
+
     public bool IsRow(object? element) => element is SelectorItem row && Active.IndexFromContainer(row) >= 0;
 
     public bool KeepsArrow(Windows.System.VirtualKey key, object? focused)

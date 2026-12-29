@@ -182,6 +182,10 @@
   <data name="CloseIndex" xml:space="preserve"><value>关闭文件索引（Esc）</value></data>
   <data name="IndexCompare" xml:space="preserve"><value>与当前图片对比（Ctrl+单击）</value></data>
   <data name="IndexChooseOther" xml:space="preserve"><value>选择另一张图片进行对比</value></data>
+  <data name="ExportEntry" xml:space="preserve"><value>提取到文件夹（Ctrl+S），也可直接拖出文件</value></data>
+  <data name="EntryExported" xml:space="preserve"><value>已提取 {0}</value></data>
+  <data name="EntryExportExists" xml:space="preserve"><value>已有同名文件，请选择其他文件夹。</value></data>
+  <data name="EntryExportFailed" xml:space="preserve"><value>无法提取此文件。</value></data>
   <data name="PageIndicatorFormat" xml:space="preserve"><value>{0:N0} / {1:N0}</value></data>
   <data name="PdfPageIndicatorPagedFormat" xml:space="preserve"><value>{0:N0} / {1:N0}（分页）</value></data>
   <data name="PageIndicatorEmpty" xml:space="preserve"><value>0 / 0</value></data>

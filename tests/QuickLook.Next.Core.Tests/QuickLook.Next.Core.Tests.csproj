@@ -29,6 +29,8 @@
              Link="AppModel\DispatcherHeartbeat.cs" />
     <Compile Include="..\..\src\QuickLook.Next.App\UpdateChecker.cs"
              Link="AppModel\UpdateChecker.cs" />
+    <Compile Include="..\..\src\QuickLook.Next.App\ArchiveExportFile.cs"
+             Link="AppModel\ArchiveExportFile.cs" />
     <Compile Include="..\..\src\QuickLook.Next.App\TemporaryEntryCleanup.cs"
              Link="AppModel\TemporaryEntryCleanup.cs" />
     <Compile Include="..\..\src\QuickLook.Next.App\ListingHistory.cs"

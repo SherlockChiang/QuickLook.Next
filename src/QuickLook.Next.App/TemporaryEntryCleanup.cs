@@ -14,6 +14,30 @@ internal static class TemporaryEntryCleanup
 
     public static string Root { get; } = Path.Combine(Path.GetTempPath(), "QuickLookNext", "app-preview");
 
+    private static string ExportRoot => Path.Combine(Root, "outgoing");
+
+    public static string NewExportDirectory()
+    {
+        foreach (string root in new[] { Root, ExportRoot })
+        {
+            if ((Directory.CreateDirectory(root).Attributes & FileAttributes.ReparsePoint) != 0)
+                throw new IOException("Unexpected archive export root.");
+        }
+        string folder = Path.Combine(ExportRoot, Guid.NewGuid().ToString("N"));
+        if ((Directory.CreateDirectory(folder).Attributes & FileAttributes.ReparsePoint) != 0)
+            throw new IOException("Unexpected archive export directory.");
+        return folder;
+    }
+
+    public static async Task FinishExportAsync(string file, bool copied, Func<int, Task>? delay = null)
+    {
+        // Explorer may accept the drop before it starts its asynchronous file copy.
+        // This lease is independent of any later preview and owns only its unique file.
+        if (copied)
+            await (delay ?? Task.Delay)(30_000).ConfigureAwait(false);
+        await DeleteAsync(file, delay).ConfigureAwait(false);
+    }
+
     public static Task DeleteAsync(string file, Func<int, Task>? delay = null)
         => TryDelete(file) ? Task.CompletedTask : RetryAsync(file, delay ?? Task.Delay);
 
@@ -30,12 +54,16 @@ internal static class TemporaryEntryCleanup
 
     /// <summary>What an earlier run could not delete, for example because it was ended.</summary>
     public static void DeleteLeftovers(string root, DateTime now)
+        => Clean(new DirectoryInfo(root), now, outgoing: false);
+
+    private static void Clean(DirectoryInfo folder, DateTime now, bool outgoing)
     {
         try
         {
-            var folder = new DirectoryInfo(root);
             if (!folder.Exists || (folder.Attributes & FileAttributes.ReparsePoint) != 0)
                 return;
+            if (!outgoing)
+                Clean(new DirectoryInfo(Path.Combine(folder.FullName, "outgoing")), now, outgoing: true);
             foreach (var entry in folder.EnumerateDirectories())
             {
                 if (!Guid.TryParseExact(entry.Name, "N", out _)
@@ -44,7 +72,7 @@ internal static class TemporaryEntryCleanup
                 {
                     continue;
                 }
-                foreach (var file in entry.EnumerateFiles("entry*"))
+                foreach (var file in entry.EnumerateFiles(outgoing ? "*" : "entry*"))
                     TryDelete(file.FullName);
             }
         }

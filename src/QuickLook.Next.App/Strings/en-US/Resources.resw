@@ -177,6 +177,10 @@
   <data name="CloseIndex" xml:space="preserve"><value>Close file grid (Esc)</value></data>
   <data name="IndexCompare" xml:space="preserve"><value>Compare with the current image (Ctrl+click)</value></data>
   <data name="IndexChooseOther" xml:space="preserve"><value>Choose another image to compare</value></data>
+  <data name="ExportEntry" xml:space="preserve"><value>Extract to folder (Ctrl+S) or drag the file out</value></data>
+  <data name="EntryExported" xml:space="preserve"><value>Extracted {0}</value></data>
+  <data name="EntryExportExists" xml:space="preserve"><value>A file with that name already exists. Choose another folder.</value></data>
+  <data name="EntryExportFailed" xml:space="preserve"><value>Could not extract this file.</value></data>
   <data name="PageIndicatorFormat" xml:space="preserve">
     <value>{0:N0} / {1:N0}</value>
   </data>
