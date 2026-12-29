@@ -462,6 +462,12 @@
   <data name="SlideshowSeconds" xml:space="preserve"><value>{0} 秒</value></data>
   <data name="SlideshowUnavailable" xml:space="preserve"><value>請至少選取兩張可預覽的本機圖片。</value></data>
   <data name="DragOriginal" xml:space="preserve"><value>拖曳到其他應用程式或資料夾以複製原始檔案</value></data>
+  <data name="ExtractedTo" xml:space="preserve"><value>已解壓縮為 {0}</value></data>
+  <data name="ExtractingEntry" xml:space="preserve"><value>正在解壓縮檔案…</value></data>
+  <data name="ExtractedDragAgain" xml:space="preserve"><value>檔案已準備好，請再拖曳一次。</value></data>
+  <data name="ExtractFailed" xml:space="preserve"><value>無法解壓縮此檔案。</value></data>
+  <data name="EntryTooLarge" xml:space="preserve"><value>超過 64 MB 的檔案無法從壓縮檔中取出。</value></data>
+  <data name="ExtractEntryText.Text" xml:space="preserve"><value>解壓縮到…</value></data>
   <data name="FileTransferFailed" xml:space="preserve"><value>請確認所選項目仍在本機可用。</value></data>
   <data name="ShareCurrent" xml:space="preserve"><value>共用目前的項目…</value></data>
   <data name="ShareSelection" xml:space="preserve"><value>共用全部 {0} 個所選項目</value></data>
@@ -478,10 +484,7 @@
   <data name="CloseIndex" xml:space="preserve"><value>關閉索引（Esc）</value></data>
   <data name="IndexCompare" xml:space="preserve"><value>選兩張影像對比（C，Ctrl+按一下）</value></data>
   <data name="IndexChoosePair" xml:space="preserve"><value>選擇兩張影像進行對比（已選 {0}/2）</value></data>
-  <data name="ExportEntry" xml:space="preserve"><value>解壓縮至資料夾（Ctrl+S），也可直接拖出檔案</value></data>
-  <data name="EntryExported" xml:space="preserve"><value>已解壓縮 {0}</value></data>
-  <data name="EntryExportExists" xml:space="preserve"><value>已有同名檔案，請選擇其他資料夾。</value></data>
-  <data name="EntryExportFailed" xml:space="preserve"><value>無法解壓縮此檔案。</value></data>
+  <data name="ExportEntry" xml:space="preserve"><value>解壓縮到…（Ctrl+S），也可以直接將檔案拖出去</value></data>
   <data name="PageIndicatorFormat" xml:space="preserve">
     <value>{0:N0} / {1:N0}</value>
   </data>

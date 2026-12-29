@@ -61,15 +61,33 @@ internal sealed class PreviewChildResourceLoader(
             row.NativePath,
             row.Path,
             () => ensureParserHostStartedAsync(CancellationToken.None),
-            (rootPath, itemPath, parentRequestId, token) => getParserSupervisor()!.ExtractArchiveEntryAsync(
-                rootPath,
-                itemPath,
-                parentRequestId,
-                token),
+            async (rootPath, itemPath, parentRequestId, token) => await getParserSupervisor()!.ExtractArchiveEntryAsync(
+                rootPath, itemPath, parentRequestId, await ReadZoneAsync(), token),
             static handoff => handoff.Path,
             handoff => getParserSupervisor()!.ReleaseArchiveEntryAsync(handoff),
             previewWindowPathAsync,
             () => showStatus(UiStrings.Get("ArchiveEntryPreviewFailed")));
+
+    /// <summary>Takes a file out of the shown archive for another program. Throws if that is not possible.</summary>
+    public async Task<ArchiveEntryExport> ExportEntryAsync(
+        PreviewListing listing, ListingRow row, ArchiveEntryExports exports, CancellationToken token)
+    {
+        string? parent = PreviewChildResourceWorkflow.ResolveArchiveParentRequestId(
+            listing, coordinator.CurrentProbe?.Kind, coordinator.MayRequireHydration, coordinator.ParserRequestId);
+        if (parent is null && string.IsNullOrWhiteSpace(listing.RootPath))
+            throw new InvalidOperationException("The archive is not open any more.");
+        int? zone = await ReadZoneAsync();
+        await ensureParserHostStartedAsync(token);
+        using var entry = await getParserSupervisor()!.ExtractArchiveEntryAsync(listing.RootPath, row.Path, parent, zone, token)
+            ?? throw new System.IO.InvalidDataException("The archive entry cannot be read.");
+        return await entry.CopyAsync(exports, token);
+    }
+
+    // An archive inside another one comes from where that one came from.
+    private Task<int?> ReadZoneAsync()
+        => coordinator.ArchiveEntry is ArchiveEntryHandoff parent ? Task.FromResult(parent.Zone)
+            : Session.ActivePath is { } path ? Task.Run(() => FileZoneMark.Read(path))
+            : Task.FromResult<int?>(FileZoneMark.Internet);
 
     public async Task<ImageSource?> LoadTileAsync(PreviewListing listing, ListingRow row,
         FileTileLoader<ImageSource> tiles, CancellationToken token)
@@ -87,7 +105,7 @@ internal sealed class PreviewChildResourceLoader(
             || PreviewChildResourceWorkflow.ResolveArchiveParentRequestId(listing, coordinator.CurrentProbe?.Kind,
                 coordinator.MayRequireHydration, coordinator.ParserRequestId) is not { } parent)
             return null;
-        using var file = await parser.ExtractArchiveEntryAsync(listing.RootPath, row.Path, parent, token);
+        using var file = await parser.ExtractArchiveEntryAsync(listing.RootPath, row.Path, parent, zone: null, token);
         if (file is null || token.IsCancellationRequested || coordinator.ParserRequestId != parent)
             return null;
         return await tiles.LoadPictureAsync(file.Path, token);

@@ -543,6 +543,20 @@ if (Test-Path $parserSupervisor) {
         $archiveOutputFactory -notmatch 'new\s+ArchiveEntryHandoff\(') {
         Add-Failure "Archive extraction must begin with a new App-owned output object that can be duplicated for bounded Host writes"
     }
+    if ($archiveOutputFactory -notmatch 'FileMode\.CreateNew[\s\S]*?FileZoneMark\.TryWrite\(path,\s*zone\)[\s\S]*?new\s+ArchiveEntryHandoff\(' -or
+        $archiveOutputFactory -notmatch 'ArchiveExportName\.PathIn\(') {
+        Add-Failure "An extracted entry must have a safe name and carry the mark of its archive"
+    }
+    $appRoot = Join-Path $Root "src/QuickLook.Next.App"
+    $exportText = Get-Content -LiteralPath (Join-Path $appRoot "ArchiveEntryExports.cs") -Raw
+    if ($exportText -notmatch 'ArchiveExportName\.PathIn\([\s\S]*?FileMode\.CreateNew[\s\S]*?FileZoneMark\.Write\(path,\s*mark\)[\s\S]*?RandomAccess\.Read\(source,' -or
+        $exportText -match 'FileZoneMark\.TryWrite|File\.(?:Copy|Move|OpenRead)\(') {
+        Add-Failure "A file that leaves an archive must be a new copy from the pinned object, marked before its content is written"
+    }
+    $transferText = Get-Content -LiteralPath (Join-Path $appRoot "PreviewFileTransfer.cs") -Raw
+    if ($transferText -notmatch 'shownEntry\(\) is \{ \} entry\s*\?\s*item is null && !group \? CaptureEntry\(entry\.EntryPath,[^\r\n]*entry\.ExportAsync\(exports,[^\r\n]*: null') {
+        Add-Failure "The temporary file behind an archive preview must never be offered to another program"
+    }
     if ($parserSupervisorText -notmatch '"--writable-root", writableRoot') {
         Add-Failure "ParserHost must receive a per-launch writable root"
     }

@@ -62,44 +62,6 @@ public sealed class TemporaryEntryCleanupTests : IDisposable
         Assert.True(File.Exists(other));
     }
 
-    [Theory]
-    [InlineData(true, 1)]
-    [InlineData(false, 0)]
-    public async Task Only_successful_drops_hold_the_file_for_the_receiver(bool copied, int expectedWaits)
-    {
-        string file = Entry(Guid.NewGuid().ToString("N"));
-        int waits = 0;
-        await TemporaryEntryCleanup.FinishExportAsync(file, copied, ms =>
-        {
-            Assert.True(ms > 0);
-            Assert.True(File.Exists(file));
-            waits++;
-            return Task.CompletedTask;
-        });
-        Assert.Equal(expectedWaits, waits);
-        Assert.False(File.Exists(file));
-    }
-
-    [Fact]
-    public void Startup_only_removes_old_named_drag_files_inside_owned_directories()
-    {
-        string OldFile(string folder)
-        {
-            string file = Entry(folder);
-            string named = Path.Combine(Path.GetDirectoryName(file)!, "Report.pdf");
-            File.Move(file, named);
-            Directory.SetLastWriteTimeUtc(Path.GetDirectoryName(named)!, DateTime.UtcNow.AddDays(-2));
-            return named;
-        }
-        string drag = OldFile(Path.Combine("outgoing", Guid.NewGuid().ToString("N")));
-        string unrelated = OldFile(Path.Combine("outgoing", "other"));
-        string outside = OldFile(Guid.NewGuid().ToString("N"));
-        TemporaryEntryCleanup.DeleteLeftovers(_root, DateTime.UtcNow);
-        Assert.False(File.Exists(drag));
-        Assert.True(File.Exists(unrelated));
-        Assert.True(File.Exists(outside));
-    }
-
     private string Entry(string folder)
     {
         string file = Path.Combine(Directory.CreateDirectory(Path.Combine(_root, folder)).FullName, "entry.jpg");

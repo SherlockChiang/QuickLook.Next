@@ -70,6 +70,9 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
     private readonly PreviewDialogs _dialogs;
     private readonly PreviewFileActions _files;
     private readonly PreviewFileTransfer _transfer;
+    private readonly ArchiveEntryExports _archiveExports = new(new Lazy<string>(ArchiveExportFolder.Find));
+    private readonly ArchiveExtractCommand _extract;
+    private readonly ListingRowTransfer _listingRows;
     private readonly PreviewShare _share;
     private readonly PreviewErrorController _errors;
     private readonly PreviewAppearanceController _appearance;
@@ -108,8 +111,10 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
         _errors = new PreviewErrorController(_previewCoordinator);
         _dialogs = new PreviewDialogs(RootGrid);
         _transfer = new PreviewFileTransfer(_previewSession,
-            () => _previewCoordinator.HasArchiveEntry || _dialogs.IsOpen || Slideshow.Active || _reveal?.IsVisible != true,
-            ShowStatus);
+            () => _dialogs.IsOpen || Slideshow.Active || _reveal?.IsVisible != true,
+            () => _previewCoordinator.ArchiveEntry as ArchiveEntryHandoff, _archiveExports, ShowStatus);
+        _extract = new ArchiveExtractCommand(_transfer, () => WinRT.Interop.WindowNative.GetWindowHandle(this), ShowStatus);
+        FileCommands.Extract = _extract;
         _share = new PreviewShare(this, _transfer, ShowStatus);
         FileCommands.Share = _share;
         _transfer.Lift = new FileDragLift(
@@ -120,6 +125,7 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
         _transfer.Attach(FileGrip);
         ToolTipService.SetToolTip(FileGrip, UiStrings.Get("DragOriginal"));
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(FileGrip, UiStrings.Get("DragOriginal"));
+        new PreviewFileDrop(_navigation, _previewSession, _dialogs, _transfer).Attach(RootGrid);
         ConfigureControlLabels();
         var thumbnailScheduler = new NativeThumbnailScheduler(_native);
         var folderCache = new FolderListingCache(_native.TryPreviewFolderListing);
@@ -210,7 +216,7 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
         _files = new PreviewFileActions(
             _previewSession, _dialogs, _imageSidecarController,
             path => _navigation.OpenWindowAsync(path), _navigation.CloseAsync, ShowStatus,
-            () => WinRT.Interop.WindowNative.GetWindowHandle(this), () => _previewCoordinator.HasArchiveEntry);
+            () => WinRT.Interop.WindowNative.GetWindowHandle(this), () => _previewCoordinator.HasArchiveEntry, _transfer);
         _shellNavigation = new ShellNavigationController(
             _previewCoordinator, _native, folderCache.Get, _imageSidecarController,
             () => WinRT.Interop.WindowNative.GetWindowHandle(this),
@@ -283,15 +289,17 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
                 TextPreviewContainer, TablePreviewContainer, MediaPreviewPanel, AudioWaveform]);
         _contentLoader = new PreviewContentLoader(_native, _mediaPresenter.PrepareAsync);
         _listingPresenter = CreateListingPreviewPresenter(folderCache, childResources);
-        _listingPresenter.Exporter = new ArchiveEntryExporter(_previewCoordinator, () => _hosts.Parser,
-            () => WinRT.Interop.WindowNative.GetWindowHandle(this), ShowStatus);
-        new PreviewFileDrop(_navigation, _previewSession, _dialogs, _transfer, _listingPresenter.Exporter).Attach(RootGrid);
         _listingPresenter.AttachBrowser(
             new ListingHistory(_previewSession, _listingPresenter, _navigation.OpenWindowAsync, () => _previewCoordinator.HasArchiveEntry),
             ListingBack, ListingForward, ListingGridToggle, ListingTiles, ListingDetails,
             (listing, row, token) => childResources.LoadTileAsync(listing, row, fileTiles, token),
             () => _contentView!.RevealPassedListing());
         _shellNavigation.Listing = _listingPresenter.History;
+        _listingRows = new ListingRowTransfer(
+            _previewSession, _transfer, _extract, () => _listingPresenter.Shown,
+            (listing, row, token) => childResources.ExportEntryAsync(listing, row, _archiveExports, token), ShowStatus,
+            ListingListView, ListingTiles);
+        _listingPresenter.Transfer = _listingRows;
 
         _reveal = new PreviewRevealController(
             _previewCoordinator, _native, _windowController, _layout,
@@ -317,7 +325,7 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
         _reset = new PreviewCleanup(
             _imageRefresh.Clear, _imageDetail.Clear, _cloudPreview.ResetCloudProgressUi, pdfDocument.Clear, _pdfText.End, _pdfThumbnails.End, _pdfOutline.End,
             _search.ResetTextSearchUi, _search.ResetPdfSearchUi, _contentView.ResetUnlessHeld,
-            () => _compare.End(restoreWindow: false), _imageInput.Selection.End, _imageInput.Text.End, FileCommands.Dismiss, UpdateImageAnimationPlaybackButton);
+            () => _compare.End(restoreWindow: false), _imageInput.Selection.End, _imageInput.Text.End, FileCommands.Dismiss, _listingRows.Reset, UpdateImageAnimationPlaybackButton);
         _keyboard = new PreviewKeyboardRouter(
             _dialogs,
             _search,
@@ -645,8 +653,7 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
             action => DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () => action()),
             () => new PreviewFocusState(
                 AppSettings.Current.ClosePreviewOnFocusLoss, _reveal.IsVisible,
-                _dialogs.IsOpen || _files.IsChoosingApp || _transfer.Dragging || _share.IsOpen
-                    || _listingPresenter.Exporter.Busy, _trayShell.IsSettingsWindowOpen, _navigation.IsPinned),
+                _dialogs.IsOpen || _files.IsChoosingApp || _transfer.Dragging || _share.IsOpen || _extract.IsOpen, _trayShell.IsSettingsWindowOpen, _navigation.IsPinned),
             _navigation.QueueCloseIntent);
         Activated += (_, args) => focusLoss.OnActivationChanged(args.WindowActivationState != WindowActivationState.Deactivated);
         Activated += (_, args) =>
@@ -708,7 +715,11 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
             DiagLog.Write("App", "native hook installed; RasterHost is lazy");
             _ = PreviewTrayShellController.RepairAutoStartAsync(_lifetimeCts.Token);
             _ = _hosts.PrewarmAsync(_lifetimeCts.Token);
-            _ = Task.Run(() => TemporaryEntryCleanup.DeleteLeftovers(TemporaryEntryCleanup.Root, DateTime.UtcNow));
+            _ = Task.Run(() =>
+            {
+                TemporaryEntryCleanup.DeleteLeftovers(TemporaryEntryCleanup.Root, DateTime.UtcNow);
+                _archiveExports.DeleteLeftovers();
+            });
         }
         catch (Exception ex)
         {
@@ -942,17 +953,11 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
     private void OnListingSortClick(object sender, RoutedEventArgs e)
         => _listingPresenter?.OnSortClick(sender);
 
-    private async void OnSaveArchiveEntry(object sender, RoutedEventArgs e)
+    private void OnListingRowExtract(object sender, RoutedEventArgs e)
     {
         if (sender is FrameworkElement { DataContext: ListingRow row })
-            await _listingPresenter.SaveEntryAsync(row);
+            _listingRows.Extract(row);
     }
-
-    private void OnDragArchiveEntry(UIElement sender, DragStartingEventArgs args)
-        => _listingPresenter.DragEntry(sender, args);
-
-    private void OnDropArchiveEntry(UIElement sender, DropCompletedEventArgs args)
-        => _listingPresenter.Exporter.End(args.DropResult);
 
     private async void OnListingItemClick(object sender, ItemClickEventArgs e)
         => await (_listingPresenter?.OnItemClickAsync(e) ?? Task.CompletedTask);
@@ -962,6 +967,10 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
 
     private async void OnListingListViewKeyDown(object sender, Microsoft.UI.Xaml.Input.KeyRoutedEventArgs e)
         => await (_listingPresenter?.OnKeyDownAsync(e) ?? Task.CompletedTask);
+
+    private void OnListingRowDrag(UIElement sender, DragStartingEventArgs args) => _listingRows.OnDragStarting(sender, args);
+
+    private void OnListingRowDropped(UIElement sender, DropCompletedEventArgs args) => _listingRows.OnDropCompleted(args);
 
     private void ResetPreview()
     {

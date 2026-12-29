@@ -291,6 +291,21 @@ including an animation, the slideshow, and the grids of a folder and a ZIP file.
 ParserHost 61 and ShellBroker 13 tests passed, with the architecture `-SkipDist` rules and the format check. The
 mouse wheel, Ctrl with a click and dragging from the grid have to be tried by hand.
 
+## 2026-12-30 files out of an archive (not yet tried by hand)
+
+A row or tile of a listing can be dragged to another program, copied with `Ctrl+C`, or saved with `Ctrl+S`, its
+button or its menu. The same works for a file from an archive that is being shown: drag the image or the badge in
+the title bar, share it, or use the `…` menu. Its title now has the real name of the file instead of `entry`.
+[ADR-0005](adr/0005-files-leaving-an-archive.md) describes the copies, their names, their mark and how long they
+stay.
+
+Checked in the staged App with a ZIP file that carries the mark of the internet: files in the root and in a folder,
+a device name, a name with characters that turn the text, a nested archive, an entry of 70 MB, a shown PDF and a
+shown image. Names, contents and marks were right, and the copies that nobody took were gone after closing. Core 1402,
+RasterHost 185, ParserHost 61 and ShellBroker 13 tests passed, with the architecture `-SkipDist` rules and the
+format check. The real drag with a mouse, `Ctrl+C`, the dialog of "Extract to", Windows Share and an installed
+package have to be tried by hand.
+
 ## 2026-11-06 release validation for 1.0.3
 
 The clean `ad7c0382e45edddbcffe7c1257ca30c7ba9d66fc` checkout passed the

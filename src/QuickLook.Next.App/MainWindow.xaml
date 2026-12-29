@@ -1223,14 +1223,13 @@
                               ScrollViewer.HorizontalScrollMode="Disabled" ScrollViewer.VerticalScrollMode="Enabled">
                         <GridView.ItemTemplate>
                             <DataTemplate>
-                                <StackPanel Width="116" Margin="6" Spacing="4" AutomationProperties.Name="{Binding AccessibleName}"
-                                            Background="Transparent" CanDrag="{Binding CanExport}"
-                                            DragStarting="OnDragArchiveEntry" DropCompleted="OnDropArchiveEntry">
+                                <StackPanel Width="116" Margin="6" Spacing="4" AutomationProperties.Name="{Binding AccessibleName}" Background="Transparent"
+                                            CanDrag="True" DragStarting="OnListingRowDrag" DropCompleted="OnListingRowDropped">
                                     <Border Height="82" CornerRadius="6" Background="{ThemeResource PreviewHeroSurfaceBrush}">
                                         <Grid>
                                             <FontIcon Glyph="{Binding Glyph}" FontSize="32" Visibility="{Binding PlaceholderVisibility}" />
                                             <Image Source="{Binding IconSource, Mode=OneWay}" Stretch="Uniform" />
-                                            <Button HorizontalAlignment="Right" VerticalAlignment="Bottom" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" Visibility="{Binding ExportVisibility}" Click="OnSaveArchiveEntry"
+                                            <Button HorizontalAlignment="Right" VerticalAlignment="Bottom" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" Visibility="{Binding ExportVisibility}" Click="OnListingRowExtract"
                                                     AutomationProperties.Name="{Binding ExportLabel}" ToolTipService.ToolTip="{Binding ExportLabel}"
                                                     Style="{ThemeResource SubtleButtonStyle}" Width="32" Height="32" Padding="0"
                                                     AllowFocusOnInteraction="False">
@@ -1319,9 +1318,8 @@
                         </ListView.ItemContainerStyle>
                         <ListView.ItemTemplate>
                             <DataTemplate>
-                                <Grid MinHeight="40" Padding="8,0" AutomationProperties.Name="{Binding AccessibleName}"
-                                      Background="Transparent" CanDrag="{Binding CanExport}"
-                                      DragStarting="OnDragArchiveEntry" DropCompleted="OnDropArchiveEntry">
+                                <Grid MinHeight="40" Padding="8,0" AutomationProperties.Name="{Binding AccessibleName}" Background="Transparent"
+                                      CanDrag="True" DragStarting="OnListingRowDrag" DropCompleted="OnListingRowDropped">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="28" />
                                         <ColumnDefinition Width="*" MinWidth="220" />
@@ -1372,7 +1370,7 @@
                                             <ColumnDefinition Width="*" />
                                             <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
-                                        <Button Grid.Column="2" Visibility="{Binding ExportVisibility}" Click="OnSaveArchiveEntry"
+                                        <Button Grid.Column="2" Visibility="{Binding ExportVisibility}" Click="OnListingRowExtract"
                                                 AutomationProperties.Name="{Binding ExportLabel}" ToolTipService.ToolTip="{Binding ExportLabel}"
                                                 Style="{ThemeResource SubtleButtonStyle}" Width="32" Height="32" Padding="0"
                                                 AllowFocusOnInteraction="False">

@@ -6,8 +6,7 @@ using Windows.ApplicationModel.DataTransfer;
 namespace QuickLook.Next.App;
 
 /// <summary>Accept only explicit filesystem items. A drop never moves, copies or launches the files.</summary>
-internal sealed class PreviewFileDrop(PreviewNavigationWorkflow navigation, PreviewSession session, PreviewDialogs dialogs, PreviewFileTransfer transfer,
-    ArchiveEntryExporter exporter)
+internal sealed class PreviewFileDrop(PreviewNavigationWorkflow navigation, PreviewSession session, PreviewDialogs dialogs, PreviewFileTransfer transfer)
 {
     private const int ItemLimit = 512;
     private long _lastDrop;
@@ -20,7 +19,7 @@ internal sealed class PreviewFileDrop(PreviewNavigationWorkflow navigation, Prev
     }
 
     private bool Accepts(DragEventArgs e)
-        => !transfer.Dragging && !exporter.Busy && !dialogs.IsOpen && e.AllowedOperations.HasFlag(DataPackageOperation.Copy)
+        => !transfer.Dragging && !dialogs.IsOpen && e.AllowedOperations.HasFlag(DataPackageOperation.Copy)
             && e.DataView.Contains(StandardDataFormats.StorageItems);
 
     private void OnDragOver(object sender, DragEventArgs e)

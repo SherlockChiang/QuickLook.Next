@@ -38,6 +38,9 @@ internal sealed class PreviewCoordinator
     public CloudFileAvailability Availability { get; private set; } = CloudFileAvailability.Local;
     public bool MayRequireHydration => Availability != CloudFileAvailability.Local;
     public bool HasArchiveEntry => _archiveEntry is not null;
+
+    /// <summary>What owns the shown file if it came out of an archive.</summary>
+    public IDisposable? ArchiveEntry => _archiveEntry;
     public string? ParserRequestId => _request is { IsParser: true } parser && Session.IsCurrentRequest(parser.Id)
         ? parser.Id
         : null;

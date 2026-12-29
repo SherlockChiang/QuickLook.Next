@@ -1,0 +1,11 @@
+<MenuFlyout
+    x:Class="QuickLook.Next.App.ListingRowMenu"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <MenuFlyoutItem x:Name="ExtractItem" x:Uid="ExtractEntryText" Text="Extract to..." KeyboardAcceleratorTextOverride="Ctrl+S" Click="OnExtractClick">
+        <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8DE;" /></MenuFlyoutItem.Icon>
+    </MenuFlyoutItem>
+    <MenuFlyoutItem x:Name="CopyItem" x:Uid="CopyPreviewFileText" Text="Copy file" KeyboardAcceleratorTextOverride="Ctrl+C" Click="OnCopyClick">
+        <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8C8;" /></MenuFlyoutItem.Icon>
+    </MenuFlyoutItem>
+</MenuFlyout>

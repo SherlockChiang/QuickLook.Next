@@ -161,6 +161,12 @@
   <data name="SlideshowSeconds" xml:space="preserve"><value>{0} s</value></data>
   <data name="SlideshowUnavailable" xml:space="preserve"><value>Select at least two available local images.</value></data>
   <data name="DragOriginal" xml:space="preserve"><value>Drag to copy the original to another app or folder</value></data>
+  <data name="ExtractedTo" xml:space="preserve"><value>Extracted to {0}</value></data>
+  <data name="ExtractingEntry" xml:space="preserve"><value>Extracting the file…</value></data>
+  <data name="ExtractedDragAgain" xml:space="preserve"><value>The file is ready. Drag it again.</value></data>
+  <data name="ExtractFailed" xml:space="preserve"><value>The file could not be extracted.</value></data>
+  <data name="EntryTooLarge" xml:space="preserve"><value>Files larger than 64 MB cannot be taken out of an archive.</value></data>
+  <data name="ExtractEntryText.Text" xml:space="preserve"><value>Extract to...</value></data>
   <data name="FileTransferFailed" xml:space="preserve"><value>Check that the selected items are available locally.</value></data>
   <data name="ShareCurrent" xml:space="preserve"><value>Share current item…</value></data>
   <data name="ShareSelection" xml:space="preserve"><value>Share all {0} selected items</value></data>
@@ -177,10 +183,7 @@
   <data name="CloseIndex" xml:space="preserve"><value>Close the grid (Esc)</value></data>
   <data name="IndexCompare" xml:space="preserve"><value>Choose two images to compare (C, Ctrl+click)</value></data>
   <data name="IndexChoosePair" xml:space="preserve"><value>Choose two images to compare ({0} of 2)</value></data>
-  <data name="ExportEntry" xml:space="preserve"><value>Extract to folder (Ctrl+S) or drag the file out</value></data>
-  <data name="EntryExported" xml:space="preserve"><value>Extracted {0}</value></data>
-  <data name="EntryExportExists" xml:space="preserve"><value>A file with that name already exists. Choose another folder.</value></data>
-  <data name="EntryExportFailed" xml:space="preserve"><value>Could not extract this file.</value></data>
+  <data name="ExportEntry" xml:space="preserve"><value>Extract to... (Ctrl+S). You can also drag the file out.</value></data>
   <data name="PageIndicatorFormat" xml:space="preserve">
     <value>{0:N0} / {1:N0}</value>
   </data>

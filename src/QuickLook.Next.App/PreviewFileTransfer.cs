@@ -8,9 +8,17 @@ using Windows.Storage;
 
 namespace QuickLook.Next.App;
 
-/// <summary>Offer original filesystem items, never a rendered thumbnail or an archive's temporary file.</summary>
-internal sealed class PreviewFileTransfer(PreviewSession session, Func<bool> blocked, Action<string> status)
+/// <summary>
+/// Offer original filesystem items, never a rendered thumbnail. A file from an archive has no original. It is
+/// offered as a copy under its own name, never as the temporary file behind its preview.
+/// </summary>
+/// <param name="shownEntry">What owns the shown file if it came out of an archive.</param>
+internal sealed class PreviewFileTransfer(
+    PreviewSession session, Func<bool> blocked, Func<ArchiveEntryHandoff?> shownEntry, ArchiveEntryExports exports, Action<string> status)
 {
+    // Whoever drags a file sees nothing of it until it has left the archive.
+    private static readonly TimeSpan SlowExport = TimeSpan.FromMilliseconds(400);
+
     public bool Dragging { get; private set; }
 
     /// <summary>A drag that carries the shown image, or null while no image is shown.</summary>
@@ -24,8 +32,13 @@ internal sealed class PreviewFileTransfer(PreviewSession session, Func<bool> blo
 
     private FileTransferOffer? _dragged;
 
-    public FileTransferOffer? Capture(string? item = null, bool group = false)
-        => FileTransferOffer.Capture(session, blocked(), item, group);
+    public FileTransferOffer? Capture(string? item = null, bool group = false, bool listed = false)
+        => shownEntry() is { } entry
+            ? item is null && !group ? CaptureEntry(entry.EntryPath, token => entry.ExportAsync(exports, token)) : null
+            : FileTransferOffer.Capture(session, blocked(), item, group, listed);
+
+    public FileTransferOffer? CaptureEntry(string entryPath, Func<CancellationToken, Task<ArchiveEntryExport>> export)
+        => FileTransferOffer.CaptureEntry(session, blocked(), entryPath, export);
 
     /// <summary>Lets an element that is no image itself hand out the shown file.</summary>
     public void Attach(UIElement source)
@@ -79,14 +92,23 @@ internal sealed class PreviewFileTransfer(PreviewSession session, Func<bool> blo
             return;
         }
         var deferral = drag.Ready ? null : args.GetDeferral();
+        bool held = drag.Offer.FromArchive && MouseMotion.IsButtonHeld();
         Dragging = true;
         try
         {
             args.AllowedOperations = DataPackageOperation.Copy;
             args.Data.RequestedOperation = DataPackageOperation.Copy;
+            if (held && await Task.WhenAny(drag.Items, Task.Delay(SlowExport, drag.Offer.Token)) != drag.Items && drag.Offer.Current)
+                status(UiStrings.Get("ExtractingEntry"));
             var items = await drag.Items;
             if (items is null || blocked() || !drag.Offer.Current)
                 args.Cancel = true;
+            else if (held && !MouseMotion.IsButtonHeld())
+            {
+                // A drag without a held button would drop the file wherever the mouse is now.
+                args.Cancel = true;
+                status(UiStrings.Get("ExtractedDragAgain"));
+            }
             else
             {
                 args.Data.SetStorageItems(items, readOnly: true);
@@ -104,6 +126,7 @@ internal sealed class PreviewFileTransfer(PreviewSession session, Func<bool> blo
             DiagLog.Write("App", $"file drag data; ready={!args.Cancel}");
             if (!args.Cancel)
             {
+                drag.Offer.HandOver();
                 _dragged = drag.Offer;
                 ShareTray?.Begin();
             }
@@ -157,7 +180,7 @@ internal sealed class PreviewFileTransfer(PreviewSession session, Func<bool> blo
     public async Task<IStorageItem[]?> PrepareAsync(FileTransferOffer offer)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(offer.Token);
-        timeout.CancelAfter(TimeSpan.FromSeconds(8));
+        timeout.CancelAfter(TimeSpan.FromSeconds(offer.FromArchive ? 20 : 8));
         var items = await offer.ResolveAsync<IStorageItem>(ResolveAsync, timeout.Token);
         return !blocked() && offer.Current ? items : null;
     }
@@ -179,6 +202,25 @@ internal sealed class PreviewFileTransfer(PreviewSession session, Func<bool> blo
     {
         DiagLog.Write("App", $"file transfer unavailable: {ex.HResult:X8}");
         if (offer.Current)
-            status(UiStrings.Get("FileTransferFailed"));
+            status(UiStrings.Get(offer.FromArchive ? "ExtractFailed" : "FileTransferFailed"));
+    }
+
+    /// <summary>Puts the file on the clipboard.</summary>
+    public async Task CopyAsync(FileTransferOffer? offer)
+    {
+        if (offer is null)
+            return;
+        try
+        {
+            if (await PrepareAsync(offer) is not { } items)
+                return;
+            var package = new DataPackage { RequestedOperation = DataPackageOperation.Copy };
+            package.SetStorageItems(items);
+            Clipboard.SetContent(package);
+            offer.HandOver();
+            status(UiStrings.FileCopied);
+        }
+        catch (OperationCanceledException) when (offer.Token.IsCancellationRequested) { }
+        catch (Exception ex) { Failed(offer, ex); }
     }
 }

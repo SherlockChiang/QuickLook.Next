@@ -31,6 +31,7 @@ internal sealed partial class FileCommandBar : UserControl
 
     public event Action<bool>? PinChanged;
     public PreviewShare Share { private get; set; } = null!;
+    public ArchiveExtractCommand Extract { private get; set; } = null!;
     public ImageBackgroundController Backgrounds { get; set; } = null!;
     private readonly (ImageBackground Background, RadioMenuFlyoutItem Item)[] _backgroundItems;
     private FileTransferOffer? _single;
@@ -160,6 +161,7 @@ internal sealed partial class FileCommandBar : UserControl
         _single = Share.Capture(group: false);
         _group = Share.Capture(group: true);
         Show(ShareItem, _single is not null);
+        Show(ExtractItem, _single is { FromArchive: true });
         Show(ShareGroupItem, _group is not null);
         if (_group is not null)
             ShareGroupItem.Text = UiStrings.Format(UiStrings.Get("ShareSelection"), _group.Paths.Count);
@@ -248,6 +250,7 @@ internal sealed partial class FileCommandBar : UserControl
     private void OnSelectAllTextClick(object sender, RoutedEventArgs e) => _pdfText!.SelectAll();
     private void OnShareClick(object sender, RoutedEventArgs e) => _ = Share.ShowAsync(_single);
     private void OnShareGroupClick(object sender, RoutedEventArgs e) => _ = Share.ShowAsync(_group);
+    private void OnExtractClick(object sender, RoutedEventArgs e) => _ = Extract.RunAsync(_single);
     private void OnCopyFileClick(object sender, RoutedEventArgs e) => _ = _files!.CopyAsync();
     private void OnCopyPathClick(object sender, RoutedEventArgs e) => _files!.CopyPath();
     private void OnRotateRightClick(object sender, RoutedEventArgs e) => _images!.Active?.Rotate(1);

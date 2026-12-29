@@ -729,6 +729,11 @@ a writable duplicate to ParserHost, and Rust streams directly into it. The succe
 contains no Host file HANDLE or temporary path. After ParserHost closes write authority, the App
 transitions its original object to read-only and duplicates that pinned child into the destination
 preview host using `PreviewOpenHandle`. Extension routing uses the sanitized archive entry name only.
+The temporary file has that name as well (`ArchiveExportName`), so the title and other programs show it.
+
+To leave the archive, an entry is copied from the same pinned object by `ArchiveEntryExports`. The copy has its
+own folder and lifetime and carries the `Zone.Identifier` mark of the archive. The temporary file behind a preview
+is never offered. [ADR-0005](adr/0005-files-leaving-an-archive.md) has the rules.
 
 This preserves the parent archive identity through extraction and the child identity through
 handoff while eliminating the previous Rust temp path, ParserHost reopen, and App `CopyTo`/flush.

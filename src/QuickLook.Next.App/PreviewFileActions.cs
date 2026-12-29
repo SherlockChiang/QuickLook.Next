@@ -9,7 +9,7 @@ namespace QuickLook.Next.App;
 internal sealed class PreviewFileActions(
     PreviewSession session, PreviewDialogs dialogs, ImageSidecarController sidecars,
     Func<string, Task> preview, Func<Task> close, Action<string> showStatus,
-    Func<nint> getWindow, Func<bool> isArchiveEntry)
+    Func<nint> getWindow, Func<bool> isArchiveEntry, PreviewFileTransfer transfer)
 {
     private string? _opening;
     private int _questions;
@@ -64,7 +64,7 @@ internal sealed class PreviewFileActions(
         => DiagLog.Write("App", $"open preview file failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
 
     public Task CopyAsync()
-        => PreviewFileActionWorkflow.CopyAsync(
+        => isArchiveEntry() ? transfer.CopyAsync(transfer.Capture()) : PreviewFileActionWorkflow.CopyAsync(
             session,
             File.Exists,
             static async (path, token) =>

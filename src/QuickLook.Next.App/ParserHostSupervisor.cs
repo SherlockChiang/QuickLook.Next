@@ -394,6 +394,7 @@ internal sealed class ParserHostSupervisor
         string archivePath,
         string entryPath,
         string? parentPreviewRequestId,
+        int? zone,
         CancellationToken cancellationToken)
     {
         PipeChannel channel = _channel ?? throw new InvalidOperationException("ParserHost not connected");
@@ -405,7 +406,7 @@ internal sealed class ParserHostSupervisor
         bool delivered = false;
         try
         {
-            output = CreateArchiveEntryOutput(requestId, entryPath);
+            output = CreateArchiveEntryOutput(requestId, entryPath, zone);
             long remoteOutputHandle;
             try
             {
@@ -474,16 +475,11 @@ internal sealed class ParserHostSupervisor
         return Task.CompletedTask;
     }
 
-    private static ArchiveEntryHandoff CreateArchiveEntryOutput(string requestId, string entryPath)
+    private static ArchiveEntryHandoff CreateArchiveEntryOutput(string requestId, string entryPath, int? zone)
     {
         string requestDirectory = Path.Combine(TemporaryEntryCleanup.Root, requestId);
-        string extension = Path.GetExtension(entryPath);
-        if (extension.Length > 32
-            || extension.Any(static c => !char.IsAsciiLetterOrDigit(c) && c != '.'))
-        {
-            extension = "";
-        }
-        string path = Path.Combine(requestDirectory, "entry" + extension.ToLowerInvariant());
+        // The preview shows this name, and so does a program that opens the file.
+        string path = ArchiveExportName.PathIn(requestDirectory, entryPath);
         try
         {
             string root = Path.GetDirectoryName(requestDirectory)!;
@@ -498,7 +494,8 @@ internal sealed class ParserHostSupervisor
                 FileMode.CreateNew,
                 FileAccess.ReadWrite,
                 FileShare.ReadWrite | FileShare.Delete);
-            return new ArchiveEntryHandoff(requestId, path, writer);
+            FileZoneMark.TryWrite(path, zone);
+            return new ArchiveEntryHandoff(requestId, path, writer, entryPath, zone);
         }
         catch
         {
@@ -1194,66 +1191,4 @@ internal sealed class ParserHostSupervisor
     [DllImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool GetNamedPipeClientProcessId(nint pipe, out uint clientProcessId);
-}
-
-internal sealed class ArchiveEntryHandoff(
-    string requestId,
-    string path,
-    FileStream anchor) : IDisposable
-{
-    private FileStream? _anchor = anchor;
-    public string RequestId { get; } = requestId;
-    public string Path { get; } = path;
-    public Microsoft.Win32.SafeHandles.SafeFileHandle OutputHandle
-        => _anchor?.SafeFileHandle
-            ?? throw new ObjectDisposedException(nameof(ArchiveEntryHandoff));
-
-    public bool SealReadOnly(long expectedLength)
-    {
-        if (expectedLength is < 0 or > NativeAbi.MaxArchiveEntryOutputBytes)
-            return false;
-        FileStream? writer = _anchor;
-        if (writer is null || !writer.CanWrite)
-            return false;
-
-        Microsoft.Win32.SafeHandles.SafeFileHandle? transitional = null;
-        Microsoft.Win32.SafeHandles.SafeFileHandle? readOnly = null;
-        try
-        {
-            if (writer.Length != expectedLength)
-                return false;
-            transitional = WindowsHandleTransfer.ReopenTransitionalReadOnlyFile(
-                writer.SafeFileHandle,
-                expectedLength);
-            writer.Dispose();
-            _anchor = null;
-            readOnly = WindowsHandleTransfer.ReopenReadOnlyFile(transitional, expectedLength);
-            transitional.Dispose();
-            transitional = null;
-            _anchor = new FileStream(readOnly, FileAccess.Read);
-            readOnly = null;
-            return true;
-        }
-        catch (Exception ex) when (ex is ArgumentException
-                                   or System.ComponentModel.Win32Exception
-                                   or IOException
-                                   or ObjectDisposedException
-                                   or UnauthorizedAccessException
-                                   or NotSupportedException
-                                   or OverflowException)
-        {
-            return false;
-        }
-        finally
-        {
-            transitional?.Dispose();
-            readOnly?.Dispose();
-        }
-    }
-
-    public void Dispose()
-    {
-        Interlocked.Exchange(ref _anchor, null)?.Dispose();
-        _ = TemporaryEntryCleanup.DeleteAsync(Path);
-    }
 }

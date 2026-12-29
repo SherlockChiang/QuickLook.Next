@@ -149,18 +149,24 @@ internal sealed partial class ListingPreviewPresenter
 
     public async Task OnKeyDownAsync(Microsoft.UI.Xaml.Input.KeyRoutedEventArgs e)
     {
-        if (e.Key == Windows.System.VirtualKey.S && PreviewKeyboardRouter.IsVirtualKeyDown(Windows.System.VirtualKey.Control)
-            && Active.SelectedItem is ListingRow { CanExport: true } selected)
-        {
-            e.Handled = true;
-            if (!e.KeyStatus.WasKeyDown)
-                await SaveEntryAsync(selected);
-            return;
-        }
         if (e.Key == Windows.System.VirtualKey.Back)
         {
             e.Handled = true;
             await History.ReturnAsync();
+            return;
+        }
+
+        if (e.Key is Windows.System.VirtualKey.C or Windows.System.VirtualKey.S
+            && PreviewKeyboardRouter.IsVirtualKeyDown(Windows.System.VirtualKey.Control)
+            && Active.SelectedItem is ListingRow chosen)
+        {
+            e.Handled = true;
+            if (e.KeyStatus.WasKeyDown)
+                return;
+            if (e.Key == Windows.System.VirtualKey.C)
+                Transfer.Copy(chosen);
+            else
+                Transfer.Extract(chosen);
             return;
         }
 
@@ -223,7 +229,7 @@ internal sealed partial class ListingPreviewPresenter
             .ToList();
 
         foreach (var row in rows)
-            row.CanExport = Exporter.CanExport(_currentListing, row);
+            row.CanExport = ListingRowTransfer.CanExtract(_currentListing, row);
 
         _title.Text = title;
         _renderedFilter = _filterBox.Text;

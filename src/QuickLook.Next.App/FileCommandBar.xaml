@@ -68,6 +68,9 @@
                     <MenuFlyoutItem x:Name="CopyFileItem" x:Uid="CopyPreviewFileText" Text="Copy file" Click="OnCopyFileClick">
                         <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8C8;" /></MenuFlyoutItem.Icon>
                     </MenuFlyoutItem>
+                    <MenuFlyoutItem x:Name="ExtractItem" x:Uid="ExtractEntryText" Text="Extract to..." Click="OnExtractClick">
+                        <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8DE;" /></MenuFlyoutItem.Icon>
+                    </MenuFlyoutItem>
                     <MenuFlyoutItem x:Name="CopyPathItem" x:Uid="CopyPreviewPathText" Text="Copy path" KeyboardAcceleratorTextOverride="Ctrl+Shift+C" Click="OnCopyPathClick">
                         <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE71B;" /></MenuFlyoutItem.Icon>
                     </MenuFlyoutItem>
