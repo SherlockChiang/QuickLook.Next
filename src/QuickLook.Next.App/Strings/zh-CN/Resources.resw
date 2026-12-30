@@ -142,6 +142,7 @@
   <data name="ListingAscending" xml:space="preserve"><value>升序</value></data>
   <data name="ListingDescending" xml:space="preserve"><value>降序</value></data>
   <data name="ListingEmpty" xml:space="preserve"><value>此文件夹为空</value></data>
+  <data name="ListingUnreadable" xml:space="preserve"><value>无法读取此文件夹</value></data>
   <data name="ListingEmptyArchive" xml:space="preserve"><value>此压缩包为空</value></data>
   <data name="ListingNoResults" xml:space="preserve"><value>没有匹配的项目</value></data>
   <data name="ListingClearFilter" xml:space="preserve"><value>清除筛选</value></data>

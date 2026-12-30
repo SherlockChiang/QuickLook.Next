@@ -215,6 +215,7 @@ pub fn render_torrent_reader<R: Read>(
             listing_kind: "torrent".to_string(),
             summary,
             is_partial: partial,
+            is_unreadable: false,
             can_preview_entries: false,
             encrypted_file_count: 0,
             items,

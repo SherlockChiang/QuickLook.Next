@@ -572,6 +572,21 @@ public sealed class CoreBoundaryTests : IDisposable
         Assert.True(Assert.Single(ready.Listing.Items).IsEncrypted);
     }
 
+    [Fact]
+    public void Preview_listing_json_tells_an_unreadable_folder_from_an_empty_one()
+    {
+        PreviewListing Parse(string extra)
+        {
+            string json = """{"kind":"folder","title":"a","listing":{"rootName":"a","rootPath":"","listingKind":"folder","isPartial":false,EXTRA"items":[]}}"""
+                .Replace("EXTRA", extra);
+            Assert.True(PreviewReadyJson.TryParse("request", json, out PreviewReady? ready, out string? error), error);
+            return ready!.Listing!;
+        }
+
+        Assert.False(Parse("").IsUnreadable);
+        Assert.True(Parse("\"isUnreadable\":true,").IsUnreadable);
+    }
+
     [Theory]
     [InlineData("""{"kind":"video","title":"a.mp4","text":"Name: a.mp4","sourceWidth":1080,"sourceHeight":1920}""", 1080, 1920)]
     [InlineData("""{"kind":"video","title":"a.mp4","text":"Name: a.mp4"}""", 0, 0)]

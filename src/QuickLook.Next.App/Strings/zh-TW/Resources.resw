@@ -418,6 +418,7 @@
   <data name="ListingAscending" xml:space="preserve"><value>遞增</value></data>
   <data name="ListingDescending" xml:space="preserve"><value>遞減</value></data>
   <data name="ListingEmpty" xml:space="preserve"><value>此資料夾是空的</value></data>
+  <data name="ListingUnreadable" xml:space="preserve"><value>無法讀取此資料夾</value></data>
   <data name="ListingEmptyArchive" xml:space="preserve"><value>此壓縮檔是空的</value></data>
   <data name="ListingNoResults" xml:space="preserve"><value>沒有符合的項目</value></data>
   <data name="ListingClearFilter" xml:space="preserve"><value>清除篩選</value></data>

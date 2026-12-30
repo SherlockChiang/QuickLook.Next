@@ -247,10 +247,13 @@ internal sealed partial class ListingPreviewPresenter
         _empty.Visibility = rows.Count == 0 && !_hidden ? Visibility.Visible : Visibility.Collapsed;
         if (rows.Count == 0)
         {
-            bool filtered = !string.IsNullOrWhiteSpace(_renderedFilter);
+            bool filtered = !_currentListing.IsUnreadable && !string.IsNullOrWhiteSpace(_renderedFilter);
             bool archive = _currentListing.ListingKind == "archive" && _currentPath.Length == 0;
-            _emptyIcon.Glyph = filtered ? "\uE721" : archive ? "\uF012" : "\uE8B7";
-            _emptyMessage.Text = UiStrings.Get(filtered ? "ListingNoResults" : archive ? "ListingEmptyArchive" : "ListingEmpty");
+            var (glyph, message) = _currentListing.IsUnreadable ? ("\uE72E", "ListingUnreadable")
+                : filtered ? ("\uE721", "ListingNoResults")
+                : archive ? ("\uF012", "ListingEmptyArchive") : ("\uE8B7", "ListingEmpty");
+            _emptyIcon.Glyph = glyph;
+            _emptyMessage.Text = UiStrings.Get(message);
             _clearFilter.Visibility = filtered ? Visibility.Visible : Visibility.Collapsed;
         }
     }
@@ -470,6 +473,8 @@ internal sealed partial class ListingPreviewPresenter
 
     internal static string BuildRootSummary(PreviewListing listing)
     {
+        if (listing.IsUnreadable)
+            return UiStrings.Get("ListingUnreadable");
         int folders = listing.Items.Count(item => item.IsFolder);
         int files = listing.Items.Length - folders;
         string summary = UiStrings.Format(

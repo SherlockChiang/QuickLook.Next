@@ -754,6 +754,7 @@ fn archive_listing_json(
             listing_kind: "archive".to_string(),
             summary,
             is_partial: partial,
+            is_unreadable: false,
             can_preview_entries,
             encrypted_file_count,
             items,

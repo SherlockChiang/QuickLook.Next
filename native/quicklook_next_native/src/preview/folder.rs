@@ -29,7 +29,9 @@ pub(crate) fn render_folder(path: &str, cancel_cb: Option<extern "C" fn() -> boo
     let mut skipped = 0u64;
     let mut partial = false;
 
-    if let Ok(entries) = fs::read_dir(path) {
+    let entries = fs::read_dir(path);
+    let unreadable = entries.is_err();
+    if let Ok(entries) = entries {
         for entry in entries.flatten() {
             if preview_cancelled(cancel_cb) {
                 return String::new();
@@ -132,6 +134,7 @@ pub(crate) fn render_folder(path: &str, cancel_cb: Option<extern "C" fn() -> boo
             listing_kind: "folder".to_owned(),
             summary,
             is_partial: partial,
+            is_unreadable: unreadable,
             can_preview_entries: true,
             encrypted_file_count: 0,
             items,
@@ -209,6 +212,22 @@ mod tests {
             Some(true)
         );
 
+        fs::remove_dir_all(root).expect("remove test root");
+    }
+
+    #[test]
+    fn folder_that_cannot_be_opened_is_not_reported_as_empty() {
+        let root = test_root();
+        let unreadable = |path: &std::path::Path| -> bool {
+            let json = render_folder(path.to_str().expect("path"), None);
+            let value: serde_json::Value = serde_json::from_str(&json).expect("folder JSON");
+            assert_eq!(value["listing"]["items"].as_array().map(Vec::len), Some(0));
+            value["listing"]["isUnreadable"].as_bool().unwrap_or(false)
+        };
+
+        assert!(unreadable(&root));
+        fs::create_dir_all(&root).expect("create folder");
+        assert!(!unreadable(&root));
         fs::remove_dir_all(root).expect("remove test root");
     }
 

@@ -135,6 +135,7 @@
   <data name="ListingAscending" xml:space="preserve"><value>Ascending</value></data>
   <data name="ListingDescending" xml:space="preserve"><value>Descending</value></data>
   <data name="ListingEmpty" xml:space="preserve"><value>This folder is empty</value></data>
+  <data name="ListingUnreadable" xml:space="preserve"><value>This folder can't be read</value></data>
   <data name="ListingEmptyArchive" xml:space="preserve"><value>This archive is empty</value></data>
   <data name="ListingNoResults" xml:space="preserve"><value>No matching items</value></data>
   <data name="ListingClearFilter" xml:space="preserve"><value>Clear filter</value></data>

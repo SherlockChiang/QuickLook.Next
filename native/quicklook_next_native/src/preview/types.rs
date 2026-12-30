@@ -370,6 +370,9 @@ pub(super) struct PreviewListingDto {
     pub(super) listing_kind: String,
     pub(super) summary: String,
     pub(super) is_partial: bool,
+    /// The folder could not be opened, so nothing is known about its content.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(super) is_unreadable: bool,
     pub(super) can_preview_entries: bool,
     #[serde(skip_serializing_if = "is_zero_usize")]
     pub(super) encrypted_file_count: usize,
