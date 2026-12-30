@@ -730,7 +730,7 @@ items remain open.
   (`FileCommandBar`). A right click on the preview opens the same menu.
 - Folder/listing previews use reusable theme-aware multi-layer vector folder/archive icons in both
   rows and Hero surfaces, while asynchronously replacing real filesystem rows with Shell
-  thumbnail/icon cache images when available.
+  thumbnail/icon cache images when available. The archive icon is the folder with a zipper.
 - Virtual archive entries use those multi-color vector fallbacks plus extension-aware glyphs for
   common images, media, archives, Office documents, code/text files, installers, certificates,
   torrents, and disk images.

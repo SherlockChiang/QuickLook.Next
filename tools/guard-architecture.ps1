@@ -3187,10 +3187,10 @@ if (Test-Path -LiteralPath $mainWindowXamlPath) {
     $listingIconXaml = Get-Content -LiteralPath $mainWindowXamlPath -Raw
     if (([regex]::Matches($listingIconXaml, 'x:Key="ListingFolderBackIconBrush"')).Count -lt 3 -or
         ([regex]::Matches($listingIconXaml, 'x:Key="ListingFolderHighlightIconBrush"')).Count -lt 3 -or
-        ([regex]::Matches($listingIconXaml, 'x:Key="ListingArchiveLidIconBrush"')).Count -lt 3 -or
-        ([regex]::Matches($listingIconXaml, 'x:Key="ListingArchiveBandIconBrush"')).Count -lt 3 -or
+        ([regex]::Matches($listingIconXaml, 'x:Key="ListingArchiveZipperIconBrush"')).Count -lt 3 -or
+        ([regex]::Matches($listingIconXaml, 'x:Key="ListingArchiveTeethIconBrush"')).Count -lt 3 -or
         $listingIconXaml -notmatch 'x:Key="ListingFolderColorIconTemplate"[\s\S]*Fill="\{ThemeResource ListingFolderBackIconBrush\}"[\s\S]*Fill="\{ThemeResource ListingFolderIconBrush\}"[\s\S]*Fill="\{ThemeResource ListingFolderHighlightIconBrush\}"' -or
-        $listingIconXaml -notmatch 'x:Key="ListingArchiveColorIconTemplate"[\s\S]*Fill="\{ThemeResource ListingArchiveIconBrush\}"[\s\S]*Fill="\{ThemeResource ListingArchiveLidIconBrush\}"[\s\S]*Fill="\{ThemeResource ListingArchiveBandIconBrush\}"' -or
+        $listingIconXaml -notmatch 'x:Key="ListingArchiveColorIconTemplate"[\s\S]*Fill="\{ThemeResource ListingFolderIconBrush\}"[\s\S]*Fill="\{ThemeResource ListingArchiveZipperIconBrush\}"[\s\S]*Fill="\{ThemeResource ListingArchiveTeethIconBrush\}"' -or
         $listingIconXaml -notmatch 'Template="\{StaticResource ListingFolderColorIconTemplate\}"[\s\S]{0,500}Visibility="\{Binding FolderGlyphVisibility\}"' -or
         $listingIconXaml -notmatch 'Template="\{StaticResource ListingArchiveColorIconTemplate\}"[\s\S]{0,500}Visibility="\{Binding ArchiveGlyphVisibility\}"' -or
         $listingIconXaml -notmatch 'Source="\{Binding IconSource,\s*Mode=OneWay\}"[\s\S]*Visibility="\{Binding RasterIconVisibility\}"' -or

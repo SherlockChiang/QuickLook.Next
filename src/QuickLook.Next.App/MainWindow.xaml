@@ -82,16 +82,21 @@
                     </Viewbox>
                 </ControlTemplate>
                 <ControlTemplate x:Key="ListingArchiveColorIconTemplate" TargetType="ContentControl">
+                    <!-- The folder with a zipper. One unit and a third is one pixel of the icon in a row, so the zipper stays sharp. -->
                     <Viewbox Stretch="Uniform">
                         <Canvas Width="24" Height="24">
-                            <Path Fill="{ThemeResource ListingArchiveIconBrush}"
-                                  Data="M4,7 L20,7 C21.1,7 22,7.9 22,9 L22,20 C22,21.1 21.1,22 20,22 L4,22 C2.9,22 2,21.1 2,20 L2,9 C2,7.9 2.9,7 4,7 Z" />
-                            <Path Fill="{ThemeResource ListingArchiveLidIconBrush}"
-                                  Data="M3,3 L21,3 C21.6,3 22,3.4 22,4 L22,8 L2,8 L2,4 C2,3.4 2.4,3 3,3 Z" />
-                            <Path Fill="{ThemeResource ListingArchiveBandIconBrush}"
-                                  Data="M10,3 L14,3 L14,22 L10,22 Z" />
-                            <Path Fill="{ThemeResource ListingArchiveHighlightIconBrush}"
-                                  Data="M10,11 L14,11 L14,14 L10,14 Z" />
+                            <Path Fill="{ThemeResource ListingFolderBackIconBrush}"
+                                  Data="M2,6 C2,4.9 2.9,4 4,4 L9,4 L11,7 L20,7 C21.1,7 22,7.9 22,9 L22,19 C22,20.1 21.1,21 20,21 L4,21 C2.9,21 2,20.1 2,19 Z" />
+                            <Path Fill="{ThemeResource ListingFolderIconBrush}"
+                                  Data="M2,9 L22,9 L20.5,21 L3.5,21 Z" />
+                            <Path Fill="{ThemeResource ListingFolderHighlightIconBrush}"
+                                  Data="M4,10 L20,10 L19.75,12 L3.75,12 Z" />
+                            <Path Fill="{ThemeResource ListingArchiveZipperIconBrush}"
+                                  Data="M13.333,6.667 L16,6.667 L16,13.333 L13.333,13.333 Z" />
+                            <Path Fill="{ThemeResource ListingArchiveTeethIconBrush}"
+                                  Data="M13.333,8 H14.667 V9.333 H13.333 Z M14.667,9.333 H16 V10.667 H14.667 Z M13.333,10.667 H14.667 V12 H13.333 Z M14.667,12 H16 V13.333 H14.667 Z" />
+                            <Path Fill="{ThemeResource ListingArchiveZipperIconBrush}"
+                                  Data="M13.2,13.333 L16.133,13.333 C16.833,13.333 17.333,13.833 17.333,14.533 L17.333,17.467 C17.333,18.167 16.833,18.667 16.133,18.667 L13.2,18.667 C12.5,18.667 12,18.167 12,17.467 L12,14.533 C12,13.833 12.5,13.333 13.2,13.333 Z M13.333,14.667 V17.333 H16 V14.667 Z" />
                         </Canvas>
                     </Viewbox>
                 </ControlTemplate>
@@ -105,10 +110,8 @@
                         <SolidColorBrush x:Key="ListingFolderIconBrush" Color="#FFC83D" />
                         <SolidColorBrush x:Key="ListingFolderBackIconBrush" Color="#C97A00" />
                         <SolidColorBrush x:Key="ListingFolderHighlightIconBrush" Color="#FFF1A8" />
-                        <SolidColorBrush x:Key="ListingArchiveIconBrush" Color="#EA6A17" />
-                        <SolidColorBrush x:Key="ListingArchiveLidIconBrush" Color="#FFA33C" />
-                        <SolidColorBrush x:Key="ListingArchiveBandIconBrush" Color="#3478F6" />
-                        <SolidColorBrush x:Key="ListingArchiveHighlightIconBrush" Color="#C8DCFF" />
+                        <SolidColorBrush x:Key="ListingArchiveZipperIconBrush" Color="#7A4E0C" />
+                        <SolidColorBrush x:Key="ListingArchiveTeethIconBrush" Color="#FFF1A8" />
                         <SolidColorBrush x:Key="ListingNeutralIconBrush" Color="#8A000000" />
                     </ResourceDictionary>
                     <ResourceDictionary x:Key="Dark">
@@ -120,10 +123,8 @@
                         <SolidColorBrush x:Key="ListingFolderIconBrush" Color="#FFD45A" />
                         <SolidColorBrush x:Key="ListingFolderBackIconBrush" Color="#B87300" />
                         <SolidColorBrush x:Key="ListingFolderHighlightIconBrush" Color="#FFF3AE" />
-                        <SolidColorBrush x:Key="ListingArchiveIconBrush" Color="#F17A27" />
-                        <SolidColorBrush x:Key="ListingArchiveLidIconBrush" Color="#FFB24D" />
-                        <SolidColorBrush x:Key="ListingArchiveBandIconBrush" Color="#5B96FF" />
-                        <SolidColorBrush x:Key="ListingArchiveHighlightIconBrush" Color="#D7E6FF" />
+                        <SolidColorBrush x:Key="ListingArchiveZipperIconBrush" Color="#6E4A12" />
+                        <SolidColorBrush x:Key="ListingArchiveTeethIconBrush" Color="#FFF3AE" />
                         <SolidColorBrush x:Key="ListingNeutralIconBrush" Color="#C8FFFFFF" />
                     </ResourceDictionary>
                     <ResourceDictionary x:Key="HighContrast">
@@ -135,10 +136,8 @@
                         <SolidColorBrush x:Key="ListingFolderIconBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
                         <SolidColorBrush x:Key="ListingFolderBackIconBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
                         <SolidColorBrush x:Key="ListingFolderHighlightIconBrush" Color="{ThemeResource SystemColorWindowColor}" />
-                        <SolidColorBrush x:Key="ListingArchiveIconBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
-                        <SolidColorBrush x:Key="ListingArchiveLidIconBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
-                        <SolidColorBrush x:Key="ListingArchiveBandIconBrush" Color="{ThemeResource SystemColorHighlightColor}" />
-                        <SolidColorBrush x:Key="ListingArchiveHighlightIconBrush" Color="{ThemeResource SystemColorHighlightTextColor}" />
+                        <SolidColorBrush x:Key="ListingArchiveZipperIconBrush" Color="{ThemeResource SystemColorWindowColor}" />
+                        <SolidColorBrush x:Key="ListingArchiveTeethIconBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
                         <SolidColorBrush x:Key="ListingNeutralIconBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
                     </ResourceDictionary>
                 </ResourceDictionary.ThemeDictionaries>
