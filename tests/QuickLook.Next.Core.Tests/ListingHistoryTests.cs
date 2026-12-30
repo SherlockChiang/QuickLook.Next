@@ -249,22 +249,15 @@ public sealed class ListingHistoryTests
     {
         var run = new Browser();
         run.Switch("root");
-        foreach (var pair in new[] { ("root", "one"), ("one", "two"), ("two", "three") })
-        {
-            var location = Browser.Location with
-            {
-                FolderName = pair.Item1, Entries = [],
-                Position = Browser.Location.Position with { Directory = "", Selected = pair.Item2 }
-            };
-            await run.History.OpenChildAsync(location, pair.Item2, null);
-        }
-        Assert.Equal(["root", "one", "two"], run.History.FolderTrail);
-        await run.History.ReturnToFolderAsync(4);
+        foreach (var (name, child) in new[] { ("root", "one"), ("one", "two"), ("two", "three") })
+            await run.History.OpenChildAsync(At(name, "", child), child, null);
+        Assert.Equal(["root", "one", "two"], Names(run));
+        await run.History.ReturnToAsync(new("root", 4, ""));
         Assert.Equal("three", run.Session.CurrentPath);
-        await run.History.ReturnToFolderAsync(3);
+        await run.History.ReturnToAsync(run.History.Trail[0]);
         Assert.Equal(["one", "two", "three", "root"], run.Opened);
         Assert.Equal("one", run.Restored.Single().Position.Selected);
-        Assert.Empty(run.History.FolderTrail);
+        Assert.Empty(run.History.Trail);
         foreach (string name in new[] { "one", "two", "three" })
         {
             await run.History.ForwardAsync();
@@ -274,15 +267,54 @@ public sealed class ListingHistoryTests
     }
 
     [Fact]
-    public async Task Archive_frames_never_expose_temporary_paths_as_folder_breadcrumbs()
+    public async Task Breadcrumbs_lead_through_nested_archives_without_their_temporary_paths()
     {
-        var run = new Browser();
-        await run.Child("private-copy.zip");
+        var run = new Browser { ReopensArchive = true };
+        run.Switch("root");
+        await run.History.OpenChildAsync(At("Project", "", "outer.zip"), "outer.zip", null);
+        var outer = At("outer.zip", "docs/deep/", "a.jpg") with
+        {
+            Parents = [At("", "", "docs/").Position, At("", "docs/", "docs/deep/").Position with { Scroll = 40 }]
+        };
+        await run.History.OpenChildAsync(outer, "temporary-1.zip", null);
         run.Temporary = true;
-        await run.Child("entry.pdf");
-        Assert.Empty(run.History.FolderTrail);
-        await run.History.ReturnToFolderAsync(1);
-        Assert.Equal("entry.pdf", run.Session.CurrentPath);
+        await run.History.OpenChildAsync(At("inner.zip", "", "b.jpg"), "temporary-2.jpg", null);
+        Assert.Equal(["Project", "outer.zip", "docs", "deep", "inner.zip"], Names(run));
+
+        // The archive on the disk opens again, at a directory above the one that was left.
+        await run.History.ReturnToAsync(run.History.Trail[2]);
+        Assert.Equal("outer.zip", run.Session.CurrentPath);
+        var docs = Assert.Single(run.Restored);
+        Assert.Equal(outer.Parents[1], docs.Position);
+        Assert.Equal([outer.Parents[0]], docs.Parents);
+        Assert.Equal(["Project"], Names(run));
+
+        await run.History.ForwardAsync();
+        Assert.Equal(outer.Position, run.Restored[^1].Position);
+        Assert.Equal("outer.zip", run.Session.CurrentPath);
+        await run.History.ForwardAsync();
+        Assert.Equal("new-temporary.zip", run.Session.CurrentPath);
+        Assert.Equal("b.jpg", run.Restored[^1].Position.Selected);
+        await run.History.ForwardAsync();
+        Assert.Equal("b.jpg", run.Session.CurrentPath);
+        Assert.False(run.History.CanGoForward);
+    }
+
+    [Fact]
+    public async Task Breadcrumb_leads_to_a_nested_archive_through_the_one_on_the_disk()
+    {
+        var run = new Browser { ReopensArchive = true };
+        await run.History.OpenChildAsync(At("root.zip", "", "a.jpg"), "temporary-1.zip", null);
+        run.Temporary = true;
+        await run.History.OpenChildAsync(At("inner.zip", "photos/", "b.jpg"), "temporary-2.jpg", null);
+        Assert.Equal(["root.zip", "inner.zip", "photos"], Names(run));
+        await run.History.ReturnToAsync(run.History.Trail[1]);
+        Assert.Equal("new-temporary.zip", run.Session.CurrentPath);
+        Assert.Equal("", run.Restored[^1].Position.Directory);
+        Assert.Equal(["root.zip"], run.PassedThrough);
+        await run.History.ForwardAsync();
+        Assert.Equal("photos/", run.Restored[^1].Position.Directory);
+        Assert.Equal("new-temporary.zip", run.Session.CurrentPath);
     }
 
     [Fact]
@@ -290,15 +322,11 @@ public sealed class ListingHistoryTests
     {
         var run = new Browser();
         run.Switch("root");
-        var folder = Browser.Location with
-        {
-            FolderName = "Root folder", Entries = [],
-            Position = Browser.Location.Position with { Directory = "", Selected = "nested.zip" }
-        };
+        var folder = At("Root folder", "", "nested.zip");
         await run.History.OpenChildAsync(folder, "nested.zip", null);
         run.InSubdirectory = true;
         run.Shown = Browser.Location.WithoutEntries();
-        await run.History.ReturnToFolderAsync(1);
+        await run.History.ReturnToAsync(run.History.Trail[0]);
         Assert.Equal("root", run.Session.CurrentPath);
         Assert.Equal(folder.Position, run.Restored.Single().Position);
         run.InSubdirectory = false;
@@ -306,6 +334,11 @@ public sealed class ListingHistoryTests
         Assert.Equal("nested.zip", run.Session.CurrentPath);
         Assert.Equal(run.Shown.Position, run.Restored[^1].Position);
     }
+
+    private static string[] Names(Browser run) => [.. run.History.Trail.Select(crumb => crumb.Name)];
+
+    private static ListingLocation At(string name, string directory, string selected)
+        => new(new(directory, "", "name", true, false, selected, 0), [], [], name);
 
     private sealed class Browser : IListingView
     {

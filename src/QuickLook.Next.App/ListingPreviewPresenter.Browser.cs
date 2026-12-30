@@ -70,11 +70,12 @@ internal sealed partial class ListingPreviewPresenter : IListingView
         _forward.Visibility = History.CanGoForward ? Visibility.Visible : Visibility.Collapsed;
         if (History.CanGoBack)
         {
-            var trail = History.FolderTrail;
+            var trail = History.Trail;
             string hint = UiStrings.Get("ListingBack");
-            ToolTipService.SetToolTip(_back, trail.Length == 0 ? hint : hint + "\n" + string.Join("  ›  ", trail));
+            ToolTipService.SetToolTip(_back, trail.Length == 0
+                ? hint : hint + "\n" + string.Join("  ›  ", trail.Select(crumb => crumb.Name)));
             AutomationProperties.SetName(_back, trail.Length == 0 || InSubdirectory
-                ? hint : UiStrings.Format(UiStrings.ListingOpenBreadcrumbFormat, trail[^1]));
+                ? hint : UiStrings.Format(UiStrings.ListingOpenBreadcrumbFormat, trail[^1].Name));
         }
     }
 
@@ -134,7 +135,7 @@ internal sealed partial class ListingPreviewPresenter : IListingView
     }
 
     public ListingLocation? Capture()
-        => _currentListing is null ? null : new(Position(), [.. _parents], []);
+        => _currentListing is null ? null : new(Position(), [.. _parents], [], _currentListing.RootName);
 
     private async Task PreviewFileAsync(ListingRow row)
     {
@@ -151,7 +152,7 @@ internal sealed partial class ListingPreviewPresenter : IListingView
                 .Where(item => !item.IsFolder && !item.IsEncrypted
                     && (item.Size <= NativeAbi.MaxArchiveEntryOutputBytes || !string.IsNullOrWhiteSpace(item.NativePath)))
                 .Select(item => new ListingEntry(item.Path, item.NativePath, ShellNavigationController.IsImagePath(item.Name)))],
-            _currentListing is { ListingKind: "folder" } folder ? folder.RootName : null);
+            _currentListing?.RootName ?? "");
         _openingRow = row;
         _opening = location;
         try { await _previewItem(_currentListing, row); }

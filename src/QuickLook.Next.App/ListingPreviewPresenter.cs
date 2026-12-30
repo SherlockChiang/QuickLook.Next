@@ -316,21 +316,21 @@ internal sealed partial class ListingPreviewPresenter
     private void RenderBreadcrumb()
     {
         if (_currentListing is not null)
-            _tools.ShowPath([.. History.FolderTrail, _currentListing.RootName, .. DirectoryParts]);
+            _tools.ShowPath([.. History.Trail.Select(crumb => crumb.Name), _currentListing.RootName, .. DirectoryParts]);
     }
 
     private void NavigateTo(int index)
     {
         if (_currentListing is null || index < 0)
             return;
-        int ancestors = History.FolderTrail.Length;
-        if (index < ancestors)
+        var trail = History.Trail;
+        if (index < trail.Length)
         {
-            _ = History.ReturnToFolderAsync(ancestors - index);
+            _ = History.ReturnToAsync(trail[index]);
             return;
         }
         var parts = DirectoryParts;
-        int depth = index - ancestors;
+        int depth = index - trail.Length;
         if (depth < parts.Length)
             GoToDirectory(NormalizePath(string.Join("/", parts[..depth])));
     }
