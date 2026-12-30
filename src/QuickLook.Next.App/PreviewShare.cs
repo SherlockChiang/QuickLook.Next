@@ -42,6 +42,7 @@ internal sealed class PreviewShare(Window window, PreviewFileTransfer transfer, 
                 return;
             }
             _items = items;
+            offer.HandOver();
             nint hwnd = WinRT.Interop.WindowNative.GetWindowHandle(window);
             var interop = DataTransferManager.As<IDataTransferManagerInterop>();
             _manager = ManagerFor(interop, hwnd);
@@ -89,7 +90,6 @@ internal sealed class PreviewShare(Window window, PreviewFileTransfer transfer, 
             package.Properties.Title = items.Length == 1 ? items[0].Name
                 : UiStrings.Format(UiStrings.Get("ShareSelection"), items.Length);
             package.SetStorageItems(items, readOnly: true);
-            offer.HandOver();
             void Finish() => window.DispatcherQueue.TryEnqueue(() => { if (_active == offer) Reset(); });
             package.ShareCompleted += (_, _) => Finish();
             if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19041))

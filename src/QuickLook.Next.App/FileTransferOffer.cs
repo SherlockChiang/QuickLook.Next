@@ -48,8 +48,14 @@ internal sealed class FileTransferOffer
         PreviewSession session, bool blocked, string entryPath, Func<CancellationToken, Task<ArchiveEntryExport>> export)
         => blocked || !session.TryBeginFileAction(out var snapshot) ? null : new(session, snapshot, [entryPath], export);
 
+    /// <summary>Somebody took the prepared file, so it needs another one.</summary>
+    public bool Taken => _exported is { Taken: true };
+
     /// <summary>Another program has the file now and may still read it after the preview has closed.</summary>
     public void HandOver() => _exported?.HandOver();
+
+    /// <summary>For a use of our own that may outlast the preview. The file is deleted at its end.</summary>
+    public IDisposable? Claim() => _exported?.Claim();
 
     public async Task<T[]?> ResolveAsync<T>(Func<string, CancellationToken, Task<T>> resolve, CancellationToken token)
     {

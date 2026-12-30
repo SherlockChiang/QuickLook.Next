@@ -718,7 +718,7 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
             _ = Task.Run(() =>
             {
                 TemporaryEntryCleanup.DeleteLeftovers(TemporaryEntryCleanup.Root, DateTime.UtcNow);
-                _archiveExports.DeleteLeftovers();
+                _archiveExports.CleanUp();
             });
         }
         catch (Exception ex)

@@ -33,17 +33,10 @@ internal static class TemporaryEntryCleanup
     {
         try
         {
-            var folder = new DirectoryInfo(root);
-            if (!folder.Exists || (folder.Attributes & FileAttributes.ReparsePoint) != 0)
-                return;
-            foreach (var entry in folder.EnumerateDirectories())
+            foreach (var entry in Folders(root))
             {
-                if (!Guid.TryParseExact(entry.Name, "N", out _)
-                    || (entry.Attributes & FileAttributes.ReparsePoint) != 0
-                    || now - entry.LastWriteTimeUtc < LeftoverAge)
-                {
+                if (now - entry.LastWriteTimeUtc < LeftoverAge)
                     continue;
-                }
                 foreach (var file in entry.EnumerateFiles())
                     TryDelete(file.FullName);
             }
@@ -52,6 +45,29 @@ internal static class TemporaryEntryCleanup
         {
             DiagLog.Write("App", $"archive entry cleanup stopped: {ex.HResult:X8}");
         }
+    }
+
+    /// <summary>What lies there now, oldest first.</summary>
+    public static IReadOnlyList<FileInfo> FindEntries(string root)
+    {
+        try
+        {
+            return [.. Folders(root).OrderBy(entry => entry.LastWriteTimeUtc).SelectMany(entry => entry.EnumerateFiles())];
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            DiagLog.Write("App", $"archive entry search stopped: {ex.HResult:X8}");
+            return [];
+        }
+    }
+
+    // Only folders that this program made, and none that leads elsewhere.
+    private static IEnumerable<DirectoryInfo> Folders(string root)
+    {
+        var folder = new DirectoryInfo(root);
+        return !folder.Exists || (folder.Attributes & FileAttributes.ReparsePoint) != 0 ? []
+            : folder.EnumerateDirectories().Where(entry => Guid.TryParseExact(entry.Name, "N", out _)
+                && (entry.Attributes & FileAttributes.ReparsePoint) == 0);
     }
 
     private static bool TryDelete(string file)

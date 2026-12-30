@@ -101,6 +101,8 @@ internal sealed class PreviewFileTransfer(
             if (held && await Task.WhenAny(drag.Items, Task.Delay(SlowExport, drag.Offer.Token)) != drag.Items && drag.Offer.Current)
                 status(UiStrings.Get("ExtractingEntry"));
             var items = await drag.Items;
+            if (drag.Offer.Taken)
+                items = await PrepareAsync(drag.Offer);
             if (items is null || blocked() || !drag.Offer.Current)
                 args.Cancel = true;
             else if (held && !MouseMotion.IsButtonHeld())
@@ -181,7 +183,10 @@ internal sealed class PreviewFileTransfer(
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(offer.Token);
         timeout.CancelAfter(TimeSpan.FromSeconds(offer.FromArchive ? 20 : 8));
-        var items = await offer.ResolveAsync<IStorageItem>(ResolveAsync, timeout.Token);
+        IStorageItem[]? items;
+        do
+            items = await offer.ResolveAsync<IStorageItem>(ResolveAsync, timeout.Token);
+        while (items is not null && offer.Taken);
         return !blocked() && offer.Current ? items : null;
     }
 

@@ -22,7 +22,7 @@ internal sealed class ArchiveExtractCommand(PreviewFileTransfer transfer, Func<n
             if (await transfer.PrepareAsync(offer) is not [var source])
                 return;
             // The preview can go on while the question for the place is open.
-            offer.HandOver();
+            using var copy = offer.Claim();
             if (await PickAsync(source.Name) is not { } target)
                 return;
             string from = source.Path, to = target.Path;

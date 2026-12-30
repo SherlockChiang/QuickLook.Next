@@ -69,6 +69,50 @@ public sealed class ArchiveEntryExportsTests : IDisposable
     }
 
     [Fact]
+    public async Task FilesOfEarlierRunsCountAsWell()
+    {
+        var earlier = new List<ArchiveEntryExport>();
+        for (int i = 0; i < 4; i++)
+        {
+            // Another limit then, or a run that was ended before it could clean up.
+            earlier.Add(await CreateAsync(Exports(), new byte[10]));
+            earlier[i].HandOver();
+            Directory.SetLastWriteTimeUtc(Path.GetDirectoryName(earlier[i].Path)!, DateTime.UtcNow.AddHours(i - 5));
+        }
+        string foreign = Directory.CreateDirectory(Path.Combine(_root, "mine")).FullName;
+        File.WriteAllText(Path.Combine(foreign, "x"), "x");
+
+        var exports = Exports(maxFiles: 3);
+        exports.CleanUp();
+        Assert.Equal([true, false, false, false], earlier.Select(Gone));
+        var next = await CreateAsync(exports, new byte[10]);
+        Assert.False(Gone(earlier[1])); // Nobody took the new one yet.
+        next.HandOver();
+        Assert.Equal([true, true, false, false], earlier.Select(Gone));
+
+        var small = Exports(maxBytes: 25);
+        small.CleanUp();
+        Assert.Equal([true, true, true, false], earlier.Select(Gone));
+        Assert.False(Gone(next));
+        Assert.True(File.Exists(Path.Combine(foreign, "x")));
+    }
+
+    [Fact]
+    public async Task FilesThatAreGoneNeedNoRoom()
+    {
+        var exports = Exports(maxFiles: 2);
+        var moved = await CreateAsync(exports, [1]);
+        var first = await CreateAsync(exports, [1]);
+        moved.HandOver();
+        File.Delete(moved.Path);
+        first.HandOver();
+        var second = await CreateAsync(exports, [1]);
+        second.HandOver();
+        Assert.True(File.Exists(first.Path));
+        Assert.True(File.Exists(second.Path));
+    }
+
+    [Fact]
     public async Task OnlyTheLatestFilesStay()
     {
         var exports = Exports(maxFiles: 3, maxBytes: 100);
@@ -124,8 +168,16 @@ public sealed class ArchiveEntryExportsTests : IDisposable
         File.Delete(first.Path);
         var second = await entry.ExportAsync(exports, default);
         Assert.True(File.Exists(second.Path));
+        // Whoever got it may change it, so the next one needs the content of the archive again.
+        second.HandOver();
+        File.WriteAllText(second.Path, "changed");
+        var third = await entry.ExportAsync(exports, default);
+        Assert.NotEqual(second.Path, third.Path);
+        Assert.Equal([7, 8, 9], File.ReadAllBytes(third.Path));
+        Assert.Equal(FileZoneMark.Internet, FileZoneMark.Read(third.Path));
         entry.Dispose();
-        await WaitAsync(() => Gone(second));
+        await WaitAsync(() => Gone(third));
+        Assert.Equal("changed", File.ReadAllText(second.Path));
 
         var dragged = Entry("a.png", [1], null);
         var kept = await dragged.ExportAsync(exports, default);
@@ -134,6 +186,50 @@ public sealed class ArchiveEntryExportsTests : IDisposable
         await Task.Delay(50);
         Assert.True(File.Exists(kept.Path));
         await Assert.ThrowsAsync<ObjectDisposedException>(() => Entry("b.png", [1], null, dispose: true).ExportAsync(exports, default));
+    }
+
+    [Fact]
+    public async Task CopyToSaveOutlastsThePreviewButNotItsUse()
+    {
+        var exports = Exports(maxFiles: 1);
+        var entry = Entry("a.txt", [1, 2], null);
+        var copy = await entry.ExportAsync(exports, default);
+        var use = copy.Claim();
+        Assert.True(copy.Taken);
+        var other = await entry.ExportAsync(exports, default);
+        Assert.NotEqual(copy.Path, other.Path);
+        // Neither the end of the preview nor the limit for the others takes it away while a place is chosen.
+        entry.Dispose();
+        await WaitAsync(() => Gone(other));
+        for (int i = 0; i < 3; i++)
+            (await CreateAsync(exports, [1])).HandOver();
+        Assert.Equal([1, 2], File.ReadAllBytes(copy.Path));
+        use.Dispose();
+        Assert.True(Gone(copy));
+        Assert.Single(Directory.GetDirectories(_root));
+    }
+
+    [Fact]
+    public async Task OfferNeedsAnotherFileOnceItsOwnWasTaken()
+    {
+        var session = new PreviewSession();
+        session.SetSelection(["a.zip"]);
+        session.Begin("a.zip", PreviewNavigationSource.ExplorerOpen);
+        session.CommitPath("a.zip");
+        var exports = Exports();
+        using var shared = new SharedArchiveExport(() => CreateAsync(exports, [5], "x.txt"));
+        var drag = FileTransferOffer.CaptureEntry(session, false, "x.txt", shared.GetAsync)!;
+        var copy = FileTransferOffer.CaptureEntry(session, false, "x.txt", shared.GetAsync)!;
+        Task<string[]?> Resolve(FileTransferOffer offer) => offer.ResolveAsync((file, _) => Task.FromResult(file), default);
+        string first = (await Resolve(drag))![0];
+        Assert.Equal(first, (await Resolve(copy))![0]);
+        Assert.False(drag.Taken);
+        copy.HandOver();
+        Assert.True(drag.Taken);
+        string next = (await Resolve(drag))![0];
+        Assert.False(drag.Taken);
+        Assert.NotEqual(first, next);
+        Assert.Null(FileTransferOffer.Capture(session, false)?.Claim());
     }
 
     [Fact]

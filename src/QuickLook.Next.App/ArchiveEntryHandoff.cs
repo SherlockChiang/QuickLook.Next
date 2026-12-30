@@ -16,7 +16,7 @@ internal sealed class ArchiveEntryHandoff(
 {
     private FileStream? _anchor = anchor;
     private long _length;
-    private Task<ArchiveEntryExport>? _export;
+    private SharedArchiveExport? _export;
 
     public string RequestId { get; } = requestId;
     public string Path { get; } = path;
@@ -74,24 +74,14 @@ internal sealed class ArchiveEntryHandoff(
     public Task<ArchiveEntryExport> CopyAsync(ArchiveEntryExports exports, CancellationToken token)
         => exports.CreateAsync(OutputHandle, _length, EntryPath, Zone, token);
 
-    /// <summary>The same for the shown file. Every use of its preview shares one copy.</summary>
-    public async Task<ArchiveEntryExport> ExportAsync(ArchiveEntryExports exports, CancellationToken token)
-    {
-        if (_export is not { } export || export.IsFaulted || (export.IsCompletedSuccessfully && !File.Exists(export.Result.Path)))
-            _export = export = CopyAsync(exports, CancellationToken.None);
-        return await export.WaitAsync(token);
-    }
+    /// <summary>The same for the shown file. It is deleted with the preview, unless somebody took it.</summary>
+    public Task<ArchiveEntryExport> ExportAsync(ArchiveEntryExports exports, CancellationToken token)
+        => (_export ??= new SharedArchiveExport(() => CopyAsync(exports, CancellationToken.None))).GetAsync(token);
 
     public void Dispose()
     {
         Interlocked.Exchange(ref _anchor, null)?.Dispose();
-        _export?.ContinueWith(static export =>
-        {
-            if (export.IsCompletedSuccessfully)
-                export.Result.Dispose();
-            else
-                _ = export.Exception;
-        }, TaskScheduler.Default);
+        _export?.Dispose();
         _ = TemporaryEntryCleanup.DeleteAsync(Path);
     }
 }

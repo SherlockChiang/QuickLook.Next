@@ -34,8 +34,13 @@ passes on the mark of the outer one.
 No program reports when it has read a file, and some say that they refused one
 that they took. So the App does not delete a copy when a drag ends. A copy that
 nobody got is deleted with its preview. The others stay, at most 32 files or
-512 MiB, and none for more than a day. The folder is one that other programs can
-read: an installed package has its own temporary folder for that.
+512 MiB, and none for more than a day. These limits hold for what lies on the
+disk, including the copies of earlier runs. The folder is one that other programs
+can read: an installed package has its own temporary folder for that.
+
+A program may change the copy that it got. So every copy is given away once, and
+the next use gets a new one from the archive. "Extract to" keeps its copy to
+itself and deletes it as soon as the file is saved or the dialog is cancelled.
 
 ## Consequences
 
@@ -43,7 +48,8 @@ read: an installed package has its own temporary folder for that.
 - Files over 64 MiB, encrypted entries and folders stay inside.
 - A copy may lie in the temporary folder of the user for up to a day.
 - New ways to pass on an entry have to use `FileTransferOffer.CaptureEntry` or
-  the offer of the shown file, and must call `HandOver` once a program has it.
+  the offer of the shown file, and must call `HandOver` once a program has it, or
+  `Claim` for a use of our own with an end.
 
 ## Verification
 

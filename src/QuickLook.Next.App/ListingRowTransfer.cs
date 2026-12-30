@@ -18,7 +18,7 @@ internal sealed class ListingRowTransfer
     private readonly Func<PreviewListing, ListingRow, CancellationToken, Task<ArchiveEntryExport>> _export;
     private readonly Action<string> _status;
     private readonly ListingRowMenu _menu = new();
-    private (int Generation, string Row, Task<ArchiveEntryExport> Export)? _last;
+    private (int Generation, string Row, SharedArchiveExport Export)? _last;
 
     public ListingRowTransfer(PreviewSession session, PreviewFileTransfer transfer, ArchiveExtractCommand extract,
         Func<PreviewListing?> listing, Func<PreviewListing, ListingRow, CancellationToken, Task<ArchiveEntryExport>> export,
@@ -52,13 +52,7 @@ internal sealed class ListingRowTransfer
     /// <summary>The preview has gone on. A file that nobody took goes with it.</summary>
     public void Reset()
     {
-        _last?.Export.ContinueWith(static export =>
-        {
-            if (export.IsCompletedSuccessfully)
-                export.Result.Dispose();
-            else
-                _ = export.Exception;
-        }, TaskScheduler.Default);
+        _last?.Export.Dispose();
         _last = null;
         _menu.Hide();
     }
@@ -82,16 +76,14 @@ internal sealed class ListingRowTransfer
     }
 
     // Whoever had to wait for a file and tries it again gets it at once.
-    private async Task<ArchiveEntryExport> ExportAsync(PreviewListing listing, ListingRow row, CancellationToken token)
+    private Task<ArchiveEntryExport> ExportAsync(PreviewListing listing, ListingRow row, CancellationToken token)
     {
-        if (_last is not { } last || last.Generation != _session.Generation || last.Row != row.Path
-            || last.Export.IsFaulted || last.Export.IsCanceled
-            || (last.Export.IsCompletedSuccessfully && !System.IO.File.Exists(last.Export.Result.Path)))
+        if (_last is not { } last || last.Generation != _session.Generation || last.Row != row.Path)
         {
             Reset();
-            _last = last = (_session.Generation, row.Path, _export(listing, row, _session.Token));
+            _last = last = (_session.Generation, row.Path, new SharedArchiveExport(() => _export(listing, row, _session.Token)));
         }
-        return await last.Export.WaitAsync(token);
+        return last.Export.GetAsync(token);
     }
 
     private void OnContextRequested(UIElement sender, ContextRequestedEventArgs e)
