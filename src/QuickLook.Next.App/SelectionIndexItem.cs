@@ -10,7 +10,8 @@ public sealed class SelectionIndexItem(string path) : INotifyPropertyChanged
 {
     private ImageSource? _picture;
     private string _glyph = ListingRow.GlyphFor(path, isFolder: false);
-    private string _facts = System.IO.Path.GetExtension(path).TrimStart('.').ToUpperInvariant();
+    private string _facts = TypeOf(path);
+    private ThumbnailFileSnapshot? _shown;
     private string _dimensions = "";
     private int _pick;
 
@@ -22,11 +23,10 @@ public sealed class SelectionIndexItem(string path) : INotifyPropertyChanged
     /// <summary>The tile that shows this file now. While the list moves, the last one may be given up later.</summary>
     internal object? Tile { get; set; }
 
-    /// <summary>The tile has everything there is to show. Closing the grid may stop it halfway.</summary>
+    /// <summary>The tile has everything there is to show of the file as it was. Closing the grid may stop it halfway.</summary>
     internal bool Complete { get; set; }
 
-    /// <summary>Set once the file was looked at, so that scrolling back does not do it again.</summary>
-    public bool Known { get; private set; }
+    public bool IsFolder { get; private set; }
 
     public ImageSource? Picture
     {
@@ -72,20 +72,46 @@ public sealed class SelectionIndexItem(string path) : INotifyPropertyChanged
     public Visibility PlaceholderVisibility => Picture is null ? Visibility.Visible : Visibility.Collapsed;
     public string AccessibleName => string.Join(", ", new[] { Name, Facts, Dimensions }.Where(part => part.Length > 0));
 
-    public void ShowFile(long length)
+    /// <summary>
+    /// Another program may have changed the file. Then nothing that was known of it holds any more, but its old
+    /// picture stays until the new one is there.
+    /// </summary>
+    internal void Follow(ThumbnailFileSnapshot file)
     {
-        Known = true;
-        Set(ref _facts, string.Join(" · ", new[] { _facts, PreviewMetadataFormatter.FormatBytes(length) }
-            .Where(part => part.Length > 0)), nameof(Facts));
-        Changed(nameof(AccessibleName));
+        if (_shown == file)
+            return;
+        _shown = file;
+        Complete = false;
+        Dimensions = "";
+        ShowFacts(string.Join(" · ", new[] { TypeOf(Path), PreviewMetadataFormatter.FormatBytes(file.Length) }
+            .Where(part => part.Length > 0)));
+    }
+
+    /// <summary>The file is gone or only online now.</summary>
+    internal void Forget()
+    {
+        if (_shown is null)
+            return;
+        _shown = null;
+        Complete = false;
+        Picture = null;
+        Dimensions = "";
+        ShowFacts(TypeOf(Path));
     }
 
     public void ShowFolder()
     {
-        Known = true;
+        IsFolder = true;
         Set(ref _glyph, ListingRow.GlyphFor(Name, isFolder: true), nameof(Glyph));
-        Set(ref _facts, UiStrings.FolderTypeDisplay, nameof(Facts));
-        Changed(nameof(AccessibleName));
+        ShowFacts(UiStrings.FolderTypeDisplay);
+    }
+
+    private static string TypeOf(string path) => System.IO.Path.GetExtension(path).TrimStart('.').ToUpperInvariant();
+
+    private void ShowFacts(string facts)
+    {
+        if (Set(ref _facts, facts, nameof(Facts)))
+            Changed(nameof(AccessibleName));
     }
 
     // The name that a screen reader finds for the row.

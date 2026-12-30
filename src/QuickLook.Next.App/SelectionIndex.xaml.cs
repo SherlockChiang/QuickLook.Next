@@ -95,7 +95,7 @@ internal sealed partial class SelectionIndex : UserControl
         Files.ScrollIntoView(_items[index]);
         Files.UpdateLayout();
         if (!first)
-            ResumeLoading();
+            Refresh();
         if ((Files.ContainerFromIndex(index) as Control)?.Focus(FocusState.Programmatic) != true)
             Files.Focus(FocusState.Programmatic);
         OpenChanged?.Invoke();
@@ -260,7 +260,7 @@ internal sealed partial class SelectionIndex : UserControl
         if (!args.InRecycleQueue)
         {
             item.Tile = args.ItemContainer;
-            if (IsOpen && !item.Complete)
+            if (IsOpen)
                 _ = LoadAsync(args.ItemContainer, item);
         }
         else if (ReferenceEquals(item.Tile, args.ItemContainer))
@@ -271,12 +271,16 @@ internal sealed partial class SelectionIndex : UserControl
         }
     }
 
-    private void ResumeLoading()
+    /// <summary>
+    /// Finishes the tiles in view, and reads those again whose file has changed. Call it when the user comes
+    /// back, as another program may have been at work meanwhile.
+    /// </summary>
+    public void Refresh()
     {
-        if (Files.ItemsPanelRoot is not { } panel)
+        if (!IsOpen || Files.ItemsPanelRoot is not { } panel)
             return;
         foreach (var container in panel.Children.OfType<SelectorItem>())
-            if (container.Content is SelectionIndexItem { Complete: false } item && !_pending.ContainsKey(container))
+            if (container.Content is SelectionIndexItem item && !_pending.ContainsKey(container))
                 _ = LoadAsync(container, item);
     }
 
@@ -313,12 +317,14 @@ internal sealed partial class SelectionIndex : UserControl
         if (!files.TryGetValue(item.Path, out var file) || !file.IsLocal)
         {
             // A file that is only online keeps its symbol. Reading it would download it.
-            if (!item.Known && await Task.Run(() => Directory.Exists(item.Path), token) && !token.IsCancellationRequested)
+            item.Forget();
+            if (!item.IsFolder && await Task.Run(() => Directory.Exists(item.Path), token) && !token.IsCancellationRequested)
                 item.ShowFolder();
             return;
         }
-        if (!item.Known)
-            item.ShowFile(file.Length);
+        item.Follow(file);
+        if (item.Complete)
+            return;
         var tile = await _tiles.LoadAsync(file, token);
         token.ThrowIfCancellationRequested();
         item.Picture = tile?.Picture;

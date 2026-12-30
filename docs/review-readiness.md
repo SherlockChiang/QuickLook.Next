@@ -306,6 +306,24 @@ RasterHost 185, ParserHost 61 and ShellBroker 13 tests passed, with the architec
 format check. The real drag with a mouse, `Ctrl+C`, the dialog of "Extract to", Windows Share and an installed
 package have to be tried by hand.
 
+## 2026-12-30 follow-up of the review of the grid and the copies
+
+A second look at the two changes above found four faults, and all of them could be shown:
+
+- A file that was dragged out and changed by the other program came out changed the next time as well. Every copy
+  is now given away once.
+- The limit of 32 files and 512 MiB began anew with every start, so three runs left 96 files. It now counts what
+  lies on the disk.
+- Cancelling "Extract to" left its copy behind for up to a day. It is now deleted at once.
+- The grid of a selection showed the old picture, size and dimensions of a file that another program had changed.
+  It now compares the size and time of the files in view when it opens again, when a tile comes back into view
+  and when the window becomes active.
+
+Tests cover the first three. The staged App was checked with files that were replaced, changed back and deleted
+while the grid was hidden, open and scrolled away. Core 1406, RasterHost 185, ParserHost 61 and ShellBroker 13
+tests passed, with the architecture `-SkipDist` rules and the format check. The dialog of "Extract to" and the
+return from a real editor have to be tried by hand.
+
 ## 2026-11-06 release validation for 1.0.3
 
 The clean `ad7c0382e45edddbcffe7c1257ca30c7ba9d66fc` checkout passed the

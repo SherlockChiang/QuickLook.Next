@@ -661,7 +661,10 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
             if (args.WindowActivationState == WindowActivationState.Deactivated)
                 Slideshow.Pause();
             else
+            {
                 _share.OnActivated();
+                FileIndex.Refresh();
+            }
         };
         appWindow.Changed += (_, args) =>
         {
