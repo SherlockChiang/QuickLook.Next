@@ -56,9 +56,27 @@ internal sealed partial class ListingPreviewPresenter : IListingView
 
     private void OnRowsPressed(object sender, PointerRoutedEventArgs e)
     {
+        if (sender is not ListViewBase { XamlRoot: { CoordinateConverter: { } converter } root })
+        {
+            _secondClick = false;
+            return;
+        }
+
+        // The first click can give the window another size and place, so only the screen tells where the mouse was.
         var point = e.GetCurrentPoint(null);
-        _secondClick = _clicks.IsSecond(
-            (long)(point.Timestamp / 1000), point.Position.X, point.Position.Y, new UISettings().DoubleClickTime);
+        var screen = converter.ConvertLocalToScreen(point.Position);
+        _secondClick = _clicks.IsSecond((long)(point.Timestamp / 1000), screen.X / root.RasterizationScale,
+            screen.Y / root.RasterizationScale, new UISettings().DoubleClickTime);
+    }
+
+    // WinUI selects the clicked row as soon as ItemClick is over. Copying would then take a file nobody chose.
+    private async Task KeepSelectionAsync()
+    {
+        var view = Active;
+        var (rows, selected) = (view.ItemsSource, view.SelectedItem);
+        await Task.Yield();
+        if (ReferenceEquals(view.ItemsSource, rows))
+            view.SelectedItem = selected;
     }
 
     private void ChangeView(bool grid)

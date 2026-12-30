@@ -10,6 +10,8 @@ internal sealed class DoubleClickFilter
     private (long Time, double X, double Y)? _first;
 
     /// <param name="time">When the button went down, in milliseconds.</param>
+    /// <param name="x">Where on the screen that was. The window itself can move between the two clicks.</param>
+    /// <param name="y">Where on the screen that was.</param>
     /// <param name="limit">The double-click time of Windows.</param>
     public bool IsSecond(long time, double x, double y, long limit)
     {

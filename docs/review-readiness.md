@@ -343,12 +343,16 @@ rows, and the type and the date make room for the name and the size. A review of
   click of the row. The containers carry it now (`ItemFileDrag`), which WinUI supports, and the architecture guard
   refuses it anywhere else. The handler for double clicks had no effect and is gone. The second half of a double
   click is ignored, because it would open whatever has come under the mouse.
+- A desktop test with a real mouse then showed that a double click on a local folder still opened an entry of it. The
+  folder gives the window another size and place, and the two clicks were compared by their place in the window. The
+  place on the screen decides now, and the second click no longer selects the entry under the mouse either.
 
 Tests cover the path with its way back and forth, the folder that cannot be opened and the double click. The staged
 App was checked with real key messages, with the header and the rows at widths from 340 to 900 pixels, and with a
 folder whose access was denied. Rust 487, Core 1415, RasterHost 185, ParserHost 61 and ShellBroker 13 tests passed,
-with clippy, the architecture `-SkipDist` rules and the format check. A click and a drag with a real mouse still
-have to be tried by hand: WinUI takes no made-up mouse messages.
+with clippy, the architecture `-SkipDist` rules and the format check. Single clicks were confirmed with a real mouse,
+and so was the place on the screen for double clicks. The selection after a double click and a drag to another window
+still have to be tried by hand: WinUI takes no made-up mouse messages.
 
 ## 2026-11-06 release validation for 1.0.3
 

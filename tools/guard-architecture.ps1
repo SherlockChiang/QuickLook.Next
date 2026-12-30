@@ -565,6 +565,11 @@ if (Test-Path $parserSupervisor) {
     if ($dragMarkup.Count -ne 0 -or $itemDragText -notmatch 'args\.ItemContainer;[\s\S]*?container\.CanDrag = true;') {
         Add-Failure "Files are dragged out of a list by its containers, never by the content of a row"
     }
+    # A folder that opens gives the window another size and place, so a place in the window says nothing here.
+    $listingBrowserText = Get-Content -LiteralPath (Join-Path $appRoot "ListingPreviewPresenter.Browser.cs") -Raw
+    if ($listingBrowserText -notmatch 'var screen = converter\.ConvertLocalToScreen\([^\r\n]+\r?\n\s*_secondClick = _clicks\.IsSecond\([^;]*\bscreen\.X\b[^;]*\bscreen\.Y\b') {
+        Add-Failure "The second half of a double click in a listing is told by its place on the screen"
+    }
     if ($parserSupervisorText -notmatch '"--writable-root", writableRoot') {
         Add-Failure "ParserHost must receive a per-launch writable root"
     }

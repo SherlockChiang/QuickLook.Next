@@ -149,7 +149,12 @@ internal sealed partial class ListingPreviewPresenter
 
     public async Task OnItemClickAsync(ItemClickEventArgs e)
     {
-        if (_secondClick || e.ClickedItem is not ListingRow row)
+        if (_secondClick)
+        {
+            await KeepSelectionAsync();
+            return;
+        }
+        if (e.ClickedItem is not ListingRow row)
             return;
 
         Active.SelectedItem = row;
