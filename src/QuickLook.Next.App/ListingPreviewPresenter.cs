@@ -1,5 +1,4 @@
 using Microsoft.UI.Xaml;
-using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using QuickLook.Next.Contracts;
@@ -9,12 +8,14 @@ namespace QuickLook.Next.App;
 
 internal sealed partial class ListingPreviewPresenter
 {
-    private static readonly Microsoft.UI.Xaml.Media.SolidColorBrush UiGrayBrush = new(Microsoft.UI.Colors.Gray);
     private static readonly TimeSpan FilterDebounce = TimeSpan.FromMilliseconds(150);
 
-    private readonly TextBlock _title;
+    private readonly ListingToolbar _tools;
     private readonly TextBlock _summary;
-    private readonly StackPanel _breadcrumbPanel;
+    private readonly FrameworkElement _empty;
+    private readonly FontIcon _emptyIcon;
+    private readonly TextBlock _emptyMessage;
+    private readonly Button _clearFilter;
     private readonly ListView _listView;
     private readonly TextBox _filterBox;
     private readonly Button _nameHeader;
@@ -36,10 +37,8 @@ internal sealed partial class ListingPreviewPresenter
     private string _renderedFilter = "";
 
     public ListingPreviewPresenter(
-        TextBlock title,
-        TextBlock summary,
-        StackPanel breadcrumbPanel,
-        TextBox filterBox,
+        ListingToolbar tools,
+        FrameworkElement empty, FontIcon emptyIcon, TextBlock emptyMessage, Button clearFilter,
         ListView listView,
         Button nameHeader,
         Button modifiedHeader,
@@ -52,10 +51,15 @@ internal sealed partial class ListingPreviewPresenter
         Func<PreviewListing?, ListingRow, Task> previewItem,
         Func<ListingRow, int, CancellationToken, Task<ImageSource?>> loadIconAsync)
     {
-        _title = title;
-        _summary = summary;
-        _breadcrumbPanel = breadcrumbPanel;
-        _filterBox = filterBox;
+        _tools = tools;
+        _summary = tools.Status;
+        _filterBox = tools.Filter;
+        (_empty, _emptyIcon, _emptyMessage, _clearFilter) = (empty, emptyIcon, emptyMessage, clearFilter);
+        clearFilter.Content = UiStrings.Get("ListingClearFilter");
+        clearFilter.Click += (_, _) => ClearFilter();
+        tools.Navigate += NavigateTo;
+        tools.SortChanged += ChangeSort;
+        tools.ViewChanged += ChangeView;
         _listView = listView;
         _nameHeader = nameHeader;
         _modifiedHeader = modifiedHeader;
@@ -72,10 +76,7 @@ internal sealed partial class ListingPreviewPresenter
         {
             if (e.Key == Windows.System.VirtualKey.Escape)
             {
-                CancelAndDispose(ref _filterDebounceCancellation);
-                SetFilterText("");
-                RenderListing();
-                Active.Focus(FocusState.Programmatic);
+                ClearFilter();
                 e.Handled = true;
             }
         };
@@ -103,12 +104,13 @@ internal sealed partial class ListingPreviewPresenter
         _openingRow = _nextRow = null;
         ClearRows();
         UpdateBack();
-        _breadcrumbPanel.Children.Clear();
+        _empty.Visibility = Visibility.Collapsed;
         SetFilterText("");
     }
 
     public void UpdateSortHeaders()
     {
+        _tools.UpdateSort(_sortColumn, _sortAscending);
         SetHeader(_nameHeader, "name", UiStrings.ListingSortName);
         SetHeader(_modifiedHeader, "modified", UiStrings.ListingSortModified);
         SetHeader(_typeHeader, "type", UiStrings.ListingSortType);
@@ -120,14 +122,28 @@ internal sealed partial class ListingPreviewPresenter
         if (sender is not Button { Tag: string column })
             return;
 
-        if (_sortColumn == column)
-            _sortAscending = !_sortAscending;
-        else
+        ChangeSort(column, column == _sortColumn ? !_sortAscending : null);
+    }
+
+    private void ChangeSort(string? column, bool? ascending)
+    {
+        string? selected = (Active.SelectedItem as ListingRow)?.Path;
+        if (column is not null && column != _sortColumn)
         {
             _sortColumn = column;
             _sortAscending = column != "modified";
         }
+        if (ascending.HasValue)
+            _sortAscending = ascending.Value;
+        RenderListing(selected);
+    }
+
+    private void ClearFilter()
+    {
+        CancelAndDispose(ref _filterDebounceCancellation);
+        SetFilterText("");
         RenderListing();
+        Active.Focus(FocusState.Programmatic);
     }
 
     public async Task OnItemClickAsync(ItemClickEventArgs e)
@@ -208,14 +224,6 @@ internal sealed partial class ListingPreviewPresenter
         if (_currentListing is null)
             return;
 
-        string title = _currentListing.RootName;
-        if (!string.IsNullOrEmpty(_currentPath))
-        {
-            string path = _currentPath.TrimEnd('/');
-            int slash = path.LastIndexOf('/');
-            title = slash >= 0 ? path[(slash + 1)..] : path;
-        }
-
         RenderBreadcrumb();
 
         IReadOnlyList<PreviewListingItem> levelItems = ListingFilter.CurrentLevel(_currentListing.Items, _currentPath, "");
@@ -231,11 +239,20 @@ internal sealed partial class ListingPreviewPresenter
         foreach (var row in rows)
             row.CanExport = ListingRowTransfer.CanExtract(_currentListing, row);
 
-        _title.Text = title;
         _renderedFilter = _filterBox.Text;
         _summary.Text = BuildSummary(_currentListing, levelItems, visibleItems);
+        ToolTipService.SetToolTip(_summary, _summary.Text);
         UpdateSortHeaders();
         ShowRows(rows, selected, scroll, entered);
+        _empty.Visibility = rows.Count == 0 && !_hidden ? Visibility.Visible : Visibility.Collapsed;
+        if (rows.Count == 0)
+        {
+            bool filtered = !string.IsNullOrWhiteSpace(_renderedFilter);
+            bool archive = _currentListing.ListingKind == "archive" && _currentPath.Length == 0;
+            _emptyIcon.Glyph = filtered ? "\uE721" : archive ? "\uF012" : "\uE8B7";
+            _emptyMessage.Text = UiStrings.Get(filtered ? "ListingNoResults" : archive ? "ListingEmptyArchive" : "ListingEmpty");
+            _clearFilter.Visibility = filtered ? Visibility.Visible : Visibility.Collapsed;
+        }
     }
 
     private void ScheduleFilterRender()
@@ -291,52 +308,28 @@ internal sealed partial class ListingPreviewPresenter
         return _sortAscending ? result : -result;
     }
 
+    private string[] DirectoryParts => _currentPath.Split('/', StringSplitOptions.RemoveEmptyEntries);
+
     private void RenderBreadcrumb()
     {
-        _breadcrumbPanel.Children.Clear();
-        if (_currentListing is null)
-            return;
-
-        AddBreadcrumbButton(_currentListing.RootName, "");
-
-        string current = _currentPath.TrimEnd('/');
-        if (current.Length == 0)
-            return;
-
-        string acc = "";
-        foreach (string part in current.Split('/', StringSplitOptions.RemoveEmptyEntries))
-        {
-            _breadcrumbPanel.Children.Add(new TextBlock
-            {
-                Text = ">",
-                VerticalAlignment = VerticalAlignment.Center,
-                Foreground = UiGrayBrush,
-            });
-            acc = acc.Length == 0 ? part + "/" : acc + part + "/";
-            AddBreadcrumbButton(part, acc);
-        }
+        if (_currentListing is not null)
+            _tools.ShowPath([.. History.FolderTrail, _currentListing.RootName, .. DirectoryParts]);
     }
 
-    private void AddBreadcrumbButton(string text, string path)
+    private void NavigateTo(int index)
     {
-        var button = new Button
+        if (_currentListing is null || index < 0)
+            return;
+        int ancestors = History.FolderTrail.Length;
+        if (index < ancestors)
         {
-            Content = text,
-            Tag = path,
-            Padding = new Thickness(8, 2, 8, 2),
-            MinHeight = 40,
-        };
-        AutomationProperties.SetName(button, UiStrings.Format(UiStrings.ListingOpenBreadcrumbFormat, text));
-        button.Click += OnBreadcrumbClick;
-        _breadcrumbPanel.Children.Add(button);
-    }
-
-    private void OnBreadcrumbClick(object sender, RoutedEventArgs e)
-    {
-        if (sender is Button { Tag: string path })
-        {
-            GoToDirectory(NormalizePath(path));
+            _ = History.ReturnToFolderAsync(ancestors - index);
+            return;
         }
+        var parts = DirectoryParts;
+        int depth = index - ancestors;
+        if (depth < parts.Length)
+            GoToDirectory(NormalizePath(string.Join("/", parts[..depth])));
     }
 
     private async Task NavigateIntoFolderAsync(ListingRow row)
@@ -423,11 +416,11 @@ internal sealed partial class ListingPreviewPresenter
 
         double nameColumn = Math.Clamp(longestName * 7.4 + 96, 300, 520);
         double width = nameColumn + 170 + 140 + 110 + 110;
-        double height = 128 + visibleRows * 36;
+        double height = 120 + visibleRows * 42;
 
         return (
-            Math.Clamp(width, 620, maxContent.Width),
-            Math.Clamp(height, 320, maxContent.Height));
+            Math.Min(width, maxContent.Width),
+            Math.Min(Math.Max(height, 320), maxContent.Height));
     }
 
     public void FocusFilter()

@@ -131,6 +131,13 @@
   <data name="ListingSummaryFormat" xml:space="preserve">
     <value>{0:N0} files, {1:N0} folders - {2}</value>
   </data>
+  <data name="ListingSortHint" xml:space="preserve"><value>Sort by {0} · {1}</value></data>
+  <data name="ListingAscending" xml:space="preserve"><value>Ascending</value></data>
+  <data name="ListingDescending" xml:space="preserve"><value>Descending</value></data>
+  <data name="ListingEmpty" xml:space="preserve"><value>This folder is empty</value></data>
+  <data name="ListingEmptyArchive" xml:space="preserve"><value>This archive is empty</value></data>
+  <data name="ListingNoResults" xml:space="preserve"><value>No matching items</value></data>
+  <data name="ListingClearFilter" xml:space="preserve"><value>Clear filter</value></data>
   <data name="ListingFilterPlaceholder" xml:space="preserve"><value>Filter this folder</value></data>
   <data name="ListingFilterAccessibleName" xml:space="preserve"><value>Filter listing items</value></data>
   <data name="ListingFilterResultsFormat" xml:space="preserve"><value>Showing {0:N0} of {1:N0} items</value></data>

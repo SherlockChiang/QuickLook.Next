@@ -291,7 +291,7 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
         _listingPresenter = CreateListingPreviewPresenter(folderCache, childResources);
         _listingPresenter.AttachBrowser(
             new ListingHistory(_previewSession, _listingPresenter, _navigation.OpenWindowAsync, () => _previewCoordinator.HasArchiveEntry),
-            ListingBack, ListingForward, ListingGridToggle, ListingTiles, ListingDetails,
+            ListingBack, ListingForward, ListingTiles, ListingDetails,
             (listing, row, token) => childResources.LoadTileAsync(listing, row, fileTiles, token),
             () => _contentView!.RevealPassedListing());
         _shellNavigation.Listing = _listingPresenter.History;
@@ -451,8 +451,6 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
         ToolTipService.SetToolTip(PdfOutlineButton, UiStrings.Get("PdfOutline") + " (O)");
         ErrorCopyDiagnosticsText.Text = UiStrings.CopyDiagnostics;
         LabelButton(ErrorCopyDiagnosticsButton, UiStrings.CopyDiagnostics);
-        ListingFilterBox.PlaceholderText = UiStrings.ListingFilterPlaceholder;
-        AutomationProperties.SetName(ListingFilterBox, UiStrings.ListingFilterAccessibleName);
         ZoomFit.Content = UiStrings.FitZoom;
         ToolTipService.SetToolTip(RotateImageButton, UiStrings.Get("RotateImageTooltip"));
         ToolTipService.SetToolTip(CompareImagesButton, UiStrings.Get("CompareImagesTooltip"));
@@ -546,10 +544,8 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
 
     private ListingPreviewPresenter CreateListingPreviewPresenter(FolderListingCache folderCache, PreviewChildResourceLoader childResources)
         => new ListingPreviewPresenter(
-            ListingTitle,
-            ListingSummary,
-            ListingBreadcrumbPanel,
-            ListingFilterBox,
+            ListingTools,
+            ListingEmptyPanel, ListingEmptyIcon, ListingEmptyMessage, ListingClearFilter,
             ListingListView,
             ListingNameHeader,
             ListingModifiedHeader,

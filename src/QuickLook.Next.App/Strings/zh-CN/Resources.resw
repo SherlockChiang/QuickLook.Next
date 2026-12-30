@@ -138,6 +138,13 @@
   <data name="ListingSortSize" xml:space="preserve"><value>大小</value></data>
   <data name="ListingPartialSuffix" xml:space="preserve"><value> - 内容不完整</value></data>
   <data name="ListingSummaryFormat" xml:space="preserve"><value>{0:N0} 个文件，{1:N0} 个文件夹 - {2}</value></data>
+  <data name="ListingSortHint" xml:space="preserve"><value>按{0}排序 · {1}</value></data>
+  <data name="ListingAscending" xml:space="preserve"><value>升序</value></data>
+  <data name="ListingDescending" xml:space="preserve"><value>降序</value></data>
+  <data name="ListingEmpty" xml:space="preserve"><value>此文件夹为空</value></data>
+  <data name="ListingEmptyArchive" xml:space="preserve"><value>此压缩包为空</value></data>
+  <data name="ListingNoResults" xml:space="preserve"><value>没有匹配的项目</value></data>
+  <data name="ListingClearFilter" xml:space="preserve"><value>清除筛选</value></data>
   <data name="ListingFilterPlaceholder" xml:space="preserve"><value>筛选当前文件夹</value></data>
   <data name="ListingFilterAccessibleName" xml:space="preserve"><value>筛选列表项目</value></data>
   <data name="ListingFilterResultsFormat" xml:space="preserve"><value>显示 {0:N0} / {1:N0} 个项目</value></data>

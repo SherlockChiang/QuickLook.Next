@@ -1,0 +1,93 @@
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Controls;
+
+namespace QuickLook.Next.App;
+
+internal sealed partial class ListingToolbar : UserControl
+{
+    public event Action<int>? Navigate;
+    public event Action<string?, bool?>? SortChanged;
+    public event Action<bool>? ViewChanged;
+
+    public ListingToolbar()
+    {
+        InitializeComponent();
+        FilterBox.PlaceholderText = UiStrings.ListingFilterPlaceholder;
+        AutomationProperties.SetName(FilterBox, UiStrings.ListingFilterAccessibleName);
+        Label(Details, UiStrings.Get("ListingDetails"));
+        Label(Tiles, UiStrings.Get("ListingTiles"));
+        ByName.Text = UiStrings.ListingSortName;
+        ByModified.Text = UiStrings.ListingSortModified;
+        ByType.Text = UiStrings.ListingSortType;
+        BySize.Text = UiStrings.ListingSortSize;
+        Ascending.Text = UiStrings.Get("ListingAscending");
+        Descending.Text = UiStrings.Get("ListingDescending");
+    }
+
+    internal TextBox Filter => FilterBox;
+    internal TextBlock Status => Summary;
+
+    private static void Label(FrameworkElement element, string text)
+    {
+        AutomationProperties.SetName(element, text);
+        ToolTipService.SetToolTip(element, text);
+    }
+
+    public void ShowPath(string[] parts)
+    {
+        bool single = parts.Length == 1;
+        Title.Visibility = single ? Visibility.Visible : Visibility.Collapsed;
+        Trail.Visibility = single ? Visibility.Collapsed : Visibility.Visible;
+        Title.Text = parts[^1];
+        ToolTipService.SetToolTip(Title, parts[^1]);
+        if (Trail.ItemsSource is not string[] current || !current.SequenceEqual(parts))
+            Trail.ItemsSource = single ? null : parts;
+        ToolTipService.SetToolTip(Trail, string.Join("  ›  ", parts));
+    }
+
+    public void UpdateSort(string column, bool ascending)
+    {
+        RadioMenuFlyoutItem field = column switch
+        {
+            "modified" => ByModified, "type" => ByType, "size" => BySize, _ => ByName
+        };
+        field.IsChecked = true;
+        var order = ascending ? Ascending : Descending;
+        order.IsChecked = true;
+        Label(Sort, UiStrings.Format(UiStrings.Get("ListingSortHint"), field.Text, order.Text));
+    }
+
+    public void UpdateView(bool grid)
+    {
+        Tiles.IsChecked = grid;
+        Details.IsChecked = !grid;
+    }
+
+    private void OnNavigate(BreadcrumbBar sender, BreadcrumbBarItemClickedEventArgs args)
+        => Navigate?.Invoke(args.Index);
+
+    private void ChooseSort(object sender, RoutedEventArgs args)
+        => SortChanged?.Invoke((string)((RadioMenuFlyoutItem)sender).Tag, null);
+
+    private void ChooseOrder(object sender, RoutedEventArgs args)
+        => SortChanged?.Invoke(null, ReferenceEquals(sender, Ascending));
+
+    private void OnView(object sender, RoutedEventArgs args)
+    {
+        bool grid = ReferenceEquals(sender, Tiles);
+        UpdateView(grid);
+        ViewChanged?.Invoke(grid);
+    }
+
+    private void OnResize(object sender, SizeChangedEventArgs e)
+    {
+        bool compact = e.NewSize.Width < 610;
+        Grid.SetColumnSpan(Location, compact ? 2 : 1);
+        Grid.SetRow(Commands, compact ? 1 : 0);
+        Grid.SetColumn(Commands, compact ? 0 : 1);
+        Grid.SetColumnSpan(Commands, compact ? 2 : 1);
+        Commands.Width = compact ? double.NaN : 316;
+        Commands.Margin = new Thickness(0, compact ? 8 : 0, 0, 0);
+    }
+}

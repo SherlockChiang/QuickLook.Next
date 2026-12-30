@@ -9,7 +9,7 @@
             <ResourceDictionary>
                 <Style x:Key="ListingHeaderButtonStyle" TargetType="Button">
                     <Setter Property="MinHeight" Value="28" />
-                    <Setter Property="Padding" Value="8,0" />
+                    <Setter Property="Padding" Value="0" />
                     <Setter Property="Background" Value="Transparent" />
                     <Setter Property="BorderThickness" Value="0" />
                     <Setter Property="CornerRadius" Value="4" />
@@ -1132,8 +1132,8 @@
             <Border x:Name="ListingPanel"
                     x:Uid="ListingPanel"
                     Visibility="Collapsed"
-                    Margin="14,0,14,14"
-                    Padding="18"
+                    Margin="12,0,12,12"
+                    Padding="12,10,12,8"
                     Background="{ThemeResource ExplorerListingSurfaceBrush}"
                     BorderBrush="{ThemeResource PreviewSurfaceBorderBrush}"
                     BorderThickness="1"
@@ -1142,25 +1142,15 @@
                 <Grid RowSpacing="10">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
                         <RowDefinition Height="*" />
                     </Grid.RowDefinitions>
-
-                    <Grid Grid.Row="0" ColumnSpacing="14">
+                    <Grid ColumnSpacing="8" Padding="2,0">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="*" />
                         </Grid.ColumnDefinitions>
-                        <Border x:Name="ListingHeroFrame"
-                                Visibility="Collapsed"
-                                Width="48"
-                                Height="48"
-                                CornerRadius="8"
-                                BorderBrush="{ThemeResource PreviewSurfaceBorderBrush}"
-                                BorderThickness="1"
-                                Background="{ThemeResource PreviewHeroSurfaceBrush}">
+                        <Border x:Name="ListingHeroFrame" Width="36" Height="36" Margin="0,4,0,0"
+                                Visibility="Collapsed" VerticalAlignment="Top">
                             <Grid>
                                 <ContentControl x:Name="ListingFolderHeroIcon"
                                                 Width="30"
@@ -1178,58 +1168,42 @@
                                                 AutomationProperties.AccessibilityView="Raw" />
                                 <Image x:Name="ListingHeroImage"
                                        Stretch="Uniform"
-                                       Margin="5"
+                                       Margin="1"
                                        Visibility="Collapsed"
                                        IsHitTestVisible="False"
                                        AutomationProperties.AccessibilityView="Raw" />
                             </Grid>
                         </Border>
-                        <StackPanel Grid.Column="1" Spacing="3" VerticalAlignment="Center">
-                            <TextBlock x:Name="ListingTitle"
-                                       FontSize="18"
-                                       FontWeight="SemiBold"
-                                       TextTrimming="CharacterEllipsis"
-                                       Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
-                             <TextBlock x:Name="ListingSummary"
-                                       FontSize="12"
-                                       TextTrimming="CharacterEllipsis"
-                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                        AutomationProperties.LiveSetting="Polite" />
-                        </StackPanel>
+                        <local:ListingToolbar x:Name="ListingTools" Grid.Column="1" />
                     </Grid>
-
-                    <Grid Grid.Row="1" ColumnSpacing="8">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-                        <TextBox x:Name="ListingFilterBox" MinHeight="40" AutomationProperties.LiveSetting="Polite" />
-                        <ToggleButton x:Name="ListingGridToggle" Grid.Column="1" MinHeight="40" MinWidth="40"
-                                      AllowFocusOnInteraction="False">
-                            <FontIcon Glyph="&#xE80A;" FontSize="16" />
-                        </ToggleButton>
-                    </Grid>
-
-                    <StackPanel x:Name="ListingBreadcrumbPanel"
-                                Grid.Row="2"
-                                Orientation="Horizontal"
-                                Spacing="4"
-                                x:Uid="ListingBreadcrumbPanel"
-                                AutomationProperties.Name="Listing path breadcrumbs" />
-
-                    <GridView x:Name="ListingTiles" Grid.Row="3" Grid.RowSpan="2" Visibility="Collapsed"
+                    <GridView x:Name="ListingTiles" Grid.Row="1" Visibility="Collapsed"
                               SelectionMode="Single" IsItemClickEnabled="True" IsSwipeEnabled="False"
                               ItemClick="OnListingItemClick" KeyDown="OnListingListViewKeyDown"
                               ScrollViewer.HorizontalScrollMode="Disabled" ScrollViewer.VerticalScrollMode="Enabled">
+                        <GridView.ItemContainerStyle>
+                            <Style TargetType="GridViewItem">
+                                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                <Setter Property="Padding" Value="0" />
+                                <Setter Property="Margin" Value="2" />
+                            </Style>
+                        </GridView.ItemContainerStyle>
                         <GridView.ItemTemplate>
                             <DataTemplate>
-                                <StackPanel Width="116" Margin="6" Spacing="4" AutomationProperties.Name="{Binding AccessibleName}" Background="Transparent"
+                                <StackPanel Margin="6" Spacing="4" AutomationProperties.Name="{Binding AccessibleName}" Background="Transparent"
                                             CanDrag="True" DragStarting="OnListingRowDrag" DropCompleted="OnListingRowDropped">
-                                    <Border Height="82" CornerRadius="6" Background="{ThemeResource PreviewHeroSurfaceBrush}">
+                                    <Border Height="96" CornerRadius="6" Background="{ThemeResource PreviewHeroSurfaceBrush}">
                                         <Grid>
-                                            <FontIcon Glyph="{Binding Glyph}" FontSize="32" Visibility="{Binding PlaceholderVisibility}" />
-                                            <Image Source="{Binding IconSource, Mode=OneWay}" Stretch="Uniform" />
-                                            <Button HorizontalAlignment="Right" VerticalAlignment="Bottom" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" Visibility="{Binding ExportVisibility}" Click="OnListingRowExtract"
+                                            <ContentControl Width="52" Height="52" Template="{StaticResource ListingFolderColorIconTemplate}"
+                                                            Visibility="{Binding FolderGlyphVisibility}" IsHitTestVisible="False" />
+                                            <ContentControl Width="48" Height="48" Template="{StaticResource ListingArchiveColorIconTemplate}"
+                                                            Visibility="{Binding ArchiveGlyphVisibility}" IsHitTestVisible="False" />
+                                            <FontIcon Glyph="{Binding Glyph}" FontSize="34" Visibility="{Binding NeutralGlyphVisibility}"
+                                                      Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                            <Image Source="{Binding IconSource, Mode=OneWay}" Margin="3" Stretch="Uniform" />
+                                            <Button HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="4"
+                                                    Background="{ThemeResource SolidBackgroundFillColorBaseBrush}"
+                                                    BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}" BorderThickness="1"
+                                                    Visibility="{Binding ExportVisibility}" Click="OnListingRowExtract"
                                                     AutomationProperties.Name="{Binding ExportLabel}" ToolTipService.ToolTip="{Binding ExportLabel}"
                                                     Style="{ThemeResource SubtleButtonStyle}" Width="32" Height="32" Padding="0"
                                                     AllowFocusOnInteraction="False">
@@ -1241,174 +1215,163 @@
                                     </Border>
                                     <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" MaxLines="1"
                                                HorizontalAlignment="Center" FontSize="12" ToolTipService.ToolTip="{Binding Name}" />
-                                    <TextBlock Text="{Binding SizeDisplay}" FontSize="11" HorizontalAlignment="Center"
+                                    <TextBlock Text="{Binding TileCaption}" FontSize="11" HorizontalAlignment="Center"
+                                               TextTrimming="CharacterEllipsis"
                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                 </StackPanel>
                             </DataTemplate>
                         </GridView.ItemTemplate>
                     </GridView>
-                    <ScrollViewer x:Name="ListingDetails" Grid.Row="3"
-                                  Grid.RowSpan="2"
-                                  HorizontalScrollMode="Enabled"
-                                  HorizontalScrollBarVisibility="Auto"
-                                  VerticalScrollMode="Disabled"
-                                  VerticalScrollBarVisibility="Disabled"
-                                  ZoomMode="Disabled">
-                        <Grid MinWidth="692">
-                            <Grid.RowDefinitions>
-                                <RowDefinition Height="Auto" />
-                                <RowDefinition Height="*" />
-                            </Grid.RowDefinitions>
-                            <Grid Grid.Row="0" Padding="8,0">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="28" />
-                                    <ColumnDefinition Width="*" MinWidth="220" />
-                                    <ColumnDefinition Width="170" />
-                                    <ColumnDefinition Width="140" />
-                                    <ColumnDefinition Width="110" />
-                                </Grid.ColumnDefinitions>
-                                <Button x:Name="ListingNameHeader" x:Uid="ListingNameHeader" Grid.Column="1" Tag="name" Click="OnListingSortClick" HorizontalAlignment="Left" Style="{StaticResource ListingHeaderButtonStyle}" AutomationProperties.Name="Sort by name" />
+                    <Grid x:Name="ListingDetails" Grid.Row="1">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                        </Grid.RowDefinitions>
+                        <Border BorderThickness="0,0,0,1" BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}"
+                                Background="{ThemeResource SubtleFillColorSecondaryBrush}" CornerRadius="4">
+                            <local:ListingColumns Padding="10,0,18,0" Height="32">
+                                <Button x:Name="ListingNameHeader" x:Uid="ListingNameHeader" Grid.Column="1" Margin="6,0,0,0" Tag="name" Click="OnListingSortClick" HorizontalAlignment="Left" Style="{StaticResource ListingHeaderButtonStyle}" AutomationProperties.Name="Sort by name" />
                                 <Button x:Name="ListingModifiedHeader" x:Uid="ListingModifiedHeader" Grid.Column="2" Tag="modified" Click="OnListingSortClick" HorizontalAlignment="Left" Style="{StaticResource ListingHeaderButtonStyle}" AutomationProperties.Name="Sort by modified date" />
                                 <Button x:Name="ListingTypeHeader" x:Uid="ListingTypeHeader" Grid.Column="3" Tag="type" Click="OnListingSortClick" HorizontalAlignment="Left" Style="{StaticResource ListingHeaderButtonStyle}" AutomationProperties.Name="Sort by type" />
                                 <Button x:Name="ListingSizeHeader" x:Uid="ListingSizeHeader" Grid.Column="4" Tag="size" Click="OnListingSortClick" HorizontalAlignment="Right" HorizontalContentAlignment="Right" Style="{StaticResource ListingHeaderButtonStyle}" AutomationProperties.Name="Sort by size" />
-                            </Grid>
-
-                    <ListView x:Name="ListingListView"
-                              x:Uid="ListingListView"
-                              Grid.Row="1"
-                              IsItemClickEnabled="True"
-                              ItemClick="OnListingItemClick"
-                              DoubleTapped="OnListingListViewDoubleTapped"
-                              KeyDown="OnListingListViewKeyDown"
-                              SelectionMode="Single"
-                              ScrollViewer.HorizontalScrollMode="Disabled"
-                              ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                              ScrollViewer.VerticalScrollMode="Enabled"
-                              ScrollViewer.VerticalScrollBarVisibility="Auto"
-                              AutomationProperties.Name="Preview listing">
-                        <ListView.Resources>
-                            <ResourceDictionary>
-                                <ResourceDictionary.ThemeDictionaries>
-                                    <ResourceDictionary x:Key="Light">
-                                        <SolidColorBrush x:Key="ListViewItemBackgroundPointerOver" Color="#0A000000" />
-                                        <SolidColorBrush x:Key="ListViewItemBackgroundPressed" Color="#12000000" />
-                                        <SolidColorBrush x:Key="ListViewItemBackgroundSelected" Color="#CCE8FF" />
-                                        <SolidColorBrush x:Key="ListViewItemBackgroundSelectedPointerOver" Color="#BBDDFF" />
-                                        <SolidColorBrush x:Key="ListViewItemBackgroundSelectedPressed" Color="#A7D3F6" />
-                                        <SolidColorBrush x:Key="ListViewItemFocusBorderBrush" Color="#8A000000" />
-                                    </ResourceDictionary>
-                                    <ResourceDictionary x:Key="Dark">
-                                        <SolidColorBrush x:Key="ListViewItemBackgroundPointerOver" Color="#12FFFFFF" />
-                                        <SolidColorBrush x:Key="ListViewItemBackgroundPressed" Color="#1FFFFFFF" />
-                                        <SolidColorBrush x:Key="ListViewItemBackgroundSelected" Color="#244E78" />
-                                        <SolidColorBrush x:Key="ListViewItemBackgroundSelectedPointerOver" Color="#2B5D8F" />
-                                        <SolidColorBrush x:Key="ListViewItemBackgroundSelectedPressed" Color="#346CA3" />
-                                        <SolidColorBrush x:Key="ListViewItemFocusBorderBrush" Color="#99FFFFFF" />
-                                    </ResourceDictionary>
-                                </ResourceDictionary.ThemeDictionaries>
-                            </ResourceDictionary>
-                        </ListView.Resources>
-                        <ListView.ItemContainerStyle>
-                            <Style TargetType="ListViewItem">
-                                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-                                <Setter Property="Padding" Value="0" />
-                                <Setter Property="Margin" Value="0,1,0,1" />
-                                <Setter Property="MinHeight" Value="40" />
-                            </Style>
-                        </ListView.ItemContainerStyle>
-                        <ListView.ItemTemplate>
-                            <DataTemplate>
-                                <Grid MinHeight="40" Padding="8,0" AutomationProperties.Name="{Binding AccessibleName}" Background="Transparent"
-                                      CanDrag="True" DragStarting="OnListingRowDrag" DropCompleted="OnListingRowDropped">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="28" />
-                                        <ColumnDefinition Width="*" MinWidth="220" />
-                                        <ColumnDefinition Width="170" />
-                                        <ColumnDefinition Width="140" />
-                                        <ColumnDefinition Width="110" />
-                                    </Grid.ColumnDefinitions>
-                                    <Grid Grid.Column="0"
-                                          Width="22"
-                                          Height="22"
-                                          VerticalAlignment="Center">
-                                        <ContentControl Width="18"
-                                                        Height="18"
-                                                        HorizontalAlignment="Center"
-                                                        VerticalAlignment="Center"
-                                                        Template="{StaticResource ListingFolderColorIconTemplate}"
-                                                        Visibility="{Binding FolderGlyphVisibility}"
-                                                        IsHitTestVisible="False"
-                                                        AutomationProperties.AccessibilityView="Raw" />
-                                        <ContentControl Width="18"
-                                                        Height="18"
-                                                        HorizontalAlignment="Center"
-                                                        VerticalAlignment="Center"
-                                                        Template="{StaticResource ListingArchiveColorIconTemplate}"
-                                                        Visibility="{Binding ArchiveGlyphVisibility}"
-                                                        IsHitTestVisible="False"
-                                                        AutomationProperties.AccessibilityView="Raw" />
-                                        <FontIcon Glyph="{Binding Glyph}"
-                                                  HorizontalAlignment="Center"
-                                                  VerticalAlignment="Center"
-                                                  FontSize="15"
-                                                  Foreground="{ThemeResource ListingNeutralIconBrush}"
-                                                  Visibility="{Binding NeutralGlyphVisibility}"
-                                                  IsHitTestVisible="False"
-                                                  AutomationProperties.AccessibilityView="Raw" />
-                                        <Image Width="18"
-                                               Height="18"
-                                               HorizontalAlignment="Center"
-                                               VerticalAlignment="Center"
-                                               Source="{Binding IconSource, Mode=OneWay}"
-                                               Visibility="{Binding RasterIconVisibility}"
-                                               IsHitTestVisible="False"
-                                               AutomationProperties.AccessibilityView="Raw" />
-                                    </Grid>
-                                    <Grid Grid.Column="1" ColumnSpacing="6">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="Auto" />
-                                            <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="Auto" />
-                                        </Grid.ColumnDefinitions>
-                                        <Button Grid.Column="2" Visibility="{Binding ExportVisibility}" Click="OnListingRowExtract"
-                                                AutomationProperties.Name="{Binding ExportLabel}" ToolTipService.ToolTip="{Binding ExportLabel}"
-                                                Style="{ThemeResource SubtleButtonStyle}" Width="32" Height="32" Padding="0"
-                                                AllowFocusOnInteraction="False">
-                                            <FontIcon Glyph="&#xE896;" FontSize="14" />
-                                        </Button>
-                                        <FontIcon Glyph="&#xE72E;" FontSize="12"
-                                                  Visibility="{Binding EncryptedVisibility}"
-                                                  Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                        <TextBlock Grid.Column="1"
-                                                   Text="{Binding Name}"
+                            </local:ListingColumns>
+                        </Border>
+                        <ListView x:Name="ListingListView"
+                                  x:Uid="ListingListView"
+                                  Grid.Row="1"
+                                  IsItemClickEnabled="True"
+                                  ItemClick="OnListingItemClick"
+                                  DoubleTapped="OnListingListViewDoubleTapped"
+                                  KeyDown="OnListingListViewKeyDown"
+                                  SelectionMode="Single"
+                                  ScrollViewer.HorizontalScrollMode="Disabled"
+                                  ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                  ScrollViewer.VerticalScrollMode="Enabled"
+                                  ScrollViewer.VerticalScrollBarVisibility="Auto"
+                                  AutomationProperties.Name="Preview listing">
+                            <ListView.Resources>
+                                <ResourceDictionary>
+                                    <ResourceDictionary.ThemeDictionaries>
+                                        <ResourceDictionary x:Key="Light">
+                                            <SolidColorBrush x:Key="ListViewItemBackgroundPointerOver" Color="#0A000000" />
+                                            <SolidColorBrush x:Key="ListViewItemBackgroundPressed" Color="#12000000" />
+                                            <SolidColorBrush x:Key="ListViewItemBackgroundSelected" Color="#CCE8FF" />
+                                            <SolidColorBrush x:Key="ListViewItemBackgroundSelectedPointerOver" Color="#BBDDFF" />
+                                            <SolidColorBrush x:Key="ListViewItemBackgroundSelectedPressed" Color="#A7D3F6" />
+                                            <SolidColorBrush x:Key="ListViewItemFocusBorderBrush" Color="#8A000000" />
+                                        </ResourceDictionary>
+                                        <ResourceDictionary x:Key="Dark">
+                                            <SolidColorBrush x:Key="ListViewItemBackgroundPointerOver" Color="#12FFFFFF" />
+                                            <SolidColorBrush x:Key="ListViewItemBackgroundPressed" Color="#1FFFFFFF" />
+                                            <SolidColorBrush x:Key="ListViewItemBackgroundSelected" Color="#244E78" />
+                                            <SolidColorBrush x:Key="ListViewItemBackgroundSelectedPointerOver" Color="#2B5D8F" />
+                                            <SolidColorBrush x:Key="ListViewItemBackgroundSelectedPressed" Color="#346CA3" />
+                                            <SolidColorBrush x:Key="ListViewItemFocusBorderBrush" Color="#99FFFFFF" />
+                                        </ResourceDictionary>
+                                    </ResourceDictionary.ThemeDictionaries>
+                                </ResourceDictionary>
+                            </ListView.Resources>
+                            <ListView.ItemContainerStyle>
+                                <Style TargetType="ListViewItem">
+                                    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                    <Setter Property="Padding" Value="0" />
+                                    <Setter Property="Margin" Value="0,1,0,1" />
+                                    <Setter Property="MinHeight" Value="40" />
+                                </Style>
+                            </ListView.ItemContainerStyle>
+                            <ListView.ItemTemplate>
+                                <DataTemplate>
+                                    <local:ListingColumns MinHeight="40" Padding="10,0,18,0"
+                                          AutomationProperties.Name="{Binding AccessibleName}" Background="Transparent"
+                                          CanDrag="True" DragStarting="OnListingRowDrag" DropCompleted="OnListingRowDropped">
+                                        <Grid Grid.Column="0"
+                                              Width="22"
+                                              Height="22"
+                                              VerticalAlignment="Center">
+                                            <ContentControl Width="18"
+                                                            Height="18"
+                                                            HorizontalAlignment="Center"
+                                                            VerticalAlignment="Center"
+                                                            Template="{StaticResource ListingFolderColorIconTemplate}"
+                                                            Visibility="{Binding FolderGlyphVisibility}"
+                                                            IsHitTestVisible="False"
+                                                            AutomationProperties.AccessibilityView="Raw" />
+                                            <ContentControl Width="18"
+                                                            Height="18"
+                                                            HorizontalAlignment="Center"
+                                                            VerticalAlignment="Center"
+                                                            Template="{StaticResource ListingArchiveColorIconTemplate}"
+                                                            Visibility="{Binding ArchiveGlyphVisibility}"
+                                                            IsHitTestVisible="False"
+                                                            AutomationProperties.AccessibilityView="Raw" />
+                                            <FontIcon Glyph="{Binding Glyph}"
+                                                      HorizontalAlignment="Center"
+                                                      VerticalAlignment="Center"
+                                                      FontSize="15"
+                                                      Foreground="{ThemeResource ListingNeutralIconBrush}"
+                                                      Visibility="{Binding NeutralGlyphVisibility}"
+                                                      IsHitTestVisible="False"
+                                                      AutomationProperties.AccessibilityView="Raw" />
+                                            <Image Width="18"
+                                                   Height="18"
+                                                   HorizontalAlignment="Center"
                                                    VerticalAlignment="Center"
+                                                   Source="{Binding IconSource, Mode=OneWay}"
+                                                   Visibility="{Binding RasterIconVisibility}"
+                                                   IsHitTestVisible="False"
+                                                   AutomationProperties.AccessibilityView="Raw" />
+                                        </Grid>
+                                        <Grid Grid.Column="1" ColumnSpacing="6" Margin="0,0,6,0">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <Button Grid.Column="2" Visibility="{Binding ExportVisibility}" Click="OnListingRowExtract"
+                                                    AutomationProperties.Name="{Binding ExportLabel}" ToolTipService.ToolTip="{Binding ExportLabel}"
+                                                    Style="{ThemeResource SubtleButtonStyle}" Width="32" Height="32" Padding="0"
+                                                    AllowFocusOnInteraction="False">
+                                                <FontIcon Glyph="&#xE896;" FontSize="14" />
+                                            </Button>
+                                            <FontIcon Glyph="&#xE72E;" FontSize="12"
+                                                      Visibility="{Binding EncryptedVisibility}"
+                                                      Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                            <TextBlock Grid.Column="1"
+                                                       Text="{Binding Name}" ToolTipService.ToolTip="{Binding Name}"
+                                                       VerticalAlignment="Center"
+                                                       TextTrimming="CharacterEllipsis"
+                                                       Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                                        </Grid>
+                                        <TextBlock Grid.Column="2"
+                                                   Text="{Binding ModifiedDisplay}" Margin="0,0,8,0"
+                                                   VerticalAlignment="Center"
+                                                   FontSize="12"
                                                    TextTrimming="CharacterEllipsis"
-                                                   Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
-                                    </Grid>
-                                    <TextBlock Grid.Column="2"
-                                               Text="{Binding ModifiedDisplay}"
-                                               VerticalAlignment="Center"
-                                               FontSize="12"
-                                               TextTrimming="CharacterEllipsis"
-                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                    <TextBlock Grid.Column="3"
-                                               Text="{Binding TypeDisplay}"
-                                               VerticalAlignment="Center"
-                                               FontSize="12"
-                                               TextTrimming="CharacterEllipsis"
-                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                    <TextBlock Grid.Column="4"
-                                               Text="{Binding SizeDisplay}"
-                                               VerticalAlignment="Center"
-                                               HorizontalAlignment="Right"
-                                               FontSize="12"
-                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                </Grid>
-                            </DataTemplate>
-                        </ListView.ItemTemplate>
-                    </ListView>
-                        </Grid>
-                    </ScrollViewer>
+                                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                        <TextBlock Grid.Column="3"
+                                                   Text="{Binding TypeDisplay}" Margin="0,0,6,0"
+                                                   VerticalAlignment="Center"
+                                                   FontSize="12"
+                                                   TextTrimming="CharacterEllipsis"
+                                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                        <TextBlock Grid.Column="4"
+                                                   Text="{Binding SizeDisplay}"
+                                                   VerticalAlignment="Center"
+                                                   HorizontalAlignment="Right"
+                                                   FontSize="12"
+                                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                    </local:ListingColumns>
+                                </DataTemplate>
+                            </ListView.ItemTemplate>
+                        </ListView>
+                    </Grid>
+                    <StackPanel Grid.Row="1" x:Name="ListingEmptyPanel" Visibility="Collapsed"
+                                HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="8" Margin="0,22,0,0">
+                        <FontIcon x:Name="ListingEmptyIcon" FontSize="28" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                        <TextBlock x:Name="ListingEmptyMessage" HorizontalAlignment="Center" AutomationProperties.LiveSetting="Polite" />
+                        <Button x:Name="ListingClearFilter" HorizontalAlignment="Center" Style="{ThemeResource SubtleButtonStyle}"
+                                Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                    </StackPanel>
                 </Grid>
             </Border>
             <Border x:Name="StatusBar"

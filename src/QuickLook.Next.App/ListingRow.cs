@@ -43,6 +43,7 @@ public sealed class ListingRow : INotifyPropertyChanged
     public string ModifiedDisplay { get; }
     public string TypeDisplay { get; }
     public string SizeDisplay { get; }
+    public string TileCaption => IsFolder ? TypeDisplay : $"{TypeDisplay} · {SizeDisplay}";
     public Visibility EncryptedVisibility { get; }
     public string AccessibleName { get; }
     public Visibility FolderGlyphVisibility
@@ -51,7 +52,6 @@ public sealed class ListingRow : INotifyPropertyChanged
         => IconSource is null && IsArchive ? Visibility.Visible : Visibility.Collapsed;
     public Visibility NeutralGlyphVisibility
         => IconSource is null && !IsFolder && !IsArchive ? Visibility.Visible : Visibility.Collapsed;
-    public Visibility PlaceholderVisibility => IconSource is null ? Visibility.Visible : Visibility.Collapsed;
     public Visibility RasterIconVisibility
         => IconSource is not null ? Visibility.Visible : Visibility.Collapsed;
 
@@ -69,7 +69,6 @@ public sealed class ListingRow : INotifyPropertyChanged
             OnPropertyChanged(nameof(ArchiveGlyphVisibility));
             OnPropertyChanged(nameof(NeutralGlyphVisibility));
             OnPropertyChanged(nameof(RasterIconVisibility));
-            OnPropertyChanged(nameof(PlaceholderVisibility));
         }
     }
 

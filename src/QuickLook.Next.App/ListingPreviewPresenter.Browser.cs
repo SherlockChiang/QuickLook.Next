@@ -15,8 +15,7 @@ internal sealed partial class ListingPreviewPresenter : IListingView
     private readonly SemaphoreSlim _readers = new(1, 1);
     private readonly Dictionary<SelectorItem, CancellationTokenSource> _pending = [];
     private GridView _tiles = null!;
-    private ScrollViewer _details = null!;
-    private ToggleButton _toggle = null!;
+    private Grid _details = null!;
     private Button _back = null!;
     private Button _forward = null!;
     private Func<PreviewListing, ListingRow, CancellationToken, Task<ImageSource?>> _loadTile = null!;
@@ -25,16 +24,16 @@ internal sealed partial class ListingPreviewPresenter : IListingView
     private ListingRow? _nextRow;
     private Action _reveal = null!;
     private bool _hidden;
-    private bool GridMode => _toggle.IsChecked == true;
+    private bool GridMode { get; set; }
     private ListViewBase Active => GridMode ? _tiles : _listView;
     public ListingHistory History { get; private set; } = null!;
     public bool InSubdirectory => _currentListing is not null && _currentPath.Length > 0;
 
-    public void AttachBrowser(ListingHistory history, Button back, Button forward, ToggleButton toggle, GridView tiles, ScrollViewer details,
+    public void AttachBrowser(ListingHistory history, Button back, Button forward, GridView tiles, Grid details,
         Func<PreviewListing, ListingRow, CancellationToken, Task<ImageSource?>> loadTile, Action reveal)
     {
         _reveal = reveal;
-        (History, _back, _toggle, _tiles, _details, _loadTile) = (history, back, toggle, tiles, details, loadTile);
+        (History, _back, _tiles, _details, _loadTile) = (history, back, tiles, details, loadTile);
         history.Changed += UpdateBack;
         back.Click += (_, _) => _ = history.ReturnAsync();
         Label(back, "ListingBack");
@@ -42,19 +41,41 @@ internal sealed partial class ListingPreviewPresenter : IListingView
         forward.Click += (_, _) => _ = history.ForwardAsync();
         Label(forward, "ListingForward");
         AutomationProperties.SetName(tiles, UiStrings.Get("ListingTiles"));
-        toggle.Click += (_, _) =>
-        {
-            var old = GridMode ? (ListViewBase)_listView : _tiles;
-            RenderListing((old.SelectedItem as ListingRow)?.Path);
-        };
+        _tiles.SizeChanged += (_, _) => ArrangeTiles();
+        _tiles.Loaded += (_, _) => ArrangeTiles();
         _tiles.ContainerContentChanging += OnContainerChanged;
         _listView.ContainerContentChanging += OnContainerChanged;
+    }
+
+    private void ChangeView(bool grid)
+    {
+        if (grid == GridMode)
+            return;
+        string? selected = (Active.SelectedItem as ListingRow)?.Path;
+        GridMode = grid;
+        RenderListing(selected);
+    }
+
+    private void ArrangeTiles()
+    {
+        if (_tiles.ItemsPanelRoot is not ItemsWrapGrid panel || _tiles.ActualWidth < 48)
+            return;
+        double width = _tiles.ActualWidth - 16;
+        panel.ItemWidth = Math.Floor(width / Math.Max(1, Math.Floor(width / 142)));
     }
 
     private void UpdateBack()
     {
         _back.Visibility = History.CanGoBack ? Visibility.Visible : Visibility.Collapsed;
         _forward.Visibility = History.CanGoForward ? Visibility.Visible : Visibility.Collapsed;
+        if (History.CanGoBack)
+        {
+            var trail = History.FolderTrail;
+            string hint = UiStrings.Get("ListingBack");
+            ToolTipService.SetToolTip(_back, trail.Length == 0 ? hint : hint + "\n" + string.Join("  ›  ", trail));
+            AutomationProperties.SetName(_back, trail.Length == 0 || InSubdirectory
+                ? hint : UiStrings.Format(UiStrings.ListingOpenBreadcrumbFormat, trail[^1]));
+        }
     }
 
     private static void Label(FrameworkElement button, string key)
@@ -129,7 +150,8 @@ internal sealed partial class ListingPreviewPresenter : IListingView
             row.IsFolder ? [] : [.. Active.Items.OfType<ListingRow>()
                 .Where(item => !item.IsFolder && !item.IsEncrypted
                     && (item.Size <= NativeAbi.MaxArchiveEntryOutputBytes || !string.IsNullOrWhiteSpace(item.NativePath)))
-                .Select(item => new ListingEntry(item.Path, item.NativePath, ShellNavigationController.IsImagePath(item.Name)))]);
+                .Select(item => new ListingEntry(item.Path, item.NativePath, ShellNavigationController.IsImagePath(item.Name)))],
+            _currentListing is { ListingKind: "folder" } folder ? folder.RootName : null);
         _openingRow = row;
         _opening = location;
         try { await _previewItem(_currentListing, row); }
@@ -174,7 +196,7 @@ internal sealed partial class ListingPreviewPresenter : IListingView
         CancelAndDispose(ref _filterDebounceCancellation);
         _currentPath = position.Directory;
         (_sortColumn, _sortAscending) = (position.Sort, position.Ascending);
-        _toggle.IsChecked = position.Grid;
+        GridMode = position.Grid;
         SetFilterText(position.Filter);
         RenderListing(position.Selected, position.Scroll);
     }
@@ -213,7 +235,7 @@ internal sealed partial class ListingPreviewPresenter : IListingView
         // Nothing is laid out for a listing that stays out of sight.
         _details.Visibility = GridMode || _hidden ? Visibility.Collapsed : Visibility.Visible;
         _tiles.Visibility = GridMode && !_hidden ? Visibility.Visible : Visibility.Collapsed;
-        Label(_toggle, GridMode ? "ListingDetails" : "ListingTiles");
+        _tools.UpdateView(GridMode);
         var view = Active;
         bool focus = (entered || scroll.HasValue) && !_hidden;
         view.ItemsSource = rows;
@@ -223,6 +245,8 @@ internal sealed partial class ListingPreviewPresenter : IListingView
             if (!ReferenceEquals(view.ItemsSource, rows) || !ReferenceEquals(Active, view))
                 return;
             view.UpdateLayout();
+            if (GridMode)
+                ArrangeTiles();
             if ((scroll.HasValue || selected is null) && FindScroll(view) is { } viewer)
                 viewer.ChangeView(null, scroll ?? 0, null, disableAnimation: true);
             view.UpdateLayout();

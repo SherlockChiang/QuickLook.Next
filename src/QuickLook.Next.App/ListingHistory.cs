@@ -9,7 +9,9 @@ internal sealed record ListingPosition(string Directory, string Filter, string S
 internal sealed record ListingEntry(string Row, string? File, bool IsImage);
 
 /// <param name="Entries">Previewable files in the displayed order, without folders and encrypted rows.</param>
-internal sealed record ListingLocation(ListingPosition Position, ListingPosition[] Parents, ListingEntry[] Entries)
+/// <param name="FolderName">Display name of a physical folder in the breadcrumb trail.</param>
+internal sealed record ListingLocation(ListingPosition Position, ListingPosition[] Parents, ListingEntry[] Entries,
+    string? FolderName = null)
 {
     public ListingEntry? Neighbor(int direction, bool imagesOnly)
     {
@@ -202,16 +204,24 @@ internal sealed class ListingHistory(PreviewSession session, IListingView view,
 
     public Task ReturnAsync() => RestoreAsync(null);
 
+    // Only directories actually visited in this window. A label is never interpreted as a path.
+    public string[] FolderTrail => [.. _parents.AsEnumerable().Reverse()
+        .TakeWhile(f => f.Path is not null && f.Location.FolderName is not null)
+        .Select(f => f.Location.FolderName!).Reverse()];
+
+    public Task ReturnToFolderAsync(int levels)
+        => levels < 1 || levels > FolderTrail.Length ? Task.CompletedTask : RestoreAsync(null, levels);
+
     /// <summary>The next entry of the archive that can be read.</summary>
     public Task StepArchiveAsync(int direction, bool imagesOnly)
         => Neighbor(direction, imagesOnly) is null ? Task.CompletedTask
             : RestoreAsync(location => location.Neighbor(direction, imagesOnly) is { } entry ? location.At(entry) : null);
 
-    private async Task RestoreAsync(Func<ListingLocation, ListingLocation?>? step)
+    private async Task RestoreAsync(Func<ListingLocation, ListingLocation?>? step, int folders = 0)
     {
         if (_returning || !CanGoBack)
             return;
-        if (step is null && view.InSubdirectory)
+        if (folders == 0 && step is null && view.InSubdirectory)
         {
             view.Up();
             return;
@@ -220,13 +230,22 @@ internal sealed class ListingHistory(PreviewSession session, IListingView view,
         _returning = true;
         try
         {
+            // Keep each forward step without opening intermediate folders on the way up.
+            var destination = step is null ? view.Capture() : null;
+            for (int i = 1; i < folders; i++)
+            {
+                var parent = _parents[^1].Location.WithoutEntries();
+                Remember(new(parent, destination));
+                destination = parent;
+                _parents.RemoveAt(_parents.Count - 1);
+            }
             int start = _parents.FindLastIndex(f => f.Path is not null);
             if (start < 0)
                 return;
             Frame[] chain = _parents.Skip(start).ToArray();
             _parents.RemoveRange(start, chain.Length);
             if (step is null)
-                Remember(new(chain[^1].Location.WithoutEntries(), view.Capture()));
+                Remember(new(chain[^1].Location.WithoutEntries(), destination));
             else
                 _forward.Clear();
             var root = chain[0];
