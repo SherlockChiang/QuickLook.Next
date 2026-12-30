@@ -51,9 +51,9 @@ internal sealed partial class ListingPreviewPresenter : IListingView
     {
         if (grid == GridMode)
             return;
-        string? selected = (Active.SelectedItem as ListingRow)?.Path;
+        string? selected = SelectedPath;
         GridMode = grid;
-        RenderListing(selected);
+        RenderListing(selected, focus: !_tools.HasTabFocus);
     }
 
     private void ArrangeTiles()
@@ -87,7 +87,9 @@ internal sealed partial class ListingPreviewPresenter : IListingView
     }
 
     private ListingPosition Position() => new(_currentPath, _filterBox.Text, _sortColumn, _sortAscending,
-        GridMode, (Active.SelectedItem as ListingRow)?.Path, FindScroll(Active)?.VerticalOffset ?? 0);
+        GridMode, SelectedPath, FindScroll(Active)?.VerticalOffset ?? 0);
+
+    private string? SelectedPath => (Active.SelectedItem as ListingRow)?.Path;
 
     private static ScrollViewer? FindScroll(DependencyObject parent)
     {
@@ -226,10 +228,10 @@ internal sealed partial class ListingPreviewPresenter : IListingView
         }
         _currentPath = directory;
         SetFilterText("");
-        RenderListing();
+        RenderListing(focus: true);
     }
 
-    private void ShowRows(List<ListingRow> rows, string? selected, double? scroll, bool entered)
+    private void ShowRows(List<ListingRow> rows, string? selected, double? scroll, bool focus)
     {
         ClearRows();
         UpdateBack();
@@ -238,7 +240,7 @@ internal sealed partial class ListingPreviewPresenter : IListingView
         _tiles.Visibility = GridMode && !_hidden ? Visibility.Visible : Visibility.Collapsed;
         _tools.UpdateView(GridMode);
         var view = Active;
-        bool focus = (entered || scroll.HasValue) && !_hidden;
+        focus = (focus || scroll.HasValue) && !_hidden;
         view.ItemsSource = rows;
         view.SelectedItem = selected is null ? null : rows.FirstOrDefault(row => row.Path == selected);
         view.DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
@@ -257,11 +259,19 @@ internal sealed partial class ListingPreviewPresenter : IListingView
                 view.ScrollIntoView(row);
                 view.UpdateLayout();
             }
-            // The arrow keys go on from the file that was left. Otherwise the back button would get the
-            // focus of the row that was entered, and Enter would lead straight out again.
-            if (focus && (view.ContainerFromItem(view.SelectedItem) as Control)?.Focus(FocusState.Programmatic) != true)
-                view.Focus(FocusState.Programmatic);
+            if (focus)
+                FocusRows();
         });
+    }
+
+    // The arrow keys go on from the row that was left. On the back button Enter would lead straight out again,
+    // and on any other button the arrows would open the next file of Explorer in place of this listing.
+    private void FocusRows()
+    {
+        if (Active.Items.Count == 0 && _renderedFilter.Length != 0)
+            _filterBox.Focus(FocusState.Programmatic);
+        else if ((Active.ContainerFromItem(Active.SelectedItem) as Control)?.Focus(FocusState.Programmatic) != true)
+            Active.Focus(FocusState.Programmatic);
     }
 
     private void ClearRows()

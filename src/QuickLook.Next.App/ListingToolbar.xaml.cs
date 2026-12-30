@@ -10,6 +10,9 @@ internal sealed partial class ListingToolbar : UserControl
     public event Action<string?, bool?>? SortChanged;
     public event Action<bool>? ViewChanged;
 
+    /// <summary>The sort menu closed, with or without a choice, and nobody went to its button with Tab.</summary>
+    public event Action? SortMenuLeft;
+
     public ListingToolbar()
     {
         InitializeComponent();
@@ -27,6 +30,9 @@ internal sealed partial class ListingToolbar : UserControl
 
     internal TextBox Filter => FilterBox;
     internal TextBlock Status => Summary;
+
+    /// <summary>Whoever went to a button with Tab may want to press it again.</summary>
+    internal bool HasTabFocus => Details.FocusState == FocusState.Keyboard || Tiles.FocusState == FocusState.Keyboard;
 
     private static void Label(FrameworkElement element, string text)
     {
@@ -50,7 +56,10 @@ internal sealed partial class ListingToolbar : UserControl
     {
         RadioMenuFlyoutItem field = column switch
         {
-            "modified" => ByModified, "type" => ByType, "size" => BySize, _ => ByName
+            "modified" => ByModified,
+            "type" => ByType,
+            "size" => BySize,
+            _ => ByName,
         };
         field.IsChecked = true;
         var order = ascending ? Ascending : Descending;
@@ -72,6 +81,14 @@ internal sealed partial class ListingToolbar : UserControl
 
     private void ChooseOrder(object sender, RoutedEventArgs args)
         => SortChanged?.Invoke(null, ReferenceEquals(sender, Ascending));
+
+    // The menu gives the focus back to its button, which happens after this event.
+    private void OnSortMenuClosed(object sender, object args)
+        => DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        {
+            if (Sort.FocusState != FocusState.Keyboard)
+                SortMenuLeft?.Invoke();
+        });
 
     private void OnView(object sender, RoutedEventArgs args)
     {

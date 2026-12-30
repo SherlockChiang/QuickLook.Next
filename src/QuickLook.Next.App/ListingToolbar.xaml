@@ -39,7 +39,7 @@
                     Style="{ThemeResource SubtleButtonStyle}">
                 <FontIcon Glyph="&#xE8CB;" FontSize="16" />
                 <Button.Flyout>
-                    <MenuFlyout>
+                    <MenuFlyout Closed="OnSortMenuClosed">
                         <RadioMenuFlyoutItem x:Name="ByName" Tag="name" Click="ChooseSort" GroupName="ListingSort" />
                         <RadioMenuFlyoutItem x:Name="ByModified" Tag="modified" Click="ChooseSort" GroupName="ListingSort" />
                         <RadioMenuFlyoutItem x:Name="ByType" Tag="type" Click="ChooseSort" GroupName="ListingSort" />

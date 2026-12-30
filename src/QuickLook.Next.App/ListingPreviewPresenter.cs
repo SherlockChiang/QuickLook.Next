@@ -58,8 +58,9 @@ internal sealed partial class ListingPreviewPresenter
         clearFilter.Content = UiStrings.Get("ListingClearFilter");
         clearFilter.Click += (_, _) => ClearFilter();
         tools.Navigate += NavigateTo;
-        tools.SortChanged += ChangeSort;
+        tools.SortChanged += (column, ascending) => ChangeSort(column, ascending, focus: false);
         tools.ViewChanged += ChangeView;
+        tools.SortMenuLeft += FocusRows;
         _listView = listView;
         _nameHeader = nameHeader;
         _modifiedHeader = modifiedHeader;
@@ -88,7 +89,7 @@ internal sealed partial class ListingPreviewPresenter
         _currentListing = ready.Listing;
         _currentPath = "";
         SetFilterText("");
-        RenderListing(entered: History.CanGoBack);
+        RenderListing(focus: History.CanGoBack);
         var size = EstimatePreviewSize(maxContent);
         string title = ready.Listing?.RootName ?? ready.Title;
         return new PreviewRenderResult(UiStrings.BuildPreviewStatus(ready.Kind, title), size.Width, size.Height);
@@ -119,15 +120,15 @@ internal sealed partial class ListingPreviewPresenter
 
     public void OnSortClick(object sender)
     {
-        if (sender is not Button { Tag: string column })
+        if (sender is not Button { Tag: string column } header)
             return;
 
-        ChangeSort(column, column == _sortColumn ? !_sortAscending : null);
+        ChangeSort(column, column == _sortColumn ? !_sortAscending : null, focus: header.FocusState != FocusState.Keyboard);
     }
 
-    private void ChangeSort(string? column, bool? ascending)
+    private void ChangeSort(string? column, bool? ascending, bool focus)
     {
-        string? selected = (Active.SelectedItem as ListingRow)?.Path;
+        string? selected = SelectedPath;
         if (column is not null && column != _sortColumn)
         {
             _sortColumn = column;
@@ -135,15 +136,15 @@ internal sealed partial class ListingPreviewPresenter
         }
         if (ascending.HasValue)
             _sortAscending = ascending.Value;
-        RenderListing(selected);
+        RenderListing(selected, focus: focus);
     }
 
     private void ClearFilter()
     {
         CancelAndDispose(ref _filterDebounceCancellation);
+        string? selected = SelectedPath;
         SetFilterText("");
-        RenderListing();
-        Active.Focus(FocusState.Programmatic);
+        RenderListing(selected, focus: true);
     }
 
     public async Task OnItemClickAsync(ItemClickEventArgs e)
@@ -219,7 +220,8 @@ internal sealed partial class ListingPreviewPresenter
             _summary.Text = UiStrings.ListingEntriesCannotBePreviewed;
     }
 
-    private void RenderListing(string? selected = null, double? scroll = null, bool entered = false)
+    /// <param name="focus">The user goes on in the rows.</param>
+    private void RenderListing(string? selected = null, double? scroll = null, bool focus = false)
     {
         if (_currentListing is null)
             return;
@@ -243,7 +245,7 @@ internal sealed partial class ListingPreviewPresenter
         _summary.Text = BuildSummary(_currentListing, levelItems, visibleItems);
         ToolTipService.SetToolTip(_summary, _summary.Text);
         UpdateSortHeaders();
-        ShowRows(rows, selected, scroll, entered);
+        ShowRows(rows, selected, scroll, focus);
         _empty.Visibility = rows.Count == 0 && !_hidden ? Visibility.Visible : Visibility.Collapsed;
         if (rows.Count == 0)
         {
@@ -344,7 +346,7 @@ internal sealed partial class ListingPreviewPresenter
         CancelAndDispose(ref _filterDebounceCancellation);
         SetFilterText("");
         _currentPath = NormalizePath(row.Path);
-        RenderListing(entered: true);
+        RenderListing(focus: true);
         await TryLoadPhysicalFolderLevelAsync(row, _currentPath, _getGeneration());
     }
 

@@ -324,6 +324,25 @@ while the grid was hidden, open and scrolled away. Core 1406, RasterHost 185, Pa
 tests passed, with the architecture `-SkipDist` rules and the format check. The dialog of "Extract to" and the
 return from a real editor have to be tried by hand.
 
+## 2026-12-30 folder and archive listings
+
+The listing has one toolbar for the path, the filter, the sort order and the view. In a narrow window it takes two
+rows, and the type and the date make room for the name and the size. A review of that change led to these fixes:
+
+- After a click on a column, on a view or in the sort menu the focus stayed on a button, so an arrow opened the next
+  file of Explorer in place of the listing. The rows get the focus now, unless the button was reached with Tab.
+- Escape in the filter box cleared the text and kept the focus, so it never closed the preview. The rows get the
+  focus here too, and a second Escape closes the preview.
+- A folder that cannot be opened looked like an empty one. The native listing now reports `isUnreadable`, and the
+  App says that the folder can't be read.
+- The path of an archive inside of another archive began anew. It now shows the whole way and leads to every folder
+  and archive on it, including the directories inside of an archive. It consists of display names only.
+
+Tests cover the path with its way back and forth, and the folder that cannot be opened. The staged App was checked
+with real key messages, with the header and the rows at widths from 340 to 900 pixels, and with a folder whose
+access was denied. Rust 487, Core 1411, RasterHost 185, ParserHost 61 and ShellBroker 13 tests passed, with clippy,
+the architecture `-SkipDist` rules and the format check. The mouse on the desktop still has to be tried by hand.
+
 ## 2026-11-06 release validation for 1.0.3
 
 The clean `ad7c0382e45edddbcffe7c1257ca30c7ba9d66fc` checkout passed the
