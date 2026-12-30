@@ -2,9 +2,11 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using QuickLook.Next.Contracts;
 using QuickLook.Next.Core;
+using Windows.UI.ViewManagement;
 
 namespace QuickLook.Next.App;
 
@@ -23,6 +25,8 @@ internal sealed partial class ListingPreviewPresenter : IListingView
     private ListingRow? _openingRow;
     private ListingRow? _nextRow;
     private Action _reveal = null!;
+    private readonly DoubleClickFilter _clicks = new();
+    private bool _secondClick;
     private bool _hidden;
     private bool GridMode { get; set; }
     private ListViewBase Active => GridMode ? _tiles : _listView;
@@ -43,8 +47,18 @@ internal sealed partial class ListingPreviewPresenter : IListingView
         AutomationProperties.SetName(tiles, UiStrings.Get("ListingTiles"));
         _tiles.SizeChanged += (_, _) => ArrangeTiles();
         _tiles.Loaded += (_, _) => ArrangeTiles();
-        _tiles.ContainerContentChanging += OnContainerChanged;
-        _listView.ContainerContentChanging += OnContainerChanged;
+        foreach (ListViewBase view in (ReadOnlySpan<ListViewBase>)[_tiles, _listView])
+        {
+            view.ContainerContentChanging += OnContainerChanged;
+            view.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler(OnRowsPressed), true);
+        }
+    }
+
+    private void OnRowsPressed(object sender, PointerRoutedEventArgs e)
+    {
+        var point = e.GetCurrentPoint(null);
+        _secondClick = _clicks.IsSecond(
+            (long)(point.Timestamp / 1000), point.Position.X, point.Position.Y, new UISettings().DoubleClickTime);
     }
 
     private void ChangeView(bool grid)

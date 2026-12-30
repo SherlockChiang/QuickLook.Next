@@ -337,11 +337,18 @@ rows, and the type and the date make room for the name and the size. A review of
   App says that the folder can't be read.
 - The path of an archive inside of another archive began anew. It now shows the whole way and leads to every folder
   and archive on it, including the directories inside of an archive. It consists of display names only.
+- A desktop test of the unfixed build showed that a click on the picture or the name of an entry did nothing, in
+  folders, archives and the grid of a selection. Only the margin of a tile reacted. `CanDrag` was on the content of
+  the rows since `b705229`: WinUI then gives the mouse to the content with each press, and the release cancels the
+  click of the row. The containers carry it now (`ItemFileDrag`), which WinUI supports, and the architecture guard
+  refuses it anywhere else. The handler for double clicks had no effect and is gone. The second half of a double
+  click is ignored, because it would open whatever has come under the mouse.
 
-Tests cover the path with its way back and forth, and the folder that cannot be opened. The staged App was checked
-with real key messages, with the header and the rows at widths from 340 to 900 pixels, and with a folder whose
-access was denied. Rust 487, Core 1411, RasterHost 185, ParserHost 61 and ShellBroker 13 tests passed, with clippy,
-the architecture `-SkipDist` rules and the format check. The mouse on the desktop still has to be tried by hand.
+Tests cover the path with its way back and forth, the folder that cannot be opened and the double click. The staged
+App was checked with real key messages, with the header and the rows at widths from 340 to 900 pixels, and with a
+folder whose access was denied. Rust 487, Core 1415, RasterHost 185, ParserHost 61 and ShellBroker 13 tests passed,
+with clippy, the architecture `-SkipDist` rules and the format check. A click and a drag with a real mouse still
+have to be tried by hand: WinUI takes no made-up mouse messages.
 
 ## 2026-11-06 release validation for 1.0.3
 

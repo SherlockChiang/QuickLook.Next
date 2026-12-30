@@ -557,6 +557,14 @@ if (Test-Path $parserSupervisor) {
     if ($transferText -notmatch 'shownEntry\(\) is \{ \} entry\s*\?\s*item is null && !group \? CaptureEntry\(entry\.EntryPath,[^\r\n]*entry\.ExportAsync\(exports,[^\r\n]*: null') {
         Add-Failure "The temporary file behind an archive preview must never be offered to another program"
     }
+    # CanDrag on the content of a row takes the mouse from the row, and WinUI then drops the click that opens it.
+    $dragMarkup = @(Get-ChildItem -LiteralPath $appRoot -Filter "*.xaml" -File |
+        ForEach-Object { [regex]::Matches((Get-Content -LiteralPath $_.FullName -Raw), '<[^<>]*\bCanDrag\s*=[^<>]*>') } |
+        Where-Object { $_.Value -notmatch 'x:Name="FileGrip"' })
+    $itemDragText = Get-Content -LiteralPath (Join-Path $appRoot "ItemFileDrag.cs") -Raw
+    if ($dragMarkup.Count -ne 0 -or $itemDragText -notmatch 'args\.ItemContainer;[\s\S]*?container\.CanDrag = true;') {
+        Add-Failure "Files are dragged out of a list by its containers, never by the content of a row"
+    }
     if ($parserSupervisorText -notmatch '"--writable-root", writableRoot') {
         Add-Failure "ParserHost must receive a per-launch writable root"
     }

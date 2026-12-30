@@ -961,15 +961,8 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
     private async void OnListingItemClick(object sender, ItemClickEventArgs e)
         => await (_listingPresenter?.OnItemClickAsync(e) ?? Task.CompletedTask);
 
-    private async void OnListingListViewDoubleTapped(object sender, Microsoft.UI.Xaml.Input.DoubleTappedRoutedEventArgs e)
-        => await (_listingPresenter?.OnDoubleTappedAsync() ?? Task.CompletedTask);
-
     private async void OnListingListViewKeyDown(object sender, Microsoft.UI.Xaml.Input.KeyRoutedEventArgs e)
         => await (_listingPresenter?.OnKeyDownAsync(e) ?? Task.CompletedTask);
-
-    private void OnListingRowDrag(UIElement sender, DragStartingEventArgs args) => _listingRows.OnDragStarting(sender, args);
-
-    private void OnListingRowDropped(UIElement sender, DropCompletedEventArgs args) => _listingRows.OnDropCompleted(args);
 
     private void ResetPreview()
     {

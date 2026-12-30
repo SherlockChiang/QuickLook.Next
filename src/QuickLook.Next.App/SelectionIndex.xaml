@@ -46,8 +46,7 @@
             </GridView.ItemContainerStyle>
             <GridView.ItemTemplate>
                 <DataTemplate>
-                    <Grid Padding="6" RowSpacing="2" CanDrag="True" Background="Transparent"
-                          DragStarting="OnTileDrag" DropCompleted="OnTileDropped" ToolTipService.ToolTip="{Binding Path}"
+                    <Grid Padding="6" RowSpacing="2" Background="Transparent" ToolTipService.ToolTip="{Binding Path}"
                           AutomationProperties.Name="{Binding AccessibleName}">
                         <Grid.RowDefinitions>
                             <RowDefinition Height="*" />

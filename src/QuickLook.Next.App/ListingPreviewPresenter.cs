@@ -149,23 +149,16 @@ internal sealed partial class ListingPreviewPresenter
 
     public async Task OnItemClickAsync(ItemClickEventArgs e)
     {
-        if (e.ClickedItem is not ListingRow row)
+        if (_secondClick || e.ClickedItem is not ListingRow row)
             return;
 
         Active.SelectedItem = row;
         await PreviewOrNavigateAsync(row);
     }
 
-    public async Task OnDoubleTappedAsync()
-    {
-        if (Active.SelectedItem is not ListingRow row)
-            return;
-
-        await PreviewOrNavigateAsync(row);
-    }
-
     public async Task OnKeyDownAsync(Microsoft.UI.Xaml.Input.KeyRoutedEventArgs e)
     {
+        _secondClick = false;
         if (e.Key == Windows.System.VirtualKey.Back)
         {
             e.Handled = true;

@@ -1189,8 +1189,7 @@
                         </GridView.ItemContainerStyle>
                         <GridView.ItemTemplate>
                             <DataTemplate>
-                                <StackPanel Margin="6" Spacing="4" AutomationProperties.Name="{Binding AccessibleName}" Background="Transparent"
-                                            CanDrag="True" DragStarting="OnListingRowDrag" DropCompleted="OnListingRowDropped">
+                                <StackPanel Margin="6" Spacing="4" AutomationProperties.Name="{Binding AccessibleName}" Background="Transparent">
                                     <Border Height="96" CornerRadius="6" Background="{ThemeResource PreviewHeroSurfaceBrush}">
                                         <Grid>
                                             <ContentControl Width="52" Height="52" Template="{StaticResource ListingFolderColorIconTemplate}"
@@ -1241,7 +1240,6 @@
                                   Grid.Row="1"
                                   IsItemClickEnabled="True"
                                   ItemClick="OnListingItemClick"
-                                  DoubleTapped="OnListingListViewDoubleTapped"
                                   KeyDown="OnListingListViewKeyDown"
                                   SelectionMode="Single"
                                   ScrollViewer.HorizontalScrollMode="Disabled"
@@ -1282,8 +1280,7 @@
                             <ListView.ItemTemplate>
                                 <DataTemplate>
                                     <local:ListingColumns MinHeight="40" Padding="10,0,18,0"
-                                          AutomationProperties.Name="{Binding AccessibleName}" Background="Transparent"
-                                          CanDrag="True" DragStarting="OnListingRowDrag" DropCompleted="OnListingRowDropped">
+                                          AutomationProperties.Name="{Binding AccessibleName}" Background="Transparent">
                                         <Grid Grid.Column="0"
                                               Width="22"
                                               Height="22"

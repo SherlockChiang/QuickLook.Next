@@ -28,7 +28,11 @@ internal sealed class ListingRowTransfer
         _menu.CopyRequested += Copy;
         _menu.ExtractRequested += Extract;
         foreach (var view in views)
+        {
             view.ContextRequested += OnContextRequested;
+            ItemFileDrag.Attach(view, () => transfer,
+                item => item is ListingRow row && Capture(row) is { } offer ? transfer.Prepare(offer) : null);
+        }
     }
 
     public void Copy(ListingRow row) => _ = _transfer.CopyAsync(Capture(row));
@@ -42,12 +46,6 @@ internal sealed class ListingRowTransfer
     /// <summary>Rows with a button for it.</summary>
     public static bool CanExtract(PreviewListing listing, ListingRow row)
         => IsEntry(listing, row) && row.Size <= NativeAbi.MaxArchiveEntryOutputBytes;
-
-    public void OnDragStarting(UIElement sender, DragStartingEventArgs args)
-        => _transfer.Start(args, sender is FrameworkElement { DataContext: ListingRow row } && Capture(row) is { } offer
-            ? _transfer.Prepare(offer) : null);
-
-    public void OnDropCompleted(DropCompletedEventArgs args) => _transfer.Ended(args.DropResult);
 
     /// <summary>The preview has gone on. A file that nobody took goes with it.</summary>
     public void Reset()

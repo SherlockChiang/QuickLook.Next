@@ -41,6 +41,8 @@ internal sealed partial class SelectionIndex : UserControl
         TileSize.ValueChanged += (_, _) => ArrangeTiles();
         Files.SizeChanged += (_, _) => ArrangeTiles();
         Files.AddHandler(PointerWheelChangedEvent, new PointerEventHandler(OnWheel), true);
+        ItemFileDrag.Attach(Files, () => _transfer, item => item is SelectionIndexItem file && _items.Contains(file)
+            && _transfer.Capture(file.Path) is { } offer ? _transfer.Prepare(offer) : null);
     }
 
     public bool IsOpen => Visibility == Visibility.Visible;
@@ -243,12 +245,6 @@ internal sealed partial class SelectionIndex : UserControl
         await ShowAsync(left);
         _compare.CompareWith(left, right);
     }
-
-    private void OnTileDrag(UIElement sender, DragStartingEventArgs args)
-        => _transfer.Start(args, sender is FrameworkElement { DataContext: SelectionIndexItem item }
-            && _items.Contains(item) && _transfer.Capture(item.Path) is { } offer ? _transfer.Prepare(offer) : null);
-
-    private void OnTileDropped(UIElement sender, DropCompletedEventArgs args) => _transfer.Ended(args.DropResult);
 
     // A recycled tile gives its picture back and its place in the queue away.
     private void OnContainerChanged(ListViewBase sender, ContainerContentChangingEventArgs args)
