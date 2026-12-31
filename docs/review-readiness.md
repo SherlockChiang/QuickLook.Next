@@ -375,6 +375,21 @@ closed and one that was replaced by the next. Nothing of these three stayed on t
 seconds. Clicks with `Ctrl` and `Shift`, the drag of several rows, the clipboard and the dialog for the folder have to
 be tried by hand.
 
+## 2026-12-31 save an image as shown (not yet tried by hand)
+
+`Ctrl+S`, the menu or a button beside the selected part saves the shown image or that part as a new JPEG or PNG, turned
+as in the view. `ShownImagePixels` reads the pixels for this and for a copy; `ImageSavePolicy` chooses the format and
+a free name, `ImageFileWriter` writes ([details](image-color-management.md)). The dialog opens in the folder of the
+image. The shown file is open without permission to write, so choosing it as the target ends with a notice.
+
+Checked with probes of the staged App: 48 MP photos turned, on their side and with EXIF, DNG, a transparent PNG and
+SVG, a GIF frame, a 300 MP photo and a part of each. A 48 MP JPEG took 0.6 to 0.8 seconds and a PNG 1.6 to 1.7, with
+about 185 MB more in the App, which were given back afterwards. Saving over the shown file left it unchanged, a
+preview closed meanwhile still gave the complete file, and no draft stayed behind. The dialog was opened and
+canceled, for a photo and for one in an archive. Core 1446, RasterHost 217, ParserHost 61 and ShellBroker 13 tests
+passed, with the architecture `-SkipDist` rules and the format check. Choosing a place, the button with a real mouse, folders on a network
+and HEIC photos have to be tried by hand.
+
 ## 2026-11-06 release validation for 1.0.3
 
 The clean `ad7c0382e45edddbcffe7c1257ca30c7ba9d66fc` checkout passed the

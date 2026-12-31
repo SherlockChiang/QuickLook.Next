@@ -187,6 +187,12 @@ internal sealed class PreviewImageInput(
                 CopyRequested?.Invoke();
             return true;
         }
+        if (key == VirtualKey.S && controlDown && !shiftDown)
+        {
+            if (!repeat)
+                _ = Selection?.SaveAsync();
+            return true;
+        }
         if (key == VirtualKey.R && !controlDown)
         {
             if (!repeat)

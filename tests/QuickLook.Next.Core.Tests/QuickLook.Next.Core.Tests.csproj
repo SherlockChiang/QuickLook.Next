@@ -166,6 +166,8 @@
              Link="MediaFacts.cs" />
     <Compile Include="..\..\src\QuickLook.Next.App\ImageClipboard.cs"
              Link="ImageClipboard.cs" />
+    <Compile Include="..\..\src\QuickLook.Next.App\ImageSavePolicy.cs"
+             Link="AppModel\ImageSavePolicy.cs" />
     <Compile Include="..\..\src\QuickLook.Next.App\RasterZoomPolicy.cs"
              Link="AppModel\RasterZoomPolicy.cs" />
     <Compile Include="..\..\src\QuickLook.Next.App\PreviewWindowPolicy.cs"

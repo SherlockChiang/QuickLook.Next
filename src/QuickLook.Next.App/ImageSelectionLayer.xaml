@@ -59,6 +59,14 @@
                         Click="OnTextClick">
                     <FontIcon Glyph="&#xE8D2;" FontSize="14" />
                 </Button>
+                <Button x:Name="SaveButton"
+                        Height="28"
+                        Padding="8,0"
+                        AllowFocusOnInteraction="False"
+                        Style="{ThemeResource SubtleButtonStyle}"
+                        Click="OnSaveClick">
+                    <FontIcon Glyph="&#xE74E;" FontSize="14" />
+                </Button>
                 <Button x:Name="CancelButton"
                         Height="28"
                         Padding="8,0"

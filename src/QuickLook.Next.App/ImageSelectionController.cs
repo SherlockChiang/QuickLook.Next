@@ -7,9 +7,9 @@ using Windows.System;
 namespace QuickLook.Next.App;
 
 /// <summary>
-/// Selecting a part of the shown image to copy it: with its key or menu item, or by dragging with Shift
+/// Selecting a part of the shown image to copy or save it: with its key or menu item, or by dragging with Shift
 /// held. While it is on, the mouse draws and changes the rectangle instead of moving the image; the
-/// wheel still zooms. It ends with the copy, with Escape and with the preview.
+/// wheel still zooms. It ends with the copy or the new file, with Escape and with the preview.
 /// </summary>
 internal sealed class ImageSelectionController
 {
@@ -18,6 +18,7 @@ internal sealed class ImageSelectionController
     private readonly PreviewImageInput _input;
     private readonly AnimatedImagePreviewPresenter _animated;
     private readonly Func<ImageRegion?, Task<bool>> _copy;
+    private readonly Func<ImageRegion?, Task<bool>> _save;
     private readonly Action _playbackChanged;
     private readonly Action<FrameworkElement, string, AutomationNotificationKind, AutomationNotificationProcessing> _announce;
     private ImageRegionSelector? _selector;
@@ -29,17 +30,19 @@ internal sealed class ImageSelectionController
 
     /// <param name="host">The parent of the layer and of the images.</param>
     /// <param name="copy">Copies a part of the image, or without one the whole.</param>
+    /// <param name="save">Saves the same as a file.</param>
     public ImageSelectionController(
         ImageSelectionLayer layer, FrameworkElement host, PreviewImageInput input,
         RasterPreviewPresenter raster, AnimatedImagePreviewPresenter animated,
-        Func<ImageRegion?, Task<bool>> copy, Action playbackChanged,
+        Func<ImageRegion?, Task<bool>> copy, Func<ImageRegion?, Task<bool>> save, Action playbackChanged,
         Action<FrameworkElement, string, AutomationNotificationKind, AutomationNotificationProcessing> announce)
     {
         (_layer, _host, _input, _animated) = (layer, host, input, animated);
-        (_copy, _playbackChanged, _announce) = (copy, playbackChanged, announce);
+        (_copy, _save, _playbackChanged, _announce) = (copy, save, playbackChanged, announce);
         raster.ViewChanged += Follow;
         animated.ViewChanged += Follow;
         layer.CopyRequested += () => _ = CopyAsync();
+        layer.SaveRequested += () => _ = SaveAsync();
         layer.CancelRequested += End;
         layer.TextRequested += () => input.Text?.Toggle();
         layer.PointerPressed += (_, e) => Press(layer, e);
@@ -90,11 +93,16 @@ internal sealed class ImageSelectionController
     }
 
     /// <summary>Copies the selected part, or the whole image without one.</summary>
-    public async Task CopyAsync()
+    public Task CopyAsync() => UseAsync(_copy);
+
+    /// <summary>Saves the selected part, or the whole image without one.</summary>
+    public Task SaveAsync() => UseAsync(_save);
+
+    private async Task UseAsync(Func<ImageRegion?, Task<bool>> use)
     {
         ImageRegionSelector? selector = _selector;
-        bool copied = await _copy(selector?.ToRegion());
-        if (copied && selector is not null && ReferenceEquals(selector, _selector))
+        bool done = await use(selector?.ToRegion());
+        if (done && selector is not null && ReferenceEquals(selector, _selector))
             End();
     }
 
@@ -139,7 +147,7 @@ internal sealed class ImageSelectionController
         (_image, _root) = (image, root);
         _layer.CanReadText = !ReferenceEquals(image, _animated);
         _selector = new ImageRegionSelector(image.View);
-        // The selected frame has to stay on screen until it is copied.
+        // The selected frame has to stay on screen until it is copied or saved.
         _paused = ReferenceEquals(image, _animated) && _animated.CanTogglePlayback && !_animated.IsPlaybackPaused;
         if (_paused)
         {

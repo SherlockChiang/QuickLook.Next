@@ -561,6 +561,13 @@ if (Test-Path $parserSupervisor) {
         $batchText -match 'FileMode\.|File\.(?:Copy|Move|Create|Write\w*|Open\w*)\(|recursive:\s*true') {
         Add-Failure "Several files that leave an archive must get safe names, be written as new copies and never replace or delete others"
     }
+    $pictureText = Get-Content -LiteralPath (Join-Path $appRoot "ImageFileWriter.cs") -Raw
+    $saveText = Get-Content -LiteralPath (Join-Path $appRoot "ImageSaveCommand.cs") -Raw
+    if ($pictureText -notmatch 'new FileStream\(draft, FileMode\.CreateNew,[\s\S]*?EncodeAsync\([\s\S]*?File\.Move\(draft, path, replace\)' -or
+        $pictureText -cmatch 'FileMode\.(?!CreateNew\b)|File\.(?!Move\(draft, path, replace\)|Delete\(draft\))\w+\(|Latitude|Longitude' -or
+        $saveText -cmatch 'FileStream|File\.(?!Exists\()\w+\(') {
+        Add-Failure "A saved picture must be complete before it takes its name, and must not tell where the photo was taken"
+    }
     $transferText = Get-Content -LiteralPath (Join-Path $appRoot "PreviewFileTransfer.cs") -Raw
     if ($transferText -notmatch 'shownEntry\(\) is \{ \} entry\s*\?\s*item is null && !group \? CaptureEntry\(entry\.EntryPath,[^\r\n]*entry\.ExportAsync\(exports,[^\r\n]*: null') {
         Add-Failure "The temporary file behind an archive preview must never be offered to another program"

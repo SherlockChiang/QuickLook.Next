@@ -166,10 +166,11 @@ internal sealed partial class FileCommandBar : UserControl
         if (_group is not null)
             ShareGroupItem.Text = UiStrings.Format(UiStrings.Get("ShareSelection"), _group.Paths.Count);
         bool image = _images!.Active is not null;
-        foreach (UIElement item in (ReadOnlySpan<UIElement>)[CopyImageItem, SelectRegionItem, ImageSeparator, RotateRightItem, RotateLeftItem, KeepViewItem])
+        foreach (UIElement item in (ReadOnlySpan<UIElement>)[CopyImageItem, SaveImageItem, SelectRegionItem, ImageSeparator, RotateRightItem, RotateLeftItem, KeepViewItem])
             Show(item, image);
         CopyImageItem.Text = _images.Selection!.HasArea ? UiStrings.Get("CopyImageRegion")
             : _images.Text!.IsActive ? UiStrings.Get("CopyImageRegionText") : _copyImageText;
+        SaveImageItem.Text = UiStrings.Get(_images.Selection.HasArea ? "SaveImageRegionAs" : "SaveImageAs");
         SelectRegionItem.IsChecked = _images.Selection.IsActive;
         // An animation has its frames in the App only, where nothing reads them.
         Show(RecognizeTextItem, image && _images.Active is not AnimatedImagePreviewPresenter);
@@ -243,6 +244,7 @@ internal sealed partial class FileCommandBar : UserControl
     private void OnOpenWithClick(object sender, RoutedEventArgs e) => _ = _files!.OpenAsync(_path, chooseApp: true);
     private void OnRevealClick(object sender, RoutedEventArgs e) => _ = _files!.RevealAsync(_path);
     private void OnCopyImageClick(object sender, RoutedEventArgs e) => _copyImage!();
+    private void OnSaveImageClick(object sender, RoutedEventArgs e) => _ = _images!.Selection!.SaveAsync();
     private void OnSelectRegionClick(object sender, RoutedEventArgs e) => _images!.Selection!.Toggle();
     private void OnRecognizeTextClick(object sender, RoutedEventArgs e) => _images!.Text!.Toggle();
     private void OnCopyFrameClick(object sender, RoutedEventArgs e) => _media!.TryCopyFrame();

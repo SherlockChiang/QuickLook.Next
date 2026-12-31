@@ -28,24 +28,27 @@ internal sealed partial class ImageSelectionLayer : UserControl
         };
         Describe(CopyButton, UiStrings.Get("CopyImageRegion"), " (Enter)");
         Describe(TextButton, UiStrings.Get("CopyImageRegionText"), " (T)");
+        Describe(SaveButton, UiStrings.Get("SaveImageRegion"), " (Ctrl+S)");
         Describe(CancelButton, UiStrings.Get("CancelImageRegion"), " (Esc)");
     }
 
     public event Action? CopyRequested;
+    public event Action? SaveRequested;
     public event Action? CancelRequested;
     public event Action? TextRequested;
 
     public bool CanReadText { get; set; }
 
     /// <param name="rect">Where the selected part is, or null as long as there is none.</param>
-    /// <param name="size">Its size in pixels, as it will be copied.</param>
+    /// <param name="size">Its size in pixels, as it will be copied or saved.</param>
     public void Show(Rect bounds, ImageViewLayout? rect, string size)
     {
         Visibility = Visibility.Visible;
         Margin = new Thickness(bounds.X, bounds.Y, 0, 0);
         (Width, Height) = (bounds.Width, bounds.Height);
         _clip.Rect = Whole.Rect = new Rect(0, 0, bounds.Width, bounds.Height);
-        CopyButton.Visibility = Frame.Visibility = Grips.Visibility = rect is null ? Visibility.Collapsed : Visibility.Visible;
+        CopyButton.Visibility = SaveButton.Visibility = Frame.Visibility = Grips.Visibility =
+            rect is null ? Visibility.Collapsed : Visibility.Visible;
         TextButton.Visibility = rect is null || !CanReadText ? Visibility.Collapsed : Visibility.Visible;
         Info.Text = rect is null ? _hint : size;
         Bar.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
@@ -114,6 +117,7 @@ internal sealed partial class ImageSelectionLayer : UserControl
     }
 
     private void OnCopyClick(object sender, RoutedEventArgs e) => CopyRequested?.Invoke();
+    private void OnSaveClick(object sender, RoutedEventArgs e) => SaveRequested?.Invoke();
     private void OnTextClick(object sender, RoutedEventArgs e) => TextRequested?.Invoke();
     private void OnCancelClick(object sender, RoutedEventArgs e) => CancelRequested?.Invoke();
 }

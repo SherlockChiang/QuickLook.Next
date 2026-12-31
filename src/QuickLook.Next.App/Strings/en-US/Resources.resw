@@ -713,11 +713,23 @@
   <data name="ImageCopied" xml:space="preserve"><value>Image copied</value></data>
   <data name="CopyImageFailed" xml:space="preserve"><value>Could not copy the image.</value></data>
   <data name="CopyImageText.Text" xml:space="preserve"><value>Copy image</value></data>
-  <data name="SelectImageRegionText.Text" xml:space="preserve"><value>Select an area to copy</value></data>
+  <data name="SelectImageRegionText.Text" xml:space="preserve"><value>Select an area</value></data>
   <data name="CopyImageRegion" xml:space="preserve"><value>Copy selection</value></data>
   <data name="CancelImageRegion" xml:space="preserve"><value>Cancel selection</value></data>
-  <data name="ImageRegionHint" xml:space="preserve"><value>Drag over the area to copy. Esc cancels.</value></data>
+  <data name="ImageRegionHint" xml:space="preserve"><value>Drag over an area to copy or save it. Esc cancels.</value></data>
   <data name="ImageRegionCopiedFormat" xml:space="preserve"><value>Copied {0:N0} × {1:N0} pixels</value></data>
+  <data name="SaveImageAs" xml:space="preserve"><value>Save image as...</value></data>
+  <data name="SaveImageRegionAs" xml:space="preserve"><value>Save selection as...</value></data>
+  <data name="SaveImageRegion" xml:space="preserve"><value>Save selection as</value></data>
+  <data name="ImageSaveCutName" xml:space="preserve"><value>{0} (cropped)</value></data>
+  <data name="ImageSaveTurnedName" xml:space="preserve"><value>{0} (rotated)</value></data>
+  <data name="ImageSaveJpeg" xml:space="preserve"><value>JPEG image</value></data>
+  <data name="ImageSavePng" xml:space="preserve"><value>PNG image</value></data>
+  <data name="ImageSaving" xml:space="preserve"><value>Saving the image...</value></data>
+  <data name="ImageSaved" xml:space="preserve"><value>Saved “{0}”, {1:N0} × {2:N0} pixels</value></data>
+  <data name="ImageSavedSmaller" xml:space="preserve"><value>Saved “{0}”. The image is too large and was reduced to {1:N0} × {2:N0} pixels.</value></data>
+  <data name="ImageSaveDenied" xml:space="preserve"><value>Could not write “{0}”. It may be in use or protected. Choose another name or folder.</value></data>
+  <data name="ImageSaveFailed" xml:space="preserve"><value>Could not save the image.</value></data>
   <data name="RecognizeImageTextText.Text" xml:space="preserve"><value>Recognize text</value></data>
   <data name="CopyImageRegionText" xml:space="preserve"><value>Copy text</value></data>
   <data name="ImageTextReading" xml:space="preserve"><value>Reading the text…</value></data>

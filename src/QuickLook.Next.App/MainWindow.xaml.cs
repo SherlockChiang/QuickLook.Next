@@ -67,6 +67,7 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
     private readonly PreviewImageInput _imageInput;
     private readonly ImageCompareController _compare;
     private readonly ImageCopyController _imageCopy;
+    private readonly ImageSaveCommand _imageSave;
     private readonly PreviewDialogs _dialogs;
     private readonly PreviewFileActions _files;
     private readonly PreviewFileTransfer _transfer;
@@ -192,9 +193,12 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
         _imageInput = new PreviewImageInput(
             RootGrid, PreviewContentHost, PreviewRoot, AnimatedImagePreviewRoot, ImageFilmstrip, ImageFilmstripList,
             _rasterPresenter, _animatedImagePresenter, ComparedImage, _layout, PreviewInfoRail);
+        ShownImagePixels? CaptureImage()
+            => ShownImagePixels.Capture(_previewSession, _imageInput, _animatedImagePresenter, () => _hosts.Raster);
         _imageCopy = new ImageCopyController(
-            _previewSession, _lifetimeCts.Token, _imageInput, _animatedImagePresenter, () => _hosts.Raster,
-            () => WinRT.Interop.WindowNative.GetWindowHandle(this), ShowStatus);
+            _previewSession, _lifetimeCts.Token, CaptureImage, () => WinRT.Interop.WindowNative.GetWindowHandle(this), ShowStatus);
+        _imageSave = new ImageSaveCommand(
+            _lifetimeCts.Token, _transfer, CaptureImage, () => WinRT.Interop.WindowNative.GetWindowHandle(this), ShowStatus);
         // A thumbnail shows the first frame, so animated images are welcome here.
         var neighborThumbnails = new NeighborThumbnailLoader(
             _hosts.Raster, path => Task.Run(() => ImagePrefetchController.OpenNeighbor(_native, path, reducedMotion: true, allowPdf: true)));
@@ -261,7 +265,7 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
         _imageInput.CompareRequested = () => _ = _compare.ToggleAsync();
         _imageInput.Selection = new ImageSelectionController(
             ImageSelection, PreviewContentHost, _imageInput, _rasterPresenter, _animatedImagePresenter,
-            _imageCopy.CopyAsync, UpdateImageAnimationPlaybackButton, _revealView.AnnounceLifecycle);
+            _imageCopy.CopyAsync, _imageSave.RunAsync, UpdateImageAnimationPlaybackButton, _revealView.AnnounceLifecycle);
         _imageInput.Selection.AttachDrag(PreviewRoot);
         _imageInput.Selection.AttachDrag(AnimatedImagePreviewRoot);
         _imageInput.Text = new ImageTextController(
@@ -648,7 +652,7 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
             action => DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () => action()),
             () => new PreviewFocusState(
                 AppSettings.Current.ClosePreviewOnFocusLoss, _reveal.IsVisible,
-                _dialogs.IsOpen || _files.IsChoosingApp || _transfer.Dragging || _share.IsOpen || _extract.IsOpen, _trayShell.IsSettingsWindowOpen, _navigation.IsPinned),
+                _dialogs.IsOpen || _files.IsChoosingApp || _transfer.Dragging || _share.IsOpen || _extract.IsOpen || _imageSave.IsOpen, _trayShell.IsSettingsWindowOpen, _navigation.IsPinned),
             _navigation.QueueCloseIntent);
         Activated += (_, args) => focusLoss.OnActivationChanged(args.WindowActivationState != WindowActivationState.Deactivated);
         Activated += (_, args) =>

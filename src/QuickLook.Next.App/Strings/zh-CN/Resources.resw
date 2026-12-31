@@ -555,11 +555,23 @@
   <data name="ImageCopied" xml:space="preserve"><value>图片已复制</value></data>
   <data name="CopyImageFailed" xml:space="preserve"><value>无法复制图片。</value></data>
   <data name="CopyImageText.Text" xml:space="preserve"><value>复制图片</value></data>
-  <data name="SelectImageRegionText.Text" xml:space="preserve"><value>框选并复制</value></data>
+  <data name="SelectImageRegionText.Text" xml:space="preserve"><value>框选一部分</value></data>
   <data name="CopyImageRegion" xml:space="preserve"><value>复制选区</value></data>
   <data name="CancelImageRegion" xml:space="preserve"><value>取消框选</value></data>
-  <data name="ImageRegionHint" xml:space="preserve"><value>拖动鼠标框选要复制的部分，按 Esc 取消</value></data>
+  <data name="ImageRegionHint" xml:space="preserve"><value>拖动鼠标框选一部分，可以复制或另存，按 Esc 取消</value></data>
   <data name="ImageRegionCopiedFormat" xml:space="preserve"><value>已复制选区：{0:N0} × {1:N0} 像素</value></data>
+  <data name="SaveImageAs" xml:space="preserve"><value>图片另存为...</value></data>
+  <data name="SaveImageRegionAs" xml:space="preserve"><value>选区另存为...</value></data>
+  <data name="SaveImageRegion" xml:space="preserve"><value>选区另存为</value></data>
+  <data name="ImageSaveCutName" xml:space="preserve"><value>{0} (裁剪)</value></data>
+  <data name="ImageSaveTurnedName" xml:space="preserve"><value>{0} (旋转)</value></data>
+  <data name="ImageSaveJpeg" xml:space="preserve"><value>JPEG 图片</value></data>
+  <data name="ImageSavePng" xml:space="preserve"><value>PNG 图片</value></data>
+  <data name="ImageSaving" xml:space="preserve"><value>正在保存图片...</value></data>
+  <data name="ImageSaved" xml:space="preserve"><value>已保存“{0}”，{1:N0} × {2:N0} 像素</value></data>
+  <data name="ImageSavedSmaller" xml:space="preserve"><value>已保存“{0}”。图片太大，已缩小为 {1:N0} × {2:N0} 像素。</value></data>
+  <data name="ImageSaveDenied" xml:space="preserve"><value>无法写入“{0}”，它可能正在使用或受保护。请换一个文件名或文件夹。</value></data>
+  <data name="ImageSaveFailed" xml:space="preserve"><value>无法保存图片。</value></data>
   <data name="RecognizeImageTextText.Text" xml:space="preserve"><value>识别文字</value></data>
   <data name="CopyImageRegionText" xml:space="preserve"><value>复制文字</value></data>
   <data name="ImageTextReading" xml:space="preserve"><value>正在识别文字…</value></data>

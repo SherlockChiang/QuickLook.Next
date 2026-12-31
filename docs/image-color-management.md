@@ -79,6 +79,15 @@ SDR, up to 50 megapixels, into a host-owned section that the App maps read-only.
 The App turns it the way the view is rotated and hands a copy to the clipboard, so
 the picture outlives the preview. A newer copy cancels the older one.
 
+Saving an image as a new file reads the same pixels. The App encodes them with the JPEG (quality 0.95) or PNG
+encoder of Windows, in sRGB and without a profile, because they have been converted already. The App does this
+itself: the pixels are its own by then, and RasterHost never gets a file it could write to. `ImageFileWriter`
+turns the pixels before the encoder gets them (the encoder needs 10 seconds to turn 48 megapixels), puts white
+behind transparent parts for a JPEG, and writes a draft beside the target that takes the name when it is
+complete. A JPEG keeps the time, camera, lens and exposure of the photo, but not the place. If an image or part is
+larger than 50 megapixels, or only the native decoder reads it, the file can be smaller than the
+original, and the notice then says so.
+
 A selected part travels in the same request as an `ImageRegion` in pixels of the upright
 source. Windows decoders then decode only that part, at the resolution of the file; a part
 larger than 50 megapixels is scaled down to that budget. For formats that only the native

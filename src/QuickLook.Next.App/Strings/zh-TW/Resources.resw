@@ -1141,11 +1141,23 @@
   <data name="ImageCopied" xml:space="preserve"><value>已複製影像</value></data>
   <data name="CopyImageFailed" xml:space="preserve"><value>無法複製影像。</value></data>
   <data name="CopyImageText.Text" xml:space="preserve"><value>複製影像</value></data>
-  <data name="SelectImageRegionText.Text" xml:space="preserve"><value>框選並複製</value></data>
+  <data name="SelectImageRegionText.Text" xml:space="preserve"><value>框選一部分</value></data>
   <data name="CopyImageRegion" xml:space="preserve"><value>複製選取範圍</value></data>
   <data name="CancelImageRegion" xml:space="preserve"><value>取消框選</value></data>
-  <data name="ImageRegionHint" xml:space="preserve"><value>拖曳滑鼠框選要複製的部分，按 Esc 取消</value></data>
+  <data name="ImageRegionHint" xml:space="preserve"><value>拖曳滑鼠框選一部分，可以複製或另存，按 Esc 取消</value></data>
   <data name="ImageRegionCopiedFormat" xml:space="preserve"><value>已複製選取範圍：{0:N0} × {1:N0} 像素</value></data>
+  <data name="SaveImageAs" xml:space="preserve"><value>圖片另存為...</value></data>
+  <data name="SaveImageRegionAs" xml:space="preserve"><value>選取範圍另存為...</value></data>
+  <data name="SaveImageRegion" xml:space="preserve"><value>選取範圍另存為</value></data>
+  <data name="ImageSaveCutName" xml:space="preserve"><value>{0} (裁剪)</value></data>
+  <data name="ImageSaveTurnedName" xml:space="preserve"><value>{0} (旋轉)</value></data>
+  <data name="ImageSaveJpeg" xml:space="preserve"><value>JPEG 圖片</value></data>
+  <data name="ImageSavePng" xml:space="preserve"><value>PNG 圖片</value></data>
+  <data name="ImageSaving" xml:space="preserve"><value>正在儲存圖片...</value></data>
+  <data name="ImageSaved" xml:space="preserve"><value>已儲存「{0}」，{1:N0} × {2:N0} 像素</value></data>
+  <data name="ImageSavedSmaller" xml:space="preserve"><value>已儲存「{0}」。圖片太大，已縮小為 {1:N0} × {2:N0} 像素。</value></data>
+  <data name="ImageSaveDenied" xml:space="preserve"><value>無法寫入「{0}」，它可能正在使用或受到保護。請換一個檔案名稱或資料夾。</value></data>
+  <data name="ImageSaveFailed" xml:space="preserve"><value>無法儲存圖片。</value></data>
   <data name="RecognizeImageTextText.Text" xml:space="preserve"><value>辨識文字</value></data>
   <data name="CopyImageRegionText" xml:space="preserve"><value>複製文字</value></data>
   <data name="ImageTextReading" xml:space="preserve"><value>正在辨識文字…</value></data>
