@@ -6,8 +6,10 @@ use std::time::{Instant, UNIX_EPOCH};
 
 use flate2::read::GzDecoder;
 use tar::Archive as TarArchive;
-use zip::ZipArchive;
+use zip::read::ZipFile;
+use zip::{ExtraField, ZipArchive};
 
+use crate::archive_time;
 use crate::rar_listing::{self, RarScanError};
 
 use super::super::{
@@ -362,16 +364,7 @@ pub(in crate::preview) fn render_zip_archive_from_zip<R: Read + Seek>(
         let size = entry.size() as i64;
         let packed = entry.compressed_size() as i64;
         let is_encrypted = entry.encrypted();
-        let modified = entry
-            .last_modified()
-            .map(|d| {
-                // zip::DateTime → unix seconds (approximate: no leap seconds, no TZ)
-
-                ((d.year() as i64 - 1970) * 365 * 86400)
-                    + ((d.month() as i64 - 1) * 30 * 86400)
-                    + ((d.day() as i64 - 1) * 86400)
-            })
-            .unwrap_or(0);
+        let modified = zip_entry_modified(&entry).unwrap_or(0);
         drop(entry);
 
         if is_folder {
@@ -444,6 +437,22 @@ pub(in crate::preview) fn render_zip_archive_from_zip<R: Read + Seek>(
             can_preview_entries: true,
         },
     ))
+}
+
+/// The exact time in UTC when the packer kept one, otherwise the DOS time every entry has.
+fn zip_entry_modified<R: Read>(entry: &ZipFile<'_, R>) -> Option<i64> {
+    let exact = entry.extra_data_fields().find_map(|field| match field {
+        ExtraField::Ntfs(time) => archive_time::filetime_to_unix(time.mtime()),
+        // The field is signed, so a time after 2038 does not fit; the DOS time reaches further.
+        ExtraField::ExtendedTimestamp(time) => {
+            archive_time::known_unix(i64::from(time.mod_time()?.cast_signed()))
+        }
+        _ => None,
+    });
+    exact.or_else(|| {
+        let local = entry.last_modified()?;
+        archive_time::dos_to_unix(local.datepart(), local.timepart())
+    })
 }
 
 struct TarScanReader<R> {
@@ -731,7 +740,7 @@ fn archive_listing_json(
             is_folder: *is_folder,
             size: *size,
             packed_size: *packed,
-            modified_unix: *modified,
+            modified_unix: archive_time::known_unix(*modified).unwrap_or(0),
             typ: typ.to_string(),
             native_path: None,
             is_encrypted: *is_encrypted,

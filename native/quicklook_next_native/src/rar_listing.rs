@@ -7,6 +7,8 @@ use std::fmt;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::time::{Duration, Instant};
 
+use crate::archive_time;
+
 pub const RAR4_SIGNATURE: &[u8; 7] = b"Rar!\x1a\x07\x00";
 pub const RAR5_SIGNATURE: &[u8; 8] = b"Rar!\x1a\x07\x01\x00";
 
@@ -46,6 +48,9 @@ const RAR5_FILE_UNIX_TIME: u64 = 0x0002;
 const RAR5_FILE_DATA_CRC: u64 = 0x0004;
 const RAR5_FILE_UNKNOWN_SIZE: u64 = 0x0008;
 const RAR5_FILE_EXTRA_ENCRYPTION: u64 = 1;
+const RAR5_FILE_EXTRA_TIME: u64 = 3;
+const RAR5_EXTRA_TIME_IS_UNIX: u64 = 0x0001;
+const RAR5_EXTRA_TIME_HAS_MODIFIED: u64 = 0x0002;
 const RAR5_END_NEXT_VOLUME: u64 = 0x0001;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -335,7 +340,7 @@ fn parse_rar5_file(block: &Rar5Block) -> Result<RarListingEntry, RarScanError> {
     let file_flags = fields.read_vint()?;
     let declared_unpacked = fields.read_vint()?;
     let _attributes = fields.read_vint()?;
-    let modified_unix = if file_flags & RAR5_FILE_UNIX_TIME != 0 {
+    let header_modified_unix = if file_flags & RAR5_FILE_UNIX_TIME != 0 {
         i64::from(fields.read_u32()?)
     } else {
         0
@@ -358,19 +363,26 @@ fn parse_rar5_file(block: &Rar5Block) -> Result<RarListingEntry, RarScanError> {
     };
 
     let (path, path_was_truncated) = clean_archive_path(&decoded_name);
+    let extra = read_rar5_extra(block.extra())?;
     Ok(RarListingEntry {
         path,
         path_was_truncated,
         is_folder,
         unpacked_size,
         packed_size: block.data_size,
-        modified_unix,
-        is_encrypted: rar5_extra_is_encrypted(block.extra())?,
+        modified_unix: extra.modified_unix.unwrap_or(header_modified_unix),
+        is_encrypted: extra.is_encrypted,
     })
 }
 
-fn rar5_extra_is_encrypted(mut extra: &[u8]) -> Result<bool, RarScanError> {
-    let mut encrypted = false;
+#[derive(Default)]
+struct Rar5Extra {
+    is_encrypted: bool,
+    modified_unix: Option<i64>,
+}
+
+fn read_rar5_extra(mut extra: &[u8]) -> Result<Rar5Extra, RarScanError> {
+    let mut found = Rar5Extra::default();
     while !extra.is_empty() {
         let mut fields = SliceReader::new(extra);
         let record_size =
@@ -383,12 +395,33 @@ fn rar5_extra_is_encrypted(mut extra: &[u8]) -> Result<bool, RarScanError> {
             .checked_add(record_size)
             .ok_or(RarScanError::SizeOverflow)?;
         let mut record = SliceReader::new(&extra[record_start..record_end]);
-        if record.read_vint()? == RAR5_FILE_EXTRA_ENCRYPTION {
-            encrypted = true;
+        match record.read_vint()? {
+            RAR5_FILE_EXTRA_ENCRYPTION => found.is_encrypted = true,
+            // A time that cannot be read is not known; the file itself is still listed.
+            RAR5_FILE_EXTRA_TIME => {
+                found.modified_unix = read_rar5_extra_modified(&mut record).unwrap_or(None);
+            }
+            _ => {}
         }
         extra = &extra[record_end..];
     }
-    Ok(encrypted)
+    Ok(found)
+}
+
+/// WinRAR keeps the precise time here and leaves the plain field of the file header out.
+fn read_rar5_extra_modified(record: &mut SliceReader) -> Result<Option<i64>, RarScanError> {
+    let flags = record.read_vint()?;
+    if flags & RAR5_EXTRA_TIME_HAS_MODIFIED == 0 {
+        return Ok(None);
+    }
+    let low = record.read_u32()?;
+    if flags & RAR5_EXTRA_TIME_IS_UNIX != 0 {
+        return Ok(archive_time::known_unix(i64::from(low)));
+    }
+    let high = record.read_u32()?;
+    Ok(archive_time::filetime_to_unix(
+        (u64::from(high) << 32) | u64::from(low),
+    ))
 }
 
 fn validate_rar5_encryption_header(specific: &[u8]) -> Result<(), RarScanError> {
@@ -790,33 +823,7 @@ fn clean_archive_path(path: &str) -> (String, bool) {
 }
 
 fn dos_time_to_unix(value: u32) -> i64 {
-    let year = i64::from((value >> 25) & 0x7f) + 1980;
-    let month = i64::from((value >> 21) & 0x0f);
-    let day = i64::from((value >> 16) & 0x1f);
-    let hour = i64::from((value >> 11) & 0x1f);
-    let minute = i64::from((value >> 5) & 0x3f);
-    let second = i64::from(value & 0x1f) * 2;
-    if !(1..=12).contains(&month)
-        || !(1..=31).contains(&day)
-        || hour > 23
-        || minute > 59
-        || second > 59
-    {
-        return 0;
-    }
-
-    let adjusted_year = year - i64::from(month <= 2);
-    let era = if adjusted_year >= 0 {
-        adjusted_year
-    } else {
-        adjusted_year - 399
-    } / 400;
-    let year_of_era = adjusted_year - era * 400;
-    let adjusted_month = month + if month > 2 { -3 } else { 9 };
-    let day_of_year = (153 * adjusted_month + 2) / 5 + day - 1;
-    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
-    let days = era * 146_097 + day_of_era - 719_468;
-    days * 86_400 + hour * 3_600 + minute * 60 + second
+    archive_time::dos_to_unix((value >> 16) as u16, value as u16).unwrap_or(0)
 }
 
 struct SliceReader<'a> {
@@ -954,11 +961,44 @@ mod tests {
         assert_eq!(listing.entries[0].path, "目录/a.txt");
         assert_eq!(listing.entries[0].packed_size, 3);
         assert_eq!(listing.entries[0].unpacked_size, 7);
-        assert!(listing.entries[0].modified_unix > 0);
+        assert_eq!(
+            crate::archive_time::tests::wall_clock(listing.entries[0].modified_unix),
+            (2024, 5, 6, 12, 34, 56)
+        );
         assert_eq!(listing.total_file_count, 1);
         assert_eq!(listing.total_packed, 3);
         assert_eq!(listing.total_unpacked, 7);
         assert!(!listing.is_partial);
+    }
+
+    #[test]
+    fn rar5_precise_time_is_read_in_both_forms() {
+        let filetime = 134_429_482_800_000_000_u64.to_le_bytes();
+        let unix = 1_798_474_680_u32.to_le_bytes();
+        for (extra, expected) in [
+            // Record size, record type 3, flags, then the time.
+            ([&[10_u8, 3, 0x02][..], &filetime].concat(), 1_798_474_680),
+            ([&[6_u8, 3, 0x03][..], &unix].concat(), 1_798_474_680),
+            // Only a creation time, then a record cut short: the file is listed without a time.
+            ([&[10_u8, 3, 0x04][..], &filetime].concat(), 0),
+            (vec![4_u8, 3, 0x02, 1, 2], 0),
+        ] {
+            let mut archive = RAR5_SIGNATURE.to_vec();
+            archive.extend(rar5_block(
+                [vint(RAR5_BLOCK_MAIN), vint(0), vint(0)].concat(),
+                &[],
+            ));
+            archive.extend(rar5_file("a.txt", 0, 3, &[1, 2, 3], &extra));
+            archive.extend(rar5_block(
+                [vint(RAR5_BLOCK_END), vint(0), vint(0)].concat(),
+                &[],
+            ));
+
+            let listing = scan_bytes(&archive).expect("listing");
+            assert_eq!(listing.entries.len(), 1);
+            assert_eq!(listing.entries[0].modified_unix, expected);
+            assert!(!listing.entries[0].is_encrypted);
+        }
     }
 
     #[test]

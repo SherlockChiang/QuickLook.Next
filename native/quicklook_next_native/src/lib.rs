@@ -21,6 +21,7 @@ use std::time::{Duration, Instant};
 
 use image::{AnimationDecoder, ImageDecoder, ImageFormat, ImageReader};
 
+mod archive_time;
 mod ffi;
 mod native_input;
 mod preview;

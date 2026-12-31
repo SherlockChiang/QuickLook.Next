@@ -68,6 +68,106 @@ fn archive_reader_supports_tar_tgz_and_gzip_without_a_path() {
     );
 }
 
+fn modified_of(json: &str, path: &str) -> i64 {
+    let json: serde_json::Value = serde_json::from_str(json).expect("listing JSON");
+    json["listing"]["items"]
+        .as_array()
+        .expect("listing items")
+        .iter()
+        .find(|item| item["path"] == path)
+        .and_then(|item| item["modifiedUnix"].as_i64())
+        .expect("listed entry")
+}
+
+#[test]
+fn zip_entries_show_the_time_they_were_packed_with() {
+    use crate::archive_time::tests::{dos_date, dos_time, wall_clock};
+    let at = |date, time| {
+        zip::write::SimpleFileOptions::default()
+            .last_modified_time(zip::DateTime::try_from_msdos(date, time).expect("DOS time"))
+    };
+    let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    writer
+        .start_file("dos.txt", at(dos_date(2026, 12, 29), dos_time(0, 18, 30)))
+        .expect("entry with a DOS time");
+    let mut ntfs = vec![0_u8; 4];
+    ntfs.extend([1, 0, 24, 0]);
+    for _ in 0..3 {
+        ntfs.extend(134_429_482_800_000_000_u64.to_le_bytes());
+    }
+    for (name, id, data) in [
+        ("ntfs.txt", 0x000a_u16, ntfs),
+        (
+            "unix.txt",
+            0x5455,
+            [&[1_u8][..], &1_798_474_680_u32.to_le_bytes()].concat(),
+        ),
+        (
+            "after-2038.txt",
+            0x5455,
+            [&[1_u8][..], &u32::MAX.to_le_bytes()].concat(),
+        ),
+    ] {
+        let mut options = zip::write::FullFileOptions::default().last_modified_time(
+            zip::DateTime::try_from_msdos(dos_date(2040, 6, 1), dos_time(8, 0, 0))
+                .expect("DOS time"),
+        );
+        options
+            .add_extra_field(id, data, true)
+            .expect("extra field");
+        writer
+            .start_file(name, options)
+            .expect("entry with an exact time");
+    }
+    let bytes = writer.finish().expect("finish ZIP").into_inner();
+    let json = render_archive_reader(
+        Cursor::new(bytes.clone()),
+        "times.zip",
+        bytes.len() as u64,
+        0,
+        None,
+    )
+    .expect("ZIP listing");
+
+    assert_eq!(
+        wall_clock(modified_of(&json, "dos.txt")),
+        (2026, 12, 29, 0, 18, 30)
+    );
+    assert_eq!(modified_of(&json, "ntfs.txt"), 1_798_474_680);
+    assert_eq!(modified_of(&json, "unix.txt"), 1_798_474_680);
+    assert_eq!(
+        wall_clock(modified_of(&json, "after-2038.txt")),
+        (2040, 6, 1, 8, 0, 0)
+    );
+}
+
+#[test]
+fn a_tar_time_the_app_cannot_show_is_left_out() {
+    let mut builder = tar::Builder::new(Vec::new());
+    for (name, modified) in [("now.txt", 1_798_474_680), ("never.txt", u64::MAX / 4)] {
+        let mut header = tar::Header::new_gnu();
+        header.set_size(0);
+        header.set_mode(0o644);
+        header.set_mtime(modified);
+        header.set_cksum();
+        builder
+            .append_data(&mut header, name, io::empty())
+            .expect("append TAR entry");
+    }
+    let bytes = builder.into_inner().expect("finish TAR");
+    let json = render_archive_reader(
+        Cursor::new(bytes.clone()),
+        "times.tar",
+        bytes.len() as u64,
+        0,
+        None,
+    )
+    .expect("TAR listing");
+
+    assert_eq!(modified_of(&json, "now.txt"), 1_798_474_680);
+    assert_eq!(modified_of(&json, "never.txt"), 0);
+}
+
 #[test]
 fn archive_zip_reader_retains_partial_listing_below_hard_entry_cap() {
     let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
