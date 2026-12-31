@@ -73,6 +73,8 @@
              Link="AppModel\FileTransferOffer.cs" />
     <Compile Include="..\..\src\QuickLook.Next.App\PreviewFileActionWorkflow.cs"
              Link="AppModel\PreviewFileActionWorkflow.cs" />
+    <Compile Include="..\..\src\QuickLook.Next.App\DetailRowTap.cs"
+             Link="AppModel\DetailRowTap.cs" />
     <Compile Include="..\..\src\QuickLook.Next.App\PreviewDetail.cs"
              Link="AppModel\PreviewDetail.cs" />
     <Compile Include="..\..\src\QuickLook.Next.App\PreviewCardPolicy.cs"

@@ -394,11 +394,6 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
         };
     }
 
-    private FileCardPresenter CreateFileCardPresenter(NativeThumbnailScheduler thumbnailScheduler)
-        => new(
-            _previewSession, thumbnailScheduler, () => _currentPreviewWasCloudPlaceholder,
-            () => _hosts.Parser, () => _layout.RasterizationScale, FileCard);
-
     private PreviewHeroPresenter CreateHeroPresenter(NativeThumbnailScheduler thumbnailScheduler)
         => new PreviewHeroPresenter(
             DispatcherQueue,
@@ -418,6 +413,11 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
             TextHeroImage,
             TextHeroTitle,
             TextHeroSubtitle);
+
+    private FileCardPresenter CreateFileCardPresenter(NativeThumbnailScheduler thumbnailScheduler)
+        => new(
+            _previewSession, thumbnailScheduler, () => _currentPreviewWasCloudPlaceholder,
+            () => _hosts.Parser, () => _layout.RasterizationScale, FileCard);
 
     private PreviewImageRenderer CreateImageRenderer(ImageSidecarScheduler sidecars)
     {

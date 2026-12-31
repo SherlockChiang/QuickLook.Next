@@ -38,8 +38,8 @@
                           Padding="6,5"
                           ColumnSpacing="8"
                           Background="Transparent"
-                          PointerEntered="OnRowEntered"
-                          PointerExited="OnRowExited"
+                          PointerEntered="OnRowPointerEntered"
+                          PointerExited="OnRowPointerExited"
                           GotFocus="OnRowEntered"
                           LostFocus="OnRowExited"
                           ContextRequested="OnRowContextRequested">
@@ -64,6 +64,7 @@
                                    ContextFlyout="{x:Null}"
                                    SelectionChanged="OnValueSelectionChanged"
                                    Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                        <!-- Shows that a click on the row copies, and lets the keyboard do it. -->
                         <Button Grid.Column="1"
                                 Width="24"
                                 Height="22"

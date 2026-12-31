@@ -394,7 +394,8 @@ and HEIC photos have to be tried by hand.
 
 EXE and DLL files showed all fields as one column of text, fonts showed their license, and unknown files showed four
 lines. All of them now show a card: icon, name and type, up to six facts in the language of the App, and the other
-fields behind "Technical details", which starts folded. Every row can be copied.
+fields behind "Technical details", which starts folded. A click on a row copies its value, here and in the details
+beside an image. A drag still selects a part, and a click that only ends a selection copies nothing.
 
 - Rust fills `PreviewCard` with IDs and plain values (`preview/card.rs`). `PreviewCardPolicy` in the App owns the
   labels, units and dates, and leaves out a fact that it does not know.
@@ -411,8 +412,8 @@ Checked with probes of the staged App in English and Chinese, light and dark: pr
 libraries, Latin, Chinese, symbol and emoji fonts, a font collection, files from a ZIP file, and 30 fonts opened at
 intervals of 0 to 90 ms, which always ended with the letters of the last one. Tab reaches "Technical details", and Space
 closes the preview unless Tab led to a button. Facts took 2 to 50 ms and letters 5 to 140 ms, emoji being the slowest.
-Rust 508, Core 1467, RasterHost 217, ParserHost 62 and ShellBroker 13 tests passed, with clippy, the architecture
-`-SkipDist` rules, the native smoke test and the format check. "Open with...", copying a row, a high contrast theme and
+Rust 508, Core 1473, RasterHost 217, ParserHost 62 and ShellBroker 13 tests passed, with clippy, the architecture
+`-SkipDist` rules, the native smoke test and the format check. "Open with...", a click on a row, a high contrast theme and
 online-only files have to be tried by hand.
 
 ## 2026-11-06 release validation for 1.0.3
@@ -847,8 +848,8 @@ items remain open.
 - EXIF side-panel state/rendering is isolated in `ExifPreviewPresenter`, leaving
   `MainWindow` responsible for preview lifecycle and metadata loading rather
   than row/control construction. Info and EXIF share `PreviewDetailList`, a
-  XAML-declared list whose values can be selected or copied. The open tab and the
-  EXIF scroll position stay while images are switched and end with the preview.
+  XAML-declared list. A click anywhere on a row copies its value, and a drag selects a
+  part of it (`DetailRowTap`). The open tab and the EXIF scroll position stay while images are switched and end with the preview.
 
 ## Verification Commands
 
