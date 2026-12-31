@@ -4,13 +4,21 @@ using Microsoft.Win32.SafeHandles;
 namespace QuickLook.Next.App;
 
 /// <summary>
-/// A file from an archive under its own name, for one other program. It is deleted with its owner, unless
-/// somebody took it.
+/// A file from an archive under its own name, or several of them, for one other program. It is deleted with its
+/// owner, unless somebody took it.
 /// </summary>
-internal sealed class ArchiveEntryExport(string path, long length, ArchiveEntryExports exports) : IDisposable
+/// <param name="path">The file, or the folder that all of them are in.</param>
+/// <param name="items">What the other program gets of such a folder.</param>
+internal sealed class ArchiveEntryExport(string path, long length, ArchiveEntryExports exports, string[]? items = null) : IDisposable
 {
     public string Path { get; } = path;
     public long Length { get; } = length;
+    public IReadOnlyList<string> Items { get; } = items ?? [path];
+
+    /// <summary>Files that were chosen as well but cannot be read.</summary>
+    public int Missing { get; init; }
+
+    public bool Exists => Items.All(System.IO.Path.Exists);
 
     /// <summary>Another program may change its copy, so nobody else gets this one.</summary>
     public bool Taken { get; private set; }
@@ -43,6 +51,9 @@ internal sealed class ArchiveEntryExport(string path, long length, ArchiveEntryE
     }
 }
 
+/// <summary>The user goes on with other files. Nobody has to hear of the ones before.</summary>
+internal sealed class ArchiveExportReplacedException : OperationCanceledException;
+
 /// <summary>
 /// UI dispatcher only. One copy for all that only may need it: most presses on a file are no drags, and a
 /// drag that had to wait is tried again. Whoever comes after it was taken gets a new one.
@@ -51,10 +62,12 @@ internal sealed class SharedArchiveExport(Func<Task<ArchiveEntryExport>> create)
 {
     private Task<ArchiveEntryExport>? _export;
 
+    public bool Pending => _export is { IsCompleted: false };
+
     public Task<ArchiveEntryExport> GetAsync(CancellationToken token)
     {
         if (_export is not { } export || export.IsFaulted || export.IsCanceled
-            || (export.IsCompletedSuccessfully && (export.Result.Taken || !File.Exists(export.Result.Path))))
+            || (export.IsCompletedSuccessfully && (export.Result.Taken || !export.Result.Exists)))
             _export = export = create();
         return export.WaitAsync(token);
     }
@@ -74,8 +87,11 @@ internal sealed class SharedArchiveExport(Func<Task<ArchiveEntryExport>> create)
 /// only the latest, within a fixed space, and none for more than a day. Those of earlier runs count as well.
 /// </summary>
 /// <param name="root">Found only when it is needed, away from the dispatcher.</param>
-internal sealed class ArchiveEntryExports(Lazy<string> root, int maxFiles = 32, long maxBytes = 512L * 1024 * 1024)
+internal sealed class ArchiveEntryExports(Lazy<string> root, int maxFiles = 32, long maxBytes = ArchiveEntryExports.MaxBytes)
 {
+    /// <summary>Several files that leave together must fit as well.</summary>
+    public const long MaxBytes = 512L * 1024 * 1024;
+
     private const int BufferSize = 1024 * 1024;
 
     private readonly record struct Kept(string Path, long Length);
@@ -95,13 +111,13 @@ internal sealed class ArchiveEntryExports(Lazy<string> root, int maxFiles = 32, 
             {
                 // Before the first file of this run, so that all of them are older than it.
                 foreach (var file in TemporaryEntryCleanup.FindEntries(root.Value))
-                    Add(new Kept(file.FullName, file.Length));
+                    Add(new Kept(file.Path, file.Length));
                 _foundEarlier = true;
             }
             Kept[] known;
             lock (_kept)
                 known = [.. _kept];
-            var gone = known.Where(file => !File.Exists(file.Path)).ToHashSet();
+            var gone = known.Where(file => !Path.Exists(file.Path)).ToHashSet();
             lock (_kept)
             {
                 for (int left = _kept.Count; left > 0; left--)
@@ -126,29 +142,10 @@ internal sealed class ArchiveEntryExports(Lazy<string> root, int maxFiles = 32, 
     private ArchiveEntryExport Create(
         SafeFileHandle source, long length, string entryPath, int? zone, CancellationToken token)
     {
-        CleanUp();
-        CreateFolder(root.Value);
-        string folder = Path.Combine(root.Value, Guid.NewGuid().ToString("N"));
-        CreateFolder(folder);
-        string path = ArchiveExportName.PathIn(folder, entryPath);
+        string path = ArchiveExportName.PathIn(NewFolder(), entryPath);
         try
         {
-            using (var target = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.Read, bufferSize: 0))
-            {
-                // Before the content, so that the file never exists without its mark.
-                if (zone is { } mark)
-                    FileZoneMark.Write(path, mark);
-                var buffer = new byte[(int)Math.Min(BufferSize, Math.Max(length, 1))];
-                for (long done = 0; done < length;)
-                {
-                    token.ThrowIfCancellationRequested();
-                    int count = RandomAccess.Read(source, buffer.AsSpan(0, (int)Math.Min(buffer.Length, length - done)), done);
-                    if (count == 0)
-                        throw new EndOfStreamException();
-                    target.Write(buffer, 0, count);
-                    done += count;
-                }
-            }
+            Write(source, length, path, zone, token);
             return new ArchiveEntryExport(path, length, this);
         }
         catch
@@ -156,6 +153,64 @@ internal sealed class ArchiveEntryExports(Lazy<string> root, int maxFiles = 32, 
             _ = TemporaryEntryCleanup.DeleteAsync(path);
             throw;
         }
+    }
+
+    /// <summary>Several files and folders for one other program. They stay and go together.</summary>
+    /// <param name="plan">Gets the folder that they are made in.</param>
+    public async Task<ArchiveEntryExport> CreateAsync(
+        Func<string, ArchiveExtractPlan> plan, ArchiveReader read, CancellationToken token)
+    {
+        string folder = await Task.Run(NewFolder, token);
+        try
+        {
+            var files = await Task.Run(() => plan(folder), token);
+            var (failed, bytes) = await ArchiveBatchWriter.WriteAsync(files, read, maxBytes, progress: null, token);
+            string[] items = await Task.Run(() => files.Roots.Where(Path.Exists).ToArray(), token);
+            if (items.Length == 0)
+                throw new InvalidDataException("None of the archive entries can be read.");
+            return new ArchiveEntryExport(folder, bytes, this, items) { Missing = files.Skipped + failed };
+        }
+        catch
+        {
+            _ = TemporaryEntryCleanup.DeleteAsync(folder);
+            throw;
+        }
+    }
+
+    /// <summary>Makes a new file, or none if anything goes wrong. It never writes over another.</summary>
+    internal static void Write(SafeFileHandle source, long length, string path, int? zone, CancellationToken token)
+    {
+        using var target = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.Read | FileShare.Delete, bufferSize: 0);
+        try
+        {
+            // Before the content, so that the file never exists without its mark.
+            if (zone is { } mark)
+                FileZoneMark.Write(path, mark);
+            var buffer = new byte[(int)Math.Min(BufferSize, Math.Max(length, 1))];
+            for (long done = 0; done < length;)
+            {
+                token.ThrowIfCancellationRequested();
+                int count = RandomAccess.Read(source, buffer.AsSpan(0, (int)Math.Min(buffer.Length, length - done)), done);
+                if (count == 0)
+                    throw new EndOfStreamException();
+                target.Write(buffer, 0, count);
+                done += count;
+            }
+        }
+        catch
+        {
+            File.Delete(path);
+            throw;
+        }
+    }
+
+    private string NewFolder()
+    {
+        CleanUp();
+        CreateFolder(root.Value);
+        string folder = Path.Combine(root.Value, Guid.NewGuid().ToString("N"));
+        CreateFolder(folder);
+        return folder;
     }
 
     private static void CreateFolder(string path)

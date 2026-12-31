@@ -149,6 +149,12 @@ internal sealed class PreviewKeyboardRouter(
         }
         bool controlDown = IsVirtualKeyDown(VirtualKey.Control);
         bool shiftDown = IsVirtualKeyDown(VirtualKey.Shift);
+        if (!IsEditor(FocusManager.GetFocusedElement(((UIElement)sender).XamlRoot))
+            && TryKeyOfRows(e.Key, controlDown, shiftDown, e.KeyStatus.WasKeyDown))
+        {
+            e.Handled = true;
+            return;
+        }
         bool modifierDown = shiftDown
             || controlDown
             || IsVirtualKeyDown(VirtualKey.Menu);
@@ -280,11 +286,16 @@ internal sealed class PreviewKeyboardRouter(
             || TryListingHistory(key, repeat, null)
             || (!controlDown && !shiftDown && !dialogs.IsOpen && slideshow.TryKey(key, repeat))
             || TryNavigationShortcut(key, controlDown, shiftDown)
+            || TryKeyOfRows(key, controlDown, shiftDown, repeat)
             || (isPreviewActiveForClose() && !dialogs.IsOpen && mediaPresenter.TryHandleKey(key, controlDown, shiftDown, repeat))
             || TryHandleNavigation(key, controlDown || shiftDown)
             || (isPreviewActiveForClose() && !dialogs.IsOpen
                 && (imageInput.TryHandleKey(key, controlDown, shiftDown, repeat) || handlePdfKey(key, controlDown, shiftDown, repeat)))
             || TryHandleFileKey(key, controlDown, shiftDown, repeat);
+
+    private bool TryKeyOfRows(VirtualKey key, bool controlDown, bool shiftDown, bool repeat)
+        => isPreviewActiveForClose() && !dialogs.IsOpen && ListingPanel.Visibility == Visibility.Visible
+            && listingPresenter.TryKeyOfChoice(key, controlDown, shiftDown, repeat);
 
     public bool TryListingHistory(VirtualKey key, bool repeat, object? focus)
     {
@@ -396,6 +407,7 @@ internal sealed class PreviewKeyboardRouter(
         => isPreviewActiveForClose() && !dialogs.IsOpen && (mediaPresenter.TryLeaveFullscreen()
             || imageInput.Selection?.TryEnd() == true
             || imageInput.Text?.TryEnd() == true || compare.TryEnd()
+            || (ListingPanel.Visibility == Visibility.Visible && listingPresenter.TryEscape())
             || (!search.PdfSearchOpen && clearPdfSelection()));
 
     // The arrows, Enter and the other keys of a list belong to the grid itself.

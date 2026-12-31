@@ -8,4 +8,8 @@
     <MenuFlyoutItem x:Name="CopyItem" x:Uid="CopyPreviewFileText" Text="Copy file" KeyboardAcceleratorTextOverride="Ctrl+C" Click="OnCopyClick">
         <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8C8;" /></MenuFlyoutItem.Icon>
     </MenuFlyoutItem>
+    <MenuFlyoutSeparator />
+    <MenuFlyoutItem x:Name="SelectAllItem" KeyboardAcceleratorTextOverride="Ctrl+A" Click="OnSelectAllClick">
+        <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8B3;" /></MenuFlyoutItem.Icon>
+    </MenuFlyoutItem>
 </MenuFlyout>

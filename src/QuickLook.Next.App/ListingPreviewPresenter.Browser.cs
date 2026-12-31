@@ -50,13 +50,14 @@ internal sealed partial class ListingPreviewPresenter : IListingView
         foreach (ListViewBase view in (ReadOnlySpan<ListViewBase>)[_tiles, _listView])
         {
             view.ContainerContentChanging += OnContainerChanged;
+            view.SelectionChanged += (_, _) => ShowChosen(view);
             view.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler(OnRowsPressed), true);
         }
     }
 
     private void OnRowsPressed(object sender, PointerRoutedEventArgs e)
     {
-        if (sender is not ListViewBase { XamlRoot: { CoordinateConverter: { } converter } root })
+        if (Choosing || sender is not ListViewBase { XamlRoot: { CoordinateConverter: { } converter } root })
         {
             _secondClick = false;
             return;
@@ -73,19 +74,19 @@ internal sealed partial class ListingPreviewPresenter : IListingView
     private async Task KeepSelectionAsync()
     {
         var view = Active;
-        var (rows, selected) = (view.ItemsSource, view.SelectedItem);
+        var (rows, chosen) = (view.ItemsSource, ChosenPaths);
         await Task.Yield();
         if (ReferenceEquals(view.ItemsSource, rows))
-            view.SelectedItem = selected;
+            Choose(view, chosen);
     }
 
     private void ChangeView(bool grid)
     {
         if (grid == GridMode)
             return;
-        string? selected = SelectedPath;
+        var chosen = ChosenPaths;
         GridMode = grid;
-        RenderListing(selected, focus: !_tools.HasTabFocus);
+        RenderListing(chosen, focus: !_tools.HasTabFocus);
     }
 
     private void ArrangeTiles()
@@ -121,7 +122,7 @@ internal sealed partial class ListingPreviewPresenter : IListingView
     private ListingPosition Position() => new(_currentPath, _filterBox.Text, _sortColumn, _sortAscending,
         GridMode, SelectedPath, FindScroll(Active)?.VerticalOffset ?? 0);
 
-    private string? SelectedPath => (Active.SelectedItem as ListingRow)?.Path;
+    private string? SelectedPath => Current?.Path;
 
     private static ScrollViewer? FindScroll(DependencyObject parent)
     {
@@ -136,7 +137,7 @@ internal sealed partial class ListingPreviewPresenter : IListingView
     public Task OpenChildAsync(string path, IDisposable? entry)
     {
         // Extraction can finish after a breadcrumb, filter or another row changed in the same session.
-        if (_opening is not { } location || !ReferenceEquals(Active.SelectedItem, _openingRow)
+        if (_opening is not { } location || !IsOnlyChoice(_openingRow)
             || location.Position.Filter != _filterBox.Text)
         {
             entry?.Dispose();
@@ -208,14 +209,18 @@ internal sealed partial class ListingPreviewPresenter : IListingView
         if (_nextRow is { } next)
         {
             _nextRow = null;
-            if (ReferenceEquals(Active.SelectedItem, next))
+            if (IsOnlyChoice(next))
                 await PreviewFileAsync(next);
         }
     }
 
     public Task OpenSelectedAsync()
-        => _currentListing is not null && Active.SelectedItem is ListingRow row
-            ? PreviewOrNavigateAsync(row) : Task.CompletedTask;
+    {
+        if (_currentListing is null || Current is not { } row)
+            return Task.CompletedTask;
+        ChooseOnly(row);
+        return PreviewOrNavigateAsync(row);
+    }
 
     public void Restore(ListingLocation location)
     {
@@ -233,7 +238,7 @@ internal sealed partial class ListingPreviewPresenter : IListingView
         (_sortColumn, _sortAscending) = (position.Sort, position.Ascending);
         GridMode = position.Grid;
         SetFilterText(position.Filter);
-        RenderListing(position.Selected, position.Scroll);
+        RenderListing(position.Selected is { } selected ? [selected] : [], position.Scroll);
     }
 
     public void Up()
@@ -263,7 +268,7 @@ internal sealed partial class ListingPreviewPresenter : IListingView
         RenderListing(focus: true);
     }
 
-    private void ShowRows(List<ListingRow> rows, string? selected, double? scroll, bool focus)
+    private void ShowRows(List<ListingRow> rows, IReadOnlyCollection<string> chosen, double? scroll, bool focus)
     {
         ClearRows();
         UpdateBack();
@@ -274,7 +279,7 @@ internal sealed partial class ListingPreviewPresenter : IListingView
         var view = Active;
         focus = (focus || scroll.HasValue) && !_hidden;
         view.ItemsSource = rows;
-        view.SelectedItem = selected is null ? null : rows.FirstOrDefault(row => row.Path == selected);
+        Choose(view, chosen);
         view.DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
         {
             if (!ReferenceEquals(view.ItemsSource, rows) || !ReferenceEquals(Active, view))
@@ -282,7 +287,7 @@ internal sealed partial class ListingPreviewPresenter : IListingView
             view.UpdateLayout();
             if (GridMode)
                 ArrangeTiles();
-            if ((scroll.HasValue || selected is null) && FindScroll(view) is { } viewer)
+            if ((scroll.HasValue || chosen.Count == 0) && FindScroll(view) is { } viewer)
                 viewer.ChangeView(null, scroll ?? 0, null, disableAnimation: true);
             view.UpdateLayout();
             // Another image may have followed the one that was opened here. A visible row stays where it is.

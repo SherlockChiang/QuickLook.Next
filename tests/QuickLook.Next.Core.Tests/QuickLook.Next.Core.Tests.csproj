@@ -41,6 +41,10 @@
              Link="AppModel\FileZoneMark.cs" />
     <Compile Include="..\..\src\QuickLook.Next.App\ArchiveEntryExports.cs"
              Link="AppModel\ArchiveEntryExports.cs" />
+    <Compile Include="..\..\src\QuickLook.Next.App\ArchiveExtractPlan.cs"
+             Link="AppModel\ArchiveExtractPlan.cs" />
+    <Compile Include="..\..\src\QuickLook.Next.App\ArchiveBatchWriter.cs"
+             Link="AppModel\ArchiveBatchWriter.cs" />
     <Compile Include="..\..\src\QuickLook.Next.App\ArchiveEntryHandoff.cs"
              Link="AppModel\ArchiveEntryHandoff.cs" />
     <Compile Include="..\..\src\QuickLook.Next.App\ListingHistory.cs"

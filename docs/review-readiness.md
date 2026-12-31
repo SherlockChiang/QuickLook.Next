@@ -354,6 +354,27 @@ with clippy, the architecture `-SkipDist` rules and the format check. Single cli
 and so was the place on the screen for double clicks. The selection after a double click and a drag to another window
 still have to be tried by hand: WinUI takes no made-up mouse messages.
 
+## 2026-12-31 several rows of a listing (not yet tried by hand)
+
+One click opens a row, so `Ctrl`, `Shift` and `Ctrl+A` select rows as in Explorer. While more than one is selected,
+the summary shows how many, and the toolbar has buttons to extract, copy and clear. They leave together by a drag,
+`Ctrl+C`, `Ctrl+S`, the buttons or the menu. `Escape` first stops an extraction, then goes back to one row, and closes
+the preview only after that. `Enter` opens the row with the focus.
+
+- `ArchiveExtractPlan` decides where the entries of an archive go: safe names, one target for each, none over an
+  existing file, and folders with all that is in them. An incomplete listing does not offer its folders.
+- `ArchiveBatchWriter` writes them one after another as new files with the mark of the archive. It deletes what it
+  made if it has to stop, and nothing else.
+- A drag or a copy takes at most 1000 files and 512 MiB, "Extract to" 4 GiB. Entries over 64 MiB and encrypted ones
+  are left out, and the App says how many.
+- The count at the mouse is drawn when the button goes down, because a drag that has begun does not wait for it.
+
+The staged App was checked with real key messages in both views, a ZIP file with 300 files in a folder and one entry
+with a path that leads outside, a nested archive, an extraction that was stopped with `Escape`, one whose preview was
+closed and one that was replaced by the next. Nothing of these three stayed on the disk. 300 files took about two
+seconds. Clicks with `Ctrl` and `Shift`, the drag of several rows, the clipboard and the dialog for the folder have to
+be tried by hand.
+
 ## 2026-11-06 release validation for 1.0.3
 
 The clean `ad7c0382e45edddbcffe7c1257ca30c7ba9d66fc` checkout passed the

@@ -472,10 +472,29 @@
   <data name="DragOriginal" xml:space="preserve"><value>拖曳到其他應用程式或資料夾以複製原始檔案</value></data>
   <data name="ExtractedTo" xml:space="preserve"><value>已解壓縮為 {0}</value></data>
   <data name="ExtractingEntry" xml:space="preserve"><value>正在解壓縮檔案…</value></data>
-  <data name="ExtractedDragAgain" xml:space="preserve"><value>檔案已準備好，請再拖曳一次。</value></data>
+  <data name="ExtractedDragAgain" xml:space="preserve"><value>已準備好，請再拖曳一次。</value></data>
   <data name="ExtractFailed" xml:space="preserve"><value>無法解壓縮此檔案。</value></data>
   <data name="EntryTooLarge" xml:space="preserve"><value>超過 64 MB 的檔案無法從壓縮檔中取出。</value></data>
   <data name="ExtractEntryText.Text" xml:space="preserve"><value>解壓縮到…</value></data>
+  <data name="ListingChosen" xml:space="preserve"><value>已選取 {0:N0} 項</value></data>
+  <data name="ListingChosenSize" xml:space="preserve"><value>已選取 {0:N0} 項 - {1}</value></data>
+  <data name="ExtractRows" xml:space="preserve"><value>解壓縮到…</value></data>
+  <data name="ExtractRowsHint" xml:space="preserve"><value>將選取的項目解壓縮到…（Ctrl+S），也可以直接拖出去</value></data>
+  <data name="CopyRows" xml:space="preserve"><value>複製</value></data>
+  <data name="CopyRowsHint" xml:space="preserve"><value>複製選取的項目（Ctrl+C）</value></data>
+  <data name="ClearRowsHint" xml:space="preserve"><value>取消選取（Esc）</value></data>
+  <data name="SelectAllRows" xml:space="preserve"><value>全選</value></data>
+  <data name="ItemCount" xml:space="preserve"><value>{0:N0} 項</value></data>
+  <data name="ExtractingItems" xml:space="preserve"><value>正在解壓縮 {0:N0} / {1:N0}…（按 Esc 取消）</value></data>
+  <data name="ExtractedItems" xml:space="preserve"><value>已將 {0:N0} 個檔案解壓縮到 {1}。</value></data>
+  <data name="ExtractStopped" xml:space="preserve"><value>已取消解壓縮，沒有留下檔案。</value></data>
+  <data name="ExtractSelectionFailed" xml:space="preserve"><value>無法解壓縮選取的項目。</value></data>
+  <data name="EntriesLeftOut" xml:space="preserve"><value>有 {0:N0} 個檔案無法取出。</value></data>
+  <data name="SelectionTooLarge" xml:space="preserve"><value>選取的內容超過 {0}，請分次解壓縮。</value></data>
+  <data name="SelectionNeedsExtract" xml:space="preserve"><value>內容太多，無法直接複製或拖出，請改用「解壓縮到…」。</value></data>
+  <data name="TooManyItems" xml:space="preserve"><value>一次最多複製或拖出 {0:N0} 項。</value></data>
+  <data name="ArchiveListIncomplete" xml:space="preserve"><value>此壓縮檔的項目太多，無法解壓縮整個資料夾。</value></data>
+  <data name="ItemsCopied" xml:space="preserve"><value>已複製 {0:N0} 項。</value></data>
   <data name="FileTransferFailed" xml:space="preserve"><value>請確認所選項目仍在本機可用。</value></data>
   <data name="ShareCurrent" xml:space="preserve"><value>共用目前的項目…</value></data>
   <data name="ShareSelection" xml:space="preserve"><value>共用全部 {0} 個所選項目</value></data>

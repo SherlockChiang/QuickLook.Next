@@ -1176,9 +1176,25 @@
                         <local:ListingToolbar x:Name="ListingTools" Grid.Column="1" />
                     </Grid>
                     <GridView x:Name="ListingTiles" Grid.Row="1" Visibility="Collapsed"
-                              SelectionMode="Single" IsItemClickEnabled="True" IsSwipeEnabled="False"
+                              SelectionMode="Extended" IsItemClickEnabled="True" IsSwipeEnabled="False"
                               ItemClick="OnListingItemClick" KeyDown="OnListingListViewKeyDown"
                               ScrollViewer.HorizontalScrollMode="Disabled" ScrollViewer.VerticalScrollMode="Enabled">
+                        <GridView.Resources>
+                            <ResourceDictionary>
+                                <ResourceDictionary.ThemeDictionaries>
+                                    <ResourceDictionary x:Key="Light">
+                                        <SolidColorBrush x:Key="GridViewItemBackgroundSelected" Color="#CCE8FF" />
+                                        <SolidColorBrush x:Key="GridViewItemBackgroundSelectedPointerOver" Color="#BBDDFF" />
+                                        <SolidColorBrush x:Key="GridViewItemBackgroundSelectedPressed" Color="#A7D3F6" />
+                                    </ResourceDictionary>
+                                    <ResourceDictionary x:Key="Dark">
+                                        <SolidColorBrush x:Key="GridViewItemBackgroundSelected" Color="#244E78" />
+                                        <SolidColorBrush x:Key="GridViewItemBackgroundSelectedPointerOver" Color="#2B5D8F" />
+                                        <SolidColorBrush x:Key="GridViewItemBackgroundSelectedPressed" Color="#346CA3" />
+                                    </ResourceDictionary>
+                                </ResourceDictionary.ThemeDictionaries>
+                            </ResourceDictionary>
+                        </GridView.Resources>
                         <GridView.ItemContainerStyle>
                             <Style TargetType="GridViewItem">
                                 <Setter Property="HorizontalContentAlignment" Value="Stretch" />
@@ -1240,7 +1256,7 @@
                                   IsItemClickEnabled="True"
                                   ItemClick="OnListingItemClick"
                                   KeyDown="OnListingListViewKeyDown"
-                                  SelectionMode="Single"
+                                  SelectionMode="Extended"
                                   ScrollViewer.HorizontalScrollMode="Disabled"
                                   ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                                   ScrollViewer.VerticalScrollMode="Enabled"
@@ -1526,6 +1542,9 @@
         <Canvas x:Name="DragLift" Grid.RowSpan="3" IsHitTestVisible="False" Visibility="Collapsed"
                 AutomationProperties.AccessibilityView="Raw">
             <Border x:Name="DragGhost" />
+        </Canvas>
+        <Canvas Width="0" Height="0" IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw">
+            <local:DragCountCard x:Name="DragCount" Canvas.Left="-4000" />
         </Canvas>
 
         <!-- Last, because Windows gives the focus to the first control when it activates the window.

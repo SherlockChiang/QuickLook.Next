@@ -4,25 +4,33 @@ using QuickLook.Next.Core;
 namespace QuickLook.Next.App;
 
 /// <summary>
-/// Deletes the files taken out of an archive. Each lies alone in a folder of its own. A host may still
-/// hold one for a moment after its preview has ended, so a single attempt would leave it behind.
+/// Deletes the files taken out of an archive. Each lies alone in a folder of its own, or several that belong
+/// together do. A host may still hold one for a moment after its preview has ended, so a single attempt would
+/// leave it behind.
 /// </summary>
 internal static class TemporaryEntryCleanup
 {
     private static readonly TimeSpan LeftoverAge = TimeSpan.FromDays(1);
     private static readonly int[] RetryDelays = [100, 400, 1500, 5000, 20000];
+    private static readonly EnumerationOptions Whole = new()
+    {
+        RecurseSubdirectories = true,
+        IgnoreInaccessible = true,
+        AttributesToSkip = FileAttributes.ReparsePoint,
+    };
 
     public static string Root { get; } = Path.Combine(Path.GetTempPath(), "QuickLookNext", "app-preview");
 
-    public static Task DeleteAsync(string file, Func<int, Task>? delay = null)
-        => TryDelete(file) ? Task.CompletedTask : RetryAsync(file, delay ?? Task.Delay);
+    /// <param name="path">The file, or the folder of several.</param>
+    public static Task DeleteAsync(string path, Func<int, Task>? delay = null)
+        => TryDelete(path) ? Task.CompletedTask : RetryAsync(path, delay ?? Task.Delay);
 
-    private static async Task RetryAsync(string file, Func<int, Task> delay)
+    private static async Task RetryAsync(string path, Func<int, Task> delay)
     {
         foreach (int wait in RetryDelays)
         {
             await delay(wait).ConfigureAwait(false);
-            if (TryDelete(file))
+            if (TryDelete(path))
                 return;
         }
         DiagLog.Write("App", "an archive entry is still in use and stays until a later start");
@@ -35,10 +43,8 @@ internal static class TemporaryEntryCleanup
         {
             foreach (var entry in Folders(root))
             {
-                if (now - entry.LastWriteTimeUtc < LeftoverAge)
-                    continue;
-                foreach (var file in entry.EnumerateFiles())
-                    TryDelete(file.FullName);
+                if (now - entry.LastWriteTimeUtc >= LeftoverAge)
+                    TryDelete(Entry(entry).Path);
             }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -48,11 +54,11 @@ internal static class TemporaryEntryCleanup
     }
 
     /// <summary>What lies there now, oldest first.</summary>
-    public static IReadOnlyList<FileInfo> FindEntries(string root)
+    public static IReadOnlyList<(string Path, long Length)> FindEntries(string root)
     {
         try
         {
-            return [.. Folders(root).OrderBy(entry => entry.LastWriteTimeUtc).SelectMany(entry => entry.EnumerateFiles())];
+            return [.. Folders(root).OrderBy(entry => entry.LastWriteTimeUtc).Select(Entry)];
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -60,6 +66,11 @@ internal static class TemporaryEntryCleanup
             return [];
         }
     }
+
+    private static (string Path, long Length) Entry(DirectoryInfo folder)
+        => folder.EnumerateFileSystemInfos().Take(2).ToArray() is [FileInfo file]
+            ? (file.FullName, file.Length)
+            : (folder.FullName, folder.EnumerateFiles("*", Whole).Sum(part => part.Length));
 
     // Only folders that this program made, and none that leads elsewhere.
     private static IEnumerable<DirectoryInfo> Folders(string root)
@@ -70,12 +81,18 @@ internal static class TemporaryEntryCleanup
                 && (entry.Attributes & FileAttributes.ReparsePoint) == 0);
     }
 
-    private static bool TryDelete(string file)
+    private static bool TryDelete(string path)
     {
         try
         {
-            File.Delete(file);
-            if (Path.GetDirectoryName(file) is { } folder)
+            if (Directory.Exists(path))
+            {
+                // A link in it is deleted itself, and not what it leads to.
+                Directory.Delete(path, recursive: true);
+                return true;
+            }
+            File.Delete(path);
+            if (Path.GetDirectoryName(path) is { } folder)
                 Directory.Delete(folder, recursive: false);
             return true;
         }

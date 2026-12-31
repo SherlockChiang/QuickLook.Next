@@ -32,13 +32,20 @@ internal sealed class PreviewFileTransfer(
 
     private FileTransferOffer? _dragged;
 
-    public FileTransferOffer? Capture(string? item = null, bool group = false, bool listed = false)
+    public FileTransferOffer? Capture(string? item = null, bool group = false)
         => shownEntry() is { } entry
             ? item is null && !group ? CaptureEntry(entry.EntryPath, token => entry.ExportAsync(exports, token)) : null
-            : FileTransferOffer.Capture(session, blocked(), item, group, listed);
+            : FileTransferOffer.Capture(session, blocked(), item, group);
 
     public FileTransferOffer? CaptureEntry(string entryPath, Func<CancellationToken, Task<ArchiveEntryExport>> export)
-        => FileTransferOffer.CaptureEntry(session, blocked(), entryPath, export);
+        => CaptureEntries([entryPath], export);
+
+    public FileTransferOffer? CaptureEntries(string[] entryPaths, Func<CancellationToken, Task<ArchiveEntryExport>> export)
+        => FileTransferOffer.CaptureEntries(session, blocked(), entryPaths, export);
+
+    /// <summary>Items of the shown folder.</summary>
+    public FileTransferOffer? CaptureListed(string[] paths)
+        => shownEntry() is null ? FileTransferOffer.CaptureListed(session, blocked(), paths) : null;
 
     /// <summary>Lets an element that is no image itself hand out the shown file.</summary>
     public void Attach(UIElement source)
@@ -57,16 +64,22 @@ internal sealed class PreviewFileTransfer(
     public PreparedFileDrag Prepare(
         FileTransferOffer offer, Func<WindowPicture?>? read = null, double scale = 1,
         double fractionX = 0.5, double fractionY = 0.5, Func<Windows.Foundation.Rect>? place = null)
+        => Prepare(offer, read is null ? Task.FromResult<DragLook?>(null) : Task.Run(() => Look(read, scale)), fractionX, fractionY, place);
+
+    /// <param name="look">Stands for several files at the mouse.</param>
+    public PreparedFileDrag Prepare(FileTransferOffer offer, Task<DragLook?> look)
+        => Prepare(offer, look, fractionX: 0.5, fractionY: 0.8, place: null);
+
+    private PreparedFileDrag Prepare(
+        FileTransferOffer offer, Task<DragLook?> look, double fractionX, double fractionY, Func<Windows.Foundation.Rect>? place)
     {
         var items = PrepareAsync(offer);
         // Most presses are clicks, whose result nobody asks for.
         _ = items.ContinueWith(static task => task.Exception, TaskContinuationOptions.OnlyOnFaulted);
-        return new PreparedFileDrag(
-            offer, items, read is null ? Task.FromResult<DragLook?>(null) : Task.Run(() => Look(read, scale)),
-            fractionX, fractionY, place);
+        return new PreparedFileDrag(offer, items, look, fractionX, fractionY, place);
     }
 
-    private static DragLook? Look(Func<WindowPicture?> read, double scale)
+    public static DragLook? Look(Func<WindowPicture?> read, double scale)
     {
         try
         {
@@ -92,14 +105,17 @@ internal sealed class PreviewFileTransfer(
             return;
         }
         var deferral = drag.Ready ? null : args.GetDeferral();
-        bool held = drag.Offer.FromArchive && MouseMotion.IsButtonHeld();
+        bool held = (drag.Offer.FromArchive || drag.Offer.Many) && MouseMotion.IsButtonHeld();
         Dragging = true;
         try
         {
             args.AllowedOperations = DataPackageOperation.Copy;
             args.Data.RequestedOperation = DataPackageOperation.Copy;
-            if (held && await Task.WhenAny(drag.Items, Task.Delay(SlowExport, drag.Offer.Token)) != drag.Items && drag.Offer.Current)
-                status(UiStrings.Get("ExtractingEntry"));
+            // Before anything has to wait: nothing else tells that more than one file is on its way.
+            if (drag.Offer.Many)
+                ShowPicture(args, drag);
+            if (held)
+                await TellIfSlowAsync(drag.Offer, drag.Items);
             var items = await drag.Items;
             if (drag.Offer.Taken)
                 items = await PrepareAsync(drag.Offer);
@@ -114,21 +130,15 @@ internal sealed class PreviewFileTransfer(
             else
             {
                 args.Data.SetStorageItems(items, readOnly: true);
-                if (drag.Look?.Small is { } picture)
-                {
-                    var (x, y) = picture.Anchor(drag.Fraction.X, drag.Fraction.Y);
-                    // Not SetContentFromDataPackage: WinUI refuses it once a waiting drag has begun.
-                    args.DragUI.SetContentFromSoftwareBitmap(
-                        SoftwareBitmap.CreateCopyFromBuffer(
-                            picture.Bgra.AsBuffer(), BitmapPixelFormat.Bgra8, picture.Width, picture.Height, BitmapAlphaMode.Premultiplied),
-                        new Windows.Foundation.Point(x, y));
+                if (ShowPicture(args, drag))
                     Lift?.Lift(drag);
-                }
             }
             DiagLog.Write("App", $"file drag data; ready={!args.Cancel}");
             if (!args.Cancel)
             {
                 drag.Offer.HandOver();
+                if (drag.Offer.Missing > 0)
+                    status(UiStrings.Format(UiStrings.Get("EntriesLeftOut"), drag.Offer.Missing));
                 _dragged = drag.Offer;
                 ShareTray?.Begin();
             }
@@ -144,6 +154,25 @@ internal sealed class PreviewFileTransfer(
                 Dragging = false;
             deferral?.Complete();
         }
+    }
+
+    private static bool ShowPicture(DragStartingEventArgs args, PreparedFileDrag drag)
+    {
+        if (drag.Look?.Small is not { } picture)
+            return false;
+        var (x, y) = picture.Anchor(drag.Fraction.X, drag.Fraction.Y);
+        // Not SetContentFromDataPackage: WinUI refuses it once a waiting drag has begun.
+        args.DragUI.SetContentFromSoftwareBitmap(
+            SoftwareBitmap.CreateCopyFromBuffer(
+                picture.Bgra.AsBuffer(), BitmapPixelFormat.Bgra8, picture.Width, picture.Height, BitmapAlphaMode.Premultiplied),
+            new Windows.Foundation.Point(x, y));
+        return true;
+    }
+
+    private async Task TellIfSlowAsync(FileTransferOffer offer, Task work)
+    {
+        if (offer.FromArchive && await Task.WhenAny(work, Task.Delay(SlowExport, offer.Token)) != work && offer.Current)
+            status(UiStrings.Get("ExtractingEntry"));
     }
 
     /// <summary>For a drag that begins with a gesture of its own. Call it with the mouse still down.</summary>
@@ -182,7 +211,12 @@ internal sealed class PreviewFileTransfer(
     public async Task<IStorageItem[]?> PrepareAsync(FileTransferOffer offer)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(offer.Token);
-        timeout.CancelAfter(TimeSpan.FromSeconds(offer.FromArchive ? 20 : 8));
+        timeout.CancelAfter(TimeSpan.FromSeconds((offer.FromArchive, offer.Many) switch
+        {
+            (true, true) => 120,
+            (true, false) or (false, true) => 20,
+            _ => 8,
+        }));
         IStorageItem[]? items;
         do
             items = await offer.ResolveAsync<IStorageItem>(ResolveAsync, timeout.Token);
@@ -206,24 +240,27 @@ internal sealed class PreviewFileTransfer(
     public void Failed(FileTransferOffer offer, Exception ex)
     {
         DiagLog.Write("App", $"file transfer unavailable: {ex.HResult:X8}");
-        if (offer.Current)
-            status(UiStrings.Get(offer.FromArchive ? "ExtractFailed" : "FileTransferFailed"));
+        if (offer.Current && ex is not ArchiveExportReplacedException)
+            status(UiStrings.Get(!offer.FromArchive ? "FileTransferFailed" : offer.Many ? "ExtractSelectionFailed" : "ExtractFailed"));
     }
 
-    /// <summary>Puts the file on the clipboard.</summary>
+    /// <summary>Puts the files on the clipboard.</summary>
     public async Task CopyAsync(FileTransferOffer? offer)
     {
         if (offer is null)
             return;
         try
         {
-            if (await PrepareAsync(offer) is not { } items)
+            var work = PrepareAsync(offer);
+            await TellIfSlowAsync(offer, work);
+            if (await work is not { } items)
                 return;
             var package = new DataPackage { RequestedOperation = DataPackageOperation.Copy };
             package.SetStorageItems(items);
             Clipboard.SetContent(package);
             offer.HandOver();
-            status(UiStrings.FileCopied);
+            string text = items.Length == 1 ? UiStrings.FileCopied : UiStrings.Format(UiStrings.Get("ItemsCopied"), items.Length);
+            status(offer.Missing == 0 ? text : text + " " + UiStrings.Format(UiStrings.Get("EntriesLeftOut"), offer.Missing));
         }
         catch (OperationCanceledException) when (offer.Token.IsCancellationRequested) { }
         catch (Exception ex) { Failed(offer, ex); }

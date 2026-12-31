@@ -68,9 +68,8 @@ internal sealed class PreviewChildResourceLoader(
             previewWindowPathAsync,
             () => showStatus(UiStrings.Get("ArchiveEntryPreviewFailed")));
 
-    /// <summary>Takes a file out of the shown archive for another program. Throws if that is not possible.</summary>
-    public async Task<ArchiveEntryExport> ExportEntryAsync(
-        PreviewListing listing, ListingRow row, ArchiveEntryExports exports, CancellationToken token)
+    /// <summary>Gets the files of the shown archive for another program. Throws if the archive is gone.</summary>
+    public async Task<ArchiveReader> OpenArchiveAsync(PreviewListing listing, CancellationToken token)
     {
         string? parent = PreviewChildResourceWorkflow.ResolveArchiveParentRequestId(
             listing, coordinator.CurrentProbe?.Kind, coordinator.MayRequireHydration, coordinator.ParserRequestId);
@@ -78,9 +77,8 @@ internal sealed class PreviewChildResourceLoader(
             throw new InvalidOperationException("The archive is not open any more.");
         int? zone = await ReadZoneAsync();
         await ensureParserHostStartedAsync(token);
-        using var entry = await getParserSupervisor()!.ExtractArchiveEntryAsync(listing.RootPath, row.Path, parent, zone, token)
-            ?? throw new System.IO.InvalidDataException("The archive entry cannot be read.");
-        return await entry.CopyAsync(exports, token);
+        var parser = getParserSupervisor()!;
+        return (path, stop) => parser.ExtractArchiveEntryAsync(listing.RootPath, path, parent, zone, stop);
     }
 
     // An archive inside another one comes from where that one came from.

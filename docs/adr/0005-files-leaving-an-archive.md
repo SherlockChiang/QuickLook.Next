@@ -1,7 +1,7 @@
 # ADR-0005: Copy a file out of an archive before another program gets it
 
 - Status: Accepted
-- Date: 2026-12-30
+- Date: 2026-12-30, several files at once added 2026-12-31
 
 ## Context
 
@@ -42,12 +42,23 @@ A program may change the copy that it got. So every copy is given away once, and
 the next use gets a new one from the archive. "Extract to" keeps its copy to
 itself and deletes it as soon as the file is saved or the dialog is cancelled.
 
+Several rows, or a folder of the archive with all that is in it, take the same
+route file by file. `ArchiveExtractPlan` gives each file one target below the
+folder that was asked for: every part of the way gets a safe name of its own, two
+entries never share one, and what exists already keeps its name. For another
+program they lie in one folder of the App and are given away, counted and deleted
+as one, at most 1000 files and 512 MiB. "Extract to" writes up to 4 GiB straight
+into the chosen folder. `ArchiveBatchWriter` counts the bytes that it gets, not
+those that the archive claims, and removes what it made if it has to stop. A
+listing that is not complete does not offer its folders.
+
 ## Consequences
 
 - Dragging, copying, sharing and "Extract to" share one way out of an archive.
-- Files over 64 MiB, encrypted entries and folders stay inside.
+- Files over 64 MiB and encrypted entries stay inside. Of several files, the App
+  says how many were left out.
 - A copy may lie in the temporary folder of the user for up to a day.
-- New ways to pass on an entry have to use `FileTransferOffer.CaptureEntry` or
+- New ways to pass on an entry have to use `FileTransferOffer.CaptureEntries` or
   the offer of the shown file, and must call `HandOver` once a program has it, or
   `Claim` for a use of our own with an end.
 
@@ -55,8 +66,12 @@ itself and deletes it as soon as the file is saved or the dialog is cancelled.
 
 - `src/QuickLook.Next.App/ArchiveEntryExports.cs`
 - `src/QuickLook.Next.App/ArchiveExportName.cs`
+- `src/QuickLook.Next.App/ArchiveExtractPlan.cs`
+- `src/QuickLook.Next.App/ArchiveBatchWriter.cs`
 - `src/QuickLook.Next.App/FileZoneMark.cs`
 - `tests/QuickLook.Next.Core.Tests/ArchiveEntryExportsTests.cs`
 - `tests/QuickLook.Next.Core.Tests/ArchiveExportNameTests.cs`
+- `tests/QuickLook.Next.Core.Tests/ArchiveExtractPlanTests.cs`
+- `tests/QuickLook.Next.Core.Tests/ArchiveBatchTests.cs`
 - `tests/QuickLook.Next.Core.Tests/FileZoneMarkTests.cs`
 - `tools/guard-architecture.ps1`

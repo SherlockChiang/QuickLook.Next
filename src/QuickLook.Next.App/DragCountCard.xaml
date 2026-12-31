@@ -1,0 +1,16 @@
+<UserControl
+    x:Class="QuickLook.Next.App.DragCountCard"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    IsTabStop="False" IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw">
+    <!-- Opaque, because the picture of a drag gets its corners and its shadow later. -->
+    <Grid x:Name="Card" Background="{ThemeResource SolidBackgroundFillColorBaseBrush}" Padding="12,9" ColumnSpacing="9">
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="Auto" />
+            <ColumnDefinition Width="Auto" />
+        </Grid.ColumnDefinitions>
+        <FontIcon Glyph="&#xE8C8;" FontSize="16" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+        <TextBlock x:Name="Count" Grid.Column="1" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center"
+                   Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+    </Grid>
+</UserControl>

@@ -553,6 +553,14 @@ if (Test-Path $parserSupervisor) {
         $exportText -match 'FileZoneMark\.TryWrite|File\.(?:Copy|Move|OpenRead)\(') {
         Add-Failure "A file that leaves an archive must be a new copy from the pinned object, marked before its content is written"
     }
+    # Several files take the same way, and names in an archive never decide where a file goes.
+    $planText = Get-Content -LiteralPath (Join-Path $appRoot "ArchiveExtractPlan.cs") -Raw
+    $batchText = Get-Content -LiteralPath (Join-Path $appRoot "ArchiveBatchWriter.cs") -Raw
+    if ($planText -notmatch 'ArchiveExportName\.PathIn\(parent,' -or $planText -match 'Path\.(?:Combine|Join|GetFullPath)\(' -or
+        $batchText -notmatch 'entry\.WriteAsync\(file\.Target,' -or
+        $batchText -match 'FileMode\.|File\.(?:Copy|Move|Create|Write\w*|Open\w*)\(|recursive:\s*true') {
+        Add-Failure "Several files that leave an archive must get safe names, be written as new copies and never replace or delete others"
+    }
     $transferText = Get-Content -LiteralPath (Join-Path $appRoot "PreviewFileTransfer.cs") -Raw
     if ($transferText -notmatch 'shownEntry\(\) is \{ \} entry\s*\?\s*item is null && !group \? CaptureEntry\(entry\.EntryPath,[^\r\n]*entry\.ExportAsync\(exports,[^\r\n]*: null') {
         Add-Failure "The temporary file behind an archive preview must never be offered to another program"

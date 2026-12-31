@@ -41,7 +41,16 @@ internal static class FileZoneMark
     }
 
     public static void Write(string path, int zone)
-        => File.WriteAllText(path + Stream, $"[ZoneTransfer]\r\nZoneId={zone}\r\n");
+    {
+        try
+        {
+            File.WriteAllText(path + Stream, $"[ZoneTransfer]\r\nZoneId={zone}\r\n");
+        }
+        catch (IOException ex) when (ex.HResult == InvalidName && File.Exists(path))
+        {
+            // The drive has no room for such a mark. Windows copies files there without it as well.
+        }
+    }
 
     /// <summary>For the copy behind a preview, which is worth more than its mark.</summary>
     public static void TryWrite(string path, int? zone)

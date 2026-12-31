@@ -91,7 +91,9 @@ Select multiple files in Explorer or on the desktop and press Space. Cycle throu
 
 Drag an image that is shown whole, the file type badge in the title bar, an item in the selection grid, or a thumbnail vertically out of the filmstrip to copy the local original to another app or folder. An enlarged image is panned instead, and a horizontal drag scrolls the strip. Files from archives leave as a copy.
 
-**Take a file out of an archive** — Drag it from the list, the thumbnails or its open preview straight into a chat or a folder. `Ctrl+C` copies the selected file, and the extract button or `Ctrl+S` saves it where you choose. Works for unencrypted files up to 64 MiB in supported local archives. Files from a downloaded archive keep the Windows mark for files from the internet.
+**Take files out of an archive** — Drag a file from the list, the thumbnails or its open preview straight into a chat or a folder. `Ctrl+C` copies the selected file, and the extract button or `Ctrl+S` saves it where you choose.
+
+**Several at once** — In a folder or archive, click files with `Ctrl` or `Shift` held, or press `Ctrl+A`, to select them without opening them. Then drag them out together, press `Ctrl+C` to copy them, or in an archive press `Ctrl+S` to extract them into a folder. Folders in an archive come with everything in them, existing files are never replaced, and `Esc` stops the extraction. A plain click opens one item as before. Extraction works for unencrypted files up to 64 MiB in supported local archives. Files from a downloaded archive keep the Windows mark for files from the internet.
 
 Use the title bar’s `…` menu or right-click the preview to open Windows Share for the current item or the complete local selection. While you drag a file upwards, a tray also appears at the top of the preview: let go there to share the file.
 

@@ -171,10 +171,29 @@
   <data name="DragOriginal" xml:space="preserve"><value>Drag to copy the original to another app or folder</value></data>
   <data name="ExtractedTo" xml:space="preserve"><value>Extracted to {0}</value></data>
   <data name="ExtractingEntry" xml:space="preserve"><value>Extracting the file…</value></data>
-  <data name="ExtractedDragAgain" xml:space="preserve"><value>The file is ready. Drag it again.</value></data>
+  <data name="ExtractedDragAgain" xml:space="preserve"><value>Ready now. Please drag again.</value></data>
   <data name="ExtractFailed" xml:space="preserve"><value>The file could not be extracted.</value></data>
   <data name="EntryTooLarge" xml:space="preserve"><value>Files larger than 64 MB cannot be taken out of an archive.</value></data>
   <data name="ExtractEntryText.Text" xml:space="preserve"><value>Extract to...</value></data>
+  <data name="ListingChosen" xml:space="preserve"><value>{0:N0} selected</value></data>
+  <data name="ListingChosenSize" xml:space="preserve"><value>{0:N0} selected - {1}</value></data>
+  <data name="ExtractRows" xml:space="preserve"><value>Extract to...</value></data>
+  <data name="ExtractRowsHint" xml:space="preserve"><value>Extract the selected items to... (Ctrl+S). You can also drag them out.</value></data>
+  <data name="CopyRows" xml:space="preserve"><value>Copy</value></data>
+  <data name="CopyRowsHint" xml:space="preserve"><value>Copy the selected items (Ctrl+C)</value></data>
+  <data name="ClearRowsHint" xml:space="preserve"><value>Clear the selection (Esc)</value></data>
+  <data name="SelectAllRows" xml:space="preserve"><value>Select all</value></data>
+  <data name="ItemCount" xml:space="preserve"><value>{0:N0} items</value></data>
+  <data name="ExtractingItems" xml:space="preserve"><value>Extracting {0:N0} of {1:N0}… Press Esc to stop.</value></data>
+  <data name="ExtractedItems" xml:space="preserve"><value>{0:N0} files extracted to {1}.</value></data>
+  <data name="ExtractStopped" xml:space="preserve"><value>Extraction stopped. No files were kept.</value></data>
+  <data name="ExtractSelectionFailed" xml:space="preserve"><value>The selected items could not be extracted.</value></data>
+  <data name="EntriesLeftOut" xml:space="preserve"><value>{0:N0} files could not be taken out.</value></data>
+  <data name="SelectionTooLarge" xml:space="preserve"><value>The selection is larger than {0}. Extract it in parts.</value></data>
+  <data name="SelectionNeedsExtract" xml:space="preserve"><value>Too much to copy or drag at once. Use "Extract to..." instead.</value></data>
+  <data name="TooManyItems" xml:space="preserve"><value>At most {0:N0} items can be copied or dragged at once.</value></data>
+  <data name="ArchiveListIncomplete" xml:space="preserve"><value>This archive has too many entries to extract whole folders.</value></data>
+  <data name="ItemsCopied" xml:space="preserve"><value>{0:N0} items copied.</value></data>
   <data name="FileTransferFailed" xml:space="preserve"><value>Check that the selected items are available locally.</value></data>
   <data name="ShareCurrent" xml:space="preserve"><value>Share current item…</value></data>
   <data name="ShareSelection" xml:space="preserve"><value>Share all {0} selected items</value></data>

@@ -13,6 +13,10 @@ internal sealed partial class ListingToolbar : UserControl
     /// <summary>The sort menu closed, with or without a choice, and nobody went to its button with Tab.</summary>
     public event Action? SortMenuLeft;
 
+    public event Action? ExtractRequested;
+    public event Action? CopyRequested;
+    public event Action? ClearRequested;
+
     public ListingToolbar()
     {
         InitializeComponent();
@@ -20,6 +24,10 @@ internal sealed partial class ListingToolbar : UserControl
         AutomationProperties.SetName(FilterBox, UiStrings.ListingFilterAccessibleName);
         Label(Details, UiStrings.Get("ListingDetails"));
         Label(Tiles, UiStrings.Get("ListingTiles"));
+        ExtractText.Text = UiStrings.Get("ExtractRows");
+        Label(ExtractChoice, UiStrings.Get("ExtractRowsHint"));
+        Label(CopyChoice, UiStrings.Get("CopyRowsHint"));
+        Label(ClearChoice, UiStrings.Get("ClearRowsHint"));
         ByName.Text = UiStrings.ListingSortName;
         ByModified.Text = UiStrings.ListingSortModified;
         ByType.Text = UiStrings.ListingSortType;
@@ -73,6 +81,24 @@ internal sealed partial class ListingToolbar : UserControl
         Details.IsChecked = !grid;
     }
 
+    /// <summary>Commands for several rows. They must not move the rows, which are being clicked.</summary>
+    public void ShowChoice(bool many, (bool Extract, bool Copy) offers)
+    {
+        Choice.Visibility = many ? Visibility.Visible : Visibility.Collapsed;
+        ExtractChoice.Visibility = offers.Extract ? Visibility.Visible : Visibility.Collapsed;
+        CopyChoice.Visibility = offers.Copy ? Visibility.Visible : Visibility.Collapsed;
+        MakeRoom();
+    }
+
+    // The filter keeps a usable width in a narrow window.
+    private void MakeRoom()
+        => Sort.Visibility = Views.Visibility
+            = Choice.Visibility == Visibility.Visible && ActualWidth < 360 ? Visibility.Collapsed : Visibility.Visible;
+
+    private void OnExtract(object sender, RoutedEventArgs args) => ExtractRequested?.Invoke();
+    private void OnCopy(object sender, RoutedEventArgs args) => CopyRequested?.Invoke();
+    private void OnClear(object sender, RoutedEventArgs args) => ClearRequested?.Invoke();
+
     private void OnNavigate(BreadcrumbBar sender, BreadcrumbBarItemClickedEventArgs args)
         => Navigate?.Invoke(args.Index);
 
@@ -104,7 +130,9 @@ internal sealed partial class ListingToolbar : UserControl
         Grid.SetRow(Commands, compact ? 1 : 0);
         Grid.SetColumn(Commands, compact ? 0 : 1);
         Grid.SetColumnSpan(Commands, compact ? 2 : 1);
-        Commands.Width = compact ? double.NaN : 316;
+        FilterColumn.Width = compact ? new GridLength(1, GridUnitType.Star) : new GridLength(200);
+        ExtractText.Visibility = e.NewSize.Width >= 760 ? Visibility.Visible : Visibility.Collapsed;
         Commands.Margin = new Thickness(0, compact ? 8 : 0, 0, 0);
+        MakeRoom();
     }
 }

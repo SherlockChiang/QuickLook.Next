@@ -269,7 +269,11 @@ public sealed class ArchiveEntryExportsTests : IDisposable
         session.Begin(@"C:\folder", PreviewNavigationSource.ExplorerOpen);
         session.CommitPath(@"C:\folder");
         Assert.Null(FileTransferOffer.Capture(session, false, @"C:\folder\a.txt"));
-        Assert.Equal([@"C:\folder\a.txt"], FileTransferOffer.Capture(session, false, @"C:\folder\a.txt", listed: true)!.Paths);
+        Assert.Equal([@"C:\folder\a.txt"], FileTransferOffer.CaptureListed(session, false, [@"C:\folder\a.txt"])!.Paths);
+        string[] several = [@"C:\folder\a.txt", @"C:\folder\sub"];
+        Assert.Equal(several, FileTransferOffer.CaptureListed(session, false, several)!.Paths);
+        Assert.Null(FileTransferOffer.CaptureListed(session, temporary: true, several));
+        Assert.Null(FileTransferOffer.CaptureListed(session, false, []));
     }
 
     private ArchiveEntryHandoff Entry(string name, byte[] content, int? zone, bool dispose = false)

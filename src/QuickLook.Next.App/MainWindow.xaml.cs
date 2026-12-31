@@ -296,8 +296,7 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
             () => _contentView!.RevealPassedListing());
         _shellNavigation.Listing = _listingPresenter.History;
         _listingRows = new ListingRowTransfer(
-            _previewSession, _transfer, _extract, () => _listingPresenter.Shown,
-            (listing, row, token) => childResources.ExportEntryAsync(listing, row, _archiveExports, token), ShowStatus,
+            _previewSession, _transfer, _extract, _archiveExports, _listingPresenter, childResources.OpenArchiveAsync, DragCount, ShowStatus,
             ListingListView, ListingTiles);
         _listingPresenter.Transfer = _listingRows;
 
@@ -955,7 +954,7 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
     private void OnListingRowExtract(object sender, RoutedEventArgs e)
     {
         if (sender is FrameworkElement { DataContext: ListingRow row })
-            _listingRows.Extract(row);
+            _listingRows.Extract([row]);
     }
 
     private async void OnListingItemClick(object sender, ItemClickEventArgs e)

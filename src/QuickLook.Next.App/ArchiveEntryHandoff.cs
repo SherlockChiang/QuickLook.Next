@@ -70,6 +70,15 @@ internal sealed class ArchiveEntryHandoff(
         }
     }
 
+    public long Length => _length;
+
+    /// <summary>A new file with the content and the mark. Nothing stays of it if that fails.</summary>
+    public Task WriteAsync(string target, CancellationToken token)
+    {
+        var (source, length) = (OutputHandle, _length);
+        return Task.Run(() => ArchiveEntryExports.Write(source, length, target, Zone, token), token);
+    }
+
     /// <summary>A copy under its own name, which belongs to the caller.</summary>
     public Task<ArchiveEntryExport> CopyAsync(ArchiveEntryExports exports, CancellationToken token)
         => exports.CreateAsync(OutputHandle, _length, EntryPath, Zone, token);

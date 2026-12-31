@@ -61,6 +61,9 @@ internal sealed partial class ListingPreviewPresenter
         tools.SortChanged += (column, ascending) => ChangeSort(column, ascending, focus: false);
         tools.ViewChanged += ChangeView;
         tools.SortMenuLeft += FocusRows;
+        tools.ExtractRequested += () => Transfer.Extract(Chosen);
+        tools.CopyRequested += () => Transfer.Copy(Chosen);
+        tools.ClearRequested += () => TryEndChoice();
         _listView = listView;
         _nameHeader = nameHeader;
         _modifiedHeader = modifiedHeader;
@@ -128,7 +131,7 @@ internal sealed partial class ListingPreviewPresenter
 
     private void ChangeSort(string? column, bool? ascending, bool focus)
     {
-        string? selected = SelectedPath;
+        var chosen = ChosenPaths;
         if (column is not null && column != _sortColumn)
         {
             _sortColumn = column;
@@ -136,19 +139,22 @@ internal sealed partial class ListingPreviewPresenter
         }
         if (ascending.HasValue)
             _sortAscending = ascending.Value;
-        RenderListing(selected, focus: focus);
+        RenderListing(chosen, focus: focus);
     }
 
     private void ClearFilter()
     {
         CancelAndDispose(ref _filterDebounceCancellation);
-        string? selected = SelectedPath;
+        var chosen = ChosenPaths;
         SetFilterText("");
-        RenderListing(selected, focus: true);
+        RenderListing(chosen, focus: true);
     }
 
     public async Task OnItemClickAsync(ItemClickEventArgs e)
     {
+        // The list itself adds the row to the choice, or takes it out.
+        if (Choosing)
+            return;
         if (_secondClick)
         {
             await KeepSelectionAsync();
@@ -157,7 +163,7 @@ internal sealed partial class ListingPreviewPresenter
         if (e.ClickedItem is not ListingRow row)
             return;
 
-        Active.SelectedItem = row;
+        ChooseOnly(row);
         await PreviewOrNavigateAsync(row);
     }
 
@@ -171,24 +177,18 @@ internal sealed partial class ListingPreviewPresenter
             return;
         }
 
-        if (e.Key is Windows.System.VirtualKey.C or Windows.System.VirtualKey.S
-            && PreviewKeyboardRouter.IsVirtualKeyDown(Windows.System.VirtualKey.Control)
-            && Active.SelectedItem is ListingRow chosen)
+        if (TryKeyOfChoice(e.Key, PreviewKeyboardRouter.IsVirtualKeyDown(Windows.System.VirtualKey.Control),
+                PreviewKeyboardRouter.IsVirtualKeyDown(Windows.System.VirtualKey.Shift), e.KeyStatus.WasKeyDown))
         {
             e.Handled = true;
-            if (e.KeyStatus.WasKeyDown)
-                return;
-            if (e.Key == Windows.System.VirtualKey.C)
-                Transfer.Copy(chosen);
-            else
-                Transfer.Extract(chosen);
             return;
         }
 
-        if (e.Key == Windows.System.VirtualKey.Enter && Active.SelectedItem is ListingRow row)
+        if (e.Key == Windows.System.VirtualKey.Enter && Current is { } row)
         {
             // Once this waits, the key goes on to the window, which would open the whole archive.
             e.Handled = true;
+            ChooseOnly(row);
             await PreviewOrNavigateAsync(row);
         }
     }
@@ -219,7 +219,7 @@ internal sealed partial class ListingPreviewPresenter
     }
 
     /// <param name="focus">The user goes on in the rows.</param>
-    private void RenderListing(string? selected = null, double? scroll = null, bool focus = false)
+    private void RenderListing(IReadOnlyCollection<string>? chosen = null, double? scroll = null, bool focus = false)
     {
         if (_currentListing is null)
             return;
@@ -240,10 +240,9 @@ internal sealed partial class ListingPreviewPresenter
             row.CanExport = ListingRowTransfer.CanExtract(_currentListing, row);
 
         _renderedFilter = _filterBox.Text;
-        _summary.Text = BuildSummary(_currentListing, levelItems, visibleItems);
-        ToolTipService.SetToolTip(_summary, _summary.Text);
+        ShowSummary(BuildSummary(_currentListing, levelItems, visibleItems));
         UpdateSortHeaders();
-        ShowRows(rows, selected, scroll, focus);
+        ShowRows(rows, chosen ?? [], scroll, focus);
         _empty.Visibility = rows.Count == 0 && !_hidden ? Visibility.Visible : Visibility.Collapsed;
         if (rows.Count == 0)
         {
