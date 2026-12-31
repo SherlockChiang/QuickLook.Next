@@ -181,12 +181,7 @@ while (true)
                     DiagLog.Write("ParserHost", "rejected invalid handle preview request");
                 break;
             }
-            long maxHandleInputLength = string.Equals(
-                open.Probe?.Kind,
-                "archive",
-                StringComparison.OrdinalIgnoreCase)
-                ? NativeAbi.MaxArchiveHandleInputBytes
-                : NativeAbi.MaxParserHandleInputBytes;
+            long maxHandleInputLength = NativeAbi.MaxHandleInputBytesFor(open.Probe?.Kind);
             if (!IsValidRequestId(open.RequestId)
                 || open.SourceLength < 0
                 || open.SourceLength > maxHandleInputLength
@@ -281,7 +276,7 @@ while (true)
                         }
                         else
                         {
-                            if (kind is "archive" or "ebook" or "office" or "package")
+                            if (kind is "archive" or "ebook" or "office" or "package" or "font")
                             {
                                 string logicalName = Path.GetFileName(open.LogicalPath);
                                 IReadOnlyDictionary<string, long>? officeLayoutImages = null;
@@ -310,6 +305,10 @@ while (true)
                                     followUps =
                                         kind == "package"
                                             ? RetainedPreviewFollowUps.PackageHero
+                                            : kind == "font"
+                                            ? handleReady?.Card?.LetterSample == true
+                                                ? RetainedPreviewFollowUps.FontSample
+                                                : RetainedPreviewFollowUps.None
                                             : string.Equals(
                                                 handleReady?.Listing?.ListingKind,
                                                 "archive",
@@ -989,7 +988,7 @@ while (true)
             break;
 
         case HeroRasterExtract extract:
-            if (!IsValidHeroKind(extract.Kind) || !IsValidRequestId(extract.RequestId))
+            if (!IsValidHeroKind(extract.Kind, extract.TargetWidth) || !IsValidRequestId(extract.RequestId))
             {
                 await channel.SendAsync(new PreviewError(extract.RequestId, "Invalid hero raster request."));
                 break;
@@ -999,6 +998,7 @@ while (true)
             {
                 "office" => RetainedPreviewFollowUps.OfficeHero,
                 "package" => RetainedPreviewFollowUps.PackageHero,
+                "font" => RetainedPreviewFollowUps.FontSample,
                 _ => RetainedPreviewFollowUps.None,
             };
             if (extract.ParentPreviewRequestId is { } heroParentRequestId)
@@ -1019,7 +1019,8 @@ while (true)
                     break;
                 }
             }
-            else if (string.IsNullOrWhiteSpace(extract.Path))
+            else if (retainedHeroOperation == RetainedPreviewFollowUps.FontSample
+                || string.IsNullOrWhiteSpace(extract.Path))
             {
                 await channel.SendAsync(new PreviewError(
                     extract.RequestId,
@@ -1057,17 +1058,25 @@ while (true)
                 {
                     if (retainedHeroLease is not null)
                     {
-                        var handleResult = extract.Kind.Equals("package", StringComparison.OrdinalIgnoreCase)
-                            ? ParserNativePreview.TryExtractPackageHeroRasterHandle(
+                        var handleResult = retainedHeroOperation switch
+                        {
+                            RetainedPreviewFollowUps.PackageHero => ParserNativePreview.TryExtractPackageHeroRasterHandle(
                                 retainedHeroLease.Handle,
                                 retainedHeroLease.Length,
                                 retainedHeroLease.LogicalName,
-                                heroCts.Token)
-                            : ParserNativePreview.TryExtractOfficeHeroRasterHandle(
+                                heroCts.Token),
+                            RetainedPreviewFollowUps.FontSample => ParserNativePreview.TryRenderFontSampleHandle(
                                 retainedHeroLease.Handle,
                                 retainedHeroLease.Length,
                                 retainedHeroLease.LogicalName,
-                                heroCts.Token);
+                                extract.TargetWidth,
+                                heroCts.Token),
+                            _ => ParserNativePreview.TryExtractOfficeHeroRasterHandle(
+                                retainedHeroLease.Handle,
+                                retainedHeroLease.Length,
+                                retainedHeroLease.LogicalName,
+                                heroCts.Token),
+                        };
                         if (handleResult.Status != NativeAbi.StatusOk)
                         {
                             DiagLog.Write(
@@ -1180,9 +1189,12 @@ static string? GetArg(string[] values, string key)
     return null;
 }
 
-static bool IsValidHeroKind(string? kind)
-    => string.Equals(kind, "package", StringComparison.OrdinalIgnoreCase)
-        || string.Equals(kind, "office", StringComparison.OrdinalIgnoreCase);
+static bool IsValidHeroKind(string? kind, int targetWidth)
+    => string.Equals(kind, "font", StringComparison.OrdinalIgnoreCase)
+        ? targetWidth is > 0 and <= NativeAbi.MaxFontSampleWidth
+        : targetWidth == 0
+            && (string.Equals(kind, "package", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(kind, "office", StringComparison.OrdinalIgnoreCase));
 
 static bool IsValidRequestId(string? requestId)
     => requestId is { Length: 32 } && requestId.All(static c => char.IsAsciiHexDigit(c));

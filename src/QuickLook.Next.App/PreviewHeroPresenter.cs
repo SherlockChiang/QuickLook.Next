@@ -124,7 +124,6 @@ internal sealed class PreviewHeroPresenter(
                     return await getParserSupervisor()!.ExtractHeroRasterAsync(
                         path, "office", parentPreviewRequestId, token);
                 }
-            case PreviewHeroKind.Executable:
             case PreviewHeroKind.Certificate:
                 return await thumbnailScheduler.LoadAsync(path, size, NativeThumbnailPriority.Foreground, cacheOnly: false, token);
             default:
@@ -170,7 +169,6 @@ internal sealed class PreviewHeroPresenter(
                 ? UiStrings.OfficeEmbeddedImagePreview
                 : UiStrings.Format(UiStrings.OfficeEmbeddedImagePreviewFormat, ext),
             "package" => UiStrings.PackageHeroSubtitle,
-            "executable" => UiStrings.ExecutableHeroSubtitle,
             "certificate" => UiStrings.CertificateHeroSubtitle,
             _ => ext,
         };

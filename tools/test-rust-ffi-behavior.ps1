@@ -289,7 +289,7 @@ mod win32 {
             flags: u32,
             cancel_cb: Option<CancelCallback>,
         ) -> Result<Thumbnail, ThumbnailError> {
-            if flags & !3 != 0 { return Err(ThumbnailError::InvalidFlags); }
+            if flags & !7 != 0 { return Err(ThumbnailError::InvalidFlags); }
             if !(16..=512).contains(&size) { return Err(ThumbnailError::LimitExceeded); }
             if cancel_cb.is_some_and(|callback| callback()) {
                 return Err(ThumbnailError::Cancelled);

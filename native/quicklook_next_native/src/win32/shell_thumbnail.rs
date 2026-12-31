@@ -9,14 +9,16 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::UI::Shell::{
     IShellItem, IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF_BIGGERSIZEOK,
-    SIIGBF_INCACHEONLY,
+    SIIGBF_ICONONLY, SIIGBF_INCACHEONLY,
 };
 
 use crate::CancelCallback;
 
 const FLAG_CACHE_ONLY: u32 = 1;
 const FLAG_BOUNDED_SIZE: u32 = 2;
-const KNOWN_FLAGS: u32 = FLAG_CACHE_ONLY | FLAG_BOUNDED_SIZE;
+/// The icon of the file or its type. No thumbnail handler gets to read the file.
+const FLAG_ICON_ONLY: u32 = 4;
+const KNOWN_FLAGS: u32 = FLAG_CACHE_ONLY | FLAG_BOUNDED_SIZE | FLAG_ICON_ONLY;
 const MIN_EDGE: i32 = 16;
 const MAX_EDGE: i32 = 512;
 const MAX_BITMAP_BYTES: usize = 512 * 512 * 4;
@@ -87,6 +89,10 @@ fn cache_only(flags: u32) -> bool {
 
 fn bounded_size(flags: u32) -> bool {
     flags & FLAG_BOUNDED_SIZE != 0
+}
+
+fn icon_only(flags: u32) -> bool {
+    flags & FLAG_ICON_ONLY != 0
 }
 
 fn checked_request_size(size: i32) -> Option<i32> {
@@ -213,12 +219,15 @@ unsafe fn shell_thumbnail(path: &str, size: i32, flags: u32) -> ThumbnailResult 
     let item: IShellItem =
         unsafe { SHCreateItemFromParsingName(PCWSTR(wide.as_ptr()), None) }.ok()?;
     let factory: IShellItemImageFactory = item.cast().ok()?;
-    let shell_flags = match (cache_only(flags), bounded_size(flags)) {
+    let mut shell_flags = match (cache_only(flags), bounded_size(flags)) {
         (true, true) => SIIGBF_INCACHEONLY,
         (true, false) => SIIGBF_BIGGERSIZEOK | SIIGBF_INCACHEONLY,
         (false, true) => Default::default(),
         (false, false) => SIIGBF_BIGGERSIZEOK,
     };
+    if icon_only(flags) {
+        shell_flags |= SIIGBF_ICONONLY;
+    }
     // SAFETY: factory is an owned interface on this STA; GetImage transfers bitmap ownership.
     let bitmap = OwnedShellBitmap::new(
         unsafe { factory.GetImage(SIZE { cx: size, cy: size }, shell_flags) }.ok()?,
@@ -301,7 +310,10 @@ mod tests {
         assert!(cache_only(FLAG_CACHE_ONLY));
         assert!(bounded_size(FLAG_BOUNDED_SIZE));
         assert!(!cache_only(0));
-        assert!(!flags_valid(KNOWN_FLAGS | 4));
+        assert!(flags_valid(FLAG_ICON_ONLY));
+        assert!(icon_only(FLAG_ICON_ONLY));
+        assert!(!icon_only(FLAG_CACHE_ONLY | FLAG_BOUNDED_SIZE));
+        assert!(!flags_valid(KNOWN_FLAGS | 8));
     }
 
     #[test]

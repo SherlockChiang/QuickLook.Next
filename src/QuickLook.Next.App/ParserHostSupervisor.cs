@@ -179,10 +179,7 @@ internal sealed class ParserHostSupervisor
         TimeSpan? timeout = null)
     {
         if (_channel is null || _host is null) throw new InvalidOperationException("ParserHost not connected");
-        long maxLength = probe.Kind.Equals("archive", StringComparison.OrdinalIgnoreCase)
-            ? NativeAbi.MaxArchiveHandleInputBytes
-            : NativeAbi.MaxParserHandleInputBytes;
-        if (sourceLength is < 0 || sourceLength > maxLength)
+        if (sourceLength is < 0 || sourceLength > NativeAbi.MaxHandleInputBytesFor(probe.Kind))
             throw new ArgumentOutOfRangeException(nameof(sourceLength));
         PipeChannel channel = _channel;
         Process host = _host;
@@ -504,8 +501,17 @@ internal sealed class ParserHostSupervisor
         }
     }
 
-    public async Task<NativeRasterImage?> ExtractHeroRasterAsync(
+    public Task<NativeRasterImage?> ExtractHeroRasterAsync(
         string path, string kind, string? parentPreviewRequestId, CancellationToken cancellationToken)
+        => ExtractHeroRasterAsync(path, kind, parentPreviewRequestId, targetWidth: 0, cancellationToken);
+
+    /// <summary>Draws letters of the font that the host still holds for its preview.</summary>
+    public Task<NativeRasterImage?> DrawFontLettersAsync(
+        string parentPreviewRequestId, int targetWidth, CancellationToken cancellationToken)
+        => ExtractHeroRasterAsync(path: "", "font", parentPreviewRequestId, targetWidth, cancellationToken);
+
+    private async Task<NativeRasterImage?> ExtractHeroRasterAsync(
+        string path, string kind, string? parentPreviewRequestId, int targetWidth, CancellationToken cancellationToken)
     {
         PipeChannel channel = _channel ?? throw new InvalidOperationException("ParserHost not connected");
         Process sourceHost = _host ?? throw new InvalidOperationException("ParserHost process is unavailable");
@@ -517,6 +523,7 @@ internal sealed class ParserHostSupervisor
             await channel.SendAsync(new HeroRasterExtract(requestId, path, kind)
             {
                 ParentPreviewRequestId = parentPreviewRequestId,
+                TargetWidth = targetWidth,
             }, cancellationToken);
             ControlMessage response = await completion.WaitAsync(cancellationToken);
             return response is HeroRasterExtracted extracted && sourceGeneration == _generation

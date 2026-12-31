@@ -1,291 +1,189 @@
-use super::common::{format_bytes, format_number, read_u16_be, read_u32_be};
-use super::{
-    base_info_text, file_name, generic_info_json, read_file_prefix, MAX_INFO_HEADER_BYTES,
-};
+//! What a font file says about itself.
 
-pub(super) fn render_font_info(path: &str, size: i64, modified_unix: i64) -> String {
-    let filename = file_name(path);
-    let bytes = read_file_prefix(path, MAX_INFO_HEADER_BYTES).unwrap_or_default();
-    let mut text = base_info_text(filename, "font", size, modified_unix);
-    if let Some(summary) = parse_font_summary(&bytes) {
-        text.push_str(&format!("\nFormat: {}", summary.format));
-        if summary.faces > 0 {
-            text.push_str(&format!("\nFaces: {}", summary.faces));
-        }
-        if summary.tables > 0 {
-            text.push_str(&format!("\nTables: {}", summary.tables));
-        }
-        if summary.glyphs > 0 {
-            text.push_str(&format!(
-                "\nGlyphs: {}",
-                format_number(summary.glyphs as i64)
-            ));
-        }
-        if summary.sfnt_size > 0 {
-            text.push_str(&format!(
-                "\nDecoded sfnt size: {}",
-                format_bytes(summary.sfnt_size as i64)
-            ));
-        }
-        if summary.compressed_size > 0 {
-            text.push_str(&format!(
-                "\nCompressed data size: {}",
-                format_bytes(summary.compressed_size as i64)
-            ));
-        }
-        if summary.metadata_size > 0 {
-            text.push_str(&format!(
-                "\nMetadata block: {}",
-                format_bytes(summary.metadata_size as i64)
-            ));
-        }
-        if !summary.family.is_empty() {
-            text.push_str(&format!("\nFamily: {}", summary.family));
-        }
-        if !summary.subfamily.is_empty() {
-            text.push_str(&format!("\nStyle: {}", summary.subfamily));
-        }
-        if !summary.full_name.is_empty() {
-            text.push_str(&format!("\nFull name: {}", summary.full_name));
-        }
-        if !summary.postscript_name.is_empty() {
-            text.push_str(&format!("\nPostScript: {}", summary.postscript_name));
-        }
-        if !summary.version.is_empty() {
-            text.push_str(&format!("\nVersion: {}", summary.version));
-        }
-        if !summary.license.is_empty() {
-            text.push_str(&format!("\nLicense: {}", summary.license));
-        }
-        if !summary.license_url.is_empty() {
-            text.push_str(&format!("\nLicense URL: {}", summary.license_url));
-        }
-    }
-    generic_info_json(path, "font", size, modified_unix, Some(text))
+use std::io::Read;
+
+use skrifa::raw::{FileRef, FontRef, TableProvider};
+use skrifa::string::StringId;
+use skrifa::MetadataProvider;
+
+use super::bounded::read_reader_prefix_cancelable;
+use super::card::PreviewCard;
+use super::common::{format_bytes, read_u16_be, read_u32_be};
+use super::file_name;
+use super::types::ReaderPreviewError;
+
+/// Large CJK collections are around 120 MB. A longer file is read only this far, without letters.
+pub(super) const MAX_FONT_BYTES: usize = 128 * 1024 * 1024;
+const MAX_LISTED_FACES: usize = 64;
+
+pub(crate) fn render_font_reader<R: Read>(
+    reader: &mut R,
+    logical_name: &str,
+    size: i64,
+    modified_unix: i64,
+    cancel_cb: Option<extern "C" fn() -> bool>,
+) -> Result<String, ReaderPreviewError> {
+    let bytes = read_reader_prefix_cancelable(reader, MAX_FONT_BYTES, cancel_cb)?;
+    let complete = size >= 0 && bytes.len() as u64 == size as u64;
+    let card = font_card(&bytes, complete, size, modified_unix);
+    Ok(card.into_json("font", file_name(logical_name).to_string()))
 }
 
-#[derive(Default)]
-struct FontSummary {
-    format: &'static str,
-    faces: u32,
-    tables: u16,
-    glyphs: u16,
-    sfnt_size: u32,
-    compressed_size: u32,
-    metadata_size: u32,
-    family: String,
-    subfamily: String,
-    full_name: String,
-    postscript_name: String,
-    version: String,
-    license: String,
-    license_url: String,
+fn font_card(bytes: &[u8], complete: bool, size: i64, modified_unix: i64) -> PreviewCard {
+    if let Some(format) = web_font_format(bytes) {
+        return web_font_card(bytes, format, size, modified_unix);
+    }
+    let Ok(file) = FileRef::new(bytes) else {
+        return file_card(size, modified_unix);
+    };
+    let Some(font) = file.fonts().find_map(Result::ok) else {
+        return file_card(size, modified_unix);
+    };
+
+    let family = english_name(
+        &font,
+        &[StringId::TYPOGRAPHIC_FAMILY_NAME, StringId::FAMILY_NAME],
+    );
+    let collection = matches!(file, FileRef::Collection(_));
+    let variant = if collection { "collection" } else { "font" };
+    let mut card =
+        PreviewCard::new(&family, variant).with_letter_sample(complete && font.charmap().has_map());
+    card.fact(
+        "style",
+        english_name(
+            &font,
+            &[
+                StringId::TYPOGRAPHIC_SUBFAMILY_NAME,
+                StringId::SUBFAMILY_NAME,
+            ],
+        ),
+    );
+    card.fact("localName", local_family_name(&font, &family));
+    if let FileRef::Collection(collection) = &file {
+        card.fact("fonts", collection.len().to_string());
+    }
+    card.fact("fontFormat", outline_format(&font));
+    card.fact("version", short_version(&font));
+    card.file_facts(size, modified_unix);
+    add_technical_facts(&mut card, &file, &font);
+    card
 }
 
-fn parse_font_summary(bytes: &[u8]) -> Option<FontSummary> {
-    if bytes.starts_with(b"ttcf") {
-        return Some(FontSummary {
-            format: "TrueType Collection",
-            faces: read_u32_be(bytes, 8).unwrap_or(0),
-            ..Default::default()
-        });
-    }
+fn file_card(size: i64, modified_unix: i64) -> PreviewCard {
+    let mut card = PreviewCard::new("", "font");
+    card.file_facts(size, modified_unix);
+    card
+}
+
+fn web_font_format(bytes: &[u8]) -> Option<&'static str> {
     if bytes.starts_with(b"wOFF") {
-        return Some(FontSummary {
-            format: "WOFF font",
-            tables: read_u16_be(bytes, 12).unwrap_or(0),
-            sfnt_size: read_u32_be(bytes, 16).unwrap_or(0),
-            metadata_size: read_u32_be(bytes, 28).unwrap_or(0),
-            ..Default::default()
-        });
-    }
-    if bytes.starts_with(b"wOF2") {
-        return Some(FontSummary {
-            format: "WOFF2 font",
-            tables: read_u16_be(bytes, 12).unwrap_or(0),
-            sfnt_size: read_u32_be(bytes, 16).unwrap_or(0),
-            compressed_size: read_u32_be(bytes, 20).unwrap_or(0),
-            metadata_size: read_u32_be(bytes, 32).unwrap_or(0),
-            ..Default::default()
-        });
-    }
-
-    let format = if bytes.starts_with(&[0, 1, 0, 0]) {
-        "TrueType font"
-    } else if bytes.starts_with(b"OTTO") {
-        "OpenType/CFF font"
+        Some("WOFF")
+    } else if bytes.starts_with(b"wOF2") {
+        Some("WOFF2")
     } else {
-        return None;
-    };
-    let tables = read_u16_be(bytes, 4)?;
-    let mut summary = FontSummary {
-        format,
-        faces: 1,
-        tables,
-        ..Default::default()
-    };
-    if let Some((offset, length)) = find_sfnt_table(bytes, "name", tables) {
-        parse_font_name_table(bytes, offset, length, &mut summary);
-    }
-    if let Some((offset, length)) = find_sfnt_table(bytes, "maxp", tables) {
-        summary.glyphs = parse_font_maxp_glyph_count(bytes, offset, length).unwrap_or(0);
-    }
-    Some(summary)
-}
-
-fn find_sfnt_table(bytes: &[u8], tag: &str, tables: u16) -> Option<(usize, usize)> {
-    let table_count = tables.min(256) as usize;
-    for index in 0..table_count {
-        let record = 12 + index * 16;
-        let record_end = record.checked_add(16)?;
-        let tag_bytes = bytes.get(record..record + 4)?;
-        if record_end > bytes.len() || tag_bytes != tag.as_bytes() {
-            continue;
-        }
-        let offset = read_u32_be(bytes, record + 8)? as usize;
-        let length = read_u32_be(bytes, record + 12)? as usize;
-        if offset.checked_add(length)? <= bytes.len() {
-            return Some((offset, length));
-        }
-    }
-    None
-}
-
-fn parse_font_name_table(bytes: &[u8], offset: usize, length: usize, summary: &mut FontSummary) {
-    let end = offset.saturating_add(length).min(bytes.len());
-    if offset + 6 > end {
-        return;
-    }
-    let count = read_u16_be(bytes, offset + 2).unwrap_or(0).min(256) as usize;
-    let storage = offset + read_u16_be(bytes, offset + 4).unwrap_or(0) as usize;
-    for index in 0..count {
-        let record = offset + 6 + index * 12;
-        if record + 12 > end {
-            break;
-        }
-        let platform = read_u16_be(bytes, record).unwrap_or(0);
-        let name_id = read_u16_be(bytes, record + 6).unwrap_or(0);
-        let len = read_u16_be(bytes, record + 8).unwrap_or(0) as usize;
-        let off = read_u16_be(bytes, record + 10).unwrap_or(0) as usize;
-        let value_start = storage.saturating_add(off);
-        let value_end = value_start.saturating_add(len);
-        let Some(raw) = bytes.get(value_start..value_end) else {
-            continue;
-        };
-        let value = decode_font_name(platform, raw);
-        if value.is_empty() {
-            continue;
-        }
-        match name_id {
-            1 if summary.family.is_empty() => summary.family = value,
-            2 if summary.subfamily.is_empty() => summary.subfamily = value,
-            4 if summary.full_name.is_empty() => summary.full_name = value,
-            6 if summary.postscript_name.is_empty() => summary.postscript_name = value,
-            5 if summary.version.is_empty() => summary.version = value,
-            13 if summary.license.is_empty() => summary.license = value,
-            14 if summary.license_url.is_empty() => summary.license_url = value,
-            _ => {}
-        }
+        None
     }
 }
 
-fn parse_font_maxp_glyph_count(bytes: &[u8], offset: usize, length: usize) -> Option<u16> {
-    if length < 6 || offset.checked_add(6)? > bytes.len() {
-        return None;
+/// Web fonts are compressed as a whole. Their header is all that is read.
+fn web_font_card(bytes: &[u8], format: &str, size: i64, modified_unix: i64) -> PreviewCard {
+    let mut card = PreviewCard::new("", "webFont");
+    card.fact("fontFormat", format);
+    card.file_facts(size, modified_unix);
+    if let Some(tables) = read_u16_be(bytes, 12) {
+        card.technical("Tables", tables.to_string());
     }
-    read_u16_be(bytes, offset + 4)
+    if let Some(size) = read_u32_be(bytes, 16) {
+        card.technical("Uncompressed size", format_bytes(size as i64));
+    }
+    card
 }
 
-fn decode_font_name(platform: u16, bytes: &[u8]) -> String {
-    if platform == 0 || platform == 3 {
-        let units = bytes
-            .chunks_exact(2)
-            .map(|chunk| u16::from_be_bytes([chunk[0], chunk[1]]))
+fn add_technical_facts(card: &mut PreviewCard, file: &FileRef, font: &FontRef) {
+    if matches!(file, FileRef::Collection(_)) {
+        let faces = file
+            .fonts()
+            .take(MAX_LISTED_FACES)
+            .filter_map(Result::ok)
+            .map(|face| english_name(&face, &[StringId::FULL_NAME, StringId::FAMILY_NAME]))
+            .filter(|name| !name.is_empty())
             .collect::<Vec<_>>();
-        String::from_utf16_lossy(&units)
-            .trim_matches('\0')
-            .trim()
-            .to_string()
-    } else {
-        String::from_utf8_lossy(bytes)
-            .trim_matches('\0')
-            .trim()
-            .to_string()
+        card.technical("collectionFonts", faces.join(", "));
     }
+    for (id, name) in [
+        ("fullName", StringId::FULL_NAME),
+        ("postScriptName", StringId::POSTSCRIPT_NAME),
+        ("designer", StringId::DESIGNER),
+        ("manufacturer", StringId::MANUFACTURER),
+        ("website", StringId::VENDOR_URL),
+        ("copyright", StringId::COPYRIGHT_NOTICE),
+        ("license", StringId::LICENSE_DESCRIPTION),
+        ("licenseUrl", StringId::LICENSE_URL),
+    ] {
+        card.technical(id, english_name(font, &[name]));
+    }
+    if let Ok(maxp) = font.maxp() {
+        card.technical("glyphs", maxp.num_glyphs().to_string());
+    }
+    let axes = font
+        .axes()
+        .iter()
+        .map(|axis| format!("{} {}–{}", axis.tag(), axis.min_value(), axis.max_value()))
+        .collect::<Vec<_>>();
+    card.technical("Variable axes", axes.join(", "));
+}
+
+/// The first of these names that the font has, in English when there is a choice.
+fn english_name(font: &FontRef, ids: &[StringId]) -> String {
+    ids.iter()
+        .filter_map(|id| font.localized_strings(*id).english_or_first())
+        .map(|name| name.chars().collect::<String>())
+        .find(|name| !name.trim().is_empty())
+        .unwrap_or_default()
+}
+
+/// The family name in the language the font was made for, such as 微软雅黑 for Microsoft YaHei.
+fn local_family_name(font: &FontRef, family: &str) -> String {
+    let rank = |language: &str| match language {
+        "zh-CN" | "zh-Hans" => Some(0),
+        language if language.starts_with("zh") => Some(1),
+        language if language.starts_with("ja") => Some(2),
+        language if language.starts_with("ko") => Some(3),
+        _ => None,
+    };
+    [StringId::TYPOGRAPHIC_FAMILY_NAME, StringId::FAMILY_NAME]
+        .into_iter()
+        .find_map(|id| {
+            font.localized_strings(id)
+                .filter_map(|name| {
+                    let rank = rank(name.language()?)?;
+                    let value = name.chars().collect::<String>();
+                    (!value.trim().is_empty() && value != family).then_some((rank, value))
+                })
+                .min_by_key(|(rank, _)| *rank)
+        })
+        .map(|(_, name)| name)
+        .unwrap_or_default()
+}
+
+fn outline_format(font: &FontRef) -> &'static str {
+    if font.cff().is_ok() || font.cff2().is_ok() {
+        "OpenType (CFF)"
+    } else {
+        "TrueType"
+    }
+}
+
+/// `Version 6.32;O365` without its prefix and the maker's own additions.
+fn short_version(font: &FontRef) -> String {
+    let version = english_name(font, &[StringId::VERSION_STRING]);
+    let version = version.split(';').next().unwrap_or_default().trim();
+    version
+        .strip_prefix("Version ")
+        .unwrap_or(version)
+        .trim()
+        .to_string()
 }
 
 #[cfg(test)]
-mod tests {
-    use super::parse_font_summary;
-
-    #[test]
-    fn font_summary_detects_woff_tables() {
-        let mut bytes = vec![0u8; 44];
-        bytes[0..4].copy_from_slice(b"wOFF");
-        bytes[12..14].copy_from_slice(&3u16.to_be_bytes());
-        bytes[16..20].copy_from_slice(&4096u32.to_be_bytes());
-        bytes[28..32].copy_from_slice(&256u32.to_be_bytes());
-
-        let summary = parse_font_summary(&bytes).expect("woff summary");
-
-        assert_eq!(summary.format, "WOFF font");
-        assert_eq!(summary.tables, 3);
-        assert_eq!(summary.sfnt_size, 4096);
-        assert_eq!(summary.metadata_size, 256);
-    }
-
-    #[test]
-    fn font_summary_reads_names_and_glyph_count() {
-        fn utf16be(value: &str) -> Vec<u8> {
-            value
-                .encode_utf16()
-                .flat_map(|unit| unit.to_be_bytes())
-                .collect()
-        }
-
-        let names = [
-            (1u16, utf16be("Quick Sans")),
-            (5u16, utf16be("Version 1.2")),
-            (13u16, utf16be("Open Font License")),
-            (14u16, utf16be("https://example.test/ofl")),
-        ];
-        let name_offset = 44usize;
-        let name_storage_offset = 6 + names.len() * 12;
-        let name_len = name_storage_offset + names.iter().map(|(_, v)| v.len()).sum::<usize>();
-        let maxp_offset = name_offset + name_len;
-        let mut bytes = vec![0u8; maxp_offset + 6];
-        bytes[0..4].copy_from_slice(&[0, 1, 0, 0]);
-        bytes[4..6].copy_from_slice(&2u16.to_be_bytes());
-        bytes[12..16].copy_from_slice(b"name");
-        bytes[20..24].copy_from_slice(&(name_offset as u32).to_be_bytes());
-        bytes[24..28].copy_from_slice(&(name_len as u32).to_be_bytes());
-        bytes[28..32].copy_from_slice(b"maxp");
-        bytes[36..40].copy_from_slice(&(maxp_offset as u32).to_be_bytes());
-        bytes[40..44].copy_from_slice(&6u32.to_be_bytes());
-        bytes[name_offset + 2..name_offset + 4]
-            .copy_from_slice(&(names.len() as u16).to_be_bytes());
-        bytes[name_offset + 4..name_offset + 6]
-            .copy_from_slice(&(name_storage_offset as u16).to_be_bytes());
-        let mut storage_pos = 0usize;
-        for (index, (name_id, value)) in names.iter().enumerate() {
-            let record = name_offset + 6 + index * 12;
-            bytes[record..record + 2].copy_from_slice(&3u16.to_be_bytes());
-            bytes[record + 6..record + 8].copy_from_slice(&name_id.to_be_bytes());
-            bytes[record + 8..record + 10].copy_from_slice(&(value.len() as u16).to_be_bytes());
-            bytes[record + 10..record + 12].copy_from_slice(&(storage_pos as u16).to_be_bytes());
-            let value_start = name_offset + name_storage_offset + storage_pos;
-            bytes[value_start..value_start + value.len()].copy_from_slice(value);
-            storage_pos += value.len();
-        }
-        bytes[maxp_offset..maxp_offset + 4].copy_from_slice(&[0, 1, 0, 0]);
-        bytes[maxp_offset + 4..maxp_offset + 6].copy_from_slice(&321u16.to_be_bytes());
-
-        let summary = parse_font_summary(&bytes).expect("font summary");
-
-        assert_eq!(summary.family, "Quick Sans");
-        assert_eq!(summary.version, "Version 1.2");
-        assert_eq!(summary.license, "Open Font License");
-        assert_eq!(summary.license_url, "https://example.test/ofl");
-        assert_eq!(summary.glyphs, 321);
-    }
-}
+pub(super) mod tests;

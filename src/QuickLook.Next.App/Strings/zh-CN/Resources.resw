@@ -221,7 +221,6 @@
   <data name="PageIndicatorEmpty" xml:space="preserve"><value>0 / 0</value></data>
   <data name="CertificateHeroSubtitle" xml:space="preserve"><value>证书</value></data>
   <data name="PackageHeroSubtitle" xml:space="preserve"><value>应用包图标</value></data>
-  <data name="ExecutableHeroSubtitle" xml:space="preserve"><value>应用程序图标</value></data>
   <data name="OfficeEmbeddedImagePreview" xml:space="preserve"><value>嵌入图片预览</value></data>
   <data name="WelcomeTitle" xml:space="preserve"><value>欢迎使用 Lumpeek</value></data>
   <data name="WelcomeHeading" xml:space="preserve"><value>无需打断工作流即可预览文件</value></data>
@@ -663,4 +662,46 @@
   <data name="PdfTextCopying" xml:space="preserve"><value>正在复制文字…</value></data>
   <data name="PdfTextPartialCopiedFormat" xml:space="preserve"><value>已复制 {0:N0} 个字符，其余未能复制</value></data>
   <data name="SelectAllText" xml:space="preserve"><value>全选</value></data>
+  <data name="CardApplication" xml:space="preserve"><value>应用程序</value></data>
+  <data name="CardConsoleApplication" xml:space="preserve"><value>命令行程序</value></data>
+  <data name="CardLibrary" xml:space="preserve"><value>程序库</value></data>
+  <data name="CardDriver" xml:space="preserve"><value>驱动程序</value></data>
+  <data name="CardFontCollection" xml:space="preserve"><value>字体合集</value></data>
+  <data name="CardWebFont" xml:space="preserve"><value>网页字体</value></data>
+  <data name="CardSubtitleFormat" xml:space="preserve"><value>{0} · {1}</value></data>
+  <data name="CardUnknownFile" xml:space="preserve"><value>未知类型的文件</value></data>
+  <data name="CardUnknownFileFormat" xml:space="preserve"><value>{0} 文件</value></data>
+  <data name="CardNoPreviewText.Text" xml:space="preserve"><value>这种文件没有内容预览。</value></data>
+  <data name="CardTechnicalText.Text" xml:space="preserve"><value>技术细节</value></data>
+  <data name="FontLettersImage.AutomationProperties.Name" xml:space="preserve"><value>字体样张</value></data>
+  <data name="CardPublisher" xml:space="preserve"><value>发布者</value></data>
+  <data name="CardVersion" xml:space="preserve"><value>版本</value></data>
+  <data name="CardArchitecture" xml:space="preserve"><value>架构</value></data>
+  <data name="CardSignature" xml:space="preserve"><value>数字签名</value></data>
+  <data name="CardSignaturePresent" xml:space="preserve"><value>包含（未验证）</value></data>
+  <data name="CardSignatureAbsent" xml:space="preserve"><value>文件内没有</value></data>
+  <data name="Card64BitFormat" xml:space="preserve"><value>64 位 ({0})</value></data>
+  <data name="Card32BitFormat" xml:space="preserve"><value>32 位 ({0})</value></data>
+  <data name="CardFontStyle" xml:space="preserve"><value>样式</value></data>
+  <data name="CardFontCount" xml:space="preserve"><value>字体数量</value></data>
+  <data name="CardFontFormat" xml:space="preserve"><value>格式</value></data>
+  <data name="CardProduct" xml:space="preserve"><value>产品</value></data>
+  <data name="CardProductVersion" xml:space="preserve"><value>产品版本</value></data>
+  <data name="CardFileVersion" xml:space="preserve"><value>文件版本</value></data>
+  <data name="CardOriginalName" xml:space="preserve"><value>原始文件名</value></data>
+  <data name="CardInternalName" xml:space="preserve"><value>内部名称</value></data>
+  <data name="CardSigners" xml:space="preserve"><value>签名者</value></data>
+  <data name="CardCertificateSubjects" xml:space="preserve"><value>证书使用者</value></data>
+  <data name="CardCertificateIssuers" xml:space="preserve"><value>证书颁发者</value></data>
+  <data name="CardCollectionFonts" xml:space="preserve"><value>文件内的字体</value></data>
+  <data name="CardFullName" xml:space="preserve"><value>全名</value></data>
+  <data name="CardPostScriptName" xml:space="preserve"><value>PostScript 名称</value></data>
+  <data name="CardGlyphs" xml:space="preserve"><value>字形数</value></data>
+  <data name="CardDesigner" xml:space="preserve"><value>设计者</value></data>
+  <data name="CardManufacturer" xml:space="preserve"><value>制造商</value></data>
+  <data name="CardWebsite" xml:space="preserve"><value>网站</value></data>
+  <data name="CardCopyright" xml:space="preserve"><value>版权</value></data>
+  <data name="CardLicense" xml:space="preserve"><value>许可</value></data>
+  <data name="CardLicenseUrl" xml:space="preserve"><value>许可网址</value></data>
+  <data name="PreviewKindDiskImage" xml:space="preserve"><value>磁盘映像</value></data>
 </root>

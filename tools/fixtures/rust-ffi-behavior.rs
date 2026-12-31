@@ -431,7 +431,7 @@ fn thumbnail() {
                 path.as_ptr(),
                 path.len(),
                 32,
-                4,
+                8,
                 storage.as_mut_ptr(),
                 storage.len(),
                 None,

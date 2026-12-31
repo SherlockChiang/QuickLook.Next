@@ -6936,7 +6936,10 @@ mod handle_v2_tests {
         );
         assert_eq!(json["kind"], "executable");
         assert_eq!(json["title"], "logical-demo.exe - x64");
-        assert!(json["text"].as_str().unwrap().contains("Machine: x64"));
+        assert!(json["card"]["facts"]
+            .as_array()
+            .unwrap()
+            .contains(&serde_json::json!({ "id": "architecture", "value": "x64" })));
         assert_eq!(file.stream_position().unwrap(), position);
 
         drop(file);

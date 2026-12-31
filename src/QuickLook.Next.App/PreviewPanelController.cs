@@ -13,6 +13,7 @@ internal sealed class PreviewPanelController
     private readonly FrameworkElement _pdfSearchBar;
     private readonly FrameworkElement _pdfDocumentStatePanel;
     private readonly FrameworkElement _textPreviewContainer;
+    private readonly FrameworkElement _fileCard;
     private readonly FrameworkElement _tableScrollViewer;
     private readonly FrameworkElement _officeScrollViewer;
     private readonly FrameworkElement _officeCoveragePanel;
@@ -33,6 +34,7 @@ internal sealed class PreviewPanelController
         FrameworkElement pdfSearchBar,
         FrameworkElement pdfDocumentStatePanel,
         FrameworkElement textPreviewContainer,
+        FrameworkElement fileCard,
         FrameworkElement tableScrollViewer,
         FrameworkElement officeScrollViewer,
         FrameworkElement officeCoveragePanel,
@@ -52,6 +54,7 @@ internal sealed class PreviewPanelController
         _pdfSearchBar = pdfSearchBar;
         _pdfDocumentStatePanel = pdfDocumentStatePanel;
         _textPreviewContainer = textPreviewContainer;
+        _fileCard = fileCard;
         _tableScrollViewer = tableScrollViewer;
         _officeScrollViewer = officeScrollViewer;
         _officeCoveragePanel = officeCoveragePanel;
@@ -73,6 +76,7 @@ internal sealed class PreviewPanelController
         _pdfSearchBar.Visibility = Visibility.Collapsed;
         _pdfDocumentStatePanel.Visibility = Visibility.Collapsed;
         _textPreviewContainer.Visibility = Visibility.Collapsed;
+        _fileCard.Visibility = Visibility.Collapsed;
         _tableScrollViewer.Visibility = Visibility.Collapsed;
         _officeScrollViewer.Visibility = Visibility.Collapsed;
         _officeCoveragePanel.Visibility = Visibility.Collapsed;
@@ -99,6 +103,7 @@ internal sealed class PreviewPanelController
             PreviewRenderer.Raster => _previewRoot,
             PreviewRenderer.Pdf => _pdfScrollViewer,
             PreviewRenderer.Text => _textPreviewContainer,
+            PreviewRenderer.Card => _fileCard,
             PreviewRenderer.Table => _tableScrollViewer,
             PreviewRenderer.Office => _officeScrollViewer,
             PreviewRenderer.Media => _mediaPreviewElement,

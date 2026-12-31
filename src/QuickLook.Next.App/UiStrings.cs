@@ -236,7 +236,6 @@ internal static class UiStrings
     public static string PdfPageAccessibleNameFormat => Get(nameof(PdfPageAccessibleNameFormat));
     public static string CertificateHeroSubtitle => Get(nameof(CertificateHeroSubtitle));
     public static string PackageHeroSubtitle => Get(nameof(PackageHeroSubtitle));
-    public static string ExecutableHeroSubtitle => Get(nameof(ExecutableHeroSubtitle));
     public static string OfficeEmbeddedImagePreview => Get(nameof(OfficeEmbeddedImagePreview));
     public static string OfficeEmbeddedImagePreviewFormat => Get(nameof(OfficeEmbeddedImagePreviewFormat));
     public static string TableDimensionsFormat => Get(nameof(TableDimensionsFormat));
@@ -287,6 +286,7 @@ internal static class UiStrings
             "audio" => Get("PreviewKindAudio"),
             "font" => Get("PreviewKindFont"),
             "binary" => Get("PreviewKindBinary"),
+            "disk-image" => Get("PreviewKindDiskImage"),
             "unknown" or null or "" => Get("PreviewKindUnknown"),
             _ => Get("PreviewKindUnknown"),
         };

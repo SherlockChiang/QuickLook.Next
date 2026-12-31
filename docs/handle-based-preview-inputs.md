@@ -336,6 +336,7 @@ bit 21 HANDLE_MAIL (bounded RFC 5322/EML and seek-based Outlook MSG metadata)
 bit 22 HANDLE_PDF_TEXT (lazy bounded page-mapped text for PDF search and copy)
 bit 23 HANDLE_OFFICE_PAGES (parent-bound further pages of a Word or PowerPoint preview)
 bit 24 HANDLE_PDF_DOCUMENT (an open PDF for its table of contents and the places of its text)
+bit 25 HANDLE_FONT (facts about a font and a picture of its letters)
 ```
 
 The cross-language ABI inventory has one reviewed source of truth:
@@ -397,6 +398,12 @@ HANDLE, which ParserHost closes as soon as the document is parsed. At most three
 each with at most 64 MiB of unpacked streams, and one answer holds at most 8 pages and 256 KiB of text.
 The App lets ParserHost hold one parsed PDF at a time
 ([PDF text and table of contents](pdf-text-and-outline.md)).
+`ql_preview_font_handle` reads at most 128 MiB of a font. `ql_render_font_sample_handle` draws letters
+of a complete one as a premultiplied BGRA packet, at most 1,920 pixels wide. ParserHost keeps the font's
+HANDLE for that single follow-up, `HeroRasterExtract` of the kind `font`, which needs the parent request
+and never falls back to a path. Only characters that the font covers are drawn, with no other font, no
+image, and no link. `skrifa` reads the names, characters, and axes. `resvg` already linked it for text in
+SVG files, so the binary gains no new crate.
 `ql_extract_archive_entry_handle` remains as an ABI-compatible legacy temp-path export but is not
 used by ParserHost.
 `ql_decode_gif_frames_handle` and `ql_decode_gif_frames_sized_cancelable` remain the stable GIF
@@ -405,8 +412,9 @@ variants; an ABI 3 library without that bit stays on the stable entry points.
 Package parsing and retained Hero extraction use `ql_preview_package_handle` and
 `ql_extract_package_icon_handle`. The authoritative local routing probe uses
 `ql_probe_file_handle` against the same pinned object later handed to the Host.
-Plain text, Markdown, CSV, and TSV share one Reader parser; executable parsing reads at most a
-cancellable 4 MiB prefix; torrent parsing performs an exact, cancellable read capped at 16 MiB before
+Plain text, Markdown, CSV, and TSV share one Reader parser; executable parsing reads a cancellable
+4 MiB prefix and, where they lie behind it, at most 1 MiB of the resource tree, 64 KiB of the version
+and 256 KiB of the certificate table; torrent parsing performs an exact, cancellable read capped at 16 MiB before
 the existing bounded bencode parser runs. Mail, archive, and ebook routes use bounded, cancellable
 `Read + Seek` pipelines. ParserHost requires bit 21 before advertising local mail support, so an
 older ABI 3 DLL cannot reach a missing mail entry point.

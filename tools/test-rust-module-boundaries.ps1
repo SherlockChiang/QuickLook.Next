@@ -55,7 +55,10 @@ $previewPdfPartLineLimits = [ordered]@{
 }
 $previewBoundedPath = Join-Path $Root "native\quicklook_next_native\src\preview\bounded.rs"
 $previewBoundedTestsPath = Join-Path $Root "native\quicklook_next_native\src\preview\bounded\tests.rs"
-$fontPath = Join-Path $Root "native\quicklook_next_native\src\preview\font.rs"
+$fontRoot = Join-Path $Root "native\quicklook_next_native\src\preview"
+$fontPath = Join-Path $fontRoot "font.rs"
+$fontSamplePath = Join-Path $fontRoot "font_sample.rs"
+$cardPath = Join-Path $fontRoot "card.rs"
 $mailPath = Join-Path $Root "native\quicklook_next_native\src\preview\mail.rs"
 $mailCfbPath = Join-Path $Root "native\quicklook_next_native\src\preview\mail\cfb.rs"
 $mailTestsPath = Join-Path $Root "native\quicklook_next_native\src\preview\mail\tests.rs"
@@ -172,6 +175,8 @@ foreach ($path in @(
         $previewBoundedPath,
         $previewBoundedTestsPath,
         $fontPath,
+        $fontSamplePath,
+        $cardPath,
         $mailPath,
         $mailCfbPath,
         $mailTestsPath,
@@ -249,7 +254,6 @@ if ($failures.Count -eq 0) {
     $previewPdfText = Get-Content -LiteralPath $previewPdfTextPath -Raw
     $previewBoundedText = Get-Content -LiteralPath $previewBoundedPath -Raw
     $previewBoundedTestsText = Get-Content -LiteralPath $previewBoundedTestsPath -Raw
-    $fontText = Get-Content -LiteralPath $fontPath -Raw
     $mailText = Get-Content -LiteralPath $mailPath -Raw
     $mailCfbText = Get-Content -LiteralPath $mailCfbPath -Raw
     $mailTestsText = Get-Content -LiteralPath $mailTestsPath -Raw
@@ -307,7 +311,7 @@ if ($failures.Count -eq 0) {
     if ($libText -notmatch '(?m)^include!\("abi_generated\.rs"\);\s*$' -or
         $libText -match '(?m)^const\s+QL_(?:NATIVE_ABI_VERSION|FEATURE_|OK|ERROR_)' -or
         $abiGeneratedText -notmatch '(?m)^const\s+QL_NATIVE_ABI_VERSION:\s*u32\s*=\s*3;\s*$' -or
-        ([regex]::Matches($abiGeneratedText, '(?m)^const\s+QL_FEATURE_[A-Z0-9_]+:\s*u64\s*=')).Count -ne 25 -or
+        ([regex]::Matches($abiGeneratedText, '(?m)^const\s+QL_FEATURE_[A-Z0-9_]+:\s*u64\s*=')).Count -ne 26 -or
         ([regex]::Matches($abiGeneratedText, '(?m)^const\s+QL_(?:OK|ERROR_[A-Z0-9_]+):\s*i32\s*=')).Count -ne 10 -or
         $abiGeneratedText -match '#\[no_mangle\]' -or
         $abiGeneratedText -match 'pub(?:\([^)]+\))?\s+(?:unsafe\s+)?extern\s+"C"') {
@@ -324,6 +328,7 @@ if ($failures.Count -eq 0) {
         $ffiModuleText -notmatch '(?m)^pub\(crate\) mod contract;\s*$' -or
         $ffiModuleText -notmatch '(?m)^pub\(crate\) mod database;\s*$' -or
         $ffiModuleText -notmatch '(?m)^pub\(crate\) mod file_probe;\s*$' -or
+        $ffiModuleText -notmatch '(?m)^pub\(crate\) mod font;\s*$' -or
         $ffiModuleText -notmatch '(?m)^pub\(crate\) mod handle_container;\s*$' -or
         $ffiModuleText -notmatch '(?m)^pub\(crate\) mod hero_image;\s*$' -or
         $ffiModuleText -notmatch '(?m)^pub\(crate\) mod handle_preview;\s*$' -or
@@ -1630,50 +1635,72 @@ if ($failures.Count -eq 0) {
             "The focused bounded reader tests grew beyond 220 lines: $boundedTestsLineCount")
     }
 
-    if ($previewText -notmatch '(?m)^mod font;\s*$' -or
-        $previewText -notmatch '"font"\s*=>\s*return font::render_font_info\(') {
+    if ($previewText -notmatch '(?m)^mod card;\s*$' -or
+        $previewText -notmatch '(?m)^mod font;\s*$' -or
+        $previewText -notmatch '(?m)^mod font_sample;\s*$' -or
+        $previewText -notmatch '(?m)^pub\(crate\) use font::render_font_reader;\s*$' -or
+        $previewText -notmatch '(?m)^pub\(crate\) use font_sample::\{render_font_sample_bgra_reader, MAX_FONT_SAMPLE_WIDTH\};\s*$' -or
+        $previewText -notmatch '(?m)^    card::render_file_card\(path, kind, size, modified_unix\)\r?\n\}') {
         $failures.Add(
-            "preview.rs must compose and explicitly route the preview::font module.")
+            "preview.rs must compose the font and card modules and describe unknown files with a card.")
     }
 
     foreach ($forbidden in @(
-            'fn\s+render_font_info\s*\(',
-            'struct\s+FontSummary',
-            'fn\s+parse_font_summary\s*\(',
-            'fn\s+parse_font_name_table\s*\(',
-            'fn\s+parse_font_maxp_glyph_count\s*\(')) {
+            'struct\s+PreviewCard',
+            'struct\s+SampleRow',
+            'fn\s+font_card\s*\(',
+            'fn\s+render_file_card\s*\(',
+            'fn\s+render_font_(?:reader|sample)')) {
         if ($previewText -match $forbidden) {
             $failures.Add(
-                "preview.rs must not regain font parser implementation detail: $forbidden")
+                "preview.rs must not regain font or card implementation detail: $forbidden")
         }
     }
 
-    foreach ($required in @(
-            'pub\(super\) fn render_font_info\(',
-            'read_file_prefix\(path, MAX_INFO_HEADER_BYTES\)',
-            'struct FontSummary',
-            'fn parse_font_summary\(',
-            'tables\.min\(256\)',
-            'offset\.checked_add\(length\)',
-            'bytes\.get\(value_start\.\.value_end\)',
-            'chunks_exact\(2\)',
-            'fn font_summary_detects_woff_tables\(',
-            'fn font_summary_reads_names_and_glyph_count\(')) {
-        if ($fontText -notmatch $required) {
-            $failures.Add("Font preview module lost required boundary: $required")
+    foreach ($part in @(
+            @{ Name = "font"; Lines = 220; TestLines = 280; Required = @(
+                    'MAX_FONT_BYTES: usize = 128 \* 1024 \* 1024',
+                    'read_reader_prefix_cancelable\(reader, MAX_FONT_BYTES, cancel_cb\)',
+                    'bytes\.len\(\) as u64 == size as u64',
+                    '\.take\(MAX_LISTED_FACES\)') },
+            @{ Name = "font_sample"; Lines = 380; TestLines = 240; Required = @(
+                    'MAX_FONT_SAMPLE_WIDTH: u32 = 1_920',
+                    'expected_length > MAX_FONT_BYTES as u64',
+                    'read_reader_prefix_cancelable\(reader, MAX_FONT_BYTES, cancel_cb\)',
+                    'target_width\.clamp\(1, MAX_FONT_SAMPLE_WIDTH\)',
+                    'top \+ height > MAX_LAYOUT_HEIGHT',
+                    # Neither a name nor a link in the font may lead to another font or file.
+                    'image_href_resolver\.resolve_data = Box::new\(\|_, _, _\| None\)',
+                    'image_href_resolver\.resolve_string = Box::new\(\|_, _\| None\)',
+                    'font_resolver\.select_font = Box::new\(move \|_, _\| Some\(face\)\)',
+                    'font_resolver\.select_fallback = Box::new\(\|_, _, _\| None\)') },
+            @{ Name = "card"; Lines = 200; TestLines = 0; Required = @(
+                    'MAX_FACT_CHARS: usize = 2_000',
+                    'length >= MAX_FACT_CHARS',
+                    'character\.is_control\(\)') })) {
+        $partPath = Join-Path $fontRoot ($part.Name + ".rs")
+        $partText = Get-Content -LiteralPath $partPath -Raw
+        foreach ($required in $part.Required) {
+            if ($partText -notmatch $required) {
+                $failures.Add("preview::$($part.Name) lost required boundary: $required")
+            }
         }
-    }
-
-    if ($fontText -match 'use\s+super::\*' -or
-        $fontText -match '#\[no_mangle\]' -or
-        $fontText -match 'pub\s+(?:unsafe\s+)?extern\s+"C"') {
-        $failures.Add(
-            "The font module must use explicit imports and must not own a C ABI surface.")
-    }
-
-    $fontLineCount = @(Get-Content -LiteralPath $fontPath).Count
-    if ($fontLineCount -gt 350) {
-        $failures.Add("The bounded font preview module grew beyond 350 lines: $fontLineCount")
+        if ($partText -match '(?m)^\s*(?:pub(?:\([^)]+\))?\s+)?use\s+[^;\r\n]*::\*' -or
+            $partText -match '#\[no_mangle\]|\bunsafe\b|load_system_fonts|std::fs' -or
+            $partText -match 'pub\s+(?:unsafe\s+)?extern\s+"C"') {
+            $failures.Add(
+                "preview::$($part.Name) must use explicit imports, open nothing by itself, and own no C ABI surface.")
+        }
+        $partLines = @(Get-Content -LiteralPath $partPath).Count
+        if ($partLines -gt $part.Lines) {
+            $failures.Add("preview::$($part.Name) grew beyond $($part.Lines) lines: $partLines")
+        }
+        if ($part.TestLines -gt 0) {
+            $partTestLines = @(Get-Content -LiteralPath (Join-Path $fontRoot "$($part.Name)\tests.rs")).Count
+            if ($partText -notmatch '(?m)^(?:pub\(super\) )?mod tests;\s*$' -or $partTestLines -gt $part.TestLines) {
+                $failures.Add("preview::$($part.Name) must keep focused tests in its child module: $partTestLines lines")
+            }
+        }
     }
 
     $mailRouteCount = [regex]::Matches(

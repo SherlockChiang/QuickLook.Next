@@ -348,6 +348,8 @@ public sealed record PreviewReady(
     public PreviewListing? Listing { get; init; }
     public PreviewTable? Table { get; init; }
     public PreviewMarkdown? Markdown { get; init; }
+    /// <summary>A few facts about a file whose content is not shown.</summary>
+    public PreviewCard? Card { get; init; }
     public OfficeLayout? OfficeLayout { get; init; }
 }
 
@@ -489,10 +491,15 @@ public sealed record ArchiveEntryExtracted(
 /// <summary>App → ParserHost: cancel an archive entry extraction.</summary>
 public sealed record ArchiveEntryExtractClose(string RequestId) : ControlMessage;
 
-/// <summary>App → ParserHost: extract a package icon or Office embedded image into a bounded temp raster.</summary>
+/// <summary>
+/// App → ParserHost: extract a package icon, an Office embedded image, or the letters of a font into a
+/// bounded temp raster.
+/// </summary>
 public sealed record HeroRasterExtract(string RequestId, string Path, string Kind) : ControlMessage
 {
     public string? ParentPreviewRequestId { get; init; }
+    /// <summary>Pixels the letters of a font are drawn wide. Other rasters have a size of their own.</summary>
+    public int TargetWidth { get; init; }
 }
 
 /// <summary>

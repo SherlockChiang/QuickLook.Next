@@ -110,7 +110,7 @@ Lumpeek 是独立开发的 Windows 文件预览工具。选中照片按空格，
 | 文本和数据 | 纯文本、源代码、配置文件、Markdown、CSV、TSV 和 SQLite 表格工作表 |
 | 压缩包和软件包 | 有安全边界的文件列表、元数据摘要、软件包图标和受支持容器的内部文件预览 |
 | 音视频 | Windows Media Foundation 支持的格式，包括摄像机的 AVCHD 录像（MTS、M2TS），并显示时长、帧率和编码；音频显示随播放滚动的声波，点击或拖动可跳转 |
-| 专业格式 | 字体、证书、PE/EXE/DLL、ELF、Minidump、Torrent、邮件、电子书、CHM 和磁盘映像元数据 |
+| 专业格式 | 字体样张，EXE 和 DLL 的信息卡片，以及证书、ELF、Minidump、Torrent、邮件、电子书、CHM 和磁盘映像的元数据 |
 | 文件夹 | 有安全数量限制的目录列表和按优先级加载的缩略图 |
 
 部分格式依赖 Windows 可选解码器。Office 预览不会运行 Microsoft Office、宏、公式重算、嵌入脚本或浏览器引擎，因此复杂文档的版式可能与 Office 本身不同。

@@ -114,6 +114,25 @@ if ($mainWindow.Length -gt 0 -and $previewDialogs.Length -gt 0 -and $settingsWin
     }
 }
 
+# A control of its own is parsed before it is in the window. A resource of the window then ends the App at its start.
+$appRoot = Join-Path $Root "src/QuickLook.Next.App"
+$keyPattern = 'x:Key="(?<key>[A-Za-z0-9]+)"'
+$windowKeys = @([regex]::Matches((Read-RequiredFile "src/QuickLook.Next.App/MainWindow.xaml"), $keyPattern) |
+        ForEach-Object { $_.Groups["key"].Value })
+$sharedKeys = @([regex]::Matches((Read-RequiredFile "src/QuickLook.Next.App/App.xaml"), $keyPattern) |
+        ForEach-Object { $_.Groups["key"].Value })
+foreach ($file in Get-ChildItem -LiteralPath $appRoot -Filter *.xaml -File |
+        Where-Object { $_.Name -notin "MainWindow.xaml", "App.xaml" }) {
+    $xaml = Get-Content -LiteralPath $file.FullName -Raw
+    $ownKeys = @([regex]::Matches($xaml, $keyPattern) | ForEach-Object { $_.Groups["key"].Value })
+    foreach ($key in [regex]::Matches($xaml, '\{(?:Theme|Static)Resource (?<key>[A-Za-z0-9]+)\}') |
+            ForEach-Object { $_.Groups["key"].Value } | Select-Object -Unique) {
+        if ($windowKeys -ccontains $key -and $ownKeys -cnotcontains $key -and $sharedKeys -cnotcontains $key) {
+            Add-Failure "$($file.Name) must not use $key, which only MainWindow.xaml defines"
+        }
+    }
+}
+
 if ($failures.Count -gt 0) {
     Write-Host ""
     Write-Host "Dialog theme resource guard failed:" -ForegroundColor Red

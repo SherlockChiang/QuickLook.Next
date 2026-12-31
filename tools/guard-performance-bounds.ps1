@@ -780,8 +780,10 @@ Require-Pattern $nativeBounded 'fn read_reader_prefix_cancelable<R:\s*Read>[\s\S
     "Small Reader previews must not preallocate their complete input budget."
 Require-Pattern $nativePreview 'MAX_EXECUTABLE_HEADER_BYTES:\s*usize\s*=\s*4\s*\*\s*1024\s*\*\s*1024' `
     "Executable HANDLE previews must retain their 4 MiB header-read cap."
-Require-Pattern $nativeExecutablePreview 'render_executable_reader<R:\s*Read>[\s\S]*read_reader_prefix_cancelable\(reader,\s*MAX_EXECUTABLE_HEADER_BYTES,\s*cancel_cb\)' `
+Require-Pattern $nativeExecutablePreview 'render_executable_reader<R:\s*Read\s*\+\s*Seek>[\s\S]*read_reader_prefix_cancelable\(reader,\s*MAX_EXECUTABLE_HEADER_BYTES,\s*cancel_cb\)' `
     "Path and HANDLE executable previews must share the bounded, cancellable Reader pipeline."
+Require-Pattern $nativeExecutablePreview 'MAX_PE_RESOURCE_TREE_BYTES:\s*usize\s*=\s*1024\s*\*\s*1024;[\s\S]*fn read_window<R:\s*Read\s*\+\s*Seek>[\s\S]{0,400}read_reader_prefix_cancelable\(' `
+    "Parts of an executable behind its header must be read through bounded, cancellable windows."
 Require-Pattern $nativeTorrentPreview 'MAX_TORRENT_BYTES:\s*u64\s*=\s*16\s*\*\s*1024\s*\*\s*1024' `
     "Torrent HANDLE previews must retain their 16 MiB input cap."
 Require-Pattern $nativeTorrentPreview 'render_torrent_reader<R:\s*Read>[\s\S]*read_reader_exact_bounded_cancelable\(reader,\s*size\s+as\s+u64,\s*MAX_TORRENT_BYTES,\s*cancel_cb\)' `

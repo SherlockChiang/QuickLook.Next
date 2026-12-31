@@ -1053,6 +1053,7 @@ if (Test-Path $parserHostProgram) {
         office = "ql_preview_office_handle"
         ebook = "ql_preview_ebook_handle"
         package = "ql_preview_package_handle"
+        font = "ql_preview_font_handle"
     }
     foreach ($mapping in $handleMappings.GetEnumerator()) {
         $kind = [Regex]::Escape($mapping.Key)
@@ -1064,7 +1065,7 @@ if (Test-Path $parserHostProgram) {
     $usesHandleInput = [regex]::Match(
         $parserNativePreviewText,
         'UsesHandleInput\s*\(string kind\)[\s\S]*?(?=\r?\n\s*public\s+static|\r?\n\s*private\s+static)').Value
-    foreach ($kind in @("text", "executable", "torrent", "mail", "archive", "office", "ebook", "package")) {
+    foreach ($kind in @("text", "executable", "torrent", "mail", "archive", "office", "ebook", "package", "font")) {
         if ($usesHandleInput -notmatch ('"' + [Regex]::Escape($kind) + '"')) {
             Add-Failure "ParserHost direct HANDLE routing must include '$kind'"
         }
@@ -1077,10 +1078,10 @@ if (Test-Path $parserHostProgram) {
     $pathPreviewMethod = [regex]::Match(
         $parserNativePreviewText,
         'public\s+static\s+string\?\s+TryPreview\([\s\S]*?(?=\r?\n\s*public\s+static\s+\(int Status,\s*string\? Json\)\s+TryPreviewHandle)').Value
-    if ($pathPreviewMethod -notmatch 'bool\s+isMail\s*=\s*kind\.Equals\("mail",\s*StringComparison\.OrdinalIgnoreCase\)' -or
-        $pathPreviewMethod -notmatch 'byte\[\]\?\s+infoKindBytes\s*=\s*isDatabase\s*\|\|\s*isMail' -or
-        $pathPreviewMethod -notmatch ':\s*isMail\s*\?\s*ql_preview_info\(') {
-        Add-Failure "ParserHost path compatibility must route mail through ql_preview_info instead of the archive fallback"
+    if ($pathPreviewMethod -notmatch 'bool\s+usesInfo\s*=\s*kind\.Equals\("mail",\s*StringComparison\.OrdinalIgnoreCase\)\s*\|\|\s*kind\.Equals\("font",\s*StringComparison\.OrdinalIgnoreCase\);' -or
+        $pathPreviewMethod -notmatch 'byte\[\]\?\s+infoKindBytes\s*=\s*isDatabase\s*\|\|\s*usesInfo' -or
+        $pathPreviewMethod -notmatch ':\s*usesInfo\s*\?\s*ql_preview_info\(') {
+        Add-Failure "ParserHost path compatibility must route mail and fonts through ql_preview_info instead of the archive fallback"
     }
     if ($parserNativePreviewText -notmatch 'EnsureCapabilities\(ql_capabilities\(\),\s*NativeAbi\.ParserHandleInputs\)') {
         Add-Failure "ParserHost must require every advertised Parser HANDLE capability"
@@ -1119,13 +1120,18 @@ if (Test-Path $parserHostProgram) {
         'case\s+HeroRasterExtract\s+extract[\s\S]*?(?=\r?\n\s*case\s+HeroRasterExtractClose)').Value
     if ($heroExtractCase -notmatch '"office"\s*=>\s*RetainedPreviewFollowUps\.OfficeHero' -or
         $heroExtractCase -notmatch '"package"\s*=>\s*RetainedPreviewFollowUps\.PackageHero' -or
+        $heroExtractCase -notmatch '"font"\s*=>\s*RetainedPreviewFollowUps\.FontSample' -or
+        $heroExtractCase -notmatch 'IsValidHeroKind\(extract\.Kind,\s*extract\.TargetWidth\)' -or
+        $heroExtractCase -notmatch 'else if \(retainedHeroOperation == RetainedPreviewFollowUps\.FontSample\s*\|\|\s*string\.IsNullOrWhiteSpace\(extract\.Path\)\)' -or
+        $heroExtractCase -notmatch 'TryRenderFontSampleHandle\(\s*retainedHeroLease\.Handle,' -or
+        $parserHostProgramText -notmatch 'targetWidth is > 0 and <= NativeAbi\.MaxFontSampleWidth' -or
         $heroExtractCase -notmatch 'retainedHeroSource\.TryAcquire\([\s\S]*retainedHeroOperation,[\s\S]*out retainedHeroLease' -or
         $heroExtractCase -notmatch 'TryExtractPackageHeroRasterHandle\(' -or
         $heroExtractCase -notmatch 'NativeRasterSection\?\s+raster' -or
         $heroExtractCase -notmatch 'raster\.Section\.Handle\.DangerousGetHandle\(\)' -or
         $heroExtractCase -match 'WriteHeroRaster|parser-raster|FileStream\(' -or
         $heroExtractCase -match 'previewInputs\.TryGetValue') {
-        Add-Failure "Parent-bound Office/package hero extraction must use independent input leases and shared-section output"
+        Add-Failure "Parent-bound Office/package hero extraction and font letters must use independent input leases and shared-section output; letters never come from a path"
     }
     $officeImageCase = [regex]::Match(
         $parserHostProgramText,
@@ -1204,6 +1210,7 @@ if (Test-Path $parserHostProgram) {
         $nativeAbiText -notmatch 'HandlePdfText\s*=\s*1UL\s*<<\s*22' -or
         $nativeAbiText -notmatch 'HandleOfficePages\s*=\s*1UL\s*<<\s*23' -or
         $nativeAbiText -notmatch 'HandlePdfDocument\s*=\s*1UL\s*<<\s*24' -or
+        $nativeAbiText -notmatch 'HandleFont\s*=\s*1UL\s*<<\s*25' -or
         $parserHandleInputs -notmatch '\bHandleText\b' -or
         $parserHandleInputs -notmatch '\bHandleExecutable\b' -or
         $parserHandleInputs -notmatch '\bHandleTorrent\b' -or
@@ -1220,6 +1227,7 @@ if (Test-Path $parserHostProgram) {
         $parserHandleInputs -notmatch '\bHandlePdfText\b' -or
         $parserHandleInputs -notmatch '\bHandleOfficePages\b' -or
         $parserHandleInputs -notmatch '\bHandlePdfDocument\b' -or
+        $parserHandleInputs -notmatch '\bHandleFont\b' -or
         $rasterHandleInputs -notmatch '\bHandleStaticImage\b' -or
         $rasterHandleInputs -notmatch '\bHandleSvg\b' -or
         $rasterHandleInputs -notmatch '\bHandleGif\b' -or
@@ -1230,8 +1238,9 @@ if (Test-Path $parserHostProgram) {
         $rasterHandleInputs -match '\bHandlePdfText\b' -or
         $rasterHandleInputs -match '\bHandleOfficePages\b' -or
         $rasterHandleInputs -match '\bHandlePdfDocument\b' -or
+        $rasterHandleInputs -match '\bHandleFont\b' -or
         $nativeAbiText -notmatch 'StatusLimitExceeded\s*=\s*-9') {
-        Add-Failure "Native ABI HANDLE capability bits 0-24 and LIMIT_EXCEEDED status must remain stable; mail, PDF text, open PDF documents, and Office pages belong to ParserHost while animation, metadata, and direct GIF output remain optional"
+        Add-Failure "Native ABI HANDLE capability bits 0-25 and LIMIT_EXCEEDED status must remain stable; mail, PDF text, open PDF documents, Office pages, and fonts belong to ParserHost while animation, metadata, and direct GIF output remain optional"
     }
 
     $previewFormatPolicyPath = Join-Path $Root "src/QuickLook.Next.Core/PreviewFormatPolicy.cs"
@@ -1551,6 +1560,18 @@ if (Test-Path $parserHostProgram) {
         $nativePdfDocumentFfiText -notmatch 'ql_open_pdf_document_handle\([\s\S]*\*out_document\s*=\s*0[\s\S]*reopen_handle_input_v2\([\s\S]*preview::open_pdf_document\(' -or
         $nativePdfDocumentFfiText -notmatch 'pub\s+extern\s+"C"\s+fn\s+ql_close_pdf_document\(document:\s*u64\)') {
         Add-Failure "ffi::pdf_document must open an independently reopened HANDLE, name documents by ID, and stay inside the panic boundary"
+    }
+    $nativeFontFfiPath = Join-Path $Root "native/quicklook_next_native/src/ffi/font.rs"
+    $nativeFontFfiText = Get-Content -LiteralPath $nativeFontFfiPath -Raw
+    $fontExports = @([regex]::Matches(
+            $nativeFontFfiText,
+            '(?m)^pub\s+unsafe\s+extern\s+"C"\s+fn\s+(?<name>[A-Za-z0-9_]+)\s*\([^)]*\)\s*->\s*i32\s*\{\s*(?://[^\r\n]*\r?\n\s*)*ffi_boundary\(\|\|') |
+            ForEach-Object { $_.Groups["name"].Value })
+    if (($fontExports -join ",") -cne "ql_preview_font_handle,ql_render_font_sample_handle" -or
+        [regex]::Matches($nativeFontFfiText, '#\[no_mangle\]').Count -ne 2 -or
+        $nativeFontFfiText -notmatch 'ql_preview_font_handle\([\s\S]*preview_handle_v2\([\s\S]*preview::render_font_reader\(' -or
+        $nativeFontFfiText -notmatch 'target_width > preview::MAX_FONT_SAMPLE_WIDTH[\s\S]*reopen_handle_input_v2\([\s\S]*preview::render_font_sample_bgra_reader\([\s\S]*write_raster_packet_v2\(') {
+        Add-Failure "ffi::font must read an independently reopened HANDLE, bound the width of the letters, and stay inside the panic boundary"
     }
 
     # FFI route adapters live in a focused module; scan that file independently so an export
@@ -2579,7 +2600,10 @@ if (Test-Path $parserHostProgram) {
         $nativePreviewText -notmatch 'pub\s+use\s+executable::\{render_executable,\s*render_executable_reader\}' -or
         $nativePreviewText -notmatch 'pub\s+use\s+ebook::\{render_ebook,\s*render_ebook_reader\}' -or
         $nativePreviewText -match '(?:struct\s+PeSummary|fn\s+parse_pe_headers|fn\s+render_executable_reader|struct\s+EbookContext|fn\s+render_ebook_reader|fn\s+render_epub_from_zip)' -or
-        $nativeExecutablePreviewText -notmatch 'pub\s+fn\s+render_executable_reader<R:\s*Read>' -or
+        $nativeExecutablePreviewText -notmatch 'pub\s+fn\s+render_executable_reader<R:\s*Read\s*\+\s*Seek>' -or
+        $nativeExecutablePreviewText -notmatch 'read_window\(reader,\s*root,\s*MAX_PE_RESOURCE_TREE_BYTES,' -or
+        $nativeExecutablePreviewText -notmatch 'read_window\(reader,\s*offset,\s*size\.min\(MAX_PE_VERSION_BYTES\),' -or
+        $nativeExecutablePreviewText -notmatch '\(directory\.size as usize\)\.min\(MAX_PE_CERTIFICATE_BYTES\)' -or
         $nativeExecutablePreviewText -notmatch 'read_reader_prefix_cancelable\(\s*reader,\s*MAX_EXECUTABLE_HEADER_BYTES' -or
         $nativeExecutablePreviewText -notmatch 'fn\s+parse_authenticode_signers' -or
         $nativeExecutablePreviewText -notmatch 'fn\s+parse_pe_clr_header' -or
@@ -2646,8 +2670,9 @@ if (Test-Path $parserHostProgram) {
         $nativeAbiGeneratedText -notmatch 'QL_FEATURE_HANDLE_PDF_TEXT:\s*u64\s*=\s*1\s*<<\s*22' -or
         $nativeAbiGeneratedText -notmatch 'QL_FEATURE_HANDLE_OFFICE_PAGES:\s*u64\s*=\s*1\s*<<\s*23' -or
         $nativeAbiGeneratedText -notmatch 'QL_FEATURE_HANDLE_PDF_DOCUMENT:\s*u64\s*=\s*1\s*<<\s*24' -or
+        $nativeAbiGeneratedText -notmatch 'QL_FEATURE_HANDLE_FONT:\s*u64\s*=\s*1\s*<<\s*25' -or
         $nativeAbiGeneratedText -notmatch 'QL_ERROR_LIMIT_EXCEEDED:\s*i32\s*=\s*-9') {
-        Add-Failure "Rust must advertise HANDLE capability bits 3-24 and retain LIMIT_EXCEEDED"
+        Add-Failure "Rust must advertise HANDLE capability bits 3-25 and retain LIMIT_EXCEEDED"
     }
     $nativePdfTextPath = Join-Path $Root "native/quicklook_next_native/src/preview/pdf_text.rs"
     if (-not (Test-Path -LiteralPath $nativePdfTextPath -PathType Leaf)) {

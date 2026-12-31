@@ -20,6 +20,7 @@ mod archive;
 mod bounded;
 mod boxes;
 mod camera_raw;
+mod card;
 mod chm;
 mod common;
 mod database;
@@ -30,6 +31,7 @@ mod executable;
 pub(crate) mod file_probe;
 mod folder;
 mod font;
+mod font_sample;
 mod highlight;
 mod image_metadata;
 mod mail;
@@ -78,6 +80,8 @@ use executable::{
 };
 pub use executable::{render_executable, render_executable_reader};
 pub(crate) use folder::render_folder;
+pub(crate) use font::render_font_reader;
+pub(crate) use font_sample::{render_font_sample_bgra_reader, MAX_FONT_SAMPLE_WIDTH};
 pub(crate) use highlight::{highlight_spans, HighlightSpan};
 pub use image_metadata::render_image_metadata;
 pub(crate) use image_metadata::render_image_metadata_reader;
@@ -594,7 +598,6 @@ fn file_name(path: &str) -> &str {
 /// Produce JSON for an info-only preview: `{"kind":"...","title":"... - N bytes · date"}`.
 pub fn render_info(path: &str, kind: &str, size: i64, modified_unix: i64) -> String {
     match kind {
-        "font" => return font::render_font_info(path, size, modified_unix),
         "database" => return database::render_database_info(path, size, modified_unix, None),
         "mail" => return mail::render_mail_info(path, size, modified_unix),
         "chm" => return chm::render_chm_info(path, size, modified_unix),
@@ -605,7 +608,7 @@ pub fn render_info(path: &str, kind: &str, size: i64, modified_unix: i64) -> Str
         }
         _ => {}
     }
-    generic_info_json(path, kind, size, modified_unix, None)
+    card::render_file_card(path, kind, size, modified_unix)
 }
 
 fn generic_info_json(
@@ -2001,7 +2004,6 @@ mod tests {
         assert_eq!(pe.image_base, 0x1400_0000);
         assert_eq!(pe.section_alignment, 0x1000);
         assert_eq!(pe.dll_characteristics, 0x8160);
-        assert_eq!(pe.data_directories, 16);
         assert_eq!(pe.directories.len(), 5);
         assert_eq!(pe.directories[0].name, "Export");
         assert_eq!(pe.directories[1].name, "Import");
@@ -2015,10 +2017,6 @@ mod tests {
             ]
         );
         assert_eq!(pe.exports, vec!["PreviewExport".to_string()]);
-        assert_eq!(
-            pe.export_details,
-            vec!["PreviewExport #1 @ 0x00002000".to_string()]
-        );
         assert!(pe.has_version_resource);
         assert_eq!(
             pe.version_strings,

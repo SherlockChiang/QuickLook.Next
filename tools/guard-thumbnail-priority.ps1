@@ -67,10 +67,18 @@ if (Test-Path $mainWindowPath) {
     if ($mainWindowText -notmatch 'CreateHeroPresenter\(thumbnailScheduler\),[\s\S]{0,800}CreateHeroPresenter\(NativeThumbnailScheduler thumbnailScheduler\)\s*=> new PreviewHeroPresenter\([\s\S]{0,200}thumbnailScheduler' -or
         $heroPresenterText -match '_native\.TryGetThumbnail\(' -or
         $heroPresenterText -notmatch 'case\s+PreviewHeroKind\.Package:[\s\S]{0,600}NativeThumbnailPriority\.Foreground,\s*cacheOnly:\s*false' -or
-        $heroPresenterText -notmatch 'case\s+PreviewHeroKind\.Executable:\s*case\s+PreviewHeroKind\.Certificate:[\s\S]{0,200}NativeThumbnailPriority\.Foreground,\s*cacheOnly:\s*false' -or
-        $heroPolicyText -notmatch 'PreviewHeroKind\.Package\s+or\s+PreviewHeroKind\.Executable\s*=>\s*512' -or
+        $heroPresenterText -notmatch 'case\s+PreviewHeroKind\.Certificate:[\s\S]{0,200}NativeThumbnailPriority\.Foreground,\s*cacheOnly:\s*false' -or
+        $heroPolicyText -notmatch 'PreviewHeroKind\.Package\s*=>\s*512' -or
         $heroPolicyText -notmatch 'PreviewHeroKind\.Certificate\s*=>\s*256') {
-        Add-Failure "Explicit package, executable, and certificate heroes must retain foreground thumbnail generation"
+        Add-Failure "Explicit package and certificate heroes must retain foreground thumbnail generation"
+    }
+    $cardPresenterText = Get-Content -LiteralPath (Join-Path $appRoot "FileCardPresenter.cs") -Raw
+    $nativeBridgeText = Get-Content -LiteralPath (Join-Path $appRoot "NativeBridge.cs") -Raw
+    if ($cardPresenterText -notmatch '!isCloudOrigin\(\)\)\s*_ = LoadIconAsync\(' -or
+        $cardPresenterText -notmatch 'thumbnails\.LoadIconAsync\(' -or
+        $cardPresenterText -match 'thumbnails\.LoadAsync\(|TryGetThumbnail' -or
+        $nativeBridgeText -notmatch 'TryGetIcon\([^)]*\)\s*=> TryGetShellPicture\(path, size, 2u \| 4u, token\)') {
+        Add-Failure "Cards of files must only ask the Shell for an icon, so that no thumbnail handler reads an unknown file"
     }
 }
 
@@ -120,6 +128,11 @@ if (Test-Path $schedulerPath) {
     if ($schedulerText -notmatch '_foregroundBurst = 0') {
         Add-Failure "NativeThumbnailScheduler must reset foreground fairness after background work"
     }
+    if (($schedulerText -notmatch 'LoadIconAsync\([\s\S]{0,120}IconOnly = true \}, NativeThumbnailPriority\.Foreground') -or
+        ($schedulerText -notmatch '&& IconOnly == other\.IconOnly') -or
+        ($schedulerText -notmatch 'work\.Key\.IconOnly\s*\? _native\.TryGetIcon\(')) {
+        Add-Failure "NativeThumbnailScheduler must keep icon requests apart from thumbnails"
+    }
     if (($schedulerText -notmatch 'WorkKey\(string Path, int Size, bool CacheOnly\)') -or
         ($schedulerText -notmatch 'work\.Key\.CacheOnly')) {
         Add-Failure "NativeThumbnailScheduler must preserve the cache-only policy on each request"
@@ -138,8 +151,9 @@ if ((Test-Path $nativeFfiPath) -and (Test-Path $nativeShellPath)) {
     $nativeFfiText = Get-Content -LiteralPath $nativeFfiPath -Raw
     $nativeShellText = Get-Content -LiteralPath $nativeShellPath -Raw
     if ($nativeFfiText -notmatch 'ql_get_thumbnail_cancelable_with_flags' -or
-        $nativeShellText -notmatch 'SIIGBF_INCACHEONLY') {
-        Add-Failure "Native thumbnail ABI must expose and apply cache-only requests"
+        $nativeShellText -notmatch 'SIIGBF_INCACHEONLY' -or
+        $nativeShellText -notmatch 'if icon_only\(flags\) \{\s*shell_flags \|= SIIGBF_ICONONLY;') {
+        Add-Failure "Native thumbnail ABI must expose and apply cache-only and icon-only requests"
     }
     if ($nativeFfiText -notmatch 'ql_get_thumbnail_cancelable_with_flags\(path_utf8, path_len, size, 0, out, out_cap, None\)') {
         Add-Failure "Legacy thumbnail ABI must preserve non-cache-only behavior"

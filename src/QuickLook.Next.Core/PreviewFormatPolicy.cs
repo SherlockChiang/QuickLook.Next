@@ -4,7 +4,7 @@ public static class PreviewFormatPolicy
 {
     private static readonly HashSet<string> ParserHostKinds = new(StringComparer.OrdinalIgnoreCase)
     {
-        "archive", "package", "office", "text", "ebook", "executable", "torrent", "certificate", "database", "mail",
+        "archive", "package", "office", "text", "ebook", "executable", "torrent", "certificate", "database", "mail", "font",
     };
 
     private static readonly HashSet<string> CloudParserHostKinds = new(StringComparer.OrdinalIgnoreCase)

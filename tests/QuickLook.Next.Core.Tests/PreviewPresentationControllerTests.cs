@@ -32,6 +32,20 @@ public sealed class PreviewPresentationControllerTests
     }
 
     [Fact]
+    public void FileWithoutContentGetsACardWhereverItCameFrom()
+    {
+        using var input = new PreparedPreviewInput("item", new FileProbe("item", "", []), null, 0, "test");
+        var ready = new PreviewReady("request", "unknown", "data.bin", 1, 1)
+        {
+            Card = new PreviewCard(null, null, LetterSample: false, [], []),
+        };
+        Assert.Equal(PreviewRenderer.Card, _controller.Prepare(input, ready, PreviewRoute.ParserHost));
+        Assert.Equal(PreviewRenderer.Card, _controller.Prepare(input, ready, PreviewRoute.NativeThenRaster));
+        _coordinator.Session.Begin("data.bin", PreviewNavigationSource.WindowNavigation);
+        Assert.True(_controller.ShouldActivateWindow(ready));
+    }
+
+    [Fact]
     public void ExplorerFollowUpDoesNotStealFocusForText()
     {
         var ready = new PreviewReady("request", "text", "text", 1, 1) { TextContent = "text" };

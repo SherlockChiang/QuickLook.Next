@@ -1,6 +1,14 @@
 //! Executable, PE, CLR, and Authenticode preview parsing.
 
+use std::io::SeekFrom;
+
+use super::card::PreviewCard;
 use super::*;
+
+const MAX_PE_RESOURCE_TREE_BYTES: usize = 1024 * 1024;
+const MAX_PE_VERSION_BYTES: usize = 64 * 1024;
+const MAX_PE_CERTIFICATE_BYTES: usize = 256 * 1024;
+const PE_CHARACTERISTIC_DLL: u16 = 0x2000;
 
 // ── Executable preview ──────────────────────────────────────────────────────
 
@@ -15,7 +23,7 @@ pub fn render_executable(path: &str, cancel_cb: Option<extern "C" fn() -> bool>)
     render_executable_reader(&mut file, path, size, modified_unix, cancel_cb).unwrap_or_default()
 }
 
-pub fn render_executable_reader<R: Read>(
+pub fn render_executable_reader<R: Read + Seek>(
     reader: &mut R,
     logical_name: &str,
     size: i64,
@@ -25,195 +33,237 @@ pub fn render_executable_reader<R: Read>(
     if preview_cancelled(cancel_cb) {
         return Err(ReaderPreviewError::Cancelled);
     }
-    let filename = Path::new(logical_name)
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("");
+    let filename = file_name(logical_name);
     let bytes = read_reader_prefix_cancelable(reader, MAX_EXECUTABLE_HEADER_BYTES, cancel_cb)?;
 
-    let Some(pe) = parse_pe_headers(&bytes, cancel_cb) else {
+    let Some(mut pe) = parse_pe_headers(&bytes, cancel_cb) else {
         if preview_cancelled(cancel_cb) {
             return Err(ReaderPreviewError::Cancelled);
         }
         return Ok(render_info(logical_name, "executable", size, modified_unix));
     };
+    read_distant_pe_parts(reader, bytes.len(), &mut pe, cancel_cb)?;
     if preview_cancelled(cancel_cb) {
         return Err(ReaderPreviewError::Cancelled);
     }
 
-    let mut text = String::new();
-    text.push_str(&format!("Name: {filename}\n"));
-    text.push_str("Kind: executable\n");
-    text.push_str(&format!("Format: {}\n", pe.format));
-    text.push_str(&format!("Machine: {}\n", pe.machine));
-    text.push_str(&format!("Subsystem: {}\n", pe.subsystem));
-    text.push_str(&format!("Sections: {}\n", pe.sections));
-    text.push_str(&format!("Entry point RVA: 0x{:08X}\n", pe.entry_point));
-    text.push_str(&format!(
-        "Image size: {}\n",
-        format_bytes(pe.image_size as i64)
-    ));
-    if pe.link_timestamp > 0 {
-        text.push_str(&format!(
-            "Link time: {}\n",
-            format_timestamp(pe.link_timestamp as i64)
-        ));
+    let mut card = PreviewCard::new(pe_name(&pe), pe_variant(&pe, filename));
+    card.fact("publisher", pe.version_string("CompanyName"));
+    card.fact("version", pe_version(&pe));
+    card.fact("architecture", pe.machine);
+    let signed = pe.directory("Certificate").is_some();
+    card.fact("signature", if signed { "present" } else { "absent" });
+    card.file_facts(size, modified_unix);
+    add_pe_technical_facts(&mut card, &pe);
+    Ok(card.into_json("executable", format!("{filename} - {}", pe.machine)))
+}
+
+/// The version resource of a large installer and every signature lie behind the header prefix.
+/// Reads only the bounded windows that hold them.
+fn read_distant_pe_parts<R: Read + Seek>(
+    reader: &mut R,
+    prefix_length: usize,
+    pe: &mut PeSummary,
+    cancel_cb: Option<extern "C" fn() -> bool>,
+) -> Result<(), ReaderPreviewError> {
+    if !pe.has_version_resource {
+        let root = pe
+            .directory("Resource")
+            .and_then(|directory| pe_rva_to_file_offset(&pe.section_summaries, directory.address));
+        if let Some(root) = root {
+            let tree = read_window(reader, root, MAX_PE_RESOURCE_TREE_BYTES, cancel_cb)?;
+            let version = pe_find_resource_data(&tree, 0, 16).and_then(|(rva, size)| {
+                pe_rva_to_file_offset(&pe.section_summaries, rva).map(|offset| (offset, size))
+            });
+            if let Some((offset, size)) = version {
+                let resource =
+                    read_window(reader, offset, size.min(MAX_PE_VERSION_BYTES), cancel_cb)?;
+                pe.set_version_resource(&resource);
+            }
+        }
     }
-    text.push_str(&format!("Characteristics: 0x{:04X}\n", pe.characteristics));
-    text.push_str(&format!("Image base: 0x{:016X}\n", pe.image_base));
-    text.push_str(&format!(
-        "Section alignment: {}\n",
-        format_bytes(pe.section_alignment as i64)
-    ));
-    text.push_str(&format!(
-        "File alignment: {}\n",
-        format_bytes(pe.file_alignment as i64)
-    ));
-    if pe.dll_characteristics > 0 {
-        text.push_str(&format!(
-            "DLL characteristics: 0x{:04X}\n",
-            pe.dll_characteristics
-        ));
+    // The certificate directory holds a file offset, not an address in memory.
+    let certificate = pe.directory("Certificate").map(|directory| {
+        let offset = directory.address as usize;
+        (
+            offset,
+            (directory.size as usize).min(MAX_PE_CERTIFICATE_BYTES),
+        )
+    });
+    if let Some((offset, size)) = certificate {
+        if offset.saturating_add(size) > prefix_length {
+            let table = read_window(reader, offset, size, cancel_cb)?;
+            pe.certificate = parse_pe_certificate(&table, 0);
+        }
     }
-    if pe.data_directories > 0 {
-        text.push_str(&format!("Data directories: {}\n", pe.data_directories));
+    Ok(())
+}
+
+fn read_window<R: Read + Seek>(
+    reader: &mut R,
+    offset: usize,
+    max_bytes: usize,
+    cancel_cb: Option<extern "C" fn() -> bool>,
+) -> Result<Vec<u8>, ReaderPreviewError> {
+    reader
+        .seek(SeekFrom::Start(offset as u64))
+        .map_err(|_| ReaderPreviewError::Io)?;
+    read_reader_prefix_cancelable(reader, max_bytes, cancel_cb)
+}
+
+/// Windows itself names a program by its description. The product is often the whole suite.
+fn pe_name(pe: &PeSummary) -> &str {
+    let description = pe.version_string("FileDescription");
+    if description.is_empty() {
+        pe.version_string("ProductName")
+    } else {
+        description
     }
-    for directory in &pe.directories {
-        text.push_str(&format!(
-            "{} directory: 0x{:08X}, {}\n",
-            directory.name,
-            directory.address,
-            format_bytes(directory.size as i64)
-        ));
+}
+
+fn pe_variant(pe: &PeSummary, filename: &str) -> &'static str {
+    let is_driver = pe
+        .fixed_version
+        .as_ref()
+        .is_some_and(|fixed| fixed.file_type == "driver");
+    if is_driver || filename.to_ascii_lowercase().ends_with(".sys") {
+        "driver"
+    } else if pe.characteristics & PE_CHARACTERISTIC_DLL != 0 {
+        "library"
+    } else if pe.subsystem == "Windows console" {
+        "consoleApplication"
+    } else {
+        "application"
     }
-    if !pe.section_names.is_empty() {
-        text.push_str(&format!("Section names: {}\n", pe.section_names.join(", ")));
-    }
-    if !pe.exports.is_empty() {
-        text.push_str(&format!("Exports: {}\n", pe.exports.join(", ")));
-    }
-    if !pe.export_details.is_empty() {
-        text.push_str(&format!(
-            "Export details: {}\n",
-            pe.export_details.join(", ")
-        ));
-    }
-    if pe.has_version_resource {
-        text.push_str("Version resource: present\n");
-    }
-    for (name, value) in &pe.version_strings {
-        text.push_str(&format!("Version {name}: {value}\n"));
+}
+
+/// The product version without the source revision that build tools append after a plus sign.
+fn pe_version(pe: &PeSummary) -> String {
+    [
+        pe.version_string("ProductVersion"),
+        pe.version_string("FileVersion"),
+    ]
+    .into_iter()
+    // Build tools append the commit. It stays in the technical details.
+    .map(|version| {
+        version
+            .split(['+', '@', '('])
+            .next()
+            .unwrap_or_default()
+            .trim()
+    })
+    .find(|version| !version.is_empty())
+    .map(str::to_string)
+    .or_else(|| {
+        pe.fixed_version
+            .as_ref()
+            .map(|fixed| fixed.product_version.clone())
+    })
+    .unwrap_or_default()
+}
+
+fn add_pe_technical_facts(card: &mut PreviewCard, pe: &PeSummary) {
+    for (id, key) in [
+        ("product", "ProductName"),
+        ("productVersion", "ProductVersion"),
+        ("fileVersion", "FileVersion"),
+        ("originalName", "OriginalFilename"),
+        ("internalName", "InternalName"),
+    ] {
+        card.technical(id, pe.version_string(key));
     }
     if let Some(fixed) = &pe.fixed_version {
-        text.push_str(&format!(
-            "Fixed file version: {}; product {}; flags 0x{:08X}; type {}\n",
-            fixed.file_version, fixed.product_version, fixed.flags, fixed.file_type
-        ));
+        card.technical(
+            "Fixed version",
+            format!(
+                "file {}, product {}, flags 0x{:08X}, type {}",
+                fixed.file_version, fixed.product_version, fixed.flags, fixed.file_type
+            ),
+        );
     }
     if let Some(certificate) = &pe.certificate {
-        text.push_str(&format!(
-            "Certificate table: {}, revision 0x{:04X}, type 0x{:04X}\n",
-            format_bytes(certificate.length as i64),
-            certificate.revision,
-            certificate.typ
-        ));
-        if !certificate.digest_algorithms.is_empty() {
-            text.push_str(&format!(
-                "Certificate digest algorithms: {}\n",
-                certificate.digest_algorithms.join(", ")
-            ));
+        for (id, values) in [
+            ("signers", &certificate.signers),
+            ("certificateSubjects", &certificate.subjects),
+            ("certificateIssuers", &certificate.issuers),
+            ("Certificate names", &certificate.names),
+            ("Digest algorithms", &certificate.digest_algorithms),
+            ("Signature algorithms", &certificate.signature_algorithms),
+        ] {
+            card.technical(id, values.join(", "));
         }
-        if !certificate.signature_algorithms.is_empty() {
-            text.push_str(&format!(
-                "Certificate signature algorithms: {}\n",
-                certificate.signature_algorithms.join(", ")
-            ));
-        }
-        if !certificate.signers.is_empty() {
-            text.push_str(&format!(
-                "Certificate signers: {}\n",
-                certificate.signers.join(", ")
-            ));
-        }
-        if !certificate.names.is_empty() {
-            text.push_str(&format!(
-                "Certificate names: {}\n",
-                certificate.names.join(", ")
-            ));
-        }
-        if !certificate.issuers.is_empty() {
-            text.push_str(&format!(
-                "Certificate issuers: {}\n",
-                certificate.issuers.join(", ")
-            ));
-        }
-        if !certificate.subjects.is_empty() {
-            text.push_str(&format!(
-                "Certificate subjects: {}\n",
-                certificate.subjects.join(", ")
-            ));
-        }
+        card.technical(
+            "Certificate table",
+            format!(
+                "{}, revision 0x{:04X}, type 0x{:04X}",
+                format_bytes(certificate.length as i64),
+                certificate.revision,
+                certificate.typ
+            ),
+        );
     }
     if let Some(clr) = &pe.clr {
-        text.push_str(&format!(
-            "CLR runtime: {}.{}; metadata 0x{:08X}, {}; flags 0x{:08X}\n",
+        add_clr_technical_facts(card, clr);
+    }
+    card.technical("Format", pe.format);
+    card.technical("Subsystem", pe.subsystem);
+    if pe.link_timestamp > 0 {
+        card.technical("Link time", format_timestamp(pe.link_timestamp as i64));
+    }
+    card.technical("Entry point", format!("0x{:08X}", pe.entry_point));
+    card.technical("Image base", format!("0x{:016X}", pe.image_base));
+    card.technical("Image size", format_bytes(pe.image_size as i64));
+    card.technical(
+        "Alignment",
+        format!(
+            "section {}, file {}",
+            format_bytes(pe.section_alignment as i64),
+            format_bytes(pe.file_alignment as i64)
+        ),
+    );
+    card.technical("Characteristics", format!("0x{:04X}", pe.characteristics));
+    if pe.dll_characteristics > 0 {
+        card.technical(
+            "DLL characteristics",
+            format!("0x{:04X}", pe.dll_characteristics),
+        );
+    }
+    card.technical(
+        "Sections",
+        format!("{} ({})", pe.sections, pe.section_names.join(", ")),
+    );
+    card.technical(
+        "Directories",
+        pe.directories
+            .iter()
+            .map(|directory| format!("{} {}", directory.name, format_bytes(directory.size as i64)))
+            .collect::<Vec<_>>()
+            .join(", "),
+    );
+    card.technical("Exports", pe.exports.join(", "));
+}
+
+fn add_clr_technical_facts(card: &mut PreviewCard, clr: &PeClrSummary) {
+    card.technical(".NET assembly", clr.assembly.as_deref().unwrap_or_default());
+    card.technical(
+        ".NET runtime",
+        format!(
+            "{} (header {}.{}, flags 0x{:08X}, metadata 0x{:08X}, {})",
+            clr.metadata_version,
             clr.major,
             clr.minor,
+            clr.flags,
             clr.metadata_rva,
-            format_bytes(clr.metadata_size as i64),
-            clr.flags
-        ));
-        if !clr.metadata_version.is_empty() {
-            text.push_str(&format!("CLR metadata version: {}\n", clr.metadata_version));
-        }
-        if !clr.metadata_streams.is_empty() {
-            text.push_str(&format!(
-                "CLR metadata streams: {}\n",
-                clr.metadata_streams.join(", ")
-            ));
-        }
-        if !clr.metadata_tables.is_empty() {
-            text.push_str(&format!(
-                "CLR metadata tables: {}\n",
-                clr.metadata_tables.join(", ")
-            ));
-        }
-        if let Some(assembly) = &clr.assembly {
-            text.push_str(&format!("CLR assembly: {assembly}\n"));
-        }
-        if !clr.assembly_refs.is_empty() {
-            text.push_str(&format!(
-                "CLR assembly references: {}\n",
-                clr.assembly_refs.join(", ")
-            ));
-        }
-        if !clr.type_defs.is_empty() {
-            text.push_str(&format!(
-                "CLR type definitions: {}\n",
-                clr.type_defs.join(", ")
-            ));
-        }
-        if clr.custom_attributes > 0 {
-            text.push_str(&format!(
-                "CLR custom attributes: {}\n",
-                clr.custom_attributes
-            ));
-        }
+            format_bytes(clr.metadata_size as i64)
+        ),
+    );
+    card.technical(".NET references", clr.assembly_refs.join(", "));
+    card.technical(".NET types", clr.type_defs.join(", "));
+    card.technical(".NET metadata", clr.metadata_tables.join(", "));
+    card.technical(".NET streams", clr.metadata_streams.join(", "));
+    if clr.custom_attributes > 0 {
+        card.technical(".NET attributes", clr.custom_attributes.to_string());
     }
-    text.push_str(&format!("File size: {}\n", format_bytes(size)));
-    text.push_str(&format!("Modified: {}\n", format_timestamp(modified_unix)));
-
-    Ok(to_json(&PreviewReadyDto {
-        kind: "executable".to_string(),
-        title: format!("{filename} - {}", pe.machine),
-        format: Some("plain".to_string()),
-        language: Some("text".to_string()),
-        text: Some(text),
-        office_layout: None,
-        listing: None,
-        table: None,
-        markdown: None,
-    }))
 }
 
 pub(super) struct PeSummary {
@@ -229,20 +279,41 @@ pub(super) struct PeSummary {
     pub(super) section_alignment: u32,
     pub(super) file_alignment: u32,
     pub(super) dll_characteristics: u16,
-    pub(super) data_directories: u32,
     pub(super) section_names: Vec<String>,
+    section_summaries: Vec<PeSectionSummary>,
     pub(super) directories: Vec<PeDataDirectory>,
     #[cfg(test)]
     pub(super) imports: Vec<String>,
     #[cfg(test)]
     pub(super) imported_functions: Vec<String>,
     pub(super) exports: Vec<String>,
-    pub(super) export_details: Vec<String>,
     pub(super) has_version_resource: bool,
     pub(super) version_strings: Vec<(String, String)>,
     pub(super) fixed_version: Option<PeFixedVersion>,
     pub(super) certificate: Option<PeCertificateSummary>,
     pub(super) clr: Option<PeClrSummary>,
+}
+
+impl PeSummary {
+    fn directory(&self, name: &str) -> Option<&PeDataDirectory> {
+        self.directories
+            .iter()
+            .find(|directory| directory.name == name)
+    }
+
+    fn version_string(&self, key: &str) -> &str {
+        self.version_strings
+            .iter()
+            .find(|(name, _)| name == key)
+            .map(|(_, value)| value.as_str())
+            .unwrap_or_default()
+    }
+
+    fn set_version_resource(&mut self, resource: &[u8]) {
+        self.has_version_resource = true;
+        self.version_strings = parse_pe_version_strings(resource);
+        self.fixed_version = parse_pe_fixed_version(resource);
+    }
 }
 
 pub(super) struct PeDataDirectory {
@@ -365,33 +436,20 @@ pub(super) fn parse_pe_headers(
     if preview_cancelled(cancel_cb) {
         return None;
     }
-    let export_details = directories
-        .iter()
-        .find(|directory| directory.name == "Export")
-        .map(|directory| {
-            parse_pe_export_details(bytes, &section_summaries, directory.address, directory.size)
-        })
-        .unwrap_or_default();
-    if preview_cancelled(cancel_cb) {
-        return None;
-    }
+    // `read_distant_pe_parts` reads what lies behind these bytes.
     let version_resource = directories
         .iter()
         .find(|directory| directory.name == "Resource")
-        .and_then(|directory| {
-            pe_rva_to_file_offset(&section_summaries, directory.address)
-                .and_then(|offset| pe_find_resource_data(bytes, &section_summaries, offset, 16))
+        .and_then(|directory| pe_rva_to_file_offset(&section_summaries, directory.address))
+        .and_then(|root| pe_find_resource_data(bytes, root, 16))
+        .and_then(|(rva, size)| {
+            let offset = pe_rva_to_file_offset(&section_summaries, rva)?;
+            bytes.get(offset..offset.saturating_add(size))
         });
     let version_strings = version_resource
-        .and_then(|(offset, size)| {
-            bytes
-                .get(offset..offset.saturating_add(size))
-                .map(parse_pe_version_strings)
-        })
+        .map(parse_pe_version_strings)
         .unwrap_or_default();
-    let fixed_version = version_resource
-        .and_then(|(offset, size)| bytes.get(offset..offset.saturating_add(size)))
-        .and_then(parse_pe_fixed_version);
+    let fixed_version = version_resource.and_then(parse_pe_fixed_version);
     let has_version_resource = version_resource.is_some();
     if preview_cancelled(cancel_cb) {
         return None;
@@ -429,15 +487,14 @@ pub(super) fn parse_pe_headers(
         section_alignment,
         file_alignment,
         dll_characteristics,
-        data_directories,
         section_names,
+        section_summaries,
         directories,
         #[cfg(test)]
         imports,
         #[cfg(test)]
         imported_functions,
         exports,
-        export_details,
         has_version_resource,
         version_strings,
         fixed_version,
@@ -690,80 +747,18 @@ fn parse_pe_export_names(
     exports
 }
 
-fn parse_pe_export_details(
-    bytes: &[u8],
-    sections: &[PeSectionSummary],
-    export_rva: u32,
-    export_size: u32,
-) -> Vec<String> {
-    let Some(offset) = pe_rva_to_file_offset(sections, export_rva) else {
-        return Vec::new();
-    };
-    if offset + 40 > bytes.len() {
-        return Vec::new();
-    }
-    let ordinal_base = read_u32(bytes, offset + 16).unwrap_or(0);
-    let function_count = read_u32(bytes, offset + 20).unwrap_or(0).min(4096) as usize;
-    let name_count = read_u32(bytes, offset + 24).unwrap_or(0).min(256) as usize;
-    let functions_rva = read_u32(bytes, offset + 28).unwrap_or(0);
-    let names_rva = read_u32(bytes, offset + 32).unwrap_or(0);
-    let ordinals_rva = read_u32(bytes, offset + 36).unwrap_or(0);
-    let Some(functions_offset) = pe_rva_to_file_offset(sections, functions_rva) else {
-        return Vec::new();
-    };
-    let Some(names_offset) = pe_rva_to_file_offset(sections, names_rva) else {
-        return Vec::new();
-    };
-    let Some(ordinals_offset) = pe_rva_to_file_offset(sections, ordinals_rva) else {
-        return Vec::new();
-    };
-    let mut details = Vec::new();
-    for index in 0..name_count {
-        let Some(name_rva) = read_u32(bytes, names_offset + index * 4) else {
-            break;
-        };
-        let Some(name_offset) = pe_rva_to_file_offset(sections, name_rva) else {
-            continue;
-        };
-        let Some(name) = read_c_string(bytes, name_offset, 260) else {
-            continue;
-        };
-        let ordinal_index = read_u16(bytes, ordinals_offset + index * 2).unwrap_or(0) as usize;
-        if ordinal_index >= function_count {
-            continue;
-        }
-        let function_rva = read_u32(bytes, functions_offset + ordinal_index * 4).unwrap_or(0);
-        let ordinal = ordinal_base + ordinal_index as u32;
-        if function_rva >= export_rva && function_rva < export_rva.saturating_add(export_size) {
-            if let Some(forwarder_offset) = pe_rva_to_file_offset(sections, function_rva) {
-                if let Some(forwarder) = read_c_string(bytes, forwarder_offset, 260) {
-                    details.push(format!("{name} #{ordinal} -> {forwarder}"));
-                    continue;
-                }
-            }
-        }
-        details.push(format!("{name} #{ordinal} @ 0x{function_rva:08X}"));
-    }
-    details
-}
-
-fn pe_find_resource_data(
-    bytes: &[u8],
-    sections: &[PeSectionSummary],
-    resource_root: usize,
-    typ: u16,
-) -> Option<(usize, usize)> {
-    pe_find_resource_data_in_directory(bytes, sections, resource_root, resource_root, typ, 0)
+/// The address in memory and size of the first resource of a type.
+fn pe_find_resource_data(bytes: &[u8], resource_root: usize, typ: u16) -> Option<(u32, usize)> {
+    pe_find_resource_data_in_directory(bytes, resource_root, resource_root, typ, 0)
 }
 
 fn pe_find_resource_data_in_directory(
     bytes: &[u8],
-    sections: &[PeSectionSummary],
     root: usize,
     directory: usize,
     typ: u16,
     depth: usize,
-) -> Option<(usize, usize)> {
+) -> Option<(u32, usize)> {
     if depth > 2 || directory + 16 > bytes.len() {
         return None;
     }
@@ -783,7 +778,7 @@ fn pe_find_resource_data_in_directory(
         if target & 0x8000_0000 != 0 {
             let child = root + (target & 0x7FFF_FFFF) as usize;
             if let Some(found) =
-                pe_find_resource_data_in_directory(bytes, sections, root, child, typ, depth + 1)
+                pe_find_resource_data_in_directory(bytes, root, child, typ, depth + 1)
             {
                 return Some(found);
             }
@@ -794,9 +789,7 @@ fn pe_find_resource_data_in_directory(
             }
             let data_rva = read_u32(bytes, data_entry).unwrap_or(0);
             let size = read_u32(bytes, data_entry + 4).unwrap_or(0) as usize;
-            if let Some(data_offset) = pe_rva_to_file_offset(sections, data_rva) {
-                return Some((data_offset, size));
-            }
+            return Some((data_rva, size));
         }
     }
     None
@@ -1738,3 +1731,6 @@ fn subsystem_name(subsystem: u16) -> &'static str {
         _ => "unknown",
     }
 }
+
+#[cfg(test)]
+mod tests;

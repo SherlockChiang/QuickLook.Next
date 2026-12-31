@@ -18,6 +18,11 @@ public sealed partial class PreviewDetailList : UserControl
 
     public PreviewDetailList() => InitializeComponent();
 
+    /// <summary>Room for the labels. A card has wider ones than the rail beside an image.</summary>
+    public double LabelWidth { get; set; } = 82;
+
+    public double TextSize { get; set; } = 12;
+
     internal Action<string>? ShowStatus { get; set; }
 
     internal void Show(IReadOnlyList<PreviewDetail> details)
@@ -29,6 +34,14 @@ public sealed partial class PreviewDetailList : UserControl
     }
 
     internal static string CopyName(string label) => UiStrings.Format(UiStrings.Get("CopyDetailFormat"), label);
+
+    // Rows are reused, but only within a list, where they all look the same.
+    private void OnRowPrepared(ItemsRepeater sender, ItemsRepeaterElementPreparedEventArgs e)
+    {
+        var row = (Grid)e.Element;
+        row.ColumnDefinitions[0].Width = new GridLength(LabelWidth);
+        ((TextBlock)row.Children[1]).FontSize = ValueOf(row).FontSize = TextSize;
+    }
 
     private static TextBlock ValueOf(Grid row) => (TextBlock)row.Children[2];
 

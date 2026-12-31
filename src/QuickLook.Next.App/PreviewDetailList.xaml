@@ -27,13 +27,13 @@
                 <MenuFlyoutItem x:Uid="CopyAllDetailsText" Text="Copy all" Click="OnCopyAllClick" />
             </MenuFlyout>
         </FlyoutBase.AttachedFlyout>
-        <ItemsRepeater x:Name="Rows">
+        <ItemsRepeater x:Name="Rows" ElementPrepared="OnRowPrepared">
             <ItemsRepeater.Layout>
                 <StackLayout Spacing="2" />
             </ItemsRepeater.Layout>
             <ItemsRepeater.ItemTemplate>
                 <DataTemplate x:DataType="local:PreviewDetail">
-                    <!-- SetHighlight relies on the highlight being the first child and the button the last. -->
+                    <!-- The code behind relies on the order of the children. -->
                     <Grid Margin="-6,0"
                           Padding="6,5"
                           ColumnSpacing="8"

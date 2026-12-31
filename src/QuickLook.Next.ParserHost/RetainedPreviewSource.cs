@@ -12,6 +12,7 @@ internal enum RetainedPreviewFollowUps
     PackageHero = 4,
     OfficeLayoutImage = 8,
     OfficePages = 16,
+    FontSample = 32,
 }
 
 internal sealed class RetainedPreviewSource(
@@ -134,6 +135,7 @@ internal sealed class RetainedPreviewSource(
             RetainedPreviewFollowUps.PackageHero => SourceKind == "package",
             RetainedPreviewFollowUps.OfficeLayoutImage => SourceKind == "office",
             RetainedPreviewFollowUps.OfficePages => SourceKind == "office",
+            RetainedPreviewFollowUps.FontSample => SourceKind == "font",
             _ => false,
         };
 

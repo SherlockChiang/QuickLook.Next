@@ -25,6 +25,7 @@ internal readonly record struct PreviewWindowBounds(double MaxWidth, double MaxH
         PreviewRenderer.Media => new(Raster.MaxWidth, Raster.MaxHeight),
         PreviewRenderer.Pdf => new(1040, 900),
         PreviewRenderer.Text or PreviewRenderer.Office or PreviewRenderer.Listing or PreviewRenderer.Table => Text,
+        PreviewRenderer.Card => Text,
         _ => throw new ArgumentOutOfRangeException(nameof(renderer)),
     };
 

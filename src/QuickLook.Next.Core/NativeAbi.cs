@@ -18,7 +18,8 @@ public static partial class NativeAbi
         | HandleOfficePages
         | HandleMail
         | HandlePdfText
-        | HandlePdfDocument;
+        | HandlePdfDocument
+        | HandleFont;
     public const ulong RasterHandleInputs = HandleStaticImage | HandleSvg | HandleGif | HandleRasterImage;
     public const int MaxLogicalNameUtf8Bytes = 4 * 255;
     public const int MaxOfficeImageRefUtf8Bytes = 2048;
@@ -35,11 +36,23 @@ public static partial class NativeAbi
     public const long MaxParserHandleInputBytes = 256L * 1024 * 1024;
     // Archive readers seek across compressed payloads and retain only bounded headers/listing
     // metadata, so they can safely inspect large local archives without mapping the whole file.
+    // Executables are read in a few bounded windows and fonts up to a limit of their own, so
+    // installers and collections of fonts may be as large too.
     public const long MaxArchiveHandleInputBytes = 16L * 1024 * 1024 * 1024 * 1024;
     public const long MaxSqliteWalBytes = 64L * 1024 * 1024;
     public const long MaxSqliteShmBytes = 4L * 1024 * 1024;
     public const long MaxArchiveEntryOutputBytes = 64L * 1024 * 1024;
     public const long MaxPdfTextInputBytes = 128L * 1024 * 1024;
+    /// <summary>Pixels a font's letters may be drawn wide.</summary>
+    public const int MaxFontSampleWidth = 1_920;
+
+    /// <summary>The longest file of a kind that ParserHost reads through a HANDLE.</summary>
+    public static long MaxHandleInputBytesFor(string? kind)
+        => string.Equals(kind, "archive", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(kind, "executable", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(kind, "font", StringComparison.OrdinalIgnoreCase)
+                ? MaxArchiveHandleInputBytes
+                : MaxParserHandleInputBytes;
 
     public static void EnsureCompatible(uint actual)
     {

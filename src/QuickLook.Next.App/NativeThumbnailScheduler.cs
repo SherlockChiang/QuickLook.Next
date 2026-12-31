@@ -23,9 +23,15 @@ internal sealed class NativeThumbnailScheduler
         NativeThumbnailPriority priority,
         bool cacheOnly,
         CancellationToken token)
+        => LoadAsync(new WorkKey(path, size, cacheOnly), priority, token);
+
+    /// <summary>The icon of the current preview's file, without a thumbnail handler that reads it.</summary>
+    public Task<NativeRasterImage?> LoadIconAsync(string path, int size, CancellationToken token)
+        => LoadAsync(new WorkKey(path, size, CacheOnly: false) { IconOnly = true }, NativeThumbnailPriority.Foreground, token);
+
+    private Task<NativeRasterImage?> LoadAsync(WorkKey key, NativeThumbnailPriority priority, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-        var key = new WorkKey(path, size, cacheOnly);
 
         lock (_gate)
         {
@@ -74,7 +80,9 @@ internal sealed class NativeThumbnailScheduler
             bool canceled = false;
             try
             {
-                result = _native.TryGetThumbnail(
+                result = work.Key.IconOnly
+                    ? _native.TryGetIcon(work.Key.Path, work.Key.Size, work.Cancellation.Token)
+                    : _native.TryGetThumbnail(
                     work.Key.Path,
                     work.Key.Size,
                     work.Key.CacheOnly,
@@ -196,13 +204,16 @@ internal sealed class NativeThumbnailScheduler
 
     private readonly record struct WorkKey(string Path, int Size, bool CacheOnly)
     {
+        public bool IconOnly { get; init; }
+
         public bool Equals(WorkKey other)
             => Size == other.Size
                 && CacheOnly == other.CacheOnly
+                && IconOnly == other.IconOnly
                 && StringComparer.OrdinalIgnoreCase.Equals(Path, other.Path);
 
         public override int GetHashCode()
-            => HashCode.Combine(StringComparer.OrdinalIgnoreCase.GetHashCode(Path), Size, CacheOnly);
+            => HashCode.Combine(StringComparer.OrdinalIgnoreCase.GetHashCode(Path), Size, CacheOnly, IconOnly);
     }
 
     private sealed class Work : IDisposable

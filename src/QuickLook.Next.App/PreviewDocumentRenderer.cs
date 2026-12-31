@@ -10,11 +10,12 @@ internal sealed class PreviewDocumentRenderer(
     TablePreviewPresenter table,
     OfficePreviewPresenter office,
     ListingPreviewPresenter listing,
+    FileCardPresenter card,
     PreviewHeroPresenter hero,
     MediaPreviewPresenter media)
 {
     private readonly PreviewCleanup _cleanup = new(
-        media.Clear, pdf.Clear, text.Clear, table.Clear, office.Clear, listing.Reset, hero.Clear);
+        media.Clear, pdf.Clear, text.Clear, table.Clear, office.Clear, listing.Reset, card.Clear, hero.Clear);
 
     public void Clear() => _cleanup.Run();
 
@@ -28,6 +29,7 @@ internal sealed class PreviewDocumentRenderer(
         table.RefreshPalette();
         office.RefreshPalette();
         text.RefreshPalette();
+        card.RefreshPalette();
     }
 
     public PreviewRenderResult Render(PreviewRenderer renderer, PreviewReady ready, (double Width, double Height) maxContent)
@@ -37,6 +39,7 @@ internal sealed class PreviewDocumentRenderer(
             PreviewRenderer.Office => office.Render(ready, maxContent),
             PreviewRenderer.Table => table.Render(ready, maxContent),
             PreviewRenderer.Listing => RenderListing(ready, maxContent),
+            PreviewRenderer.Card => card.Render(ready, maxContent),
             PreviewRenderer.Text => RenderText(ready, maxContent),
             PreviewRenderer.Media => media.Render(ready, maxContent),
             _ => throw new ArgumentOutOfRangeException(nameof(renderer)),

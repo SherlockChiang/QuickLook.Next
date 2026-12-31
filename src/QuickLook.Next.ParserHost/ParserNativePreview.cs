@@ -183,6 +183,16 @@ internal static class ParserNativePreview
             nuint outCap,
             out nuint outRequired,
             NativeCancelCallback? cancelCb);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    private static extern int ql_preview_font_handle(
+            nint sourceHandle,
+            ulong expectedLength,
+            [In] byte[] logicalNameUtf8,
+            nuint logicalNameLen,
+            [In, Out] byte[] outBuf,
+            nuint outCap,
+            out nuint outRequired,
+            NativeCancelCallback? cancelCb);
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
     private static extern int ql_extract_pdf_text_handle(
@@ -320,6 +330,18 @@ internal static class ParserNativePreview
             out nuint outRequired,
             NativeCancelCallback? cancelCb);
 
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    private static extern int ql_render_font_sample_handle(
+            nint sourceHandle,
+            ulong expectedLength,
+            [In] byte[] logicalNameUtf8,
+            nuint logicalNameLen,
+            uint targetWidth,
+            nint outBuf,
+            nuint outCap,
+            out nuint outRequired,
+            NativeCancelCallback? cancelCb);
+
     public static string? TryPreview(string kind, string path, FileProbe probe, CancellationToken cancellationToken)
     {
         NativePreviewCall? simpleCall = kind.ToLowerInvariant() switch
@@ -335,8 +357,10 @@ internal static class ParserNativePreview
             : ql_preview_archive;
         byte[] pathBytes = Encoding.UTF8.GetBytes(path);
         bool isDatabase = kind.Equals("database", StringComparison.OrdinalIgnoreCase);
-        bool isMail = kind.Equals("mail", StringComparison.OrdinalIgnoreCase);
-        byte[]? infoKindBytes = isDatabase || isMail
+        // A font is only read through a HANDLE. By its path there is just the file to describe.
+        bool usesInfo = kind.Equals("mail", StringComparison.OrdinalIgnoreCase)
+            || kind.Equals("font", StringComparison.OrdinalIgnoreCase);
+        byte[]? infoKindBytes = isDatabase || usesInfo
             ? Encoding.UTF8.GetBytes(kind)
             : null;
         NativeCancelCallback cancel = () => cancellationToken.IsCancellationRequested;
@@ -358,7 +382,7 @@ internal static class ParserNativePreview
                             buffer,
                             (nuint)capacity,
                             cancel)
-                        : isMail
+                        : usesInfo
                             ? ql_preview_info(
                                 pathBytes,
                                 (nuint)pathBytes.Length,
@@ -413,11 +437,10 @@ internal static class ParserNativePreview
             "package" => ql_preview_package_handle,
             "ebook" => ql_preview_ebook_handle,
             "mail" => ql_preview_mail_handle,
+            "font" => ql_preview_font_handle,
             _ => null,
         };
-        long maxSourceLength = kind.Equals("archive", StringComparison.OrdinalIgnoreCase)
-            ? NativeAbi.MaxArchiveHandleInputBytes
-            : NativeAbi.MaxParserHandleInputBytes;
+        long maxSourceLength = NativeAbi.MaxHandleInputBytesFor(kind);
         if (handleCall is null)
             return (NativeAbi.StatusInvalidArgument, null);
 
@@ -767,7 +790,8 @@ internal static class ParserNativePreview
             || kind.Equals("office", StringComparison.OrdinalIgnoreCase)
             || kind.Equals("package", StringComparison.OrdinalIgnoreCase)
             || kind.Equals("ebook", StringComparison.OrdinalIgnoreCase)
-            || kind.Equals("mail", StringComparison.OrdinalIgnoreCase);
+            || kind.Equals("mail", StringComparison.OrdinalIgnoreCase)
+            || kind.Equals("font", StringComparison.OrdinalIgnoreCase);
 
     public static string DescribeHandleFailure(int status)
         => status switch
@@ -943,6 +967,33 @@ internal static class ParserNativePreview
             sourceLength,
             logicalName,
             cancellationToken);
+
+    /// <summary>Draws letters of the font that only it covers, black on transparent.</summary>
+    public static (int Status, NativeRasterSection? Raster) TryRenderFontSampleHandle(
+        SafeFileHandle sourceHandle,
+        long sourceLength,
+        string logicalName,
+        int targetWidth,
+        CancellationToken cancellationToken)
+        => targetWidth is <= 0 or > NativeAbi.MaxFontSampleWidth
+            ? (NativeAbi.StatusInvalidArgument, null)
+            : TryExtractHeroRasterHandle(
+                (nint handle, ulong length, byte[] name, nuint nameLength, nint outBuf, nuint outCap,
+                        out nuint outRequired, NativeCancelCallback? cancelCb) =>
+                    ql_render_font_sample_handle(
+                        handle,
+                        length,
+                        name,
+                        nameLength,
+                        (uint)targetWidth,
+                        outBuf,
+                        outCap,
+                        out outRequired,
+                        cancelCb),
+                sourceHandle,
+                sourceLength,
+                logicalName,
+                cancellationToken);
 
     public static (int Status, NativeRasterSection? Raster) TryExtractOfficeLayoutImageHandle(
         SafeFileHandle sourceHandle,

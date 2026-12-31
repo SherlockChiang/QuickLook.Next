@@ -527,9 +527,6 @@
   <data name="PackageHeroSubtitle" xml:space="preserve">
     <value>應用程式套件圖示</value>
   </data>
-  <data name="ExecutableHeroSubtitle" xml:space="preserve">
-    <value>應用程式圖示</value>
-  </data>
   <data name="OfficeEmbeddedImagePreview" xml:space="preserve">
     <value>內嵌影像預覽</value>
   </data>
@@ -1249,4 +1246,46 @@
   <data name="PdfTextCopying" xml:space="preserve"><value>正在複製文字…</value></data>
   <data name="PdfTextPartialCopiedFormat" xml:space="preserve"><value>已複製 {0:N0} 個字元，其餘未能複製</value></data>
   <data name="SelectAllText" xml:space="preserve"><value>全選</value></data>
+  <data name="CardApplication" xml:space="preserve"><value>應用程式</value></data>
+  <data name="CardConsoleApplication" xml:space="preserve"><value>命令列程式</value></data>
+  <data name="CardLibrary" xml:space="preserve"><value>程式庫</value></data>
+  <data name="CardDriver" xml:space="preserve"><value>驅動程式</value></data>
+  <data name="CardFontCollection" xml:space="preserve"><value>字型集合</value></data>
+  <data name="CardWebFont" xml:space="preserve"><value>網頁字型</value></data>
+  <data name="CardSubtitleFormat" xml:space="preserve"><value>{0} · {1}</value></data>
+  <data name="CardUnknownFile" xml:space="preserve"><value>未知類型的檔案</value></data>
+  <data name="CardUnknownFileFormat" xml:space="preserve"><value>{0} 檔案</value></data>
+  <data name="CardNoPreviewText.Text" xml:space="preserve"><value>這種檔案沒有內容預覽。</value></data>
+  <data name="CardTechnicalText.Text" xml:space="preserve"><value>技術細節</value></data>
+  <data name="FontLettersImage.AutomationProperties.Name" xml:space="preserve"><value>字型樣張</value></data>
+  <data name="CardPublisher" xml:space="preserve"><value>發行者</value></data>
+  <data name="CardVersion" xml:space="preserve"><value>版本</value></data>
+  <data name="CardArchitecture" xml:space="preserve"><value>架構</value></data>
+  <data name="CardSignature" xml:space="preserve"><value>數位簽章</value></data>
+  <data name="CardSignaturePresent" xml:space="preserve"><value>包含（未驗證）</value></data>
+  <data name="CardSignatureAbsent" xml:space="preserve"><value>檔案內沒有</value></data>
+  <data name="Card64BitFormat" xml:space="preserve"><value>64 位元 ({0})</value></data>
+  <data name="Card32BitFormat" xml:space="preserve"><value>32 位元 ({0})</value></data>
+  <data name="CardFontStyle" xml:space="preserve"><value>樣式</value></data>
+  <data name="CardFontCount" xml:space="preserve"><value>字型數量</value></data>
+  <data name="CardFontFormat" xml:space="preserve"><value>格式</value></data>
+  <data name="CardProduct" xml:space="preserve"><value>產品</value></data>
+  <data name="CardProductVersion" xml:space="preserve"><value>產品版本</value></data>
+  <data name="CardFileVersion" xml:space="preserve"><value>檔案版本</value></data>
+  <data name="CardOriginalName" xml:space="preserve"><value>原始檔名</value></data>
+  <data name="CardInternalName" xml:space="preserve"><value>內部名稱</value></data>
+  <data name="CardSigners" xml:space="preserve"><value>簽署者</value></data>
+  <data name="CardCertificateSubjects" xml:space="preserve"><value>憑證主體</value></data>
+  <data name="CardCertificateIssuers" xml:space="preserve"><value>憑證簽發者</value></data>
+  <data name="CardCollectionFonts" xml:space="preserve"><value>檔案內的字型</value></data>
+  <data name="CardFullName" xml:space="preserve"><value>全名</value></data>
+  <data name="CardPostScriptName" xml:space="preserve"><value>PostScript 名稱</value></data>
+  <data name="CardGlyphs" xml:space="preserve"><value>字形數</value></data>
+  <data name="CardDesigner" xml:space="preserve"><value>設計者</value></data>
+  <data name="CardManufacturer" xml:space="preserve"><value>製造商</value></data>
+  <data name="CardWebsite" xml:space="preserve"><value>網站</value></data>
+  <data name="CardCopyright" xml:space="preserve"><value>著作權</value></data>
+  <data name="CardLicense" xml:space="preserve"><value>授權</value></data>
+  <data name="CardLicenseUrl" xml:space="preserve"><value>授權網址</value></data>
+  <data name="PreviewKindDiskImage" xml:space="preserve"><value>磁碟映像檔</value></data>
 </root>

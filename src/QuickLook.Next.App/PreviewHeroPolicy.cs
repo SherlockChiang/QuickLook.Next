@@ -8,7 +8,6 @@ internal enum PreviewHeroKind
     None,
     Package,
     Office,
-    Executable,
     Certificate,
 }
 
@@ -22,8 +21,6 @@ internal static class PreviewHeroPolicy
             return PreviewHeroKind.Package;
         if (IsOfficePreviewWithImages(ready))
             return PreviewHeroKind.Office;
-        if (IsExecutablePreview(ready, path))
-            return PreviewHeroKind.Executable;
         if (ready.Kind == "certificate")
             return PreviewHeroKind.Certificate;
         return PreviewHeroKind.None;
@@ -35,7 +32,7 @@ internal static class PreviewHeroPolicy
     public static int ThumbnailSizeFor(PreviewHeroKind kind)
         => kind switch
         {
-            PreviewHeroKind.Package or PreviewHeroKind.Executable => 512,
+            PreviewHeroKind.Package => 512,
             PreviewHeroKind.Certificate => 256,
             _ => 0,
         };
@@ -54,13 +51,6 @@ internal static class PreviewHeroPolicy
         string ext = Path.GetExtension(path).ToLowerInvariant();
         return ready.Kind == "package"
             || ext is ".apk" or ".apks" or ".aab" or ".msix" or ".msixbundle" or ".appx" or ".appxbundle";
-    }
-
-    public static bool IsExecutablePreview(PreviewReady ready, string path)
-    {
-        string ext = Path.GetExtension(path).ToLowerInvariant();
-        return ready.Kind == "executable"
-            || ext is ".exe" or ".dll" or ".sys" or ".scr" or ".cpl" or ".ocx";
     }
 
     public static bool IsOfficePreviewWithImages(PreviewReady ready)

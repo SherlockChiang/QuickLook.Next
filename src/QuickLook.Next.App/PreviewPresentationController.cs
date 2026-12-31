@@ -3,7 +3,7 @@ using QuickLook.Next.Core;
 
 namespace QuickLook.Next.App;
 
-internal enum PreviewRenderer { Pdf, Office, Table, Listing, Text, Media, Raster, Status }
+internal enum PreviewRenderer { Pdf, Office, Table, Listing, Card, Text, Media, Raster, Status }
 
 internal interface IPreviewPresentationView
 {
@@ -62,6 +62,7 @@ internal sealed class PreviewPresentationController(
             { OfficeLayout: not null } => PreviewRenderer.Office,
             { Table: not null } => PreviewRenderer.Table,
             { Listing: not null } => PreviewRenderer.Listing,
+            { Card: not null } => PreviewRenderer.Card,
             { Markdown: not null } or { TextContent: not null } when route != PreviewRoute.Media => PreviewRenderer.Text,
             { MediaPath: not null } => PreviewRenderer.Media,
             _ when raster => PreviewRenderer.Raster,
@@ -73,6 +74,7 @@ internal sealed class PreviewPresentationController(
     {
         bool contentNeedsFocus = ready.TextContent is not null
             || ready.Listing is not null
+            || ready.Card is not null
             || ready.Table is not null
             || ready.Markdown is not null
             || ready.OfficeLayout is not null;

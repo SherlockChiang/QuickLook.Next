@@ -331,9 +331,6 @@
   <data name="PackageHeroSubtitle" xml:space="preserve">
     <value>App package icon</value>
   </data>
-  <data name="ExecutableHeroSubtitle" xml:space="preserve">
-    <value>Application icon</value>
-  </data>
   <data name="OfficeEmbeddedImagePreview" xml:space="preserve">
     <value>Embedded image preview</value>
   </data>
@@ -821,4 +818,46 @@
   <data name="PdfTextCopying" xml:space="preserve"><value>Copying the text…</value></data>
   <data name="PdfTextPartialCopiedFormat" xml:space="preserve"><value>Copied {0:N0} characters. The rest could not be copied.</value></data>
   <data name="SelectAllText" xml:space="preserve"><value>Select all</value></data>
+  <data name="CardApplication" xml:space="preserve"><value>Application</value></data>
+  <data name="CardConsoleApplication" xml:space="preserve"><value>Command-line program</value></data>
+  <data name="CardLibrary" xml:space="preserve"><value>Program library</value></data>
+  <data name="CardDriver" xml:space="preserve"><value>Driver</value></data>
+  <data name="CardFontCollection" xml:space="preserve"><value>Font collection</value></data>
+  <data name="CardWebFont" xml:space="preserve"><value>Web font</value></data>
+  <data name="CardSubtitleFormat" xml:space="preserve"><value>{0} · {1}</value></data>
+  <data name="CardUnknownFile" xml:space="preserve"><value>File of an unknown type</value></data>
+  <data name="CardUnknownFileFormat" xml:space="preserve"><value>{0} file</value></data>
+  <data name="CardNoPreviewText.Text" xml:space="preserve"><value>There is no preview for this type of file.</value></data>
+  <data name="CardTechnicalText.Text" xml:space="preserve"><value>Technical details</value></data>
+  <data name="FontLettersImage.AutomationProperties.Name" xml:space="preserve"><value>Letters of the font</value></data>
+  <data name="CardPublisher" xml:space="preserve"><value>Publisher</value></data>
+  <data name="CardVersion" xml:space="preserve"><value>Version</value></data>
+  <data name="CardArchitecture" xml:space="preserve"><value>Architecture</value></data>
+  <data name="CardSignature" xml:space="preserve"><value>Digital signature</value></data>
+  <data name="CardSignaturePresent" xml:space="preserve"><value>Included (not verified)</value></data>
+  <data name="CardSignatureAbsent" xml:space="preserve"><value>None in the file</value></data>
+  <data name="Card64BitFormat" xml:space="preserve"><value>64-bit ({0})</value></data>
+  <data name="Card32BitFormat" xml:space="preserve"><value>32-bit ({0})</value></data>
+  <data name="CardFontStyle" xml:space="preserve"><value>Style</value></data>
+  <data name="CardFontCount" xml:space="preserve"><value>Number of fonts</value></data>
+  <data name="CardFontFormat" xml:space="preserve"><value>Format</value></data>
+  <data name="CardProduct" xml:space="preserve"><value>Product</value></data>
+  <data name="CardProductVersion" xml:space="preserve"><value>Product version</value></data>
+  <data name="CardFileVersion" xml:space="preserve"><value>File version</value></data>
+  <data name="CardOriginalName" xml:space="preserve"><value>Original file name</value></data>
+  <data name="CardInternalName" xml:space="preserve"><value>Internal name</value></data>
+  <data name="CardSigners" xml:space="preserve"><value>Signers</value></data>
+  <data name="CardCertificateSubjects" xml:space="preserve"><value>Certificate subjects</value></data>
+  <data name="CardCertificateIssuers" xml:space="preserve"><value>Certificate issuers</value></data>
+  <data name="CardCollectionFonts" xml:space="preserve"><value>Fonts in the file</value></data>
+  <data name="CardFullName" xml:space="preserve"><value>Full name</value></data>
+  <data name="CardPostScriptName" xml:space="preserve"><value>PostScript name</value></data>
+  <data name="CardGlyphs" xml:space="preserve"><value>Glyphs</value></data>
+  <data name="CardDesigner" xml:space="preserve"><value>Designer</value></data>
+  <data name="CardManufacturer" xml:space="preserve"><value>Manufacturer</value></data>
+  <data name="CardWebsite" xml:space="preserve"><value>Website</value></data>
+  <data name="CardCopyright" xml:space="preserve"><value>Copyright</value></data>
+  <data name="CardLicense" xml:space="preserve"><value>License</value></data>
+  <data name="CardLicenseUrl" xml:space="preserve"><value>License URL</value></data>
+  <data name="PreviewKindDiskImage" xml:space="preserve"><value>Disk image</value></data>
 </root>

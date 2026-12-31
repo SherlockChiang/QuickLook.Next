@@ -1,0 +1,85 @@
+<UserControl
+    x:Class="QuickLook.Next.App.FileCardView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:QuickLook.Next.App">
+    <!-- The window gives it the colors that all previews share. -->
+    <Border Background="{x:Bind Background, Mode=OneWay}"
+            BorderBrush="{x:Bind BorderBrush, Mode=OneWay}"
+            BorderThickness="1"
+            CornerRadius="8">
+        <ScrollViewer x:Name="Scroller"
+                      IsTabStop="True"
+                      UseSystemFocusVisuals="False"
+                      HorizontalScrollBarVisibility="Disabled"
+                      VerticalScrollBarVisibility="Auto">
+            <!-- The sizes here are the ones that FileCardLayout counts with. -->
+            <StackPanel x:Name="Card"
+                        MaxWidth="640"
+                        Margin="28"
+                        Spacing="20">
+                <Grid ColumnSpacing="18" MinHeight="72">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="72" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <FontIcon x:Name="PlainIcon"
+                              FontSize="48"
+                              Glyph="&#xE7C3;"
+                              Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                              AutomationProperties.AccessibilityView="Raw" />
+                    <Image x:Name="Icon"
+                           Width="72"
+                           Height="72"
+                           Stretch="Uniform"
+                           AutomationProperties.AccessibilityView="Raw" />
+                    <StackPanel Grid.Column="1"
+                                VerticalAlignment="Center"
+                                Spacing="4">
+                        <TextBlock x:Name="NameText"
+                                   FontSize="20"
+                                   FontWeight="SemiBold"
+                                   IsTextSelectionEnabled="True"
+                                   MaxLines="2"
+                                   TextTrimming="CharacterEllipsis"
+                                   TextWrapping="Wrap"
+                                   AutomationProperties.HeadingLevel="Level1"
+                                   Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                        <TextBlock x:Name="SubtitleText"
+                                   FontSize="13"
+                                   MaxLines="2"
+                                   TextTrimming="CharacterEllipsis"
+                                   TextWrapping="Wrap"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    </StackPanel>
+                </Grid>
+                <Grid x:Name="Letters" Visibility="Collapsed">
+                    <Image x:Name="LettersImage"
+                           x:Uid="FontLettersImage"
+                           HorizontalAlignment="Left"
+                           Stretch="Uniform"
+                           AutomationProperties.Name="Letters of the font" />
+                </Grid>
+                <local:PreviewDetailList x:Name="Facts" LabelWidth="120" TextSize="13" />
+                <StackPanel x:Name="Programs" Spacing="12" Visibility="Collapsed">
+                    <TextBlock x:Uid="CardNoPreviewText"
+                               FontSize="13"
+                               Text="There is no preview for this type of file."
+                               TextWrapping="Wrap"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    <Button Click="OnOpenWithClick">
+                        <TextBlock x:Uid="OpenWithText" Text="Open with..." />
+                    </Button>
+                </StackPanel>
+                <Expander x:Name="TechnicalPanel"
+                          HorizontalAlignment="Stretch"
+                          HorizontalContentAlignment="Stretch">
+                    <Expander.Header>
+                        <TextBlock x:Uid="CardTechnicalText" FontSize="13" Text="Technical details" />
+                    </Expander.Header>
+                    <local:PreviewDetailList x:Name="Technical" LabelWidth="140" TextSize="12" />
+                </Expander>
+            </StackPanel>
+        </ScrollViewer>
+    </Border>
+</UserControl>

@@ -35,6 +35,17 @@ public static class PreviewReadyJson
                 return true;
             }
 
+            if (root.TryGetProperty("card", out var card))
+            {
+                if (JsonSerializer.Deserialize<PreviewCard>(card.GetRawText(), ProtocolJson.Options) is not { } facts)
+                {
+                    error = "Native preview result contained an empty card.";
+                    return false;
+                }
+                preview = ready with { Card = facts };
+                return true;
+            }
+
             OfficeLayout? officeLayout = root.TryGetProperty("officeLayout", out var layout)
                 ? JsonSerializer.Deserialize<OfficeLayout>(layout.GetRawText(), ProtocolJson.Options)
                 : null;

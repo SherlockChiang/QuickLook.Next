@@ -452,8 +452,8 @@ try {
     Assert-True ((Invoke-Probe $exe).kind -eq "executable") "Expected executable probe"
     $exePreview = Invoke-Executable $exe
     Assert-True ($exePreview.kind -eq "executable") "Expected executable preview"
-    Assert-True ($exePreview.text -match "Machine: x64") "Expected x64 PE metadata"
-    Assert-True ($exePreview.text -match "Subsystem: Windows GUI") "Expected executable subsystem metadata"
+    Assert-True (($exePreview.card.facts | Where-Object id -eq "architecture").value -eq "x64") "Expected x64 PE metadata"
+    Assert-True (($exePreview.card.technical | Where-Object id -eq "Subsystem").value -eq "Windows GUI") "Expected executable subsystem metadata"
     $exeIcon = Invoke-ShellThumbnail $exe
     Assert-True ($exeIcon.Width -gt 0 -and $exeIcon.Height -gt 0) "Expected executable shell icon dimensions"
 }

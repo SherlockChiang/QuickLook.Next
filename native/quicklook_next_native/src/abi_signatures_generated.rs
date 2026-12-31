@@ -112,6 +112,8 @@ const _: unsafe extern "C" fn(isize, u64, *const u8, usize, *mut u8, usize, *mut
 #[rustfmt::skip]
 const _: unsafe extern "C" fn(*const u8, usize, *mut u8, usize, Option<extern "C" fn() -> bool>) -> i32 = crate::ffi::routing::ql_preview_folder;
 #[rustfmt::skip]
+const _: unsafe extern "C" fn(isize, u64, *const u8, usize, *mut u8, usize, *mut usize, Option<extern "C" fn() -> bool>) -> i32 = crate::ffi::font::ql_preview_font_handle;
+#[rustfmt::skip]
 const _: unsafe extern "C" fn(*const u8, usize, *mut u8, usize) -> i32 = crate::ffi::path_preview::ql_preview_image_metadata;
 #[rustfmt::skip]
 const _: unsafe extern "C" fn(isize, u64, *const u8, usize, *mut u8, usize, *mut usize, Option<extern "C" fn() -> bool>) -> i32 = crate::ffi::handle_preview::ql_preview_image_metadata_handle;
@@ -148,6 +150,8 @@ const _: unsafe extern "C" fn(*const u8, usize, *mut u8, usize) -> i32 = crate::
 #[rustfmt::skip]
 const _: unsafe extern "C" fn(isize, u64, *const u8, usize, *mut u8, usize, *mut usize) -> i32 = crate::ffi::handle_preview::ql_probe_file_handle;
 #[rustfmt::skip]
+const _: unsafe extern "C" fn(isize, u64, *const u8, usize, u32, *mut u8, usize, *mut usize, Option<extern "C" fn() -> bool>) -> i32 = crate::ffi::font::ql_render_font_sample_handle;
+#[rustfmt::skip]
 const _: unsafe extern "C" fn(isize, isize, isize, *const u8, usize) -> i32 = crate::ql_select_shell_item;
 #[rustfmt::skip]
 const _: unsafe extern "C" fn(Option<unsafe extern "C" fn(*const u16) -> ()>) -> () = crate::ql_set_callback;
@@ -166,14 +170,14 @@ const _: unsafe extern "C" fn(*const u8, usize) -> i32 = crate::ql_test_is_text_
 
 // Constant evaluation checks discovery without relying on source-body formatting.
 const _: () = assert!(crate::ffi::contract::ql_abi_version() == 3u32);
-const _: () = assert!(crate::ffi::contract::ql_capabilities() == 33554431u64);
+const _: () = assert!(crate::ffi::contract::ql_capabilities() == 67108863u64);
 
 #[cfg(test)]
 mod tests {
     #[test]
     fn discovery_matches_schema_exactly() {
         assert_eq!(crate::ffi::contract::ql_abi_version(), 3u32);
-        assert_eq!(crate::ffi::contract::ql_capabilities(), 33554431u64);
+        assert_eq!(crate::ffi::contract::ql_capabilities(), 67108863u64);
         assert_eq!(crate::ffi::contract::ql_probe(17, 25), 42);
         assert_eq!(crate::ffi::contract::ql_probe(2, -3), -1);
         assert_eq!(crate::ffi::contract::ql_probe(0, 0), 0);

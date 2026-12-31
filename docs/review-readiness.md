@@ -390,6 +390,31 @@ canceled, for a photo and for one in an archive. Core 1446, RasterHost 217, Pars
 passed, with the architecture `-SkipDist` rules and the format check. Choosing a place, the button with a real mouse, folders on a network
 and HEIC photos have to be tried by hand.
 
+## 2026-12-31 cards for programs, fonts and unknown files (not yet tried by hand)
+
+EXE and DLL files showed all fields as one column of text, fonts showed their license, and unknown files showed four
+lines. All of them now show a card: icon, name and type, up to six facts in the language of the App, and the other
+fields behind "Technical details", which starts folded. Every row can be copied.
+
+- Rust fills `PreviewCard` with IDs and plain values (`preview/card.rs`). `PreviewCardPolicy` in the App owns the
+  labels, units and dates, and leaves out a fact that it does not know.
+- The version and the certificate of a large program lie behind the first 4 MiB. They are now read with a seek and
+  limits of their own, so the program can be of any size.
+- A signature is only reported as present and not verified. The App never calls a file safe.
+- A font shows its own letters: Latin, Chinese and other scripts, emoji or symbols, whatever it covers. Rust draws
+  them from the retained HANDLE at the size of the view. Only that font is used, so a character it lacks is left out
+  instead of drawn with another font. WOFF and WOFF2 are packed and show no letters.
+- The Shell is asked for the icon only (`SIIGBF_ICONONLY`), so no thumbnail handler reads an unknown file, and not at
+  all for online-only files. Unknown files also offer "Open with...".
+
+Checked with probes of the staged App in English and Chinese, light and dark: programs with and without a signature,
+libraries, Latin, Chinese, symbol and emoji fonts, a font collection, files from a ZIP file, and 30 fonts opened at
+intervals of 0 to 90 ms, which always ended with the letters of the last one. Tab reaches "Technical details", and Space
+closes the preview unless Tab led to a button. Facts took 2 to 50 ms and letters 5 to 140 ms, emoji being the slowest.
+Rust 508, Core 1467, RasterHost 217, ParserHost 62 and ShellBroker 13 tests passed, with clippy, the architecture
+`-SkipDist` rules, the native smoke test and the format check. "Open with...", copying a row, a high contrast theme and
+online-only files have to be tried by hand.
+
 ## 2026-11-06 release validation for 1.0.3
 
 The clean `ad7c0382e45edddbcffe7c1257ca30c7ba9d66fc` checkout passed the

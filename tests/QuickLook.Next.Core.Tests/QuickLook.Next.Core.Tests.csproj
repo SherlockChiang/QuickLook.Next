@@ -75,6 +75,12 @@
              Link="AppModel\PreviewFileActionWorkflow.cs" />
     <Compile Include="..\..\src\QuickLook.Next.App\PreviewDetail.cs"
              Link="AppModel\PreviewDetail.cs" />
+    <Compile Include="..\..\src\QuickLook.Next.App\PreviewCardPolicy.cs"
+             Link="AppModel\PreviewCardPolicy.cs" />
+    <Compile Include="..\..\src\QuickLook.Next.App\FileCardLayout.cs"
+             Link="AppModel\FileCardLayout.cs" />
+    <Compile Include="..\..\src\QuickLook.Next.App\FontSamplePixels.cs"
+             Link="AppModel\FontSamplePixels.cs" />
     <Compile Include="..\..\src\QuickLook.Next.App\PreviewHeroPolicy.cs"
              Link="AppModel\PreviewHeroPolicy.cs" />
     <Compile Include="..\..\src\QuickLook.Next.App\SwitchIntentDebouncer.cs"

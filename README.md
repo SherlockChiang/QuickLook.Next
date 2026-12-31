@@ -111,7 +111,7 @@ Use the title bar’s `…` menu or right-click the preview to open Windows Shar
 | Text and data | Plain text, source code, configuration files, Markdown, CSV, TSV, and SQLite table sheets |
 | Archives and packages | Bounded listings, metadata summaries, package icons, and safe nested-entry previews for supported containers |
 | Audio and video | Formats supported by Windows Media Foundation, including AVCHD camera recordings (MTS, M2TS), with length, frame rate and codecs; audio shows a waveform that runs along with playback, click or drag it to seek |
-| Specialist formats | Fonts, certificates, PE/EXE/DLL, ELF, minidumps, Torrent, mail, ebooks, CHM, and disk-image metadata |
+| Specialist formats | Letter samples of fonts, a summary card for EXE and DLL files, and metadata of certificates, ELF, minidumps, Torrent, mail, ebooks, CHM, and disk images |
 | Folders | Bounded directory listings with safe, prioritized thumbnail loading |
 
 Some formats depend on optional Windows codecs. Office previews do not run Microsoft Office, macros, formula recalculation, embedded scripts, or a browser engine, so exact layout fidelity varies with document complexity.

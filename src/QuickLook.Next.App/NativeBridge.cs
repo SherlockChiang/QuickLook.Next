@@ -379,6 +379,13 @@ internal sealed class NativeBridge : IDisposable, IShellNavigation, IPreviewFile
         => TryGetThumbnail(path, size, cacheOnly: false, token);
 
     public NativeRasterImage? TryGetThumbnail(string path, int size, bool cacheOnly, CancellationToken token)
+        => TryGetShellPicture(path, size, cacheOnly ? 1u : 0u, token);
+
+    /// <summary>The icon of a file or its type, in the asked size. No thumbnail handler reads the file.</summary>
+    public NativeRasterImage? TryGetIcon(string path, int size, CancellationToken token)
+        => TryGetShellPicture(path, size, 2u | 4u, token);
+
+    private static NativeRasterImage? TryGetShellPicture(string path, int size, uint flags, CancellationToken token)
     {
         NativeCancelCallback? cancelCb = null;
         try
@@ -392,8 +399,8 @@ internal sealed class NativeBridge : IDisposable, IShellNavigation, IPreviewFile
                 byte[] outBuf = ArrayPool<byte>.Shared.Rent(cap);
                 try
                 {
-                    int n = cacheOnly
-                        ? ql_get_thumbnail_cancelable_with_flags(pathBytes, (nuint)pathBytes.Length, size, 1, outBuf, (nuint)outBuf.Length, cancelCb)
+                    int n = flags != 0
+                        ? ql_get_thumbnail_cancelable_with_flags(pathBytes, (nuint)pathBytes.Length, size, flags, outBuf, (nuint)outBuf.Length, cancelCb)
                         : cancelCb is null
                             ? ql_get_thumbnail(pathBytes, (nuint)pathBytes.Length, size, outBuf, (nuint)outBuf.Length)
                             : ql_get_thumbnail_cancelable(pathBytes, (nuint)pathBytes.Length, size, outBuf, (nuint)outBuf.Length, cancelCb);

@@ -477,6 +477,11 @@
                     </ListView.ItemTemplate>
                 </ListView>
             </Border>
+            <local:FileCardView x:Name="FileCard"
+                                Visibility="Collapsed"
+                                Margin="14,0,14,14"
+                                Background="{ThemeResource PreviewSurfaceBrush}"
+                                BorderBrush="{ThemeResource PreviewSurfaceBorderBrush}" />
             <Border x:Name="TextPreviewContainer"
                     x:Uid="TextPreviewContainer"
                     Visibility="Collapsed"

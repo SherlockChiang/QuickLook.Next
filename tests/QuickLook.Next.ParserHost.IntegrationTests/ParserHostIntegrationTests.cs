@@ -832,7 +832,7 @@ public sealed partial class ParserHostIntegrationTests
                 if (kind == "executable")
                 {
                     Assert.Equal("logical-demo.exe - x64", ready.Title);
-                    Assert.Contains("Machine: x64", ready.TextContent);
+                    Assert.Contains(new PreviewFact("architecture", "x64"), ready.Card!.UsableFacts);
                 }
                 else if (kind == "mail")
                 {
@@ -2156,6 +2156,92 @@ public sealed partial class ParserHostIntegrationTests
                 () => !CanDuplicateSection(host, extracted.SectionHandle, heroView.Length),
                 timeout.Token);
             Assert.Equal(512, BitConverter.ToInt32(heroView.Bytes[..4]));
+            await channel.SendAsync(new PreviewClose(previewRequestId), timeout.Token);
+            await WaitUntilAsync(() => TryOverwriteFile(sourcePath, "released"), timeout.Token);
+        }
+        finally
+        {
+            try { pipe.Dispose(); } catch { }
+            await StopHostAsync(host);
+            try { Directory.Delete(tempDirectory, recursive: true); } catch { }
+        }
+    }
+
+    [Fact]
+    public async Task Font_letters_come_from_the_retained_file_only()
+    {
+        string tempDirectory = Path.Combine(Path.GetTempPath(), "QuickLookNextParserHostTests", Guid.NewGuid().ToString("n"));
+        Directory.CreateDirectory(tempDirectory);
+        string sourcePath = Path.Combine(tempDirectory, "physical-font.bin");
+        string logicalPath = Path.Combine(tempDirectory, "missing-logical.ttf");
+        File.Copy(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Fonts), "arial.ttf"), sourcePath);
+
+        string pipeName = $"quicklook_next_parser_test_{Environment.ProcessId}_{RandomNumberGenerator.GetHexString(16)}";
+        string token = RandomNumberGenerator.GetHexString(32);
+        await using var pipe = new NamedPipeServerStream(pipeName, PipeDirection.InOut, 1, PipeTransmissionMode.Byte,
+            PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+        using Process host = StartHost(pipeName, token);
+        try
+        {
+            using var timeout = new CancellationTokenSource(Timeout);
+            await pipe.WaitForConnectionAsync(timeout.Token);
+            using var channel = new PipeChannel(pipe);
+            await channel.SendAsync(new Hello(Environment.ProcessId, token), timeout.Token);
+            Assert.IsType<ParserReady>(await channel.ReceiveAsync(timeout.Token));
+
+            string previewRequestId = Guid.NewGuid().ToString("n");
+            var pinned = WindowsHandleTransfer.OpenPinnedReadOnlyFile(sourcePath);
+            long hostHandle = WindowsHandleTransfer.DuplicateFileToProcess(pinned.Handle, host.SafeHandle);
+            var probe = new FileProbe(logicalPath, ".ttf", [0, 1, 0, 0]) { Kind = "font", Size = pinned.Length };
+            await channel.SendAsync(
+                new PreviewOpenHandle(previewRequestId, hostHandle, pinned.Length, logicalPath, probe),
+                timeout.Token);
+            pinned.Handle.Dispose();
+            PreviewReady preview = Assert.IsType<PreviewReady>(await channel.ReceiveAsync(timeout.Token));
+            Assert.Equal(("font", "Arial", true), (preview.Kind, preview.Card!.Name, preview.Card.LetterSample));
+
+            // A width without bounds, a parent that is not there, a path, and the wrong kind of picture.
+            foreach (HeroRasterExtract refused in (HeroRasterExtract[])
+            [
+                new(Guid.NewGuid().ToString("n"), "", "font") { ParentPreviewRequestId = previewRequestId },
+                new(Guid.NewGuid().ToString("n"), "", "font")
+                {
+                    ParentPreviewRequestId = previewRequestId,
+                    TargetWidth = NativeAbi.MaxFontSampleWidth + 1,
+                },
+                new(Guid.NewGuid().ToString("n"), sourcePath, "font")
+                {
+                    ParentPreviewRequestId = Guid.NewGuid().ToString("n"),
+                    TargetWidth = 640,
+                },
+                new(Guid.NewGuid().ToString("n"), sourcePath, "font") { TargetWidth = 640 },
+                new(Guid.NewGuid().ToString("n"), "", "package") { ParentPreviewRequestId = previewRequestId },
+            ])
+            {
+                await channel.SendAsync(refused, timeout.Token);
+                Assert.Equal(
+                    refused.RequestId,
+                    Assert.IsType<PreviewError>(await channel.ReceiveAsync(timeout.Token)).RequestId);
+            }
+
+            string requestId = Guid.NewGuid().ToString("n");
+            await channel.SendAsync(new HeroRasterExtract(requestId, "", "font")
+            {
+                ParentPreviewRequestId = previewRequestId,
+                TargetWidth = 800,
+            }, timeout.Token);
+            HeroRasterExtracted letters = Assert.IsType<HeroRasterExtracted>(await channel.ReceiveAsync(timeout.Token));
+            Assert.Equal(800, letters.Width);
+            Assert.InRange(letters.Height, 200, 600);
+            using (SharedSectionView view = SharedSectionView.DuplicateAndMapReadOnly(
+                host.SafeHandle, letters.SectionHandle, checked((int)letters.PacketLength)))
+            {
+                Assert.Equal(8 + letters.Width * letters.Height * 4, view.Length);
+                Assert.True(view.Bytes[8..].IndexOfAnyExcept((byte)0) >= 0);
+            }
+            await channel.SendAsync(new HeroRasterExtractClose(requestId), timeout.Token);
+
+            Assert.False(TryOverwriteFile(sourcePath, "retained"));
             await channel.SendAsync(new PreviewClose(previewRequestId), timeout.Token);
             await WaitUntilAsync(() => TryOverwriteFile(sourcePath, "released"), timeout.Token);
         }

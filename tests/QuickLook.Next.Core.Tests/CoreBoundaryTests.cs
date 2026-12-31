@@ -115,6 +115,7 @@ public sealed class CoreBoundaryTests : IDisposable
     [InlineData("certificate")]
     [InlineData("database")]
     [InlineData("mail")]
+    [InlineData("font")]
     public void Parser_host_policy_accepts_registered_kinds(string kind)
         => Assert.True(PreviewFormatPolicy.UsesParserHost(kind));
 
@@ -141,6 +142,7 @@ public sealed class CoreBoundaryTests : IDisposable
     [InlineData("package")]
     [InlineData("image")]
     [InlineData("mail")]
+    [InlineData("font")]
     public void Cloud_parser_host_policy_rejects_unbounded_or_raster_kinds(string kind)
         => Assert.False(PreviewFormatPolicy.UsesCloudParserHost(kind));
 
@@ -271,6 +273,7 @@ public sealed class CoreBoundaryTests : IDisposable
         Assert.Equal(1UL << 22, NativeAbi.HandlePdfText);
         Assert.Equal(1UL << 23, NativeAbi.HandleOfficePages);
         Assert.Equal(1UL << 24, NativeAbi.HandlePdfDocument);
+        Assert.Equal(1UL << 25, NativeAbi.HandleFont);
         Assert.Equal(
             NativeAbi.HandleText
                 | NativeAbi.HandleExecutable
@@ -287,7 +290,8 @@ public sealed class CoreBoundaryTests : IDisposable
                 | NativeAbi.HandleOfficePages
                 | NativeAbi.HandleMail
                 | NativeAbi.HandlePdfText
-                | NativeAbi.HandlePdfDocument,
+                | NativeAbi.HandlePdfDocument
+                | NativeAbi.HandleFont,
             NativeAbi.ParserHandleInputs);
         Assert.Equal(
             NativeAbi.HandleStaticImage | NativeAbi.HandleSvg | NativeAbi.HandleGif | NativeAbi.HandleRasterImage,
@@ -571,6 +575,42 @@ public sealed class CoreBoundaryTests : IDisposable
         Assert.False(ready.Listing.CanPreviewEntries);
         Assert.True(Assert.Single(ready.Listing.Items).IsEncrypted);
     }
+
+    [Fact]
+    public void Preview_card_json_carries_facts_and_hides_unusable_ones()
+    {
+        const string json = """
+            {"kind":"font","title":"a.ttf","card":{"name":"Quick Sans","variant":"font","letterSample":true,
+              "facts":[{"id":"style","value":"Bold"},null,{"id":"","value":"x"},{"id":"size"}],
+              "technical":[{"id":"Tables","value":"12"}]}}
+            """;
+
+        Assert.True(PreviewReadyJson.TryParse("request", json, out PreviewReady? ready, out string? error), error);
+        PreviewCard card = Assert.IsType<PreviewCard>(ready!.Card);
+        Assert.Null(ready.TextContent);
+        Assert.Equal(("Quick Sans", "font", true), (card.Name, card.Variant, card.LetterSample));
+        Assert.Equal([new PreviewFact("style", "Bold")], card.UsableFacts);
+        Assert.Equal([new PreviewFact("Tables", "12")], card.UsableTechnicalFacts);
+
+        PreviewFact[] many = Enumerable.Repeat(new PreviewFact("Tables", new string('x', 100_000)), 1_000).ToArray();
+        card = card with { Facts = many, Technical = many };
+        Assert.Equal(PreviewCard.MaxFacts, card.UsableFacts.Count());
+        Assert.Equal(PreviewCard.MaxTechnicalFacts, card.UsableTechnicalFacts.Count());
+        Assert.All(card.UsableFacts, static fact => Assert.True(fact.Value.Length <= 2 * PreviewCard.MaxValueChars));
+
+        Assert.False(PreviewReadyJson.TryParse(
+            "request", """{"kind":"font","title":"a.ttf","card":null}""", out ready, out _));
+        Assert.Null(ready);
+    }
+
+    [Theory]
+    [InlineData("archive", 16L * 1024 * 1024 * 1024 * 1024)]
+    [InlineData("Executable", 16L * 1024 * 1024 * 1024 * 1024)]
+    [InlineData("font", 16L * 1024 * 1024 * 1024 * 1024)]
+    [InlineData("office", 256L * 1024 * 1024)]
+    [InlineData(null, 256L * 1024 * 1024)]
+    public void Only_kinds_that_are_read_in_parts_may_be_huge(string? kind, long expected)
+        => Assert.Equal(expected, NativeAbi.MaxHandleInputBytesFor(kind));
 
     [Fact]
     public void Preview_listing_json_tells_an_unreadable_folder_from_an_empty_one()

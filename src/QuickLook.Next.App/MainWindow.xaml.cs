@@ -290,7 +290,8 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
             _files, _dialogs, _imageInput, _compare, _mediaPresenter, _pdfText, _imageInput.CopyRequested,
             keep => _rasterPresenter.KeepView = _animatedImagePresenter.KeepView = keep, AppTitleBar,
             PreviewContentHost, ListingPanel, [PreviewRoot, AnimatedImagePreviewRoot, ImageSelection, RecognizedText, PdfScrollViewer, OfficeScrollViewer,
-                TextPreviewContainer, TablePreviewContainer, MediaPreviewPanel, AudioWaveform]);
+                TextPreviewContainer, FileCard, TablePreviewContainer, MediaPreviewPanel, AudioWaveform]);
+        FileCard.OpenWithRequested += () => _ = _files.OpenAsync(_previewSession.CurrentPath, chooseApp: true);
         _contentLoader = new PreviewContentLoader(_native, _mediaPresenter.PrepareAsync);
         _listingPresenter = CreateListingPreviewPresenter(folderCache, childResources);
         _listingPresenter.AttachBrowser(
@@ -381,7 +382,8 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
         var documents = new PreviewDocumentRenderer(
             _previewSession, _reveal, _pdfPresenter, _textPresenter,
             CreateTablePreviewPresenter(), _officePresenter,
-            _listingPresenter, CreateHeroPresenter(thumbnailScheduler), _mediaPresenter);
+            _listingPresenter, CreateFileCardPresenter(thumbnailScheduler),
+            CreateHeroPresenter(thumbnailScheduler), _mediaPresenter);
         var sidecars = new ImageSidecarScheduler(
             DispatcherQueue, _previewSession, () => _currentPreviewWasCloudPlaceholder,
             _hosts.Raster, _imageSidecarController, _exifPresenter);
@@ -391,6 +393,11 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
             PassesListing = () => _listingPresenter.History.PassesThrough,
         };
     }
+
+    private FileCardPresenter CreateFileCardPresenter(NativeThumbnailScheduler thumbnailScheduler)
+        => new(
+            _previewSession, thumbnailScheduler, () => _currentPreviewWasCloudPlaceholder,
+            () => _hosts.Parser, () => _layout.RasterizationScale, FileCard);
 
     private PreviewHeroPresenter CreateHeroPresenter(NativeThumbnailScheduler thumbnailScheduler)
         => new PreviewHeroPresenter(
@@ -457,7 +464,7 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
         ZoomFit.Content = UiStrings.FitZoom;
         ToolTipService.SetToolTip(RotateImageButton, UiStrings.Get("RotateImageTooltip"));
         ToolTipService.SetToolTip(CompareImagesButton, UiStrings.Get("CompareImagesTooltip"));
-        InfoDetailsList.ShowStatus = ExifDetailsList.ShowStatus = ShowStatus;
+        InfoDetailsList.ShowStatus = ExifDetailsList.ShowStatus = FileCard.ShowStatus = ShowStatus;
     }
 
     private PreviewPanelController CreatePreviewPanelController()
@@ -470,6 +477,7 @@ public sealed partial class MainWindow : Window, IPreviewNavigationTarget
             PdfSearchBar,
             PdfDocumentStatePanel,
             TextPreviewContainer,
+            FileCard,
             TablePreviewContainer,
             OfficeScrollViewer,
             OfficeCoveragePanel,
