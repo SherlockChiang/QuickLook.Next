@@ -237,6 +237,10 @@ Before submitting, check `git diff --check`, review the complete diff for secret
 artifacts, and ensure the worktree contains only intended changes. Do not use a `release:` commit or
 pull-request title for ordinary work; that prefix is reserved for the stable release workflow.
 
+Release notes come from `docs/release-notes/<version>.md` when that file exists: Chinese changes under
+`## 更新内容`, then English ones under `## What's new`. Without it they are collected from the
+`Release-Note:` and `Release-Note-ZH:` lines and the subjects of the commits.
+
 ## Bug Reports
 
 Public bug reports should include Windows and Lumpeek versions, file type and approximate size,

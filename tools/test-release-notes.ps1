@@ -46,6 +46,44 @@ try {
     if (-not $hasEnglish -or -not $hasChinese -or $hasSkipped -or $hasReleaseCommit) {
         throw "Release note footer or skip behavior is incorrect (English=$hasEnglish, Chinese=$hasChinese, Skipped=$hasSkipped, ReleaseCommit=$hasReleaseCommit)."
     }
+    if ($result.WrittenNotes) { throw 'Notes were collected from commits but reported as written.' }
+
+    # Notes written for a version take the place of the collected ones, only for that version.
+    $writtenRoot = Join-Path $tempRoot 'docs\release-notes'
+    New-Item -ItemType Directory -Path $writtenRoot -Force | Out-Null
+    $writtenPath = Join-Path $writtenRoot '1.0.1.md'
+    Set-Content -LiteralPath $writtenPath -Encoding utf8 -Value @(
+        '## 更新内容', '', '### 图片', '- 写给用户的说明', '', "## What's new", '', '### Images', '- Written for readers')
+    function Invoke-FixtureNotes([string]$Version) {
+        Push-Location $tempRoot
+        try {
+            & (Join-Path $Root 'tools\new-release-notes.ps1') -Version $Version -PreviousTag 'v1.0.0' `
+                -OutputPath $output -Repository 'example/fixture'
+        }
+        finally { Pop-Location }
+    }
+    $result = Invoke-FixtureNotes '1.0.1'
+    $notes = Get-Content -LiteralPath $output -Raw
+    if (-not $result.WrittenNotes -or $result.UserVisibleChangeCount -ne 1 -or
+        $notes -notmatch '\A# Lumpeek 1\.0\.1\r?\n\r?\n## 更新内容' -or
+        $notes -notmatch '写给用户的说明' -or $notes -notmatch 'Written for readers' -or
+        $notes -match 'Visible maintenance|可见维护' -or
+        $notes -notmatch 'compare/v1\.0\.0\.\.\.v1\.0\.1' -or $notes -notmatch 'attestations') {
+        throw "Written release notes were not used as they are:`n$notes"
+    }
+    $null = Invoke-FixtureNotes '1.0.2'
+    if ((Get-Content -LiteralPath $output -Raw) -match 'Written for readers') {
+        throw 'Notes written for one version were used for another.'
+    }
+    foreach ($incomplete in @(
+            @('## 更新内容', '', '- 只有中文'),
+            @('## 更新内容', '', '- 中文', '', "## What's new", ''),
+            @("## What's new", '', '- English first', '', '## 更新内容', '', '- 中文'))) {
+        Set-Content -LiteralPath $writtenPath -Encoding utf8 -Value $incomplete
+        $rejected = $false
+        try { $null = Invoke-FixtureNotes '1.0.1' } catch { $rejected = $true }
+        if (-not $rejected) { throw "Incomplete written notes were accepted: $($incomplete -join ' | ')" }
+    }
 }
 finally {
     Remove-Item -LiteralPath $tempRoot -Recurse -Force -ErrorAction SilentlyContinue

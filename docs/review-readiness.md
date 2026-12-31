@@ -416,6 +416,26 @@ Rust 508, Core 1473, RasterHost 217, ParserHost 62 and ShellBroker 13 tests pass
 `-SkipDist` rules, the native smoke test and the format check. "Open with...", a click on a row, a high contrast theme and
 online-only files have to be tried by hand.
 
+## 2027-01-01 times inside archives and notes for a release (not yet tried by hand)
+
+The regression before 1.2.0 found times of files inside archives that were wrong since the first version.
+
+- ZIP: the date was computed with 365 days a year and 30 days a month and the time of day was dropped, so recent files
+  showed 13 to 18 days early. `archive_time.rs` now reads the DOS date and time as local time with the daylight-saving
+  rules of that date (`TzSpecificLocalTimeToSystemTimeEx`, one more feature of the `windows` crate, no new
+  dependency). An exact time in UTC in the NTFS or extended timestamp field comes first.
+- RAR 4 took the same local time for UTC. RAR 5 archives that keep the precise time in the extra area showed none.
+- A time outside 1970 to 9999 is left out. A TAR file could claim one that the App cannot turn into a date.
+- A release takes its notes from `docs/release-notes/<version>.md` when that file exists. Both languages are required.
+- The message for a file that Windows cannot play named a video extension for audio files too.
+
+Checked in the staged App with four files of known times, packed by PowerShell, .NET, the `tar` of Windows, 7-Zip and
+WinRAR 7.30 (RAR 5 in two forms). WinRAR no longer writes RAR 4, so that file was built by hand and compared with the
+times WinRAR shows for it. All eight archives show the time of the original to the minute; the build before showed
+wrong times for ZIP and RAR 4 and none for RAR 5. A ZIP file with 10,000 entries opens 20 to 50 ms later. Rust 517,
+Core 1473, RasterHost 217, ParserHost 62 and ShellBroker 13 tests passed, with clippy, the architecture `-SkipDist`
+rules, the ABI and Rust contracts and the format check.
+
 ## 2026-11-06 release validation for 1.0.3
 
 The clean `ad7c0382e45edddbcffe7c1257ca30c7ba9d66fc` checkout passed the

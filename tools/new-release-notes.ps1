@@ -17,6 +17,20 @@ finally {
     Remove-Item -LiteralPath $gitOutput -Force -ErrorAction SilentlyContinue
 }
 
+# A version may bring its own notes, written for readers instead of collected from commits.
+$repositoryRoot = git rev-parse --show-toplevel
+if ($LASTEXITCODE -ne 0) { throw "Release notes need a git repository." }
+$writtenNotesPath = Join-Path $repositoryRoot "docs/release-notes/$Version.md"
+$writtenNotes = ""
+if (Test-Path -LiteralPath $writtenNotesPath -PathType Leaf) {
+    $writtenNotes = (Get-Content -LiteralPath $writtenNotesPath -Raw -Encoding utf8).Replace("`r`n", "`n").Trim()
+    $chinesePart, $englishPart = $writtenNotes -split "(?m)^## What's new$", 2
+    if ($chinesePart -notmatch '\A## 更新内容\n' -or $chinesePart -notmatch '(?m)^- \S' -or
+        $englishPart -notmatch '(?m)^- \S') {
+        throw "docs/release-notes/$Version.md must list changes under '## 更新内容' and then under '## What's new'."
+    }
+}
+
 $groups = [ordered]@{
     "New features" = [Collections.Generic.List[string]]::new()
     "Fixes" = [Collections.Generic.List[string]]::new()
@@ -59,23 +73,29 @@ foreach ($record in $records.Split([char]0x1e, [StringSplitOptions]::RemoveEmpty
 $lines = [Collections.Generic.List[string]]::new()
 $lines.Add("# Lumpeek $Version")
 $lines.Add("")
-$lines.Add("## 更新内容")
-$lines.Add("")
-if ($chineseNotes.Count -gt 0) {
-    foreach ($summary in $chineseNotes) { $lines.Add("- $summary") }
+if ($writtenNotes) {
+    $lines.Add($writtenNotes)
+    $lines.Add("")
 }
 else {
-    $lines.Add("- 本版本的详细更新记录见下方英文列表。")
-}
-$lines.Add("")
-$lines.Add("## Changes")
-$lines.Add("")
-foreach ($group in $groups.GetEnumerator()) {
-    if ($group.Value.Count -eq 0) { continue }
-    $lines.Add("## $($group.Key)")
+    $lines.Add("## 更新内容")
     $lines.Add("")
-    foreach ($summary in $group.Value) { $lines.Add("- $summary") }
+    if ($chineseNotes.Count -gt 0) {
+        foreach ($summary in $chineseNotes) { $lines.Add("- $summary") }
+    }
+    else {
+        $lines.Add("- 本版本的详细更新记录见下方英文列表。")
+    }
     $lines.Add("")
+    $lines.Add("## Changes")
+    $lines.Add("")
+    foreach ($group in $groups.GetEnumerator()) {
+        if ($group.Value.Count -eq 0) { continue }
+        $lines.Add("## $($group.Key)")
+        $lines.Add("")
+        foreach ($summary in $group.Value) { $lines.Add("- $summary") }
+        $lines.Add("")
+    }
 }
 if ($Repository -and $PreviousTag) {
     $lines.Add("**Full changelog:** https://github.com/$Repository/compare/$PreviousTag...v$Version")
@@ -91,4 +111,5 @@ $lines | Set-Content -LiteralPath $OutputPath -Encoding utf8
     CommitCount = $commitCount
     UserVisibleChangeCount = $visibleCount
     ChineseNoteCount = $chineseNotes.Count
+    WrittenNotes = [bool]$writtenNotes
 }
