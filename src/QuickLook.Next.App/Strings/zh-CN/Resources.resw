@@ -603,7 +603,7 @@
   <data name="CompareShownFormat" xml:space="preserve"><value>右边显示的是 {0}</value></data>
   <data name="PlaybackSpeedFormat" xml:space="preserve"><value>播放速度 {0}×</value></data>
   <data name="MediaUnsupportedTitle" xml:space="preserve"><value>Windows 无法播放此文件</value></data>
-  <data name="MediaUnsupportedMessageFormat" xml:space="preserve"><value>系统可能缺少此格式（{0}）的解码器，或者文件已损坏。可以用其他播放器打开，或在 Microsoft Store 中查找对应的视频扩展。</value></data>
+  <data name="MediaUnsupportedMessageFormat" xml:space="preserve"><value>系统可能缺少此格式（{0}）的解码器，或者文件已损坏。可以用其他播放器打开，或在 Microsoft Store 中查找对应的扩展。</value></data>
   <data name="MediaSilentNoticeFormat" xml:space="preserve"><value>没有声音：Windows 无法解码 {0} 音频</value></data>
   <data name="MediaSilentCodecFormat" xml:space="preserve"><value>{0}（无声音）</value></data>
   <data name="MediaFrameRateFormat" xml:space="preserve"><value>{0} 帧/秒</value></data>

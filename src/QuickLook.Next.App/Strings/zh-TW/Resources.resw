@@ -1187,7 +1187,7 @@
   <data name="CompareShownFormat" xml:space="preserve"><value>右邊顯示的是 {0}</value></data>
   <data name="PlaybackSpeedFormat" xml:space="preserve"><value>播放速度 {0}×</value></data>
   <data name="MediaUnsupportedTitle" xml:space="preserve"><value>Windows 無法播放此檔案</value></data>
-  <data name="MediaUnsupportedMessageFormat" xml:space="preserve"><value>系統可能缺少此格式（{0}）的解碼器，或者檔案已損毀。可以用其他播放程式開啟，或在 Microsoft Store 中尋找對應的影片延伸模組。</value></data>
+  <data name="MediaUnsupportedMessageFormat" xml:space="preserve"><value>系統可能缺少此格式（{0}）的解碼器，或者檔案已損毀。可以用其他播放程式開啟，或在 Microsoft Store 中尋找對應的延伸模組。</value></data>
   <data name="MediaSilentNoticeFormat" xml:space="preserve"><value>沒有聲音：Windows 無法解碼 {0} 音訊</value></data>
   <data name="MediaSilentCodecFormat" xml:space="preserve"><value>{0}（無聲音）</value></data>
   <data name="MediaFrameRateFormat" xml:space="preserve"><value>{0} 幀/秒</value></data>
